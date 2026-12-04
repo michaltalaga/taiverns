@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any patron's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, BoardView, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool } from "@taiverns/shared";
+import type { Account, BoardView, ConnectStoreRequest, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool, PoolStore } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -65,6 +65,18 @@ export const api = {
     models: (poolId: string) => call<Model[]>("GET", `${pool(poolId)}/models`),
     modelVersions: (poolId: string, name: string) => call<ModelVersion[]>("GET", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`),
     setCurrentVersion: (poolId: string, name: string, version: number) => call<Model>("PUT", `${pool(poolId)}/models/${encodeURIComponent(name)}/current`, { version }),
+
+    /** The bucket connected as the tAIvern's store; null while it has none. */
+    store: async (id: string) => {
+        try {
+            return await call<PoolStore>("GET", `${pool(id)}/store`);
+        } catch (error) {
+            if (error instanceof ApiError && error.code === "notFound") return null;
+            throw error;
+        }
+    },
+    connectStore: (id: string, store: ConnectStoreRequest) => call<PoolStore>("PUT", `${pool(id)}/store`, store),
+    disconnectStore: (id: string) => call<PoolStore>("DELETE", `${pool(id)}/store`),
 
     /** A file's bytes; the call carries the key, so the dashboard can't simply link to it. */
     file: async (poolId: string, sha256: string) => (await request("GET", `${pool(poolId)}/files/${sha256}`)).blob(),
