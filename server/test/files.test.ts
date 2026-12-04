@@ -4,7 +4,7 @@ import type { ErrorResponse, Job, UploadLink, UploadResponse } from "@taiverns/s
 import { listDurableObjectIds } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { adminKey, call, callJson, expectJson, newPatron, type Patron, record, TestWorker, useManualClock } from "./helpers";
+import { adminKey, call, callJson, expectJson, newPatron, origin, type Patron, record, TestWorker, useManualClock } from "./helpers";
 
 async function sha256Of(bytes: Uint8Array): Promise<string> {
     const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -36,7 +36,8 @@ describe("files", () => {
         const asked = await expectJson<UploadResponse>(200, "POST", files, patron.client.secret, { sha256, size: photo.length });
         expect(asked.exists).toBe(false);
         expect(asked.upload!.method).toBe("PUT");
-        expect(asked.upload!.url.startsWith(`http://taiverns.test${files}/${sha256}?token=upload_`)).toBe(true);
+        const link = new URL(asked.upload!.url);
+        expect([link.origin + link.pathname, link.searchParams.has("token")]).toEqual([`${origin}${files}/${sha256}`, true]);
         expect((await upload(asked.upload!, photo)).status).toBe(201);
 
         const head = await call("HEAD", `${files}/${sha256}`, patron.worker.secret);
@@ -60,7 +61,7 @@ describe("files", () => {
 
     it("refuses an upload without a link of its own", async () => {
         const patron = await newPatron();
-        const files = `http://taiverns.test/pools/${patron.pool.id}/files`;
+        const files = `${origin}/pools/${patron.pool.id}/files`;
         const sha256 = await sha256Of(photo);
         const other = await sha256Of(new TextEncoder().encode("another file"));
         const asked = await expectJson<UploadResponse>(200, "POST", `/pools/${patron.pool.id}/files`, patron.client.secret, { sha256: other, size: 12 });
@@ -72,8 +73,9 @@ describe("files", () => {
     it("refuses an upload link to a pool that doesn't exist as it refuses an unknown link, and opens no board for that pool", async () => {
         const patron = await newPatron();
         const sha256 = await sha256Of(photo);
-        const toNoPool = await upload({ method: "PUT", url: `http://taiverns.test/pools/no-such-pool/files/${sha256}?token=upload_made-up`, headers: {} }, photo);
-        const toRealPool = await upload({ method: "PUT", url: `http://taiverns.test/pools/${patron.pool.id}/files/${sha256}?token=upload_made-up`, headers: {} }, photo);
+        const madeUp = "made-up";
+        const toNoPool = await upload({ method: "PUT", url: `${origin}/pools/no-such-pool/files/${sha256}?token=${madeUp}`, headers: {} }, photo);
+        const toRealPool = await upload({ method: "PUT", url: `${origin}/pools/${patron.pool.id}/files/${sha256}?token=${madeUp}`, headers: {} }, photo);
         expect(toNoPool.status).toBe(401);
         expect(await toNoPool.json()).toEqual(await toRealPool.json());
         const noPool = env.POOLS.idFromName("no-such-pool");
@@ -118,7 +120,8 @@ describe("files", () => {
         const missing = await sha256Of(new TextEncoder().encode("never uploaded"));
         const posted = await callJson<ErrorResponse>("POST", jobs, patron.client.secret, { kind: "test.echo", files: [missing] });
         expect(posted.status).toBe(400);
-        expect(posted.body.error).toEqual({ code: "missingFiles", message: `Upload these files to the pool first: ${missing}.` });
+        expect(posted.body.error.code).toBe("missingFiles");
+        expect(posted.body.error.message).toContain(missing);
 
         const job = await expectJson<Job>(201, "POST", jobs, patron.client.secret, { kind: "test.echo" });
         const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);

@@ -8,26 +8,29 @@ describe("the job loop", () => {
     it("offers a posted job to a ready worker, renews its lease with heartbeats, and keeps the result and the record", async () => {
         const patron = await newPatron();
         const clock = await useManualClock(patron.pool.id);
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: { text: "hello" } });
+        const input = { text: "hello" };
+        const output = { text: "hello, back" };
+        const progress = { stage: "run", step: 1, steps: 3, message: "one of three", preview: null };
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input });
         expect(posted.state).toBe("queued");
         expect(posted.attempts).toEqual([]);
 
         const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);
         const offer = await worker.ready();
-        expect(offer).toEqual({ id: posted.id, kind: "test.echo", input: { text: "hello" }, files: [], model: null, requirements: {}, attempt: 1, leaseExpiresAt: new Date(clock.time + 60_000).toISOString(), deadlineAt: null });
+        expect(offer).toEqual({ id: posted.id, kind: "test.echo", input, files: [], model: null, requirements: {}, attempt: 1, leaseExpiresAt: new Date(clock.time + 60_000).toISOString(), deadlineAt: null });
         expect((await getJob(patron.pool.id, patron.client.secret, posted.id)).state).toBe("leased");
 
         clock.advance(10);
-        const ack = await worker.heartbeat({ id: posted.id, attempt: 1, progress: { stage: "run", step: 1, steps: 3, message: "one of three", preview: null } });
+        const ack = await worker.heartbeat({ id: posted.id, attempt: 1, progress });
         expect(ack.lease).toEqual({ jobId: posted.id, attempt: 1, expiresAt: new Date(clock.time + 60_000).toISOString() });
         const running = await getJob(patron.pool.id, patron.client.secret, posted.id);
         expect(running.state).toBe("running");
         expect(running.worker).toBe(patron.worker.id);
-        expect(running.progress).toEqual({ stage: "run", step: 1, steps: 3, message: "one of three", preview: null });
+        expect(running.progress).toEqual(progress);
 
-        const finished = await done(patron.pool.id, patron.worker.secret, offer!, { text: "hello, back" });
+        const finished = await done(patron.pool.id, patron.worker.secret, offer!, output);
         expect(finished.state).toBe("succeeded");
-        expect(finished.result).toEqual({ output: { text: "hello, back" }, files: [] });
+        expect(finished.result).toEqual({ output, files: [] });
         expect(finished.attempts).toEqual([{ number: 1, worker: patron.worker.id, leasedAt: new Date(clock.time - 10_000).toISOString(), endedAt: new Date(clock.time).toISOString(), outcome: "succeeded", error: null, record }]);
         expect(await getJob(patron.pool.id, patron.client.secret, posted.id)).toEqual(finished);
         worker.close();
@@ -47,6 +50,8 @@ describe("the job loop", () => {
 
     it("sends the quest giver the job's states and progress, then its end", async () => {
         const patron = await newPatron();
+        const output = "watched, back";
+        const progress = { stage: "run", step: 2, steps: 3, message: null, preview: null };
         const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: "watched" });
         const watcher = await JobWatcher.open(patron.pool.id, patron.client.secret, posted.id);
         expect((await watcher.expect("state")).job.state).toBe("queued");
@@ -55,14 +60,14 @@ describe("the job loop", () => {
         const offer = (await worker.ready())!;
         expect((await watcher.expect("state")).job.state).toBe("leased");
 
-        await worker.heartbeat({ id: offer.id, attempt: 1, progress: { stage: "run", step: 2, steps: 3, message: null, preview: null } });
+        await worker.heartbeat({ id: offer.id, attempt: 1, progress });
         expect((await watcher.expect("state")).job.state).toBe("running");
-        expect(await watcher.expect("progress")).toEqual({ type: "progress", jobId: posted.id, attempt: 1, progress: { stage: "run", step: 2, steps: 3, message: null, preview: null } });
+        expect(await watcher.expect("progress")).toEqual({ type: "progress", jobId: posted.id, attempt: 1, progress });
 
-        await done(patron.pool.id, patron.worker.secret, offer, "watched, back");
+        await done(patron.pool.id, patron.worker.secret, offer, output);
         const end = await watcher.expect("end");
         expect(end.job.state).toBe("succeeded");
-        expect(end.job.result).toEqual({ output: "watched, back", files: [] });
+        expect(end.job.result).toEqual({ output, files: [] });
         worker.close();
     });
 
