@@ -236,7 +236,8 @@ Agents on the maintainer's machine find where these are, and what each file hold
 
 ## Status
 
-- **2026-12-04:** the idea worked out, the name chosen, and CONTEXT.md, DESIGN.md and CLAUDE.md written. Nothing built yet. The repository has no commits and no remote.
+- **2026-12-04:** the idea worked out, the name chosen, and CONTEXT.md, DESIGN.md and CLAUDE.md written. Nothing built yet.
 - **2026-12-04, later:** four points settled with the maintainer (decisions 13–16): previews by hash, one quest at a time per worker, other programs' use of the GPU, and what an `llm.chat` quest is.
 - **2026-12-04, later still:** the names settled (decisions 12 and 17): patron for a person, peon for the worker, plain words in code, the API and packages, no theme word for a model, plugins named after their runtime, and `mesh.generate` for 3D.
+- **2026-12-04, last:** the design docs committed, as the repository's first commit. There is no remote yet.
 - **Next:** settle DESIGN.md's open questions with the maintainer, then do step 1 of its plan.
