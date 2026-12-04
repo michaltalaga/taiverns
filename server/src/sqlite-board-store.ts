@@ -1,8 +1,8 @@
 // A pool's board's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the BoardStore interface.
 
-import type { Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, FileRow, JobRow, UploadRow, WorkerRow } from "./board-store";
+import type { JobState, Sha256 } from "@taiverns/shared";
+import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -36,6 +36,7 @@ create table if not exists jobs (
 create unique index if not exists jobs_by_idempotency_key on jobs(account_id, idempotency_key) where idempotency_key is not null;
 create index if not exists jobs_by_state on jobs(state, seq);
 create index if not exists jobs_by_worker on jobs(worker_id) where state in ('leased', 'running');
+create index if not exists jobs_by_end on jobs(ended_at) where ended_at is not null;
 create table if not exists attempts (
     job_id text not null,
     number integer not null,
@@ -123,6 +124,33 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         return row.due;
     }
 
+    async listActiveJobs(): Promise<JobRow[]> {
+        return this.all("select * from jobs where state in ('leased', 'running') order by seq", [], toJob);
+    }
+
+    async listJobs(query: JobQuery): Promise<JobRow[]> {
+        const conditions: string[] = [];
+        const bindings: SqlStorageValue[] = [];
+        if (query.states !== null) {
+            conditions.push(`state in (${query.states.map(() => "?").join(", ") || "null"})`);
+            bindings.push(...query.states);
+        }
+        if (query.beforeSeq !== null) {
+            conditions.push("seq < ?");
+            bindings.push(query.beforeSeq);
+        }
+        const where = conditions.length === 0 ? "" : `where ${conditions.join(" and ")}`;
+        return this.all(`select * from jobs ${where} order by seq desc limit ?`, [...bindings, query.limit], toJob);
+    }
+
+    async countJobs(): Promise<Partial<Record<JobState, number>>> {
+        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs group by state").toArray());
+    }
+
+    async countEndedSince(since: number): Promise<Partial<Record<JobState, number>>> {
+        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs where ended_at >= ? group by state", since).toArray());
+    }
+
     async insertAttempt(attempt: AttemptRow): Promise<void> {
         this.sql.exec(
             "insert into attempts (job_id, number, worker_id, leased_at, ended_at, outcome, error, record) values (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -146,6 +174,16 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         return this.all("select * from attempts where job_id = ? order by number", [jobId], toAttempt);
     }
 
+    async workerStats(): Promise<WorkerStatsRow[]> {
+        return this.all(
+            `select worker_id, sum(outcome = 'succeeded') as succeeded, sum(outcome = 'failed') as failed, sum(outcome in ('lost', 'timedOut')) as lost,
+             avg(case when outcome = 'succeeded' then ended_at - leased_at end) as average_ms
+             from attempts where outcome is not null group by worker_id`,
+            [],
+            (row) => ({ workerId: text(row.worker_id), succeeded: integer(row.succeeded), failed: integer(row.failed), lost: integer(row.lost), averageMs: row.average_ms === null ? null : Math.round(row.average_ms as number) }),
+        );
+    }
+
     async putWorker(worker: WorkerRow): Promise<void> {
         this.sql.exec(
             `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_model, models_on_disk, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -161,6 +199,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async listReadyWorkers(): Promise<WorkerRow[]> {
         return this.all("select * from workers where connection_id is not null and plugins is not null and ready_since is not null order by ready_since, id", [], toWorker);
+    }
+
+    async listWorkers(): Promise<WorkerRow[]> {
+        return this.all("select * from workers order by id", [], toWorker);
     }
 
     async putFile(file: FileRow): Promise<void> {
@@ -182,6 +224,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     async deleteUploadsExpiredBy(now: number): Promise<void> {
         this.sql.exec("delete from uploads where expires_at <= ?", now);
     }
+}
+
+function counts(rows: { state: string; count: number }[]): Partial<Record<JobState, number>> {
+    return Object.fromEntries(rows.map((row) => [row.state, row.count]));
 }
 
 function toJob(row: Row): JobRow {

@@ -1,6 +1,6 @@
 // The innkeeper: which worker gets which job (DESIGN.md, "The innkeeper"). Pure functions over the board's rows.
 
-import type { Machine, Requirements } from "@taiverns/shared";
+import type { Machine, Requirements, WaitingReason } from "@taiverns/shared";
 import type { JobRow, WorkerRow } from "./board-store";
 
 /** Whether a worker can run a job: one of its plugins runs the job's kind, and its machine meets the job's requirements. */
@@ -23,6 +23,20 @@ export function meetsRequirements(machine: Machine, requirements: Requirements):
 export function modelCost(worker: WorkerRow, job: JobRow): number {
     if (job.model === null || job.model === worker.loadedModel) return 0;
     return worker.modelsOnDisk.includes(job.model) ? 1 : 2;
+}
+
+/** The order queued jobs wait in, before what each worker has loaded is weighed: interactive before batch, then the higher priority value, then the earlier posted. */
+export function lineOrder(a: JobRow, b: JobRow): number {
+    return compareKeys(lineKey(a), lineKey(b));
+}
+
+/** Why a queued job hasn't gone to any of these workers, which are the pool's connected ones. */
+export function waitingReason(connected: readonly WorkerRow[], job: JobRow): WaitingReason {
+    const registered = connected.filter((worker) => worker.plugins !== null && worker.machine !== null);
+    if (registered.length === 0) return "noWorkers";
+    const withPlugin = registered.filter((worker) => worker.plugins!.some((plugin) => plugin.kinds.includes(job.kind)));
+    if (withPlugin.length === 0) return "noPlugin";
+    return withPlugin.some((worker) => meetsRequirements(worker.machine!, job.requirements)) ? "busy" : "requirements";
 }
 
 export interface Offer {
@@ -58,6 +72,10 @@ export function assign(workers: readonly WorkerRow[], jobs: readonly JobRow[]): 
         freeWorkers.splice(workerIndex, 1);
         queuedJobs.splice(jobIndex, 1);
     }
+}
+
+function lineKey(job: JobRow): number[] {
+    return [job.priority.class === "interactive" ? 0 : 1, -job.priority.value, job.seq];
 }
 
 function compareKeys(a: number[], b: number[]): number {

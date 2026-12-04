@@ -1,6 +1,7 @@
-// The Cloudflare Worker named taiverns: the API, a Durable Object for each pool's board and one for the directory, and
-// files in R2. `wrangler dev` runs all of it on one machine. Set the admin key in .dev.vars (ADMIN_KEY=…) for it, and
-// with `wrangler secret put ADMIN_KEY` before `wrangler deploy`.
+// The Cloudflare Worker named taiverns: the API, a Durable Object for each pool's board and one for the directory, files
+// in R2, and the dashboard's static files. `wrangler dev` runs all of it on one machine. Set the admin key in .dev.vars
+// (ADMIN_KEY=…) for it, and with `wrangler secret put ADMIN_KEY` before `wrangler deploy`. Both build the dashboard
+// first (npm/dashboard), and Cloudflare serves its files ahead of the API, whose paths none of them take.
 {
     "$schema": "../node_modules/wrangler/config-schema.json",
     "name": "taiverns",
@@ -14,6 +15,8 @@
     },
     "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PoolObject", "DirectoryObject"] }],
     "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiverns-files" }],
+    "assets": { "directory": "../npm/dashboard/dist" },
+    "build": { "command": "npm run build -w @taiverns/dashboard", "cwd": "..", "watch_dir": "../npm/dashboard/src" },
     "vars": {
         "LEASE_SECONDS": "60"
     }

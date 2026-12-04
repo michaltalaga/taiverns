@@ -1,0 +1,343 @@
+// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history and its patrons.
+
+import type { BoardView, JobPage, JobState, Pool } from "@taiverns/shared";
+import { useEffect, useState } from "preact/hooks";
+import { api } from "../api";
+import { JobRow } from "../components/jobs";
+import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section, Tile } from "../components/ui";
+import { WorkerCard } from "../components/workers";
+import { type PoolNames, useMe, usePoolNames } from "../context";
+import { ago, when } from "../format";
+import { useAction, useLoad, useNow } from "../hooks";
+import { href, type PoolTab } from "../router";
+
+const tabs: { tab: PoolTab; label: string }[] = [
+    { tab: "board", label: "Board" },
+    { tab: "workers", label: "Peons" },
+    { tab: "jobs", label: "History" },
+    { tab: "members", label: "Patrons" },
+];
+
+export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
+    const pool = useLoad(() => api.pool(poolId), [poolId], 60_000);
+    const board = useLoad(() => api.board(poolId), [poolId], 3_000);
+    const names = usePoolNames(poolId);
+    const now = useNow();
+
+    if (pool.data === null) {
+        return <main class="page">{pool.error === null ? <Loading /> : <Empty title="This tAIvern can't be shown.">{pool.error.message}</Empty>}</main>;
+    }
+    const view = board.data;
+    return (
+        <main class="page">
+            <PageHeader back={{ href: "#/", label: "tAIverns" }} title={pool.data.name}>
+                <div class="chips">
+                    <Chip tone="quiet">{pool.data.public ? "Public" : "Private"}</Chip>
+                    <Live at={board.at} error={board.error} now={now} />
+                </div>
+            </PageHeader>
+            <nav class="tabs" aria-label="This tAIvern">
+                {tabs.map((entry) => (
+                    <a key={entry.tab} href={href({ page: "pool", poolId, tab: entry.tab })} class={entry.tab === tab ? "tab tab-current" : "tab"} aria-current={entry.tab === tab ? "page" : undefined}>
+                        {entry.label}
+                        {entry.tab === "workers" && view !== null && <span class="count">{view.workers.filter((worker) => worker.activity !== "offline").length}</span>}
+                        {entry.tab === "board" && view !== null && view.counts.queued + view.counts.leased + view.counts.running > 0 && <span class="count">{view.counts.queued + view.counts.leased + view.counts.running}</span>}
+                    </a>
+                ))}
+            </nav>
+            {view === null && tab !== "jobs" && tab !== "members" ? (
+                board.error === null ? <Loading /> : <ErrorNote error={board.error} />
+            ) : (
+                <>
+                    {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} />}
+                    {tab === "workers" && view !== null && <WorkersTab poolId={poolId} view={view} names={names} now={now} />}
+                    {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
+                    {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} />}
+                </>
+            )}
+        </main>
+    );
+}
+
+/** Whether the board is up to date: a dot that says when it last came, or that the server can't be reached. */
+function Live({ at, error, now }: { at: number | null; error: Error | null; now: number }) {
+    if (error !== null) return <Chip tone="bad" title={error.message}>Can't reach the server</Chip>;
+    if (at === null) return null;
+    const seconds = Math.max(0, Math.round((now - at) / 1000));
+    return (
+        <span class="live" title="The board refreshes every few seconds.">
+            <span class="dot pulse" aria-hidden="true" />
+            Live{seconds >= 10 && ` · ${ago(new Date(at).toISOString(), now)}`}
+        </span>
+    );
+}
+
+function BoardTab({ poolId, view, names, now }: { poolId: string; view: BoardView; names: PoolNames; now: number }) {
+    const online = view.workers.filter((worker) => worker.activity !== "offline");
+    const idle = online.filter((worker) => worker.activity === "idle").length;
+    const working = online.filter((worker) => worker.activity === "working").length;
+    const inProgress = view.counts.leased + view.counts.running;
+    const total = Object.values(view.counts).reduce((sum, count) => sum + count, 0);
+    const workersTab = href({ page: "pool", poolId, tab: "workers" });
+    return (
+        <>
+            <div class="tiles">
+                <Tile label="Waiting" value={view.counts.queued} tone={view.counts.queued > 0 ? "waiting" : undefined} hint={view.queued[0] !== undefined ? <>oldest posted {ago(oldest(view), now)}</> : "nothing on the board"} />
+                <Tile label="In progress" value={inProgress} tone={inProgress > 0 ? "active" : undefined} hint={inProgress === 1 ? "1 quest" : `${inProgress} quests`} />
+                <Tile label="Peons online" value={`${online.length} of ${view.workers.length}`} href={workersTab} hint={online.length === 0 ? "none connected" : [working > 0 && `${working} on a quest`, idle > 0 && `${idle} idle`].filter(Boolean).join(", ") || "busy elsewhere"} />
+                <Tile label="Done in 24 h" value={view.lastDay.succeeded} tone={view.lastDay.succeeded > 0 ? "good" : undefined} hint={`${view.counts.succeeded} in all`} />
+                <Tile label="Failed in 24 h" value={view.lastDay.failed} tone={view.lastDay.failed > 0 ? "bad" : undefined} hint={view.lastDay.cancelled > 0 ? `${view.lastDay.cancelled} cancelled` : `${view.counts.failed} in all`} />
+            </div>
+
+            {total === 0 && (
+                <Empty title="No quests yet.">
+                    <p>
+                        Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>. Make one on <a href={href({ page: "keys" })}>your keys</a>, and give it to the project.
+                    </p>
+                    {view.workers.length === 0 && (
+                        <p>
+                            Then start a peon, on any machine with a GPU, to take them: see <a href={workersTab}>Peons</a>.
+                        </p>
+                    )}
+                </Empty>
+            )}
+
+            {view.active.length > 0 && (
+                <Section title="In progress" count={view.active.length}>
+                    <div class="list">
+                        {view.active.map((job) => (
+                            <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
+                        ))}
+                    </div>
+                </Section>
+            )}
+
+            {view.counts.queued > 0 && (
+                <Section title="Waiting" count={view.counts.queued}>
+                    <p class="muted small section-note">In line: interactive quests first, then by priority, then the oldest. A peon that has a quest's model loaded may take it out of turn.</p>
+                    <div class="list">
+                        {view.queued.map((job) => (
+                            <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
+                        ))}
+                    </div>
+                    {view.counts.queued > view.queued.length && (
+                        <p class="more">
+                            and {view.counts.queued - view.queued.length} more waiting · <a href={href({ page: "pool", poolId, tab: "jobs" })}>see them all</a>
+                        </p>
+                    )}
+                </Section>
+            )}
+
+            {view.recent.length > 0 && (
+                <Section title="Recently finished" actions={<a href={href({ page: "pool", poolId, tab: "jobs" })}>All quests ›</a>}>
+                    <div class="list">
+                        {view.recent.map((job) => (
+                            <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
+                        ))}
+                    </div>
+                </Section>
+            )}
+        </>
+    );
+}
+
+/** When the quest that has waited longest of those shown was posted. */
+function oldest(view: BoardView): string {
+    return view.queued.reduce((earliest, job) => (job.createdAt < earliest ? job.createdAt : earliest), view.queued[0]!.createdAt);
+}
+
+function WorkersTab({ poolId, view, names, now }: { poolId: string; view: BoardView; names: PoolNames; now: number }) {
+    const seen = new Set(view.workers.map((worker) => worker.id));
+    const neverConnected = names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && !seen.has(key.id));
+    return (
+        <>
+            <p class="lead small">Peons are the programs that run quests, on machines with a GPU. Each runs one quest at a time, and takes the quest whose model it already has, when it can.</p>
+            {view.workers.length === 0 && (
+                <Empty title="No peon has joined this tAIvern yet.">
+                    <p>A peon is the program that runs quests, on a machine with a GPU. Make a peon key on <a href={href({ page: "keys" })}>your keys</a>, then start it there:</p>
+                    <pre class="command">
+                        taiverns worker --server {window.location.origin} --key &lt;the peon key&gt; --pool {poolId}
+                    </pre>
+                </Empty>
+            )}
+            <div class="worker-grid">
+                {view.workers.map((worker) => (
+                    <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />
+                ))}
+            </div>
+            {neverConnected.length > 0 && (
+                <Section title="Peon keys that never connected here" count={neverConnected.length}>
+                    <div class="list">
+                        {neverConnected.map((key) => (
+                            <div key={key.id} class="row">
+                                <div class="row-main">
+                                    <div class="row-title">{key.name}</div>
+                                    <div class="row-meta">
+                                        {names.patron(key.accountId)}'s · made {ago(key.createdAt, now)}
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </Section>
+            )}
+        </>
+    );
+}
+
+const filters: { label: string; states: JobState[] }[] = [
+    { label: "All", states: [] },
+    { label: "Waiting", states: ["queued"] },
+    { label: "In progress", states: ["leased", "running"] },
+    { label: "Done", states: ["succeeded"] },
+    { label: "Failed", states: ["failed"] },
+    { label: "Cancelled", states: ["cancelled"] },
+];
+
+function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; now: number }) {
+    const [filter, setFilter] = useState(0);
+    const [before, setBefore] = useState<string[]>([]);
+    const states = filters[filter]!.states;
+    const pages = useLoad(
+        async () => {
+            const loaded = [await api.jobs(poolId, states, null)];
+            for (const cursor of before) loaded.push(await api.jobs(poolId, states, cursor));
+            return loaded;
+        },
+        [poolId, filter, before.length],
+        before.length === 0 ? 5_000 : null,
+    );
+    // What was shown stays while older pages load, so that the list doesn't blank out and lose its place.
+    const [shown, setShown] = useState<{ filter: number; pages: JobPage[] } | null>(null);
+    useEffect(() => {
+        if (pages.data !== null) setShown({ filter, pages: pages.data });
+    }, [pages.data]);
+    const current = pages.data ?? (shown?.filter === filter ? shown.pages : null);
+    const jobs = (current ?? []).flatMap((page) => page.jobs);
+    const next = current?.[current.length - 1]?.next ?? null;
+    return (
+        <>
+            <div class="filters" role="group" aria-label="Show">
+                {filters.map((entry, index) => (
+                    <button
+                        key={entry.label}
+                        type="button"
+                        class={index === filter ? "filter filter-current" : "filter"}
+                        aria-pressed={index === filter}
+                        onClick={() => {
+                            setFilter(index);
+                            setBefore([]);
+                        }}
+                    >
+                        {entry.label}
+                    </button>
+                ))}
+            </div>
+            <ErrorNote error={pages.error} />
+            {current === null && pages.error === null && <Loading />}
+            {current !== null && jobs.length === 0 && <Empty title={filter === 0 ? "No quests yet." : `No ${filters[filter]!.label.toLowerCase()} quests.`} />}
+            <div class="list">
+                {jobs.map((job) => (
+                    <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
+                ))}
+            </div>
+            {next !== null && (
+                <div class="toolbar">
+                    <button type="button" class="button" disabled={pages.data === null} onClick={() => setBefore([...before, next])}>
+                        Show older
+                    </button>
+                </div>
+            )}
+        </>
+    );
+}
+
+function MembersTab({ pool, names, now }: { pool: Pool; names: PoolNames; now: number }) {
+    const me = useMe();
+    const owns = me.role === "admin" || pool.ownerAccountId === me.account?.id;
+    const [accountId, setAccountId] = useState("");
+    const add = useAction(async () => {
+        await api.addMember(pool.id, accountId.trim());
+        setAccountId("");
+        await names.refresh();
+    });
+    const remove = useAction(async (memberId: string) => {
+        await api.removeMember(pool.id, memberId);
+        await names.refresh();
+    });
+    const questGivers = names.keys.filter((key) => key.role === "client");
+    return (
+        <>
+            <Section title="Patrons" count={names.members.length}>
+                <p class="muted small section-note">Patrons share this tAIvern's quests and peons: each sees every quest on the board, and each patron's peons take them.</p>
+                <div class="list">
+                    {names.members.map((member) => (
+                        <div key={member.accountId} class="row">
+                            <div class="row-main">
+                                <div class="row-title">
+                                    {member.name}
+                                    {member.accountId === pool.ownerAccountId && <Chip tone="good">Owner</Chip>}
+                                    {member.accountId === me.account?.id && <Chip tone="quiet">You</Chip>}
+                                </div>
+                                <div class="row-meta">joined {when(member.joinedAt)}</div>
+                            </div>
+                            {owns && member.accountId !== pool.ownerAccountId && (
+                                <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(`Remove ${member.name} from ${pool.name}? Their peons stop serving it.`) && remove.run(member.accountId)}>
+                                    Remove
+                                </button>
+                            )}
+                        </div>
+                    ))}
+                </div>
+                <ErrorNote error={remove.error} />
+                {owns && (
+                    <form
+                        class="card form inline-form"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void add.run();
+                        }}
+                    >
+                        <label for="member-id">Add a patron by their patron id</label>
+                        <div class="input-row">
+                            <input id="member-id" value={accountId} placeholder="Their patron id" onInput={(event) => setAccountId((event.target as HTMLInputElement).value)} />
+                            <button type="submit" class="button button-primary" disabled={add.busy || accountId.trim() === ""}>
+                                Add
+                            </button>
+                        </div>
+                        <ErrorNote error={add.error} />
+                    </form>
+                )}
+            </Section>
+
+            <Section title="Quest givers" count={questGivers.length}>
+                <p class="muted small section-note">The apps and projects that post quests here, each with a key of its own.</p>
+                {questGivers.length === 0 && <Empty title="No quest giver posts here yet." />}
+                <div class="list">
+                    {questGivers.map((key) => (
+                        <div key={key.id} class="row">
+                            <div class="row-main">
+                                <div class="row-title">
+                                    {key.name}
+                                    {key.revokedAt !== null && <Chip tone="bad">Revoked</Chip>}
+                                </div>
+                                <div class="row-meta">
+                                    {names.patron(key.accountId)}'s · made {ago(key.createdAt, now)}
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </Section>
+
+            <Section title="This tAIvern">
+                <div class="id-line">
+                    <span class="muted">tAIvern id</span>
+                    <code class="id">{pool.id}</code>
+                    <Copy text={pool.id} />
+                </div>
+                <p class="muted small">Opened {when(pool.createdAt)}. Quest givers and peons name it by this id.</p>
+            </Section>
+        </>
+    );
+}

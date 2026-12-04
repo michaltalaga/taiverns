@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AttemptOutcome, Json, JobError, JobResult, JobState, Machine, Plugin, Priority, Progress, Requirements, RunRecord, Sha256 } from "@taiverns/shared";
+import type { AttemptOutcome, Json, JobError, JobResult, JobState, Machine, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, WorkerStats } from "@taiverns/shared";
 
 export interface JobRow {
     id: string;
@@ -75,6 +75,20 @@ export interface FileRow {
     addedAt: number;
 }
 
+/** How a worker's attempts at the pool's jobs ended, keyed by the worker's id. */
+export interface WorkerStatsRow extends WorkerStats {
+    workerId: string;
+}
+
+/** A page of the pool's jobs, newest first. */
+export interface JobQuery {
+    /** Only jobs in these states; null for all. */
+    states: readonly JobState[] | null;
+    /** Only jobs posted before this `seq`; null to start at the newest. */
+    beforeSeq: number | null;
+    limit: number;
+}
+
 /** A link to upload one file to the pool, by a hash of its token. */
 export interface UploadRow {
     tokenHash: string;
@@ -98,17 +112,28 @@ export interface BoardStore {
     listDueJobs(now: number): Promise<JobRow[]>;
     /** The earliest lease expiry or deadline among leased and running jobs. */
     nextDue(): Promise<number | null>;
+    /** Leased and running jobs, in the order they were posted. */
+    listActiveJobs(): Promise<JobRow[]>;
+    listJobs(query: JobQuery): Promise<JobRow[]>;
+    /** How many jobs are in each state; a state with none may be missing. */
+    countJobs(): Promise<Partial<Record<JobState, number>>>;
+    /** How many jobs ended at or after `since`, by their state; a state with none may be missing. */
+    countEndedSince(since: number): Promise<Partial<Record<JobState, number>>>;
 
     insertAttempt(attempt: AttemptRow): Promise<void>;
     updateAttempt(attempt: AttemptRow): Promise<void>;
     deleteAttempt(jobId: string, number: number): Promise<void>;
     getAttempt(jobId: string, number: number): Promise<AttemptRow | null>;
     listAttempts(jobId: string): Promise<AttemptRow[]>;
+    /** How each worker's ended attempts ended; a worker with none may be missing. */
+    workerStats(): Promise<WorkerStatsRow[]>;
 
     putWorker(worker: WorkerRow): Promise<void>;
     getWorker(id: string): Promise<WorkerRow | null>;
     /** Workers that are connected, registered and free, longest waiting first. */
     listReadyWorkers(): Promise<WorkerRow[]>;
+    /** Every worker that has connected to the pool. */
+    listWorkers(): Promise<WorkerRow[]>;
 
     putFile(file: FileRow): Promise<void>;
     /** Of these hashes, the ones the pool doesn't hold. */
