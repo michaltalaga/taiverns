@@ -224,6 +224,17 @@ Two commands of the general `taiverns` command line, each a call of `Taiverns.Cl
 
 ## Files
 
+**Direct transfer** (CONTEXT.md, decision 33; plan, step 4). A quest's inputs and loot go straight between the quest giver and the peon, peer to peer over WebRTC, by default:
+
+- The server only introduces the two sides, over the connections each already keeps open (a peon's WebSocket, a quest giver's following its quest), passing on their offers and candidates. Everyone still connects out.
+- On one network, WebRTC finds the local path by itself. Across routers, the public STUN server `stun:stun.cloudflare.com:3478` tells each side its address as the internet sees it; no data passes through it.
+- There is no TURN relay: a connection is direct or it fails. The peon records on the attempt which path it took, on the local network or through the router. With no direct path, the file goes through R2 if the tAIvern has it; otherwise the attempt fails with a clear reason, and another peon can try.
+- The quest giver stays online until its inputs are fetched and its loot collected. The peon keeps the loot until it is collected; if it is lost first, the quest runs again.
+- Files are still named by sha256, and each side checks what it receives.
+- Without R2, old pictures can't be viewed in the dashboard, and replaying a quest needs its quest giver to still have the inputs.
+
+**The file store**, for tAIverns that have it, for quest givers that can't stay online, and for model files of a tAIvern's own:
+
 - The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned links, signed with an R2 API token's key, so bytes don't pass through it (CONTEXT.md, decision 30). Without the key, as under `wrangler dev`, the links point at the Cloudflare Worker, which streams the bytes into R2; the client does the same either way.
 - R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine.
 - To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB, or parts for a bigger one; then, unless the one request went through the Cloudflare Worker, a call that completes it.
@@ -510,15 +521,16 @@ What is left for the maintainer to set up:
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned R2 links and uploads in parts, each tAIvern's models with their versions, adding models from a hub or from local disk, and the peon's cache and downloads.
 3. **Who is in a tAIvern** (CONTEXT.md, decision 32). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it.
-4. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
-5. **The first projects move over.**
+4. **Direct transfer** (CONTEXT.md, decision 33). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; R2 when no direct path can be made and the tAIvern has it; the peon keeping loot until it is collected.
+5. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
+6. **The first projects move over.**
    - A project that runs its own engine today posts quests instead.
    - A second kind (embeddings) gets its plugin.
    - Two projects run at once on one GPU.
-6. **More peons.** Choosing by loaded model, batch claims, a second machine.
-7. **`@taiverns/client`**, and signing in to the dashboard, if it hasn't come sooner.
-8. **Friends.** Friends' peons and projects join our tAIvern; gold and XP.
-9. **Public tAIverns**, once checking results and filtering content exist.
+7. **More peons.** Choosing by loaded model, batch claims, a second machine.
+8. **`@taiverns/client`**, and signing in to the dashboard, if it hasn't come sooner.
+9. **Friends.** Friends' peons and projects join our tAIvern; gold and XP.
+10. **Public tAIverns**, once checking results and filtering content exist.
 
 ## Open questions
 
@@ -527,4 +539,5 @@ What is left for the maintainer to set up:
 - **Gold and XP across tAIverns.** Whether a user's gold and XP count across all tAIverns or in each one. Proposed: XP follows the user everywhere but is earned only for checked work, which means public tAIverns; gold is kept per tAIvern, so gold earned among friends can't buy priority among strangers. Also whether guilds are still needed, now that a team can open a tAIvern of its own.
 - **Signing in.** How users sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a user's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
 - **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. To settle with step 3, and again before public tAIverns open.
+- **A tAIvern's own model files without R2.** A model whose files are only on one machine goes up to the tAIvern's store today. Without R2, whether a peon fetches them from another peon, or from the machine that has them, peer to peer like quest files, is to be settled with direct transfer.
 - **Removing models and files.** Model versions are never removed, so that old quests can be replayed, and nothing deletes files yet. Whether an owner can remove a version, and when files that nothing names any more are deleted (loot after its TTL, inputs once their quests end, model files once no version names them), is to be settled before storage grows.

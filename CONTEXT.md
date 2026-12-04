@@ -269,7 +269,7 @@ Each was met in practice before tAIverns was thought of:
     - **Not a peon's key:** a peon only reports what it has and runs what it is given. Weighed: any key of the tAIvern's people, peons' too, which was suggested so that a command on the peon's machine could add a model with the key at hand. The maintainer turned it down.
     - **From a hub:** `taiverns model add-hf` (and `TaivernsClient.AddHuggingFaceModelAsync`) reads a Hugging Face model's file hashes from the hub's metadata, without downloading the weights: the hub keeps big files in Git LFS, whose pointer is the file's sha256. A small file kept in Git has no sha256 there, so it is downloaded and hashed. The version records the commit, so the URLs never move.
     - **From local disk:** `taiverns model add-local` (and `AddLocalModelAsync`) hashes the files, uploads those the tAIvern lacks to its store (in parts when big), and adds the version. It is part of the general command line, run with the owner's account key or one of the owner's quest giver keys, not a peon command, since peon keys add no models.
-30. **Files go straight to R2 and back, through presigned links, and big ones in parts.** The server hands out links signed with an R2 API token's key (AWS Signature Version 4), so the bytes of a 20 GB model don't pass through the Cloudflare Worker. A file up to 5 GiB goes up in one request; a bigger one in parts.
+30. **Files go straight to R2 and back, through presigned links, and big ones in parts.** Since decision 33, a quest's inputs and loot go peer to peer by default, and R2 is the option for tAIverns that have it; model files still come from R2 or their URL. The server hands out links signed with an R2 API token's key (AWS Signature Version 4), so the bytes of a 20 GB model don't pass through the Cloudflare Worker. A file up to 5 GiB goes up in one request; a bigger one in parts.
     - **Checking the bytes:** a file sent in one request is checked by R2 against its sha256 (the link signs the checksum header). R2 can't check the whole of a file sent in parts, so the peon checks the sha256 of every file it downloads, and an upload in parts never replaces bytes R2 already holds under that hash.
     - **Without R2's keys,** as under `wrangler dev` and in the tests, the links point at the Cloudflare Worker, which streams the bytes into R2, in parts too. The client sends what the plan says either way.
     - **Downloads** take a Range, so a broken one resumes, and a peon may ask for a redirect to a presigned link instead of the bytes.
@@ -284,6 +284,20 @@ Each was met in practice before tAIverns was thought of:
     - **Why:** what a tAIvern shares is machines and projects, not people. Lending a GPU, or letting a friend's project in, is a choice about one peon or one project, which its owner and the tAIvern's owner both make, rather than letting a person, and all their peons and projects, in at once.
     - **The word "patron" goes.** A user who owns no tAIvern, such as one who only lends a peon, needs a word, and "user" fits everyone. "Taverner", for the owner, was proposed in the same conversation and dropped for the same reason: "owner" is plain and needs no glossary. The innkeeper stays: it is the part that picks which quest goes to which peon, not a person. In code, the plain word stays `Account`, with the pool's owner (`ownerAccountId`).
     - **Rebuilding membership** is its own change, after step 2 (DESIGN.md, plan). Until then the code still has members. What a quest giver or a peon from another user's account may see of a tAIvern's board is open (DESIGN.md, open questions).
+
+33. **Files travel directly between a quest giver and a peon, peer to peer, by default; R2 becomes an option.** A quest's inputs and its loot go over WebRTC, straight from one side to the other. The server only introduces the two sides, over the connections each already keeps open, so everyone still connects out (decision 2). On one network, WebRTC finds the local path by itself; across routers, a public STUN server (Cloudflare's, `stun:stun.cloudflare.com:3478`) tells each side its address as the internet sees it, and no data passes through it.
+    - **Never through a relay.** No TURN server is configured, so a connection is direct or it fails. WebRTC reports which path it took, on the local network or through the router, and the peon records it on the attempt. When no direct path can be made, the file goes through R2 if the tAIvern has it; otherwise the attempt fails with a clear reason, and another peon can try.
+    - **The quest giver stays online** until its inputs are fetched and its loot collected. The peon keeps the loot until the quest giver collects it; if it is lost first, the quest is run again.
+    - **R2 is an option,** for owners who have it set up, and for a quest giver that can't stay online.
+    - **It replaces** every file going through R2 (decisions 4 and 30, and DESIGN.md's "Files"): the quest giver uploaded its inputs, the peon downloaded them, uploaded the loot, and the quest giver downloaded it. Model files are not quest files: they still come from their URL, or from the tAIvern's store.
+    - **Why:**
+      - speed, above all on one network, for big inputs such as a video of 50 to 100 MB;
+      - no storage cost for whoever runs the server;
+      - R2 needs a Cloudflare account set up for billing, which many users won't have;
+      - the maintainer controls every machine in their own use.
+    - **Costs accepted:** without R2, old pictures can't be viewed in the dashboard, and replaying a quest needs its quest giver to still have its inputs.
+    - **Weighed:** a TURN relay, which would always connect, but would carry the bytes through a server someone pays for, which is what this avoids.
+    - Built as its own step of DESIGN.md's plan, after membership.
 
 ## Research: what exists (December 2026)
 
