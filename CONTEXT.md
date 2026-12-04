@@ -269,7 +269,7 @@ Each was met in practice before tAIverns was thought of:
     - **Not a peon's key:** a peon only reports what it has and runs what it is given. Weighed: any key of the tAIvern's people, peons' too, which was suggested so that a command on the peon's machine could add a model with the key at hand. The maintainer turned it down.
     - **From a hub:** `taiverns model add-hf` (and `TaivernsClient.AddHuggingFaceModelAsync`) reads a Hugging Face model's file hashes from the hub's metadata, without downloading the weights: the hub keeps big files in Git LFS, whose pointer is the file's sha256. A small file kept in Git has no sha256 there, so it is downloaded and hashed. The version records the commit, so the URLs never move.
     - **From local disk:** `taiverns model add-local` (and `AddLocalModelAsync`) hashes the files, uploads those the tAIvern lacks to its store (in parts when big), and adds the version. It is part of the general command line, run with the owner's account key or one of the owner's quest giver keys, not a peon command, since peon keys add no models.
-31. **Files go straight to R2 and back, through presigned links, and big ones in parts.** Since decision 34, a quest's inputs and loot go peer to peer by default, and R2 is the option for tAIverns that have it; model files still come from R2 or their URL. The server hands out links signed with an R2 API token's key (AWS Signature Version 4), so the bytes of a 20 GB model don't pass through the Cloudflare Worker. A file up to 5 GiB goes up in one request; a bigger one in parts.
+31. **Files go straight to R2 and back, through presigned links, and big ones in parts.** Since decision 34, a quest's inputs and loot go peer to peer by default, and R2 is the option for tAIverns that have it; model files still come from R2 or their URL. Since decision 36, the bucket and the key that signs are the tAIvern's own, connected by its owner. The server hands out links signed with an R2 API token's key (AWS Signature Version 4), so the bytes of a 20 GB model don't pass through the Cloudflare Worker. A file up to 5 GiB goes up in one request; a bigger one in parts.
     - **Checking the bytes:** a file sent in one request is checked by R2 against its sha256 (the link signs the checksum header). R2 can't check the whole of a file sent in parts, so the peon checks the sha256 of every file it downloads, and an upload in parts never replaces bytes R2 already holds under that hash.
     - **Without R2's keys,** as under `wrangler dev` and in the tests, the links point at the Cloudflare Worker, which streams the bytes into R2, in parts too. The client sends what the plan says either way.
     - **Downloads** take a Range, so a broken one resumes, and a peon may ask for a redirect to a presigned link instead of the bytes.
@@ -288,7 +288,7 @@ Each was met in practice before tAIverns was thought of:
 34. **Files travel directly between a quest giver and a peon, peer to peer, by default; R2 becomes an option.** A quest's inputs and its loot go over WebRTC, straight from one side to the other. The server only introduces the two sides, over the connections each already keeps open, so everyone still connects out (decision 2). On one network, WebRTC finds the local path by itself; across routers, a public STUN server (Cloudflare's, `stun:stun.cloudflare.com:3478`) tells each side its address as the internet sees it, and no data passes through it.
     - **Never through a relay.** No TURN server is configured, so a connection is direct or it fails. WebRTC reports which path it took, on the local network or through the router, and the peon records it on the attempt. When no direct path can be made, the file goes through R2 if the tAIvern has it; otherwise the attempt fails with a clear reason, and another peon can try.
     - **The quest giver stays online** until its inputs are fetched and its loot collected. The peon keeps the loot until the quest giver collects it; if it is lost first, the quest is run again.
-    - **R2 is an option,** for owners who have it set up, and for a quest giver that can't stay online.
+    - **R2 is an option,** for owners who have it set up (decision 36: a bucket connected per tAIvern), and for a quest giver that can't stay online.
     - **It replaces** every file going through R2 (decisions 4 and 31, and DESIGN.md's "Files"): the quest giver uploaded its inputs, the peon downloaded them, uploaded the loot, and the quest giver downloaded it. Model files are not quest files: they still come from their URL, or from the tAIvern's store.
     - **Why:**
       - speed, above all on one network, for big inputs such as a video of 50 to 100 MB;
@@ -307,6 +307,14 @@ Each was met in practice before tAIverns was thought of:
       - **Why:** both come with the driver, need no other program, and are cheap enough to ask for free VRAM at every heartbeat.
       - **Weighed:** reading `nvidia-smi`'s output (NVIDIA only, and a process started at every heartbeat); GPUs described by hand in the config (no free VRAM).
       - **With it:** free VRAM became nullable, on the wire and in the dashboard, since a Vulkan driver without `VK_EXT_memory_budget` doesn't say.
+
+36. **A tAIvern's store is an R2 bucket its owner connects; the server has no bucket of its own.** An owner gives a tAIvern its store by connecting a bucket of their own: the account id, the bucket's name and an API token's key, kept with the tAIvern's board. In the maintainer's words: "a user can define many R2 accounts and different one to each tAIvern they create". The server signs the presigned links of decision 31 with the connected bucket's key, and the host's own tAIverns connect buckets like anyone's: one path, no special case. A tAIvern without a bucket runs on direct transfer alone (decision 34), with the costs accepted there.
+    - **It replaces** one bucket of the host's holding every tAIvern's files, where a file was stored once and held per tAIvern.
+    - **Why:**
+      - whoever runs the server stores nothing and pays for nothing: decision 34's reason, carried to its end;
+      - storage follows ownership: a tAIvern's files sit in its owner's account, under their billing and their limits.
+    - **Costs accepted:** a file that two tAIverns need is stored twice, and the server keeps the owners' R2 keys.
+    - Built with direct transfer (DESIGN.md's plan, step 4). Until then the code keeps the deployment's one bucket, as step 2 built it.
 
 ## Research: what exists (December 2026)
 
