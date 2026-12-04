@@ -1,9 +1,11 @@
 // A pool's HTTP routes: its jobs, and its workers' connections and reports. The Cloudflare Worker authorized the key
 // for the pool with the directory, and passes the request on with the principal in a header.
 //
+//   GET  /pools/{pool}/board                account (of a member), admin: the board at a glance, for the dashboard
 //   POST /pools/{pool}/jobs                 client
-//   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), admin
-//   POST /pools/{pool}/jobs/{id}/cancel     client (its own account's jobs), admin
+//   GET  /pools/{pool}/jobs                 account (of a member), admin: a page of the pool's jobs, newest first
+//   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), account (any of the pool's), admin
+//   POST /pools/{pool}/jobs/{id}/cancel     client and account (their own account's jobs), admin
 //   GET  /pools/{pool}/jobs/{id}/events     client (its own account's jobs), admin: a WebSocket
 //   POST /pools/{pool}/jobs/{id}/done       worker
 //   POST /pools/{pool}/jobs/{id}/failed     worker
@@ -12,7 +14,7 @@
 import { allow, type Principal, principalHeader } from "./auth";
 import type { Board } from "./board";
 import { BoardError, errorResponse, json, refusal } from "./errors";
-import { parseDone, parseFailed, parsePostJob, readJson } from "./validate";
+import { parseDone, parseFailed, parseJobListQuery, parsePostJob, readJson } from "./validate";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's following a job. */
 export interface WebSocketAcceptor {
@@ -36,14 +38,24 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor)
     const [pools, poolId, collection, id, action, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
     if (pools !== "pools" || poolId === undefined || rest.length > 0) return notFound(request);
 
+    if (collection === "board" && id === undefined && method === "GET") {
+        allow(principal, "account", "admin");
+        return json(await board.boardView());
+    }
+
     if (collection === "jobs") {
         if (id === undefined && method === "POST") {
             const posted = await board.postJob(allow(principal, "client"), poolId, parsePostJob(await readJson(request)));
             return json(posted.job, posted.created ? 201 : 200);
         }
+        if (id === undefined && method === "GET") {
+            allow(principal, "account", "admin");
+            const query = parseJobListQuery(new URL(request.url).searchParams);
+            return json(await board.listJobs(query.states, query.before, query.limit));
+        }
         if (id !== undefined) {
-            if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "admin"), id));
-            if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "admin"), id));
+            if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account", "admin"), id));
+            if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account", "admin"), id));
             if (action === "events" && method === "GET") return sockets.acceptWatcher(webSocket(request, allow(principal, "client", "admin")), id);
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));

@@ -1,0 +1,63 @@
+// A quest as a row of the board.
+
+import type { JobSummary, Progress } from "@taiverns/shared";
+import type { PoolNames } from "../context";
+import { between } from "../format";
+import { href } from "../router";
+import { jobStates, ordinal, waitingReason } from "../words";
+import { ProgressBar, Status, Time } from "./ui";
+
+export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: string; names: PoolNames; now: number }) {
+    const state = jobStates[job.state];
+    const active = job.state === "leased" || job.state === "running";
+    const progress = job.progress;
+    return (
+        <a class="row job-row" href={href({ page: "job", poolId, jobId: job.id })}>
+            <div class="row-main">
+                <div class="row-title">
+                    {job.waiting !== null && <span class="place" title={`${ordinal(job.waiting.position)} in line`}>#{job.waiting.position}</span>}
+                    <span class="kind">{job.kind}</span>
+                    {job.model !== null && <span class="model">{job.model}</span>}
+                    {job.priority.class === "interactive" && <span class="tag">interactive</span>}
+                    {job.priority.value !== 0 && <span class="tag">priority {job.priority.value}</span>}
+                </div>
+                <div class="row-meta">
+                    <span>from {names.key(job.keyId)}</span>
+                    {job.worker !== null && <span>· peon {names.key(job.worker)}</span>}
+                    {job.attemptCount > 1 && <span>· try {job.attemptCount} of {job.maxAttempts}</span>}
+                </div>
+                {job.waiting !== null && <div class={`row-note ${job.waiting.reason === "busy" ? "" : "row-note-warning"}`}>{waitingReason(job.waiting.reason, job.kind, job.requirements)}</div>}
+                {active && (
+                    <div class="row-progress">
+                        <ProgressBar step={progress?.step ?? null} steps={progress?.steps ?? null} label={`Progress of ${job.kind}`} />
+                        <span class="muted">{progressText(job)}</span>
+                    </div>
+                )}
+                {job.state === "failed" && job.error !== null && <div class="row-note row-note-bad">{job.error.message}</div>}
+            </div>
+            <div class="row-side">
+                <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
+                <span class="muted small">
+                    {job.endedAt !== null ? (
+                        <>
+                            {job.state === "succeeded" ? "took" : "ended after"} {between(job.createdAt, job.endedAt, now)}, <Time instant={job.endedAt} now={now} />
+                        </>
+                    ) : (
+                        <>
+                            posted <Time instant={job.createdAt} now={now} />
+                        </>
+                    )}
+                </span>
+            </div>
+        </a>
+    );
+}
+
+/** "load · 12 of 30 · loading the model", or what the state says while there is no progress yet. */
+export function progressText(job: Pick<JobSummary, "state"> & { progress: Progress | null }): string {
+    const progress = job.progress;
+    const steps = progress?.step != null && progress.steps != null ? `${progress.step} of ${progress.steps}` : null;
+    const parts = [progress?.stage, steps, progress?.message].filter((part): part is string => part != null && part !== "");
+    if (parts.length > 0) return parts.join(" · ");
+    return job.state === "leased" ? "getting ready" : "working";
+}

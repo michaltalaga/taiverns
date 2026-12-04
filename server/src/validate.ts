@@ -1,6 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AddMemberRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, Machine, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
+import type { AddMemberRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
+import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 
 /** A job as posted, with every default filled in. */
@@ -88,6 +89,25 @@ export function parseAddMember(body: unknown): AddMemberRequest {
 export function parseUpload(body: unknown): UploadRequest {
     const fields = object(body, "the upload");
     return { sha256: sha256(fields.sha256, "sha256"), size: number(fields.size, "size", { integer: true, min: 0 }) };
+}
+
+/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&before=…&limit=…` asks for it. */
+export interface JobListQuery {
+    states: JobState[] | null;
+    before: string | null;
+    limit: number;
+}
+
+const jobStates = ["queued", "leased", "running", "succeeded", "failed", "cancelled"] as const satisfies readonly JobState[];
+
+export function parseJobListQuery(search: URLSearchParams): JobListQuery {
+    const states = search.getAll("state").map((state) => oneOf(state, "state", jobStates));
+    const limit = search.get("limit");
+    return {
+        states: states.length === 0 ? null : states,
+        before: search.get("before"),
+        limit: limit === null ? 50 : number(Number(limit), "limit", { integer: true, min: 1, max: jobPageLimit }),
+    };
 }
 
 export function parseWorkerMessage(text: string): WorkerMessage {

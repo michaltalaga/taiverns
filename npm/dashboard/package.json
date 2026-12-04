@@ -1,0 +1,24 @@
+{
+  "name": "@taiverns/dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "tAIverns' dashboard: what patrons see of their tAIverns, served as static files by the Cloudflare Worker. Not published.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@taiverns/shared": "0.0.0",
+    "preact": "11.2.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "typescript": "5.9.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

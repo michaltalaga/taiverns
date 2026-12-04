@@ -1,0 +1,74 @@
+// The server's API, as the dashboard calls it: the same calls any patron's key can make (DESIGN.md, "The server").
+// The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
+
+import type { Account, BoardView, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Pool } from "@taiverns/shared";
+import { session } from "./session";
+
+/** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
+export class ApiError extends Error {
+    constructor(readonly status: number, readonly code: ErrorCode | null, message: string) {
+        super(message);
+        this.name = "ApiError";
+    }
+}
+
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
+    const headers: Record<string, string> = {};
+    const authorization = session.authorization();
+    if (authorization !== null) headers.Authorization = authorization;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let response: Response;
+    try {
+        response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch {
+        throw new ApiError(0, null, "The server can't be reached.");
+    }
+    if (response.ok) return response;
+    const text = await response.text();
+    let refusal: ErrorResponse["error"] | null = null;
+    try {
+        refusal = (JSON.parse(text) as ErrorResponse).error ?? null;
+    } catch {
+        // Not one of the server's refusals: a proxy's page, say.
+    }
+    throw new ApiError(response.status, refusal?.code ?? null, refusal?.message ?? `${method} ${path}: ${response.status}`);
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return (await (await request(method, path, body)).json()) as T;
+}
+
+const pool = (id: string) => `/pools/${encodeURIComponent(id)}`;
+
+export const api = {
+    me: () => call<Me>("GET", "/me"),
+
+    pools: () => call<Pool[]>("GET", "/pools"),
+    pool: (id: string) => call<Pool>("GET", pool(id)),
+    openPool: (name: string, isPublic: boolean) => call<Pool>("POST", "/pools", { name, public: isPublic }),
+    join: (id: string) => call<Member[]>("POST", `${pool(id)}/join`),
+    members: (id: string) => call<Member[]>("GET", `${pool(id)}/members`),
+    addMember: (id: string, accountId: string) => call<Member[]>("POST", `${pool(id)}/members`, { accountId }),
+    removeMember: (id: string, accountId: string) => call<Member[]>("DELETE", `${pool(id)}/members/${encodeURIComponent(accountId)}`),
+    poolKeys: (id: string) => call<Key[]>("GET", `${pool(id)}/keys`),
+
+    board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
+    jobs: (id: string, states: readonly JobState[], before: string | null, limit = 30) => {
+        const search = new URLSearchParams(states.map((state) => ["state", state]));
+        if (before !== null) search.set("before", before);
+        search.set("limit", String(limit));
+        return call<JobPage>("GET", `${pool(id)}/jobs?${search}`);
+    },
+    job: (poolId: string, id: string) => call<Job>("GET", `${pool(poolId)}/jobs/${encodeURIComponent(id)}`),
+    cancel: (poolId: string, id: string) => call<Job>("POST", `${pool(poolId)}/jobs/${encodeURIComponent(id)}/cancel`),
+
+    /** A file's bytes; the call carries the key, so the dashboard can't simply link to it. */
+    file: async (poolId: string, sha256: string) => (await request("GET", `${pool(poolId)}/files/${sha256}`)).blob(),
+
+    keys: (accountId: string) => call<Key[]>("GET", `/accounts/${encodeURIComponent(accountId)}/keys`),
+    createKey: (accountId: string, key: CreateKeyRequest) => call<CreatedKey>("POST", `/accounts/${encodeURIComponent(accountId)}/keys`, key),
+    revokeKey: (accountId: string, keyId: string) => call<Key>("DELETE", `/accounts/${encodeURIComponent(accountId)}/keys/${encodeURIComponent(keyId)}`),
+
+    accounts: () => call<Account[]>("GET", "/accounts"),
+    createAccount: (name: string) => call<Account>("POST", "/accounts", { name }),
+};

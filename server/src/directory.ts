@@ -1,10 +1,10 @@
 // The directory: accounts and their keys, the pools (tAIverns) and who belongs to which (CONTEXT.md, decision 22).
 // Every call that reaches a pool is first authorized here. Like the board, it knows nothing of Cloudflare.
 
-import type { Account, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, Key, Member, Pool } from "@taiverns/shared";
+import type { Account, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, Key, Me, Member, Pool } from "@taiverns/shared";
 import { accountOf, allow, type Principal } from "./auth";
 import type { Clock } from "./board";
-import type { AccountRow, DirectoryStore, KeyRow, MemberRow, PoolRow } from "./directory-store";
+import type { AccountRow, DirectoryStore, KeyRow, PoolRow } from "./directory-store";
 import { BoardError } from "./errors";
 import { newSecret, sameSecret, sha256Hex } from "./secrets";
 
@@ -55,6 +55,15 @@ export class Directory {
 
     // -----------------------------------------------------------------------------------------------------------------
     // Accounts and keys
+
+    /** Who a key is: its role, its account, and the pools the account belongs to. */
+    async me(principal: Principal): Promise<Me> {
+        if (principal.accountId === null || principal.keyId === null) return { role: principal.role, account: null, key: null, pools: [] };
+        const account = await this.store.getAccount(principal.accountId);
+        const key = await this.store.getKey(principal.keyId);
+        if (account === null || key === null) throw new Error(`The key ${principal.keyId} or its account is gone.`);
+        return { role: principal.role, account: accountView(account), key: keyView(key), pools: (await this.store.listMemberships(account.id)).map((membership) => membership.poolId) };
+    }
 
     async createAccount(principal: Principal, name: string): Promise<Account> {
         allow(principal, "admin");
@@ -128,7 +137,18 @@ export class Directory {
 
     async listMembers(principal: Principal, poolId: string): Promise<Member[]> {
         const pool = await this.memberPool(principal, poolId);
-        return (await this.store.listMembers(pool.id)).map(memberView);
+        return this.members(pool.id);
+    }
+
+    /**
+     * The keys that act in a pool, without their secrets, so that its members can put names to the ids on its board:
+     * the client keys that post to it, and its members' worker keys. Revoked ones too, since the board remembers them.
+     */
+    async listPoolKeys(principal: Principal, poolId: string): Promise<Key[]> {
+        const pool = await this.memberPool(principal, poolId);
+        const keys: KeyRow[] = [];
+        for (const member of await this.store.listMembers(pool.id)) keys.push(...(await this.store.listKeys(member.accountId)).filter((key) => key.role === "worker" || (key.role === "client" && key.poolId === pool.id)));
+        return keys.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).map(keyView);
     }
 
     /** The pool's owner (with an account key) or an admin adds an account to a pool. Adding a member twice changes nothing. */
@@ -136,7 +156,7 @@ export class Directory {
         const pool = await this.ownedPool(principal, poolId);
         if ((await this.store.getAccount(accountId)) === null) throw new BoardError("notFound", `There is no account ${accountId}.`);
         await this.store.insertMember({ poolId: pool.id, accountId, joinedAt: this.clock.now() });
-        return (await this.store.listMembers(pool.id)).map(memberView);
+        return this.members(pool.id);
     }
 
     /** The pool's owner or an admin removes a member, whose workers' connections to the pool are closed. The owner stays. */
@@ -146,7 +166,7 @@ export class Directory {
         await this.store.deleteMember(pool.id, accountId);
         const workers = (await this.store.listKeys(accountId)).filter((key) => key.role === "worker").map((key) => key.id);
         if (workers.length > 0) await this.boards.closeWorkers(pool.id, workers, "The worker's account left the pool.");
-        return (await this.store.listMembers(pool.id)).map(memberView);
+        return this.members(pool.id);
     }
 
     /** An account key joins a public pool. */
@@ -155,10 +175,19 @@ export class Directory {
         const pool = await this.store.getPool(poolId);
         if (pool === null || !(pool.public || (await this.isMember(principal, pool)))) throw new BoardError("notFound", `There is no public pool ${poolId}.`);
         await this.store.insertMember({ poolId: pool.id, accountId, joinedAt: this.clock.now() });
-        return (await this.store.listMembers(pool.id)).map(memberView);
+        return this.members(pool.id);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+
+    private async members(poolId: string): Promise<Member[]> {
+        const members: Member[] = [];
+        for (const member of await this.store.listMembers(poolId)) {
+            const account = await this.store.getAccount(member.accountId);
+            members.push({ accountId: member.accountId, name: account?.name ?? "", joinedAt: instant(member.joinedAt) });
+        }
+        return members;
+    }
 
     /** Refuses anyone but an admin or the account's own account key. */
     private async actFor(principal: Principal, accountId: string): Promise<void> {
@@ -204,8 +233,4 @@ function keyView(key: KeyRow): Key {
 
 function poolView(pool: PoolRow): Pool {
     return { id: pool.id, name: pool.name, ownerAccountId: pool.ownerAccountId, public: pool.public, createdAt: instant(pool.createdAt) };
-}
-
-function memberView(member: MemberRow): Member {
-    return { accountId: member.accountId, joinedAt: instant(member.joinedAt) };
 }

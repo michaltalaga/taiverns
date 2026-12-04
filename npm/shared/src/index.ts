@@ -37,7 +37,7 @@ export type ErrorCode =
  * What a key may do:
  * - client: post and follow jobs in its one pool (a quest giver);
  * - worker: run jobs in the pools its account belongs to (a peon), connecting to each pool it serves;
- * - account: act for its account (a patron): open pools, add members to the pools it owns, join public ones, make its own client and worker keys;
+ * - account: act for its account (a patron): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs;
  * - admin: all of that, for any account.
  */
 export type Role = "client" | "worker" | "account" | "admin";
@@ -99,7 +99,23 @@ export interface CreatePoolRequest {
 /** `GET /pools/{pool}/members`; `POST /pools/{pool}/members` ({ accountId }) adds one, by the owner or an admin; `DELETE /pools/{pool}/members/{accountId}` removes one; `POST /pools/{pool}/join` joins a public pool. */
 export interface Member {
     accountId: string;
+    /** The account's name, so that the pool's members know each other. */
+    name: string;
     joinedAt: Instant;
+}
+
+/**
+ * `GET /me`, with any key: who the key is. The dashboard asks this first. Until patrons sign in (DESIGN.md, open
+ * questions), the dashboard holds an account key; a signed-in session will answer the same way.
+ */
+export interface Me {
+    role: Role;
+    /** The key's account; null for the admin key, which belongs to none. */
+    account: Account | null;
+    /** The key, without its secret; null for the admin key. */
+    key: Key | null;
+    /** The pools the account belongs to, by id; empty for the admin key, which reaches them all. */
+    pools: string[];
 }
 
 export interface AddMemberRequest {
@@ -206,7 +222,7 @@ export interface Attempt {
     record: RunRecord | null;
 }
 
-/** `GET /pools/{pool}/jobs/{id}`, for the account that posted it, or an admin. */
+/** `GET /pools/{pool}/jobs/{id}`: for a client key, its own account's jobs; for an account key, any job of a pool its account belongs to; for an admin, any. `POST /pools/{pool}/jobs/{id}/cancel`: the same, but an account key cancels only its own account's jobs. */
 export interface Job {
     id: string;
     /** The pool it was posted to: the tAIvern. */
@@ -230,11 +246,123 @@ export interface Job {
     progress: Progress | null;
     result: JobResult | null;
     error: JobError | null;
+    /** Why a queued job waits, and its place in line; null for a job that isn't queued. */
+    waiting: Waiting | null;
     attempts: Attempt[];
     createdAt: Instant;
     updatedAt: Instant;
     endedAt: Instant | null;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The board at a glance, for the dashboard: what a pool's members (with their account keys) and admins read. Members
+// see all of their pool's jobs, whoever posted them (DESIGN.md, principle 7); a client key still sees only its own
+// account's. The board knows workers and jobs by id; `GET /pools/{pool}/members` and `GET /pools/{pool}/keys` name them.
+
+/** A job without its input, result and attempts: a row of the board. */
+export interface JobSummary {
+    id: string;
+    accountId: string;
+    /** The key that posted it: the quest giver. */
+    keyId: string;
+    kind: string;
+    model: string | null;
+    requirements: Requirements;
+    priority: Priority;
+    state: JobState;
+    /** The worker holding it while it is leased or running. */
+    worker: string | null;
+    /** How many attempts have started: the attempt in progress is this one. */
+    attemptCount: number;
+    maxAttempts: number;
+    progress: Progress | null;
+    error: JobError | null;
+    /** Why a queued job waits, and its place in line; null for a job that isn't queued. */
+    waiting: Waiting | null;
+    createdAt: Instant;
+    updatedAt: Instant;
+    endedAt: Instant | null;
+}
+
+/**
+ * Why a queued job hasn't gone to a worker yet:
+ * - noWorkers: no registered worker is connected to the pool;
+ * - noPlugin: none of the connected workers has a plugin for the job's kind;
+ * - requirements: some have the plugin, but none of their machines meets the job's requirements;
+ * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken.
+ */
+export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy";
+
+export interface Waiting {
+    reason: WaitingReason;
+    /** 1 for the job next in line: interactive before batch, then the higher priority value, then the earlier posted. A worker with a later job's model loaded may take that one first. */
+    position: number;
+}
+
+/**
+ * What a worker serving the pool is doing:
+ * - offline: it has no open connection to the pool;
+ * - connecting: it is connected and hasn't registered yet;
+ * - idle: it waits for a job;
+ * - working: it holds one of the pool's jobs;
+ * - busy: it is connected but takes no job here for now: it runs one for another pool, or is between jobs.
+ */
+export type WorkerActivity = "offline" | "connecting" | "idle" | "working" | "busy";
+
+/** How a worker's attempts at the pool's jobs ended. */
+export interface WorkerStats {
+    succeeded: number;
+    failed: number;
+    /** Lost (its lease expired) or timed out. */
+    lost: number;
+    /** The mean time of its succeeded attempts, from the offer to the report, in milliseconds; null before the first. */
+    averageMs: number | null;
+}
+
+/** A worker that has connected to the pool, with what it last declared. Its id is its worker key's id. */
+export interface WorkerStatus {
+    id: string;
+    accountId: string;
+    activity: WorkerActivity;
+    version: string | null;
+    plugins: Plugin[] | null;
+    machine: Machine | null;
+    loadedModel: string | null;
+    modelsOnDisk: string[];
+    /** The pool's job it holds, while it is working. */
+    job: JobSummary | null;
+    /** Since when it has waited for a job, while it is idle. */
+    readySince: Instant | null;
+    lastSeenAt: Instant;
+    stats: WorkerStats;
+}
+
+/** `GET /pools/{pool}/board`: the pool's state at a glance. */
+export interface BoardView {
+    /** How many of the pool's jobs are in each state. */
+    counts: Record<JobState, number>;
+    /** How many jobs ended in the last 24 hours, by how. */
+    lastDay: { succeeded: number; failed: number; cancelled: number };
+    /** Every worker that has connected to the pool: working, idle, busy, connecting, then offline. */
+    workers: WorkerStatus[];
+    /** Leased and running jobs, in the order they were posted. */
+    active: JobSummary[];
+    /** The first queued jobs, in line order: at most `queuedShown`, of `counts.queued`. */
+    queued: JobSummary[];
+    /** The latest ended jobs, newest first: at most `recentShown`. */
+    recent: JobSummary[];
+}
+
+/** `GET /pools/{pool}/jobs?state=…&before=…&limit=…`: the pool's jobs, newest first. `state` may be given several times; `before` is the `next` of the page before; `limit` is at most `jobPageLimit`. */
+export interface JobPage {
+    jobs: JobSummary[];
+    /** Pass as `before` for the next page; null on the last. */
+    next: string | null;
+}
+
+export const queuedShown = 50;
+export const recentShown = 20;
+export const jobPageLimit = 100;
 
 /** What `GET /pools/{pool}/jobs/{id}/events` (a WebSocket) sends: the job's state now and at each change, its progress, then its end, after which the server closes the socket. */
 export type JobEvent =

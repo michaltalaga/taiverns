@@ -12,7 +12,7 @@ No use case is built in: each kind of job is a plugin on the worker and a call i
 
 It starts with one private tAIvern, on our own machines and for our own projects. It is built so that it can one day be public and open source: something like AI Horde, for any AI task, with reputation and badges like Stack Overflow's, where anyone can open a tAIvern of their own.
 
-This document says how tAIverns is built; nothing of it is built yet. What it is for, the problems it solves, each decision with what was weighed and turned down, and what already exists are in [CONTEXT.md](CONTEXT.md). Read that first.
+This document says how tAIverns is built; the plan, at its end, says which parts are built so far. What it is for, the problems it solves, each decision with what was weighed and turned down, and what already exists are in [CONTEXT.md](CONTEXT.md). Read that first.
 
 The why, in short:
 
@@ -274,7 +274,7 @@ The server runs on Cloudflare (CONTEXT.md, decisions 4 and 22):
   - Its logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible if Cloudflare ever stops fitting.
 - **The directory** is one more Durable Object. It holds the accounts and keys, the list of tAIverns, who belongs to which, and the model catalog.
 - **Files** are in R2 (see "Files").
-- **The dashboard** is static files served by the same Cloudflare Worker, behind Cloudflare Access.
+- **The dashboard** is static files served by the same Cloudflare Worker (`npm/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Patrons will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a patron opens it with their account key, which the browser keeps.
 - **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`). `wrangler dev` runs all of it on one machine, the Durable Objects and R2 included, for development and for the contract tests.
 
 The API, in outline. Everything a quest giver or a peon does with quests and files is under its tAIvern, `/pools/{pool}`; accounts and the catalog are not.
@@ -282,26 +282,35 @@ The API, in outline. Everything a quest giver or a peon does with quests and fil
 | For | Call |
 |---|---|
 | patrons | open a tAIvern, invite patrons to it, join a public one: `/pools` |
+| | `GET /me`: who a key is, and the tAIverns its patron belongs to |
+| | `GET /pools/{pool}/members` and `GET /pools/{pool}/keys`: the tAIvern's patrons, quest givers and peons, by name |
+| | `GET /pools/{pool}/board`: the board at a glance: counts, every peon and what it is doing, the quests in progress, the queue in line order with why each quest waits, and the latest to end |
+| | `GET /pools/{pool}/jobs?state=…&before=…`: the tAIvern's quests, newest first, a page at a time; `GET /pools/{pool}/jobs/{id}`: any of them; `POST /pools/{pool}/jobs/{id}/cancel`: their own |
 | quest givers | `POST /pools/{pool}/jobs`, `GET /pools/{pool}/jobs/{id}`, `POST /pools/{pool}/jobs/{id}/cancel` |
 | | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end |
 | | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (a presigned upload), `GET /pools/{pool}/files/{sha256}` |
 | | `GET /models`, `GET /models/{id}` |
 | peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
-| admins | accounts, the catalog, keys, the dashboard's data |
+| admins | accounts, the catalog, keys; and everything a patron can, in every tAIvern |
 
 - **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the server never calls anyone.
 - **Accounts, tAIverns and keys.** Each person is a patron, with an account (`/accounts`).
   - A patron opens a tAIvern, private unless they make it public, and invites other patrons to it. Anyone can join a public one.
   - Each of a patron's quest givers has its own key, which posts to one tAIvern.
   - Each of a patron's peons has its own key, and serves the tAIverns its patron chooses, among those the patron belongs to.
-  - A patron manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns, invites to them and joins public ones, but neither posts quests nor runs them.
+  - A patron manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns, invites to them and joins public ones, reads their boards and cancels the patron's own quests, but neither posts quests nor runs them. The dashboard uses it until patrons sign in.
+  - Who sees which quests: a tAIvern's patrons see every quest on its board, whoever posted it, with its input and loot (principle 7). A quest giver's key sees only its own account's quests.
   - Admins have admin keys. The first is a secret of the Cloudflare Worker (`ADMIN_KEY`), and it makes the accounts.
   - Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
-- **The dashboard** reads the same API and shows, for each of the patron's tAIverns:
-  - the board: queued, running, done;
-  - the peons: what each has loaded, what it's doing, how fast;
-  - the history.
+- **The dashboard** reads the same API, and refreshes every few seconds while it is in view. A browser's WebSocket can't carry the key, so it asks rather than listens until patrons sign in. It shows:
+  - the patron's tAIverns, each with its counts, and the public ones they may join;
+  - a tAIvern's board: the quests in progress with their progress, the queue in line order with why each quest waits (no peon online, none that runs its kind, none that meets its needs, or all busy), and the latest to end;
+  - its peons: what each is doing, its machine's memory, the model it has loaded and those on its disk, what it can run, and how its quests went and how long they took;
+  - its history, by state, and its patrons and quest givers; its owner adds and removes patrons;
+  - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
+  - the patron's keys, made and revoked there, with a new key's secret shown once;
+  - for admins, the patrons, each made with a first key.
 - **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
   - Both client packages are written by hand (the protocol is small).
   - The server and `@taiverns/client` share their TypeScript types through `npm/shared`, a workspace package that isn't published.
@@ -399,7 +408,7 @@ dotnet/
 npm/
   shared/         TypeScript types shared by the server and the client; not published
   client/         @taiverns/client, whose build bundles the shared types
-  dashboard/      later
+  dashboard/      the dashboard (Preact, built with Vite), which the Cloudflare Worker serves; not published
 package.json      npm workspaces: server, npm/*
 ```
 
@@ -417,6 +426,9 @@ package.json      npm workspaces: server, npm/*
      - **Built so far, the server's side** (2026-12-04): `server/`, with the wire types in `npm/shared`. Its tests run in the Workers runtime with the clock moved by hand, among them the three above with a fake peon, and a scripted walk-through runs one quest under `wrangler dev`. A peon serving several pools says `busy` to the others while it runs a quest, and declines an offer that crossed it. `Taiverns.Worker`, `Taiverns.Client` and the contract tests that run them are next.
    - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
      - **Built, the server's side** (2026-12-04): upload links through the Cloudflare Worker, R2's check of the sha256, and files held per pool.
+   - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
+     - **Built** (2026-12-04): `npm/dashboard`, served by the Cloudflare Worker, and the server's reads behind it (`/me`, the board, pages of quests, a tAIvern's keys and its patrons' names). `wrangler dev` and `wrangler deploy` build it first. `npm run demo -w server` fills a server under `wrangler dev` with patrons, fake peons and quests to look at.
+     - **Still to come:** signing in (an open question). Until then a patron opens it with their account key.
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned R2 links, the catalog, and the peon's cache and downloads.
 3. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
@@ -425,7 +437,7 @@ package.json      npm workspaces: server, npm/*
    - A second kind (embeddings) gets its plugin.
    - Two projects run at once on one GPU.
 5. **More peons.** Choosing by loaded model, batch claims, a second machine.
-6. **`@taiverns/client`** and the dashboard.
+6. **`@taiverns/client`**, and signing in to the dashboard, if it hasn't come sooner.
 7. **Friends.** Friends join our private tAIvern, with peons of their own; gold and XP.
 8. **Public tAIverns**, once checking results and filtering content exist.
 
@@ -434,4 +446,6 @@ package.json      npm workspaces: server, npm/*
 - **The second plugin.** Which image-embedding model, and which runtime.
 - **How generic the kinds are.** How much of a project's pipeline stays with the quest giver, and how much a plugin does: checks on results, trying again with another seed, post-processing.
 - **Gold and XP across tAIverns.** Whether a patron's gold and XP count across all tAIverns or in each one. Proposed: XP follows the patron everywhere but is earned only for checked work, which means public tAIverns; gold is kept per tAIvern, so gold earned among friends can't buy priority among strangers. Also whether guilds are still needed, now that a team can open a tAIvern of its own.
+- **Signing in.** How patrons sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a patron's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
+- **What a public tAIvern's patrons see of each other's quests.** In a private tAIvern every patron sees every quest, with its input and loot. In a public one, where patrons don't know each other, a quest's input and loot may be for its own patron only. To settle before public tAIverns open.
 - **Models of a tAIvern's own.** The catalog is shared by all tAIverns. Whether a tAIvern can keep a model to itself (one of its own, or one whose licence allows only its patrons) is to be settled before others open tAIverns.
