@@ -2,7 +2,7 @@
 //   taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache <folder>] [--cache-gb <n>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 //   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
-// The worker runs with a worker key. Models are added with the tAIvern's owner's account key or a quest giver's key: a
+// The worker runs with a worker key. Models are added with the tAIvern's owner's account key or one of the owner's quest giver keys: a
 // peon's key adds none, since a peon only reports what it has and runs what it is given. The key may come from
 // TAIVERNS_KEY instead, which keeps it out of the list of processes; a Hugging Face token, for gated or private models,
 // from HF_TOKEN.
@@ -16,8 +16,8 @@ using Taiverns.Worker.Plugins;
 const string usage = """
     Usage:
       taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>] [--cache-gb <n>]
-      taiverns model add-hf --server <url> --key <owner's or quest giver's key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
-      taiverns model add-local --server <url> --key <owner's or quest giver's key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+      taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+      taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
     The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN.
     """;
 

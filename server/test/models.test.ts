@@ -58,13 +58,13 @@ describe("models", () => {
         expect(added.files).toEqual([{ ...file, url: null }]);
     });
 
-    it("lets the owner's own key, quest givers' keys and admins add models, but no peon's key nor another member's own key", async () => {
+    it("lets the owner's own keys and admins add models, but no peon's key, nor another account's keys", async () => {
         const owner = await newPatron("the owner");
         const fellow = await newPatron("a fellow");
         await expectJson(200, "POST", `/pools/${owner.pool.id}/members`, owner.key.secret, { accountId: fellow.account.id });
         const fellowsGiver = await expectJson<{ id: string; secret: string }>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's project", pool: owner.pool.id });
-        for (const key of [owner.key.secret, owner.client.secret, fellowsGiver.secret, adminKey]) await addModel(owner.pool.id, key, `model-${await sha256Of(key)}`.slice(0, 40));
-        for (const key of [owner.worker.secret, fellow.key.secret, fellow.worker.secret]) {
+        for (const key of [owner.key.secret, owner.client.secret, adminKey]) await addModel(owner.pool.id, key, `model-${await sha256Of(key)}`.slice(0, 40));
+        for (const key of [owner.worker.secret, fellow.key.secret, fellowsGiver.secret, fellow.worker.secret]) {
             const refused = await callJson<ErrorResponse>("POST", `/pools/${owner.pool.id}/models/my-image-model/versions`, key, { plugin: testPlugin.name, kinds: testPlugin.kinds, files: [{ role: "weights", sha256: "0".repeat(64), size: 1, url: "https://models.example/x" }] });
             expect([refused.status, refused.body.error.code]).toEqual([403, "forbidden"]);
             expect((await callJson<Model[]>("GET", `/pools/${owner.pool.id}/models`, key)).status).toBe(200);

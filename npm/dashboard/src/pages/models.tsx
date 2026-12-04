@@ -17,17 +17,17 @@ export function ModelsTab({ poolId, names, now }: { poolId: string; names: PoolN
     return (
         <>
             <p class="lead small">
-                This tAIvern's own models, which no other tAIvern sees. Its owner and its quest givers add them. A model's name points at one of its versions, and each version is a set of files, known by their hashes. Adding a version moves the name; older versions stay, so that old quests can be run again.
+                This tAIvern's own models, which no other tAIvern sees. Its owner adds them, or the owner's own quest givers. A model's name points at one of its versions, and each version is a set of files, known by their hashes. Adding a version moves the name; older versions stay, so that old quests can be run again.
             </p>
             {models.data.length === 0 && (
                 <Empty title="No models yet.">
-                    <p>Its owner, or a quest giver (an agent on a project), adds models through the API, with an owner's or a quest giver's key. From a model hub, by its files' hashes:</p>
+                    <p>Its owner adds models through the API, with their own key or one of their quest givers' keys (an agent on one of their projects). From a model hub, by its files' hashes:</p>
                     <pre class="command">
-                        taiverns model add-hf --server {window.location.origin} --key &lt;an owner's or quest giver's key&gt; --pool {poolId} --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin &lt;plugin&gt; --kind image.generate
+                        taiverns model add-hf --server {window.location.origin} --key &lt;the owner's key&gt; --pool {poolId} --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin &lt;plugin&gt; --kind image.generate
                     </pre>
                     <p>Or from files on a machine, which go up to this tAIvern's store:</p>
                     <pre class="command">
-                        taiverns model add-local --server {window.location.origin} --key &lt;an owner's or quest giver's key&gt; --pool {poolId} --name my-image-model --file diffusion=./model.safetensors --plugin &lt;plugin&gt; --kind image.generate
+                        taiverns model add-local --server {window.location.origin} --key &lt;the owner's key&gt; --pool {poolId} --name my-image-model --file diffusion=./model.safetensors --plugin &lt;plugin&gt; --kind image.generate
                     </pre>
                 </Empty>
             )}

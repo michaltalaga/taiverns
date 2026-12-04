@@ -201,7 +201,7 @@ A model's name is only a label, like a Docker tag (CONTEXT.md, decision 27). A m
 
 ### Adding a model
 
-The usual way in is an agent working on a project: it finds it needs a model and adds it, with no person clicking anything (CONTEXT.md, decision 29). The tAIvern's owner adds models with their own account key, its quest givers with theirs, and admins too. A peon's key adds none: a peon only reports what it has and runs what it is given. Every key of the tAIvern reads its models.
+The usual way in is an agent working on a project: it finds it needs a model and adds it, with no person clicking anything (CONTEXT.md, decision 29). The tAIvern's owner adds models with their own account key or one of their own quest givers' keys, and admins too. A quest giver of another account adds none, nor does a peon's key: a peon only reports what it has and runs what it is given. Every key of the tAIvern reads its models.
 
 | Call | |
 |---|---|
@@ -210,7 +210,7 @@ The usual way in is an agent working on a project: it finds it needs a model and
 | `GET /pools/{pool}/models/{name}/versions`, `…/versions/{n}` | a model's versions, newest first, or one |
 | `PUT /pools/{pool}/models/{name}/current` | points the name at another version |
 
-Two commands of the general `taiverns` command line, each a call of `Taiverns.Client` too, do the work around it. They run with an owner's or a quest giver's key:
+Two commands of the general `taiverns` command line, each a call of `Taiverns.Client` too, do the work around it. They run with the owner's account key or one of the owner's quest giver keys:
 
 - **From a model hub:** `taiverns model add-hf --pool … --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin stable-diffusion-cpp --kind image.generate` reads the Hugging Face hub's metadata for the repository at a revision, pinned to its commit. The hub keeps big files in Git LFS, whose pointer carries the file's sha256 and size, so no weights are downloaded; a small file kept in Git is downloaded and hashed. The URLs name the commit, so they never move. The licence comes from the model card unless one is given. `HF_TOKEN` reaches gated or private models.
 - **From local disk:** `taiverns model add-local --pool … --name my-own-model --file diffusion=./model.safetensors --plugin … --kind …` hashes the files, uploads those the tAIvern lacks to its file store (in parts when big), and adds the version with no URLs.
@@ -284,7 +284,7 @@ public interface IPlugin
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
-- **The command:** `taiverns worker --server https://… --key … --pool … --plugin …` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with an owner's or a quest giver's key, not the peon's ("Adding a model").
+- **The command:** `taiverns worker --server https://… --key … --pool … --plugin …` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
 - **Stopping it is pulling the plug.** Its connections drop and its quest is not reported: the lease brings the quest back for another peon. A graceful stop, which finishes the quest first, can come later.
 
 ### The first plugins
@@ -332,7 +332,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | quest givers | `POST /pools/{pool}/jobs`, `GET /pools/{pool}/jobs/{id}`, `POST /pools/{pool}/jobs/{id}/cancel` |
 | | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end |
 | | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect) |
-| the owner, quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
+| the owner, and the owner's quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
 | peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
 | admins | accounts and keys; and everything an owner can, in every tAIvern |

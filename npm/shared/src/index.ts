@@ -584,7 +584,7 @@ export interface Model {
 }
 
 /**
- * `POST /pools/{pool}/models/{name}/versions`, with the pool's owner's account key, a client key of the pool, or an admin's: adds a version and
+ * `POST /pools/{pool}/models/{name}/versions`, with a key of the pool's owner (its account key, or a client key of the owner's), or an admin's: adds a version and
  * points the name at it, 201 with the version. A version like the current one in all but who added it changes nothing:
  * 200 with the current one. A file with no url must be in the pool's file store already.
  * `GET /pools/{pool}/models/{name}/versions` lists them, newest first; `GET …/versions/{n}` is one.
