@@ -305,4 +305,5 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **2026-12-04, then:** the repository's layout set, step 1 split into 1a to 1c, and no separate protocol spec (decision 20).
 - **2026-12-04, then:** plugins built into the worker (decision 21), and step 1a begun with the server.
 - **2026-12-04, then:** renamed tAIverns, and the server hosts many tAIverns, each a group of patrons, private or public, called a pool in code (decisions 11, 12 and 22).
-- **Next:** finish step 1 of DESIGN.md's plan, and settle its open questions with the maintainer before building on them.
+- **2026-12-04, then:** the server's side of steps 1a and 1b built and tested (`server/`, `npm/shared/`): pools with their members, keys, jobs, the peon's WebSocket with leases and heartbeats, done and failed, attempts and the record, and files by hash held per pool. A patron manages their account's keys and pools with a key of a fourth role, `account`, beside `client`, `worker` and `admin`.
+- **Next:** finish step 1 of DESIGN.md's plan (`Taiverns.Worker` with the `test` plugin, `Taiverns.Client`, the contract tests, then 1c), and settle its open questions with the maintainer before building on them.

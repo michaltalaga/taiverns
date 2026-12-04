@@ -1,0 +1,389 @@
+// A pool's board: its jobs, their leases and attempts, the workers serving it, and the files it holds (DESIGN.md,
+// "A quest's life"). Each pool has its own. It knows nothing of Cloudflare: it stores through a BoardStore, reads the
+// time from a Clock, reaches open connections through Connections, and asks to be woken through an AlarmScheduler.
+// The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
+// authorized the key for the pool.
+
+import type { Attempt, AttemptOutcome, CancelReason, Job, JobError, JobEvent, JobResult, RunRecord, ServerMessage, Sha256, WorkerMessage } from "@taiverns/shared";
+import { accountOf, type Principal } from "./auth";
+import type { AttemptRow, BoardStore, JobRow, UploadRow, WorkerRow } from "./board-store";
+import { BoardError } from "./errors";
+import { assign } from "./scheduler";
+import { newSecret, sha256Hex } from "./secrets";
+import type { Failure, NewJob } from "./validate";
+
+export interface Clock {
+    /** Milliseconds since the epoch. */
+    now(): number;
+}
+
+export const systemClock: Clock = { now: () => Date.now() };
+
+/** The board's open connections: each worker's, and those of quest givers following a job. */
+export interface Connections {
+    isWorkerConnected(workerId: string): boolean;
+    /** Sends to the worker's open connection; false when it has none. */
+    sendToWorker(workerId: string, message: ServerMessage): boolean;
+    closeWorker(workerId: string, reason: string): void;
+    hasWatchers(jobId: string): boolean;
+    sendToWatchers(jobId: string, event: JobEvent): void;
+    closeWatchers(jobId: string): void;
+}
+
+export interface AlarmScheduler {
+    /** Wakes the board at `at` or before. With `replace`, sets exactly `at`, or clears the alarm when `at` is null; without, only ever brings it earlier. */
+    wakeAt(at: number | null, replace: boolean): Promise<void>;
+}
+
+export interface BoardSettings {
+    leaseMs: number;
+    uploadLinkMs: number;
+}
+
+/** A job lost this many times fails, whatever its maxAttempts: it may be what crashes its workers (DESIGN.md, "A quest crashes its peon twice"). */
+export const lostAttemptsLimit = 2;
+
+const errors = {
+    lost: (): JobError => ({ code: "lost", message: "The lease expired: the worker stopped sending heartbeats.", retryable: true }),
+    abandoned: (): JobError => ({ code: "lost", message: "The worker said it was free while it held the job.", retryable: true }),
+    timedOut: (seconds: number | null): JobError => ({ code: "timedOut", message: `The attempt ran past the job's timeout of ${seconds} seconds.`, retryable: true }),
+    lostTwice: (): JobError => ({ code: "lostTwice", message: `The job was lost ${lostAttemptsLimit} times; it may be what crashes its workers, so it isn't tried again.`, retryable: false }),
+};
+
+export class Board {
+    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly connections: Connections, private readonly alarm: AlarmScheduler, private readonly settings: BoardSettings) {}
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Jobs, for quest givers
+
+    /** Posts a job to this pool, or returns the one already posted under the same idempotency key, with whether it is new. */
+    async postJob(principal: Principal, poolId: string, request: NewJob): Promise<{ job: Job; created: boolean }> {
+        const { accountId, keyId } = accountOf(principal);
+        if (request.idempotencyKey !== null) {
+            const existing = await this.store.getJobByIdempotencyKey(accountId, request.idempotencyKey);
+            if (existing !== null) return { job: await this.view(existing), created: false };
+        }
+        const now = this.clock.now();
+        const missing = await this.store.missingFiles(request.files);
+        if (missing.length > 0) throw missingFiles(missing);
+        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
+        await this.dispatch();
+        return { job: await this.view(await this.mustGetJob(job.id)), created: true };
+    }
+
+    /** A job the caller may see: its own account's, or any for an admin. */
+    async getJob(principal: Principal, jobId: string): Promise<Job> {
+        return this.view(await this.visibleJob(principal, jobId));
+    }
+
+    async cancelJob(principal: Principal, jobId: string): Promise<Job> {
+        const job = await this.visibleJob(principal, jobId);
+        if (job.state === "cancelled") return this.view(job);
+        if (job.state === "succeeded" || job.state === "failed") throw new BoardError("conflict", `The job already ${job.state}.`);
+        if (job.workerId !== null) {
+            await this.endAttempt(job, "cancelled", null, null);
+            this.connections.sendToWorker(job.workerId, { type: "cancel", jobId: job.id, attempt: job.attempts, reason: "cancelled" });
+        }
+        return this.view(await this.finish(job, "cancelled", null, null));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Jobs, for workers. Both reports are idempotent: a worker repeats them until they are accepted.
+
+    async done(workerId: string, jobId: string, attempt: number, result: JobResult, record: RunRecord): Promise<Job> {
+        const { job, current } = await this.reportedAttempt(workerId, jobId, attempt);
+        if (current.outcome === "succeeded") return this.view(job);
+        if (current.outcome !== null) throw notLeased(job, attempt, current.outcome);
+        const missing = await this.store.missingFiles(result.files);
+        if (missing.length > 0) throw missingFiles(missing);
+        await this.endAttempt(job, "succeeded", null, record);
+        return this.view(await this.finish(job, "succeeded", result, null));
+    }
+
+    async failed(workerId: string, jobId: string, failure: Failure): Promise<Job> {
+        const { job, current } = await this.reportedAttempt(workerId, jobId, failure.attempt);
+        if (current.outcome === "failed") return this.view(job);
+        if (current.outcome !== null) throw notLeased(job, failure.attempt, current.outcome);
+        if (failure.error.retryable) return this.view(await this.retryOrFail(job, "failed", failure.error, failure.record));
+        await this.endAttempt(job, "failed", failure.error, failure.record);
+        return this.view(await this.finish(job, "failed", null, failure.error));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Workers' connections
+
+    /** A worker opened a connection. It replaces any other, and starts unregistered and busy until the worker registers and says it is ready. */
+    async connectWorker(workerId: string, accountId: string, connectionId: string): Promise<void> {
+        const known = await this.store.getWorker(workerId);
+        const now = this.clock.now();
+        await this.store.putWorker({ id: workerId, accountId, connectionId, version: known?.version ?? null, plugins: null, machine: known?.machine ?? null, loadedModel: known?.loadedModel ?? null, modelsOnDisk: known?.modelsOnDisk ?? [], readySince: null, lastSeenAt: now });
+    }
+
+    /** A worker's connection closed. Its job, if it has one, stays leased to it: the worker may reconnect and go on, or the lease expires. */
+    async disconnectWorker(workerId: string, connectionId: string): Promise<void> {
+        const worker = await this.store.getWorker(workerId);
+        if (worker === null || worker.connectionId !== connectionId) return;
+        await this.store.putWorker({ ...worker, connectionId: null, readySince: null, lastSeenAt: this.clock.now() });
+    }
+
+    async workerMessage(workerId: string, connectionId: string, message: WorkerMessage): Promise<void> {
+        const worker = await this.store.getWorker(workerId);
+        if (worker === null || worker.connectionId !== connectionId) return;
+        if (message.type === "register") return this.register(worker, message);
+        if (worker.plugins === null) {
+            this.send(worker.id, { type: "error", code: "invalid", message: "Register on this connection first." });
+            return;
+        }
+        switch (message.type) {
+            case "ready":
+                return this.ready(worker);
+            case "heartbeat":
+                return this.heartbeat(worker, message);
+            case "busy":
+                return this.busy(worker);
+            case "decline":
+                return this.decline(worker, message.jobId, message.attempt);
+        }
+    }
+
+    /** Closes workers' connections, when their key was revoked or their account left the pool. */
+    closeWorkers(workerIds: readonly string[], reason: string): void {
+        for (const workerId of workerIds) this.connections.closeWorker(workerId, reason);
+    }
+
+    private async register(worker: WorkerRow, message: Extract<WorkerMessage, { type: "register" }>): Promise<void> {
+        await this.store.putWorker({ ...worker, version: message.workerVersion, plugins: message.plugins, machine: message.machine, loadedModel: message.loadedModel, modelsOnDisk: message.modelsOnDisk, lastSeenAt: this.clock.now() });
+        this.send(worker.id, { type: "registered", workerId: worker.id, leaseSeconds: this.settings.leaseMs / 1000 });
+        if (worker.readySince !== null) await this.dispatch();
+    }
+
+    private async ready(worker: WorkerRow): Promise<void> {
+        const held = await this.store.getActiveJob(worker.id);
+        if (held !== null) await this.retryOrFail(held, "lost", errors.abandoned(), null);
+        const now = this.clock.now();
+        await this.store.putWorker({ ...worker, readySince: worker.readySince ?? now, lastSeenAt: now });
+        const offered = await this.dispatch();
+        if (!offered.has(worker.id)) this.send(worker.id, { type: "waiting" });
+    }
+
+    /** The worker took a job in another pool: no offers here until it says ready. */
+    private async busy(worker: WorkerRow): Promise<void> {
+        await this.store.putWorker({ ...worker, readySince: null, lastSeenAt: this.clock.now() });
+        this.send(worker.id, { type: "busyAck" });
+    }
+
+    /** The worker turns down an offer that crossed its taking a job in another pool. The job goes back at once, with the attempt undone rather than counted. */
+    private async decline(worker: WorkerRow, jobId: string, attempt: number): Promise<void> {
+        await this.store.putWorker({ ...worker, readySince: null, lastSeenAt: this.clock.now() });
+        const job = await this.store.getJob(jobId);
+        if (job !== null && job.workerId === worker.id && job.attempts === attempt) {
+            await this.store.deleteAttempt(job.id, attempt);
+            const queued: JobRow = { ...job, state: "queued", attempts: attempt - 1, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
+            await this.store.updateJob(queued);
+            await this.notify(queued);
+        }
+        this.send(worker.id, { type: "declineAck" });
+        await this.dispatch();
+    }
+
+    private async heartbeat(worker: WorkerRow, message: Extract<WorkerMessage, { type: "heartbeat" }>): Promise<void> {
+        const now = this.clock.now();
+        const machine = worker.machine === null ? null : { ...worker.machine, ramFreeGb: message.freeMemory.ramGb, gpus: worker.machine.gpus.map((gpu, index) => ({ ...gpu, vramFreeGb: message.freeMemory.vramGb[index] ?? gpu.vramFreeGb })) };
+        await this.store.putWorker({ ...worker, machine, loadedModel: message.loadedModel, lastSeenAt: now });
+        if (message.job === null) {
+            this.send(worker.id, { type: "heartbeatAck", lease: null });
+            return;
+        }
+        const { id, attempt, progress } = message.job;
+        const job = await this.store.getJob(id);
+        if (job === null || job.workerId !== worker.id || job.attempts !== attempt) {
+            const ended = job === null ? null : await this.store.getAttempt(job.id, attempt);
+            this.send(worker.id, { type: "cancel", jobId: id, attempt, reason: cancelReason(ended?.outcome ?? null) });
+            this.send(worker.id, { type: "heartbeatAck", lease: null });
+            return;
+        }
+        const renewed: JobRow = { ...job, state: "running", leaseExpiresAt: now + this.settings.leaseMs, progress: progress ?? job.progress, updatedAt: now };
+        await this.store.updateJob(renewed);
+        if (job.state !== "running") await this.notify(renewed);
+        if (progress !== null) this.connections.sendToWatchers(job.id, { type: "progress", jobId: job.id, attempt, progress });
+        this.send(worker.id, { type: "heartbeatAck", lease: { jobId: job.id, attempt, expiresAt: instant(renewed.leaseExpiresAt!) } });
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Time: the alarm expires leases and attempts that ran past their timeout.
+
+    async expire(): Promise<void> {
+        const now = this.clock.now();
+        for (const job of await this.store.listDueJobs(now)) {
+            const timedOut = job.deadlineAt !== null && job.deadlineAt <= now;
+            if (job.workerId !== null) this.connections.sendToWorker(job.workerId, { type: "cancel", jobId: job.id, attempt: job.attempts, reason: timedOut ? "timedOut" : "lost" });
+            await this.retryOrFail(job, timedOut ? "timedOut" : "lost", timedOut ? errors.timedOut(job.timeoutSeconds) : errors.lost(), null);
+        }
+        await this.store.deleteUploadsExpiredBy(now);
+        await this.dispatch();
+        await this.alarm.wakeAt(await this.store.nextDue(), true);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Following a job, for quest givers
+
+    /** The first event a quest giver following the job gets: its state now, or its end if it already ended. */
+    async firstEvent(principal: Principal, jobId: string): Promise<JobEvent> {
+        const job = await this.view(await this.visibleJob(principal, jobId));
+        return isEnded(job.state) ? { type: "end", job } : { type: "state", job };
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Files the pool holds, and upload links, which the Cloudflare Worker checks before it streams bytes into R2
+
+    async holdsFile(sha256: Sha256): Promise<boolean> {
+        return (await this.store.missingFiles([sha256])).length === 0;
+    }
+
+    /** The bytes were uploaded to this pool, and R2 checked their sha256. */
+    async addFile(sha256: Sha256, size: number): Promise<void> {
+        await this.store.putFile({ sha256, size, addedAt: this.clock.now() });
+    }
+
+    async createUpload(accountId: string | null, sha256: Sha256, size: number): Promise<{ token: string; expiresAt: number }> {
+        const now = this.clock.now();
+        await this.store.deleteUploadsExpiredBy(now);
+        const token = newSecret("upload_");
+        const expiresAt = now + this.settings.uploadLinkMs;
+        await this.store.insertUpload({ tokenHash: await sha256Hex(token), sha256, size, accountId, expiresAt });
+        return { token, expiresAt };
+    }
+
+    /** The upload a token allows, if it is for this file and hasn't expired. A token may be used again until then, so that a broken upload can be repeated. */
+    async checkUpload(token: string, sha256: Sha256): Promise<UploadRow | null> {
+        const upload = await this.store.getUpload(await sha256Hex(token));
+        if (upload === null || upload.sha256 !== sha256 || upload.expiresAt <= this.clock.now()) return null;
+        return upload;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+
+    /** Offers queued jobs to free workers (scheduler.ts says which to which), and returns the workers offered one. */
+    private async dispatch(): Promise<Set<string>> {
+        const workers = (await this.store.listReadyWorkers()).filter((worker) => this.connections.isWorkerConnected(worker.id));
+        if (workers.length === 0) return new Set();
+        const offers = assign(workers, await this.store.listQueuedJobs());
+        for (const { worker, job } of offers) await this.lease(job, worker);
+        if (offers.length > 0) await this.alarm.wakeAt(await this.store.nextDue(), false);
+        return new Set(offers.map((offer) => offer.worker.id));
+    }
+
+    private async lease(job: JobRow, worker: WorkerRow): Promise<void> {
+        const now = this.clock.now();
+        const attempt = job.attempts + 1;
+        const leased: JobRow = { ...job, state: "leased", attempts: attempt, workerId: worker.id, leaseExpiresAt: now + this.settings.leaseMs, deadlineAt: job.timeoutSeconds === null ? null : now + job.timeoutSeconds * 1000, progress: null, updatedAt: now };
+        await this.store.updateJob(leased);
+        await this.store.insertAttempt({ jobId: job.id, number: attempt, workerId: worker.id, leasedAt: now, endedAt: null, outcome: null, error: null, record: null });
+        await this.store.putWorker({ ...worker, readySince: null });
+        this.send(worker.id, {
+            type: "offer",
+            job: { id: job.id, kind: job.kind, input: job.input, files: job.files, model: job.model, requirements: job.requirements, attempt, leaseExpiresAt: instant(leased.leaseExpiresAt!), deadlineAt: leased.deadlineAt === null ? null : instant(leased.deadlineAt) },
+        });
+        await this.notify(leased);
+    }
+
+    /** Ends the attempt in progress, which didn't succeed but may on another try. The job goes back on the board, unless it has had all its attempts or was lost too often. */
+    private async retryOrFail(job: JobRow, outcome: Extract<AttemptOutcome, "failed" | "lost" | "timedOut">, error: JobError, record: RunRecord | null): Promise<JobRow> {
+        await this.endAttempt(job, outcome, error, record);
+        if (job.attempts >= job.maxAttempts) return this.finish(job, "failed", null, error);
+        const lost = (await this.store.listAttempts(job.id)).filter((attempt) => attempt.outcome === "lost").length;
+        if (lost >= lostAttemptsLimit) return this.finish(job, "failed", null, errors.lostTwice());
+        const queued: JobRow = { ...job, state: "queued", workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
+        await this.store.updateJob(queued);
+        await this.notify(queued);
+        await this.dispatch();
+        return (await this.store.getJob(job.id)) ?? queued;
+    }
+
+    private async endAttempt(job: JobRow, outcome: AttemptOutcome, error: JobError | null, record: RunRecord | null): Promise<void> {
+        const attempt = await this.store.getAttempt(job.id, job.attempts);
+        if (attempt === null || attempt.endedAt !== null) return;
+        await this.store.updateAttempt({ ...attempt, endedAt: this.clock.now(), outcome, error, record });
+    }
+
+    private async finish(job: JobRow, state: "succeeded" | "failed" | "cancelled", result: JobResult | null, error: JobError | null): Promise<JobRow> {
+        const now = this.clock.now();
+        const ended: JobRow = { ...job, state, workerId: null, leaseExpiresAt: null, deadlineAt: null, result, error, updatedAt: now, endedAt: now };
+        await this.store.updateJob(ended);
+        await this.notify(ended);
+        return ended;
+    }
+
+    /** Tells the quest givers following a job of its new state; after its end, closes their connections. */
+    private async notify(job: JobRow): Promise<void> {
+        if (!this.connections.hasWatchers(job.id)) return;
+        const view = await this.view(job);
+        if (!isEnded(job.state)) return this.connections.sendToWatchers(job.id, { type: "state", job: view });
+        this.connections.sendToWatchers(job.id, { type: "end", job: view });
+        this.connections.closeWatchers(job.id);
+    }
+
+    /** The attempt a worker reports on, which must be one it was given. */
+    private async reportedAttempt(workerId: string, jobId: string, attempt: number): Promise<{ job: JobRow; current: AttemptRow }> {
+        const job = await this.store.getJob(jobId);
+        if (job === null) throw new BoardError("notFound", `There is no job ${jobId}.`);
+        const current = await this.store.getAttempt(jobId, attempt);
+        if (current === null || current.workerId !== workerId) throw new BoardError("notLeased", `Attempt ${attempt} of job ${jobId} isn't this worker's.`);
+        return { job, current };
+    }
+
+    private async visibleJob(principal: Principal, jobId: string): Promise<JobRow> {
+        const job = await this.store.getJob(jobId);
+        if (job === null || (principal.role !== "admin" && job.accountId !== principal.accountId)) throw new BoardError("notFound", `There is no job ${jobId}.`);
+        return job;
+    }
+
+    private async mustGetJob(jobId: string): Promise<JobRow> {
+        const job = await this.store.getJob(jobId);
+        if (job === null) throw new Error(`The job ${jobId} is gone.`);
+        return job;
+    }
+
+    private send(workerId: string, message: ServerMessage): void {
+        this.connections.sendToWorker(workerId, message);
+    }
+
+    private async view(job: JobRow): Promise<Job> {
+        const attempts = await this.store.listAttempts(job.id);
+        return {
+            id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, input: job.input, files: job.files, model: job.model, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
+            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error,
+            attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
+        };
+    }
+}
+
+function missingFiles(missing: Sha256[]): BoardError {
+    return new BoardError("missingFiles", `Upload these files to the pool first: ${missing.join(", ")}.`);
+}
+
+function notLeased(job: JobRow, attempt: number, outcome: AttemptOutcome): BoardError {
+    return new BoardError("notLeased", `Attempt ${attempt} of job ${job.id} already ended: ${outcome}.`);
+}
+
+function cancelReason(outcome: AttemptOutcome | null): CancelReason {
+    if (outcome === "cancelled") return "cancelled";
+    if (outcome === "timedOut") return "timedOut";
+    return "lost";
+}
+
+function isEnded(state: Job["state"]): boolean {
+    return state === "succeeded" || state === "failed" || state === "cancelled";
+}
+
+function instant(milliseconds: number): string {
+    return new Date(milliseconds).toISOString();
+}
+
+function nullableInstant(milliseconds: number | null): string | null {
+    return milliseconds === null ? null : instant(milliseconds);
+}
+
+function attemptView(attempt: AttemptRow): Attempt {
+    return { number: attempt.number, worker: attempt.workerId, leasedAt: instant(attempt.leasedAt), endedAt: nullableInstant(attempt.endedAt), outcome: attempt.outcome, error: attempt.error, record: attempt.record };
+}

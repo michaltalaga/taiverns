@@ -1,0 +1,25 @@
+{
+  "name": "@taiverns/server",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "tAIverns' server: the Cloudflare Worker named taiverns, with the board as one Durable Object and files in R2.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "walkthrough": "node scripts/walkthrough.mjs"
+  },
+  "dependencies": {
+    "@taiverns/shared": "0.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.3",
+    "@cloudflare/workers-types": "5.20261202.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.171.0"
+  }
+}

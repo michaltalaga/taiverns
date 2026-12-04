@@ -1,0 +1,212 @@
+// A pool's board's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
+// only to fit the BoardStore interface.
+
+import type { Sha256 } from "@taiverns/shared";
+import type { AttemptRow, BoardStore, FileRow, JobRow, UploadRow, WorkerRow } from "./board-store";
+import { fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+
+const schema = `
+create table if not exists jobs (
+    seq integer primary key autoincrement,
+    id text not null unique,
+    pool_id text not null,
+    account_id text not null,
+    key_id text not null,
+    kind text not null,
+    input text not null,
+    files text not null,
+    model text,
+    requirements text not null,
+    priority text not null,
+    timeout_seconds integer,
+    max_attempts integer not null,
+    idempotency_key text,
+    state text not null,
+    attempts integer not null,
+    worker_id text,
+    lease_expires_at integer,
+    deadline_at integer,
+    progress text,
+    result text,
+    error text,
+    created_at integer not null,
+    updated_at integer not null,
+    ended_at integer
+);
+create unique index if not exists jobs_by_idempotency_key on jobs(account_id, idempotency_key) where idempotency_key is not null;
+create index if not exists jobs_by_state on jobs(state, seq);
+create index if not exists jobs_by_worker on jobs(worker_id) where state in ('leased', 'running');
+create table if not exists attempts (
+    job_id text not null,
+    number integer not null,
+    worker_id text not null,
+    leased_at integer not null,
+    ended_at integer,
+    outcome text,
+    error text,
+    record text,
+    primary key (job_id, number)
+);
+create table if not exists workers (
+    id text primary key,
+    account_id text not null,
+    connection_id text,
+    version text,
+    plugins text,
+    machine text,
+    loaded_model text,
+    models_on_disk text not null,
+    ready_since integer,
+    last_seen_at integer not null
+);
+create table if not exists files (
+    sha256 text primary key,
+    size integer not null,
+    added_at integer not null
+);
+create table if not exists uploads (
+    token_hash text primary key,
+    sha256 text not null,
+    size integer not null,
+    account_id text,
+    expires_at integer not null
+);
+`;
+
+export class SqliteBoardStore extends SqliteTable implements BoardStore {
+    constructor(sql: SqlStorage) {
+        super(sql);
+        sql.exec(schema);
+    }
+
+    async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
+        this.sql.exec(
+            `insert into jobs (id, pool_id, account_id, key_id, kind, input, files, model, requirements, priority, timeout_seconds, max_attempts, idempotency_key, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.input), JSON.stringify(job.files), job.model, JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey,
+            job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.createdAt, job.updatedAt, job.endedAt,
+        );
+        const stored = await this.getJob(job.id);
+        if (stored === null) throw new Error(`The job ${job.id} wasn't stored.`);
+        return stored;
+    }
+
+    async updateJob(job: JobRow): Promise<void> {
+        this.sql.exec(
+            "update jobs set state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, deadline_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
+            job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.updatedAt, job.endedAt, job.id,
+        );
+    }
+
+    async getJob(id: string): Promise<JobRow | null> {
+        return this.first("select * from jobs where id = ?", [id], toJob);
+    }
+
+    async getJobByIdempotencyKey(accountId: string, idempotencyKey: string): Promise<JobRow | null> {
+        return this.first("select * from jobs where account_id = ? and idempotency_key = ?", [accountId, idempotencyKey], toJob);
+    }
+
+    async listQueuedJobs(): Promise<JobRow[]> {
+        return this.all("select * from jobs where state = 'queued' order by seq", [], toJob);
+    }
+
+    async getActiveJob(workerId: string): Promise<JobRow | null> {
+        return this.first("select * from jobs where worker_id = ? and state in ('leased', 'running') order by seq limit 1", [workerId], toJob);
+    }
+
+    async listDueJobs(now: number): Promise<JobRow[]> {
+        return this.all("select * from jobs where state in ('leased', 'running') and (lease_expires_at <= ? or deadline_at <= ?) order by seq", [now, now], toJob);
+    }
+
+    async nextDue(): Promise<number | null> {
+        const row = this.sql.exec<{ due: number | null }>("select min(min(lease_expires_at, coalesce(deadline_at, lease_expires_at))) as due from jobs where state in ('leased', 'running')").one();
+        return row.due;
+    }
+
+    async insertAttempt(attempt: AttemptRow): Promise<void> {
+        this.sql.exec(
+            "insert into attempts (job_id, number, worker_id, leased_at, ended_at, outcome, error, record) values (?, ?, ?, ?, ?, ?, ?, ?)",
+            attempt.jobId, attempt.number, attempt.workerId, attempt.leasedAt, attempt.endedAt, attempt.outcome, toJson(attempt.error), toJson(attempt.record),
+        );
+    }
+
+    async updateAttempt(attempt: AttemptRow): Promise<void> {
+        this.sql.exec("update attempts set ended_at = ?, outcome = ?, error = ?, record = ? where job_id = ? and number = ?", attempt.endedAt, attempt.outcome, toJson(attempt.error), toJson(attempt.record), attempt.jobId, attempt.number);
+    }
+
+    async deleteAttempt(jobId: string, number: number): Promise<void> {
+        this.sql.exec("delete from attempts where job_id = ? and number = ?", jobId, number);
+    }
+
+    async getAttempt(jobId: string, number: number): Promise<AttemptRow | null> {
+        return this.first("select * from attempts where job_id = ? and number = ?", [jobId, number], toAttempt);
+    }
+
+    async listAttempts(jobId: string): Promise<AttemptRow[]> {
+        return this.all("select * from attempts where job_id = ? order by number", [jobId], toAttempt);
+    }
+
+    async putWorker(worker: WorkerRow): Promise<void> {
+        this.sql.exec(
+            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_model, models_on_disk, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             on conflict (id) do update set account_id = excluded.account_id, connection_id = excluded.connection_id, version = excluded.version, plugins = excluded.plugins, machine = excluded.machine,
+             loaded_model = excluded.loaded_model, models_on_disk = excluded.models_on_disk, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
+            worker.id, worker.accountId, worker.connectionId, worker.version, toJson(worker.plugins), toJson(worker.machine), worker.loadedModel, JSON.stringify(worker.modelsOnDisk), worker.readySince, worker.lastSeenAt,
+        );
+    }
+
+    async getWorker(id: string): Promise<WorkerRow | null> {
+        return this.first("select * from workers where id = ?", [id], toWorker);
+    }
+
+    async listReadyWorkers(): Promise<WorkerRow[]> {
+        return this.all("select * from workers where connection_id is not null and plugins is not null and ready_since is not null order by ready_since, id", [], toWorker);
+    }
+
+    async putFile(file: FileRow): Promise<void> {
+        this.sql.exec("insert into files (sha256, size, added_at) values (?, ?, ?) on conflict (sha256) do nothing", file.sha256, file.size, file.addedAt);
+    }
+
+    async missingFiles(hashes: readonly Sha256[]): Promise<Sha256[]> {
+        return hashes.filter((sha256) => this.sql.exec("select 1 from files where sha256 = ?", sha256).toArray().length === 0);
+    }
+
+    async insertUpload(upload: UploadRow): Promise<void> {
+        this.sql.exec("insert into uploads (token_hash, sha256, size, account_id, expires_at) values (?, ?, ?, ?, ?)", upload.tokenHash, upload.sha256, upload.size, upload.accountId, upload.expiresAt);
+    }
+
+    async getUpload(tokenHash: string): Promise<UploadRow | null> {
+        return this.first("select * from uploads where token_hash = ?", [tokenHash], toUpload);
+    }
+
+    async deleteUploadsExpiredBy(now: number): Promise<void> {
+        this.sql.exec("delete from uploads where expires_at <= ?", now);
+    }
+}
+
+function toJob(row: Row): JobRow {
+    return {
+        id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), input: fromJson(row.input), files: fromJson(row.files), model: nullableText(row.model),
+        requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key),
+        state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),
+        progress: fromNullableJson(row.progress), result: fromNullableJson(row.result), error: fromNullableJson(row.error), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at), endedAt: nullableInteger(row.ended_at),
+    };
+}
+
+function toAttempt(row: Row): AttemptRow {
+    return {
+        jobId: text(row.job_id), number: integer(row.number), workerId: text(row.worker_id), leasedAt: integer(row.leased_at), endedAt: nullableInteger(row.ended_at), outcome: nullableText(row.outcome) as AttemptRow["outcome"],
+        error: fromNullableJson(row.error), record: fromNullableJson(row.record),
+    };
+}
+
+function toWorker(row: Row): WorkerRow {
+    return {
+        id: text(row.id), accountId: text(row.account_id), connectionId: nullableText(row.connection_id), version: nullableText(row.version), plugins: fromNullableJson(row.plugins), machine: fromNullableJson(row.machine),
+        loadedModel: nullableText(row.loaded_model), modelsOnDisk: fromJson(row.models_on_disk), readySince: nullableInteger(row.ready_since), lastSeenAt: integer(row.last_seen_at),
+    };
+}
+
+function toUpload(row: Row): UploadRow {
+    return { tokenHash: text(row.token_hash), sha256: text(row.sha256), size: integer(row.size), accountId: nullableText(row.account_id), expiresAt: integer(row.expires_at) };
+}

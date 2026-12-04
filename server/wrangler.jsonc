@@ -1,0 +1,20 @@
+// The Cloudflare Worker named taiverns: the API, a Durable Object for each pool's board and one for the directory, and
+// files in R2. `wrangler dev` runs all of it on one machine. Set the admin key in .dev.vars (ADMIN_KEY=…) for it, and
+// with `wrangler secret put ADMIN_KEY` before `wrangler deploy`.
+{
+    "$schema": "../node_modules/wrangler/config-schema.json",
+    "name": "taiverns",
+    "main": "src/index.ts",
+    "compatibility_date": "2026-12-01",
+    "durable_objects": {
+        "bindings": [
+            { "name": "POOLS", "class_name": "PoolObject" },
+            { "name": "DIRECTORY", "class_name": "DirectoryObject" }
+        ]
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PoolObject", "DirectoryObject"] }],
+    "r2_buckets": [{ "binding": "FILES", "bucket_name": "taiverns-files" }],
+    "vars": {
+        "LEASE_SECONDS": "60"
+    }
+}
