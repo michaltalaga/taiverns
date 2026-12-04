@@ -1,13 +1,19 @@
 // The innkeeper: which worker gets which job (DESIGN.md, "The innkeeper"). Pure functions over the board's rows.
 
-import type { Machine, Requirements, WaitingReason } from "@taiverns/shared";
+import type { Machine, Plugin, Requirements, WaitingReason } from "@taiverns/shared";
 import type { JobRow, WorkerRow } from "./board-store";
+import { hasExactly, holdsAll, runsVersion } from "./models";
 
-/** Whether a worker can run a job: one of its plugins runs the job's kind, and its machine meets the job's requirements. */
+/** Whether a worker can run a job: one of its plugins runs the job's kind (the plugin its model version names, at that version or newer), and its machine meets the job's requirements. */
 export function canRun(worker: WorkerRow, job: JobRow): boolean {
     if (worker.plugins === null || worker.machine === null) return false;
-    if (!worker.plugins.some((plugin) => plugin.kinds.includes(job.kind))) return false;
+    if (!hasPluginFor(worker.plugins, job)) return false;
     return meetsRequirements(worker.machine, job.requirements);
+}
+
+/** Whether one of these plugins runs the job's kind, and its model version if it has one. */
+export function hasPluginFor(plugins: readonly Plugin[], job: JobRow): boolean {
+    return plugins.some((plugin) => plugin.kinds.includes(job.kind) && (job.modelVersion === null || runsVersion(plugin, job.modelVersion)));
 }
 
 /** Requirements are matched against the machine's totals: free memory changes from second to second, and a loaded model takes most of it (CONTEXT.md, decision 15). */
@@ -19,10 +25,10 @@ export function meetsRequirements(machine: Machine, requirements: Requirements):
     return machine.gpus.some((gpu) => (backends === undefined || gpu.backends.some((backend) => backends.includes(backend))) && gpu.vramTotalGb >= vramGb);
 }
 
-/** What a job's model costs a worker before it can run: 0 when it is loaded (or the job needs none), 1 when it is on disk, 2 when it must be downloaded. */
+/** What a job's model costs a worker before it can run: 0 when it is loaded (or the job needs none), 1 when its files are all on disk, 2 when some must be downloaded. A worker knows models only by their files. */
 export function modelCost(worker: WorkerRow, job: JobRow): number {
-    if (job.model === null || job.model === worker.loadedModel) return 0;
-    return worker.modelsOnDisk.includes(job.model) ? 1 : 2;
+    if (job.modelVersion === null || hasExactly(worker.loadedFiles, job.modelVersion)) return 0;
+    return holdsAll(new Set(worker.filesOnDisk), job.modelVersion) ? 1 : 2;
 }
 
 /** The order queued jobs wait in, before what each worker has loaded is weighed: interactive before batch, then the higher priority value, then the earlier posted. */
@@ -34,7 +40,7 @@ export function lineOrder(a: JobRow, b: JobRow): number {
 export function waitingReason(connected: readonly WorkerRow[], job: JobRow): WaitingReason {
     const registered = connected.filter((worker) => worker.plugins !== null && worker.machine !== null);
     if (registered.length === 0) return "noWorkers";
-    const withPlugin = registered.filter((worker) => worker.plugins!.some((plugin) => plugin.kinds.includes(job.kind)));
+    const withPlugin = registered.filter((worker) => hasPluginFor(worker.plugins!, job));
     if (withPlugin.length === 0) return "noPlugin";
     return withPlugin.some((worker) => meetsRequirements(worker.machine!, job.requirements)) ? "busy" : "requirements";
 }

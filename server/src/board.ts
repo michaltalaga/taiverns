@@ -7,8 +7,9 @@
 import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { queuedShown, recentShown } from "@taiverns/shared";
 import { accountOf, type Principal } from "./auth";
-import type { AttemptRow, BoardStore, JobRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
+import { ModelCatalog, modelsOf, offeredModel } from "./models";
 import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
 import type { Failure, NewJob } from "./validate";
@@ -38,8 +39,10 @@ export interface AlarmScheduler {
 
 export interface BoardSettings {
     leaseMs: number;
-    uploadLinkMs: number;
 }
+
+/** An upload link to make: what UploadRow holds, with how long the link lasts instead of when it expires. */
+export type NewUpload = Omit<UploadRow, "tokenHash" | "expiresAt"> & { lifetimeMs: number };
 
 /** A job lost this many times fails, whatever its maxAttempts: it may be what crashes its workers (DESIGN.md, "A quest crashes its peon twice"). */
 export const lostAttemptsLimit = 2;
@@ -52,7 +55,12 @@ const errors = {
 };
 
 export class Board {
-    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly connections: Connections, private readonly alarm: AlarmScheduler, private readonly settings: BoardSettings) {}
+    /** The pool's models. */
+    readonly models: ModelCatalog;
+
+    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly connections: Connections, private readonly alarm: AlarmScheduler, private readonly settings: BoardSettings) {
+        this.models = new ModelCatalog(store, clock);
+    }
 
     // -----------------------------------------------------------------------------------------------------------------
     // Jobs, for quest givers
@@ -67,7 +75,10 @@ export class Board {
         const now = this.clock.now();
         const missing = await this.store.missingFiles(request.files);
         if (missing.length > 0) throw missingFiles(missing);
-        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
+        const modelVersion = request.model === null ? null : await this.models.resolve(request.model);
+        if (modelVersion !== null && !modelVersion.kinds.includes(request.kind)) throw new BoardError("invalid", `The model ${modelVersion.name}, version ${modelVersion.version}, is for ${modelVersion.kinds.join(", ")}, not ${request.kind}.`);
+        const resolved = { model: modelVersion?.name ?? null, modelVersion, requirements: { ...modelVersion?.requirements, ...request.requirements } };
+        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
         await this.dispatch();
         return { job: await this.view(await this.mustGetJob(job.id)), created: true };
     }
@@ -103,7 +114,8 @@ export class Board {
         const counts = await this.store.countJobs();
         const lastDay = await this.store.countEndedSince(now - 24 * 60 * 60 * 1000);
         const activeByWorker = new Map(active.map((job) => [job.workerId, job]));
-        const statuses = workers.map((worker) => this.workerStatus(worker, activeByWorker.get(worker.id) ?? null, stats.get(worker.id) ?? null)).sort(byActivity);
+        const versions = await this.models.allVersions();
+        const statuses = workers.map((worker) => this.workerStatus(worker, activeByWorker.get(worker.id) ?? null, stats.get(worker.id) ?? null, versions)).sort(byActivity);
         return {
             counts: { queued: 0, leased: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, ...counts },
             lastDay: { succeeded: lastDay.succeeded ?? 0, failed: lastDay.failed ?? 0, cancelled: lastDay.cancelled ?? 0 },
@@ -135,10 +147,11 @@ export class Board {
         return new Map(queued.map((job, index) => [job.id, { reason: waitingReason(connected, job), position: index + 1 }]));
     }
 
-    private workerStatus(worker: WorkerRow, job: JobRow | null, stats: WorkerStatsRow | null): WorkerStatus {
+    private workerStatus(worker: WorkerRow, job: JobRow | null, stats: WorkerStatsRow | null, versions: readonly ModelVersionRow[]): WorkerStatus {
+        const models = modelsOf(versions, worker.loadedFiles, worker.filesOnDisk);
         return {
-            id: worker.id, accountId: worker.accountId, activity: this.activity(worker, job), version: worker.version, plugins: worker.plugins, machine: worker.machine, loadedModel: worker.loadedModel, modelsOnDisk: worker.modelsOnDisk,
-            job: job === null ? null : summary(job, null), readySince: nullableInstant(worker.readySince), lastSeenAt: instant(worker.lastSeenAt),
+            id: worker.id, accountId: worker.accountId, activity: this.activity(worker, job), version: worker.version, plugins: worker.plugins, machine: worker.machine, loadedModel: models.loaded, modelsOnDisk: models.onDisk,
+            filesOnDisk: worker.filesOnDisk.length, cache: worker.cache, job: job === null ? null : summary(job, null), readySince: nullableInstant(worker.readySince), lastSeenAt: instant(worker.lastSeenAt),
             stats: { succeeded: stats?.succeeded ?? 0, failed: stats?.failed ?? 0, lost: stats?.lost ?? 0, averageMs: stats?.averageMs ?? null },
         };
     }
@@ -184,7 +197,7 @@ export class Board {
     async connectWorker(workerId: string, accountId: string, connectionId: string): Promise<void> {
         const known = await this.store.getWorker(workerId);
         const now = this.clock.now();
-        await this.store.putWorker({ id: workerId, accountId, connectionId, version: known?.version ?? null, plugins: null, machine: known?.machine ?? null, loadedModel: known?.loadedModel ?? null, modelsOnDisk: known?.modelsOnDisk ?? [], readySince: null, lastSeenAt: now });
+        await this.store.putWorker({ id: workerId, accountId, connectionId, version: known?.version ?? null, plugins: null, machine: known?.machine ?? null, loadedFiles: known?.loadedFiles ?? [], filesOnDisk: known?.filesOnDisk ?? [], cache: known?.cache ?? null, readySince: null, lastSeenAt: now });
     }
 
     /** A worker's connection closed. Its job, if it has one, stays leased to it: the worker may reconnect and go on, or the lease expires. */
@@ -220,7 +233,7 @@ export class Board {
     }
 
     private async register(worker: WorkerRow, message: Extract<WorkerMessage, { type: "register" }>): Promise<void> {
-        await this.store.putWorker({ ...worker, version: message.workerVersion, plugins: message.plugins, machine: message.machine, loadedModel: message.loadedModel, modelsOnDisk: message.modelsOnDisk, lastSeenAt: this.clock.now() });
+        await this.store.putWorker({ ...worker, version: message.workerVersion, plugins: message.plugins, machine: message.machine, loadedFiles: message.loadedFiles, filesOnDisk: message.filesOnDisk, cache: message.cache, lastSeenAt: this.clock.now() });
         this.send(worker.id, { type: "registered", workerId: worker.id, leaseSeconds: this.settings.leaseMs / 1000 });
         if (worker.readySince !== null) await this.dispatch();
     }
@@ -257,7 +270,7 @@ export class Board {
     private async heartbeat(worker: WorkerRow, message: Extract<WorkerMessage, { type: "heartbeat" }>): Promise<void> {
         const now = this.clock.now();
         const machine = worker.machine === null ? null : { ...worker.machine, ramFreeGb: message.freeMemory.ramGb, gpus: worker.machine.gpus.map((gpu, index) => ({ ...gpu, vramFreeGb: message.freeMemory.vramGb[index] ?? gpu.vramFreeGb })) };
-        await this.store.putWorker({ ...worker, machine, loadedModel: message.loadedModel, lastSeenAt: now });
+        await this.store.putWorker({ ...worker, machine, loadedFiles: message.loadedFiles, lastSeenAt: now });
         if (message.job === null) {
             this.send(worker.id, { type: "heartbeatAck", lease: null });
             return;
@@ -313,12 +326,13 @@ export class Board {
         await this.store.putFile({ sha256, size, addedAt: this.clock.now() });
     }
 
-    async createUpload(accountId: string | null, sha256: Sha256, size: number): Promise<{ token: string; expiresAt: number }> {
+    /** A link to upload a file to the pool, for `lifetimeMs`. Its token goes in the link, and only its hash is stored. */
+    async createUpload(upload: NewUpload): Promise<{ token: string; expiresAt: number }> {
         const now = this.clock.now();
         await this.store.deleteUploadsExpiredBy(now);
         const token = newSecret("upload_");
-        const expiresAt = now + this.settings.uploadLinkMs;
-        await this.store.insertUpload({ tokenHash: await sha256Hex(token), sha256, size, accountId, expiresAt });
+        const expiresAt = now + upload.lifetimeMs;
+        await this.store.insertUpload({ tokenHash: await sha256Hex(token), sha256: upload.sha256, size: upload.size, accountId: upload.accountId, expiresAt, method: upload.method, objectKey: upload.objectKey, multipartId: upload.multipartId, partBytes: upload.partBytes });
         return { token, expiresAt };
     }
 
@@ -327,6 +341,11 @@ export class Board {
         const upload = await this.store.getUpload(await sha256Hex(token));
         if (upload === null || upload.sha256 !== sha256 || upload.expiresAt <= this.clock.now()) return null;
         return upload;
+    }
+
+    /** The upload is complete: its link is spent. */
+    async finishUpload(token: string): Promise<void> {
+        await this.store.deleteUpload(await sha256Hex(token));
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -350,7 +369,7 @@ export class Board {
         await this.store.putWorker({ ...worker, readySince: null });
         this.send(worker.id, {
             type: "offer",
-            job: { id: job.id, kind: job.kind, input: job.input, files: job.files, model: job.model, requirements: job.requirements, attempt, leaseExpiresAt: instant(leased.leaseExpiresAt!), deadlineAt: leased.deadlineAt === null ? null : instant(leased.deadlineAt) },
+            job: { id: job.id, kind: job.kind, input: job.input, files: job.files, model: job.modelVersion === null ? null : offeredModel(job.modelVersion), requirements: job.requirements, attempt, leaseExpiresAt: instant(leased.leaseExpiresAt!), deadlineAt: leased.deadlineAt === null ? null : instant(leased.deadlineAt) },
         });
         await this.notify(leased);
     }
@@ -422,7 +441,7 @@ export class Board {
         const attempts = await this.store.listAttempts(job.id);
         const waiting = job.state === "queued" ? ((await this.waitingOf()).get(job.id) ?? null) : null;
         return {
-            id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, input: job.input, files: job.files, model: job.model, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
+            id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, input: job.input, files: job.files, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
             maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
             attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
         };
@@ -454,7 +473,7 @@ function byActivity(a: WorkerStatus, b: WorkerStatus): number {
 
 function summary(job: JobRow, waiting: Waiting | null): JobSummary {
     return {
-        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, requirements: job.requirements, priority: job.priority, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
+        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
         error: job.error, waiting, createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
     };
 }

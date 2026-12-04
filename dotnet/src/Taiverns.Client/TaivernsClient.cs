@@ -54,6 +54,53 @@ public sealed class TaivernsClient : IDisposable
     /// <summary>Downloads a file the pool holds, such as a job's output, and checks its sha256.</summary>
     public Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation = default) => api.DownloadAsync(sha256, destination, cancellation);
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // The pool's models. Any key of the pool's patrons reads and adds them: an agent finds it needs a model and adds it.
+
+    public Task<IReadOnlyList<Model>> ListModelsAsync(CancellationToken cancellation = default) => api.SendAsync<IReadOnlyList<Model>>(HttpMethod.Get, api.PoolPath("/models"), null, cancellation);
+
+    public Task<Model> GetModelAsync(string name, CancellationToken cancellation = default) => api.SendAsync<Model>(HttpMethod.Get, api.PoolPath($"/models/{Uri.EscapeDataString(name)}"), null, cancellation);
+
+    /// <summary>A model's versions, newest first.</summary>
+    public Task<IReadOnlyList<ModelVersion>> ListModelVersionsAsync(string name, CancellationToken cancellation = default) => api.SendAsync<IReadOnlyList<ModelVersion>>(HttpMethod.Get, api.PoolPath($"/models/{Uri.EscapeDataString(name)}/versions"), null, cancellation);
+
+    /// <summary>Adds a version to a model, or the model itself, and points its name at the version. Adding the same version again changes nothing and returns the current one.</summary>
+    public Task<ModelVersion> AddModelVersionAsync(string name, NewModelVersion version, CancellationToken cancellation = default) => api.SendAsync<ModelVersion>(HttpMethod.Post, api.PoolPath($"/models/{Uri.EscapeDataString(name)}/versions"), version, cancellation);
+
+    /// <summary>Points a model's name at another of its versions, such as an older one to go back to.</summary>
+    public Task<Model> SetCurrentModelVersionAsync(string name, int version, CancellationToken cancellation = default) => api.SendAsync<Model>(HttpMethod.Put, api.PoolPath($"/models/{Uri.EscapeDataString(name)}/current"), new SetCurrentVersionRequest(version), cancellation);
+
+    /// <summary>
+    /// Adds a model whose files are on the hub: their hashes come from the hub's metadata, and workers download them from
+    /// the hub. <paramref name="pathsByRole"/> picks the repository's files, such as { "diffusion": "model.safetensors" }.
+    /// The model's licence is the hub's unless <paramref name="version"/> gives one.
+    /// </summary>
+    public async Task<ModelVersion> AddHuggingFaceModelAsync(string name, string repo, IReadOnlyDictionary<string, string> pathsByRole, NewModelVersion version, string revision = "main", HuggingFace? hub = null, CancellationToken cancellation = default)
+    {
+        hub ??= new HuggingFace(api.Http);
+        var model = await hub.ReadAsync(repo, revision, cancellation);
+        var files = await hub.FilesAsync(model, pathsByRole, cancellation);
+        return await AddModelVersionAsync(name, version with { Files = files, Licence = version.Licence ?? model.Licence, Source = version.Source ?? $"huggingface:{repo}@{model.Commit}" }, cancellation);
+    }
+
+    /// <summary>
+    /// Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its file store
+    /// (in parts when big), and adds the version. <paramref name="filesByRole"/> names them, such as { "diffusion": file }.
+    /// </summary>
+    public async Task<ModelVersion> AddLocalModelAsync(string name, IReadOnlyDictionary<string, FileInfo> filesByRole, NewModelVersion version, Action<string>? log = null, CancellationToken cancellation = default)
+    {
+        var files = new List<ModelFile>();
+        foreach (var (role, file) in filesByRole)
+        {
+            log?.Invoke($"Hashing {file.Name} ({file.Length} bytes)…");
+            var sha256 = await Api.Sha256Async(file, cancellation);
+            log?.Invoke($"Uploading {file.Name}, unless the pool has it…");
+            await api.UploadAsync(file, cancellation, sha256);
+            files.Add(new ModelFile(role, sha256, file.Length));
+        }
+        return await AddModelVersionAsync(name, version with { Files = files }, cancellation);
+    }
+
     /// <summary>The job's events, from its state now to its end. Should the connection drop, it reconnects and starts again from the state then.</summary>
     public async IAsyncEnumerable<JobEvent> EventsAsync(string jobId, [EnumeratorCancellation] CancellationToken cancellation = default)
     {

@@ -1,6 +1,6 @@
 // The theme's words, for what people see (DESIGN.md, "Words"): the API's plain values, as the dashboard says them.
 
-import type { AttemptOutcome, JobState, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
+import type { AttemptOutcome, JobState, ModelRef, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
 
 /** How each state looks: its label, and the tone that colours it. */
 export type Tone = "waiting" | "active" | "good" | "bad" | "quiet";
@@ -50,17 +50,22 @@ export function requirements(needs: Requirements): string | null {
 }
 
 /** Why a quest waits, in a sentence. */
-export function waitingReason(reason: WaitingReason, kind: string, needs: Requirements): string {
+export function waitingReason(reason: WaitingReason, kind: string, needs: Requirements, model: string | null = null): string {
     switch (reason) {
         case "noWorkers":
             return "No peon is online in this tAIvern.";
         case "noPlugin":
-            return `No peon online can run ${kind} quests.`;
+            return `No peon online can run ${kind} quests${model === null ? "" : ` with ${model}: none has the plugin it needs, at that version or newer`}.`;
         case "requirements":
             return `Peons that run ${kind} are online, but none has ${requirements(needs) ?? "what it needs"}.`;
         case "busy":
             return "Waiting for a free peon.";
     }
+}
+
+/** A model's name and version, as one label. */
+export function versionLabel(model: ModelRef): string {
+    return `${model.name} v${model.version}`;
 }
 
 export function ordinal(position: number): string {

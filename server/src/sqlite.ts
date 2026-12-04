@@ -15,6 +15,18 @@ export abstract class SqliteTable {
     }
 }
 
+/** Adds the columns a table lacks: a table made by an older version of the schema gets them, empty. */
+export function addMissingColumns(sql: SqlStorage, table: string, columns: Record<string, string>): void {
+    const present = new Set(sql.exec<{ name: string }>(`select name from pragma_table_info('${table}')`).toArray().map((row) => row.name));
+    for (const [name, definition] of Object.entries(columns)) if (!present.has(name)) sql.exec(`alter table ${table} add column ${name} ${definition}`);
+}
+
+/** Drops the columns a table still has from an older version of the schema. */
+export function dropColumns(sql: SqlStorage, table: string, columns: string[]): void {
+    const present = new Set(sql.exec<{ name: string }>(`select name from pragma_table_info('${table}')`).toArray().map((row) => row.name));
+    for (const name of columns) if (present.has(name)) sql.exec(`alter table ${table} drop column ${name}`);
+}
+
 export const text = (value: SqlStorageValue | undefined) => value as string;
 export const nullableText = (value: SqlStorageValue | undefined) => value as string | null;
 export const integer = (value: SqlStorageValue | undefined) => value as number;

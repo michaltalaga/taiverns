@@ -2,7 +2,7 @@
 
 One queue for every AI job of every project, run by thin workers on any machine with a GPU: a project posts a quest, and any free peon takes it and hands back the loot.
 
-- **Many tAIverns:** the server hosts many groups of patrons, each a tAIvern with its own queue, private (invite only) or public.
+- **Many tAIverns:** the server hosts many tAIverns, each with its own queue. A user opens one and owns it; peons and quest givers join it, with both sides' consent.
 - **Private first:** the maintainer's own machines and projects, in a private tAIvern.
 - **Built so it can one day be public and open source:** an AI Horde for any AI task, with reputation and badges.
 - **No use case is assumed:** each kind of job is a plugin and a client call.
@@ -28,14 +28,14 @@ One queue for every AI job of every project, run by thin workers on any machine 
 - **The worker is thin:** it pulls quests, pulls model files by hash, runs, and reports.
 - **Everyone connects out;** the server never calls a worker or a client.
 - **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, a Durable Object for each tAIvern's board and one for the directory, R2 for files.
-- **A tAIvern's work stays in it:** only the peons that serve a tAIvern take its quests, and only its patrons see its quests, files and loot.
+- **A tAIvern's work stays in it:** only the peons that have joined a tAIvern take its quests, and only those in it see its quests, files and loot.
 - **Private first.** From the first version, every quest is recorded well enough to replay it, and every quest giver and worker has a key.
 - **The licence is MIT** (`LICENSE`), with the copyright held by "the tAIverns contributors".
 - **The name and its casing:**
   - tAIverns, the brand; a tAIvern, one group;
   - `Taiverns` in .NET;
   - `taiverns` for npm, the command, the repository, the Cloudflare Worker and the Docker image `taiverns/worker`.
-- **The theme's words:** tAIvern (a group of patrons), quest, quest giver, patron (a person), peon (the worker), loot, innkeeper, gold, XP. A model has no theme word, and neither has the server.
+- **The theme's words:** tAIvern (a user's queue, which peons and quest givers join), quest, quest giver, peon (the worker), loot, innkeeper, gold, XP. A person is a user, and the user who opens a tAIvern its owner: plain words, on the surface too. A model has no theme word, and neither has the server.
 - **Plain words underneath, the theme on the surface.** The theme is for what people see: the dashboard, the README, the logo, levels and badges. Code, the API, packages, commands and configuration use plain words (`Job`, `Worker`, `Account`, `Pool`, `/jobs`, `Taiverns.Worker`). DESIGN.md, "Words", gives each pair.
 - **"Cloudflare Worker" in full,** never a bare "Worker": in tAIverns, a worker is a peon.
 

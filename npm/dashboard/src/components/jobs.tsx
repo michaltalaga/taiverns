@@ -4,7 +4,7 @@ import type { JobSummary, Progress } from "@taiverns/shared";
 import type { PoolNames } from "../context";
 import { between } from "../format";
 import { href } from "../router";
-import { jobStates, ordinal, waitingReason } from "../words";
+import { jobStates, ordinal, versionLabel, waitingReason } from "../words";
 import { ProgressBar, Status, Time } from "./ui";
 
 export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: string; names: PoolNames; now: number }) {
@@ -17,7 +17,7 @@ export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: s
                 <div class="row-title">
                     {job.waiting !== null && <span class="place" title={`${ordinal(job.waiting.position)} in line`}>#{job.waiting.position}</span>}
                     <span class="kind">{job.kind}</span>
-                    {job.model !== null && <span class="model">{job.model}</span>}
+                    {job.model !== null && <span class="model">{modelLabel(job)}</span>}
                     {job.priority.class === "interactive" && <span class="tag">interactive</span>}
                     {job.priority.value !== 0 && <span class="tag">priority {job.priority.value}</span>}
                 </div>
@@ -26,7 +26,7 @@ export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: s
                     {job.worker !== null && <span>· peon {names.key(job.worker)}</span>}
                     {job.attemptCount > 1 && <span>· try {job.attemptCount} of {job.maxAttempts}</span>}
                 </div>
-                {job.waiting !== null && <div class={`row-note ${job.waiting.reason === "busy" ? "" : "row-note-warning"}`}>{waitingReason(job.waiting.reason, job.kind, job.requirements)}</div>}
+                {job.waiting !== null && <div class={`row-note ${job.waiting.reason === "busy" ? "" : "row-note-warning"}`}>{waitingReason(job.waiting.reason, job.kind, job.requirements, modelLabel(job))}</div>}
                 {active && (
                     <div class="row-progress">
                         <ProgressBar step={progress?.step ?? null} steps={progress?.steps ?? null} label={`Progress of ${job.kind}`} />
@@ -60,4 +60,10 @@ export function progressText(job: Pick<JobSummary, "state"> & { progress: Progre
     const parts = [progress?.stage, steps, progress?.message].filter((part): part is string => part != null && part !== "");
     if (parts.length > 0) return parts.join(" · ");
     return job.state === "leased" ? "getting ready" : "working";
+}
+
+/** The model a quest runs with, and its version: "my-image-model v2". */
+export function modelLabel(job: { model: string | null; modelVersion: number | null }): string | null {
+    if (job.model === null) return null;
+    return job.modelVersion === null ? job.model : versionLabel({ name: job.model, version: job.modelVersion });
 }

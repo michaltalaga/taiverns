@@ -15,15 +15,17 @@ namespace Taiverns.Worker;
 [JsonDerivedType(typeof(DeclineMessage), "decline")]
 internal abstract record WorkerMessage;
 
-internal sealed record PluginDeclaration(string Name, IReadOnlyList<string> Kinds);
+internal sealed record PluginDeclaration(string Name, string Version, IReadOnlyList<string> Kinds);
 
-internal sealed record RegisterMessage(string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, string? LoadedModel, IReadOnlyList<string> ModelsOnDisk) : WorkerMessage;
+internal sealed record CacheUse(long UsedBytes, long BudgetBytes);
+
+internal sealed record RegisterMessage(string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache) : WorkerMessage;
 
 internal sealed record ReadyMessage : WorkerMessage;
 
 internal sealed record HeartbeatJob(string Id, int Attempt, Progress? Progress);
 
-internal sealed record HeartbeatMessage(HeartbeatJob? Job, string? LoadedModel, FreeMemory FreeMemory) : WorkerMessage;
+internal sealed record HeartbeatMessage(HeartbeatJob? Job, IReadOnlyList<string> LoadedFiles, FreeMemory FreeMemory) : WorkerMessage;
 
 internal sealed record BusyMessage : WorkerMessage;
 
@@ -38,7 +40,10 @@ internal record ServerMessage;
 
 internal sealed record RegisteredMessage(string WorkerId, double LeaseSeconds) : ServerMessage;
 
-internal sealed record JobOffer(string Id, string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, Requirements Requirements, int Attempt, DateTimeOffset LeaseExpiresAt, DateTimeOffset? DeadlineAt);
+/// <summary>The model version a job runs with: the plugin it needs, and its files to fetch by hash.</summary>
+internal sealed record OfferedModel(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<Client.ModelFile> Files, JsonNode? Defaults);
+
+internal sealed record JobOffer(string Id, string Kind, JsonNode? Input, IReadOnlyList<string> Files, OfferedModel? Model, Requirements Requirements, int Attempt, DateTimeOffset LeaseExpiresAt, DateTimeOffset? DeadlineAt);
 
 internal sealed record OfferMessage(JobOffer Job) : ServerMessage;
 

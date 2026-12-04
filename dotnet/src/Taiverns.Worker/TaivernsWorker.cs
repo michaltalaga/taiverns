@@ -9,8 +9,11 @@ namespace Taiverns.Worker;
 /// <summary>What a worker needs to run: where the server is, its worker key, the pools it serves, and where it keeps files.</summary>
 public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string> Pools, DirectoryInfo Cache)
 {
-    /// <summary>The models on this machine. Until the catalog comes (DESIGN.md, plan, step 2), the peon's local config names them.</summary>
-    public IReadOnlyList<ModelFiles> Models { get; init; } = [];
+    /// <summary>How much disk the model files may take. When a new one doesn't fit, the least recently used go.</summary>
+    public long CacheBudgetBytes { get; init; } = 100L * 1024 * 1024 * 1024;
+
+    /// <summary>What to send to a model file's own url, such as a model hub's token; null for nothing.</summary>
+    public Func<Uri, System.Net.Http.Headers.AuthenticationHeaderValue?> UrlAuthorization { get; init; } = _ => null;
 
     /// <summary>How often a heartbeat goes to each pool. Null: a quarter of the lease the server gives, and at most every 5 seconds.</summary>
     public TimeSpan? HeartbeatInterval { get; init; }
@@ -37,6 +40,7 @@ public sealed class TaivernsWorker
     private readonly Action<string> log;
     private readonly List<PoolConnection> connections;
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly ModelCache cache;
     private RunningJob? current;
     private (IPlugin Plugin, ModelFiles Model)? loaded;
 
@@ -50,7 +54,11 @@ public sealed class TaivernsWorker
         this.http = http ?? new HttpClient();
         this.log = log ?? (_ => { });
         connections = options.Pools.Distinct().Select(pool => new PoolConnection(this, new Api(options.Server, pool, options.Key, this.http))).ToList();
+        cache = new ModelCache(new DirectoryInfo(Path.Combine(options.Cache.FullName, "models")), options.CacheBudgetBytes);
     }
+
+    /// <summary>The cache of model files.</summary>
+    public ModelCache ModelCache => cache;
 
     /// <summary>The plugins that run on this machine, which the worker reports.</summary>
     public IReadOnlyList<IPlugin> Plugins => plugins;
@@ -124,7 +132,7 @@ public sealed class TaivernsWorker
             var progress = running.TakeProgress();
             job = new HeartbeatJob(running.Offer.Id, running.Offer.Attempt, progress);
         }
-        return new HeartbeatMessage(job, loaded?.Model.Id, probe.Free());
+        return new HeartbeatMessage(job, LoadedFiles(), probe.Free());
     }
 
     private async Task SendHeartbeatAsync(PoolConnection connection, CancellationToken stop)
@@ -134,7 +142,52 @@ public sealed class TaivernsWorker
         finally { gate.Release(); }
     }
 
-    private RegisterMessage Registration() => new(Version, plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Kinds)).ToList(), machine, loaded?.Model.Id, options.Models.Where(model => model.Files.All(file => file.Path.Exists)).Select(model => model.Id).ToList());
+    /// <summary>What the worker declares: its plugins, its machine, and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
+    private RegisterMessage Registration() => new(Version, plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds)).ToList(), machine, LoadedFiles(), cache.Files(), new CacheUse(cache.UsedBytes, cache.BudgetBytes));
+
+    private List<string> LoadedFiles() => loaded?.Model.Files.Select(file => file.Sha256).ToList() ?? [];
+
+    /// <summary>The plugin for a job: one that runs its kind, and, for a model version, the plugin it names at that version or newer.</summary>
+    private IPlugin? PluginFor(JobOffer offer) => plugins.FirstOrDefault(plugin => plugin.Kinds.Contains(offer.Kind) && (offer.Model is not { } model || (PluginNames.Of(plugin) == model.Plugin && (model.PluginVersion is null || Versions.Compare(plugin.Version, model.PluginVersion) >= 0))));
+
+    /// <summary>The model's files, from the cache, downloading those it lacks: from their url, or from the pool's file store. The pools hear of the cache's new files.</summary>
+    private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, CancellationToken cancellation)
+    {
+        // The job's files stay, and so do the loaded model's, which a plugin may hold open.
+        var keep = model.Files.Select(file => file.Sha256).Concat(LoadedFiles()).ToHashSet();
+        var files = new List<ModelFile>();
+        var downloaded = false;
+        foreach (var file in model.Files)
+        {
+            Func<HttpRequestMessage> request = file.Url is { } url ? () => UrlRequest(new Uri(url)) : () => api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1"));
+            if (!cache.Has(file.Sha256)) log($"{api.Pool}: downloading {model.Name}'s {file.Role} ({file.Size} bytes).");
+            try
+            {
+                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation);
+                downloaded |= fetched;
+                files.Add(new ModelFile(file.Role, path, file.Sha256));
+            }
+            catch (CacheFullException full) { throw new PluginException(full.Message, "cacheFull", retryable: true); }
+            catch (Exception error) when (error is HttpRequestException or IOException or TaivernsException && !cancellation.IsCancellationRequested) { throw new PluginException($"The model's {file.Role} didn't download: {error.Message}", "download", retryable: true); }
+        }
+        if (downloaded) await DeclareAsync(cancellation);
+        return new ModelFiles(model.Name, model.Version, files, model.Defaults);
+    }
+
+    private HttpRequestMessage UrlRequest(Uri url)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (options.UrlAuthorization(url) is { } authorization) request.Headers.Authorization = authorization;
+        return request;
+    }
+
+    /// <summary>Registers again with every pool, so that they know the cache's files.</summary>
+    private async Task DeclareAsync(CancellationToken cancellation)
+    {
+        await gate.WaitAsync(cancellation);
+        try { foreach (var connection in connections) await connection.SendAsync(Registration(), cancellation); }
+        finally { gate.Release(); }
+    }
 
     // ---------------------------------------------------------------------------------------------------------------------
     // Running a job
@@ -151,8 +204,8 @@ public sealed class TaivernsWorker
         var work = new DirectoryInfo(Path.Combine(options.Cache.FullName, "work", $"{offer.Id}-{offer.Attempt}"));
         try
         {
-            plugin = plugins.FirstOrDefault(candidate => candidate.Kinds.Contains(offer.Kind)) ?? throw new PluginException($"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
-            if (offer.Model is { } modelId) model = options.Models.FirstOrDefault(candidate => candidate.Id == modelId) ?? throw new PluginException($"This worker has no model {modelId}.", "noModel", retryable: true);
+            plugin = PluginFor(offer) ?? throw new PluginException(offer.Model is { } wanted ? $"This worker has no plugin {wanted.Plugin} at {wanted.PluginVersion ?? "any version"} for {offer.Kind}." : $"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
+            if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, cancellation);
 
             var files = new List<FileInfo>();
             foreach (var sha256 in offer.Files)
@@ -211,7 +264,7 @@ public sealed class TaivernsWorker
     /// <summary>Loads the job's model, first unloading the one loaded before. A job with no model of another plugin's also unloads it: one model loaded at a time (DESIGN.md, principle 4).</summary>
     private async Task LoadAsync(IPlugin plugin, ModelFiles? model, CancellationToken cancellation)
     {
-        if (loaded is { } before && (before.Plugin != plugin || before.Model != model))
+        if (loaded is { } before && (before.Plugin != plugin || model is null || !before.Model.SameFiles(model)))
         {
             if (model is null && before.Plugin == plugin) return;
             before.Plugin.Unload();
@@ -223,7 +276,7 @@ public sealed class TaivernsWorker
     }
 
     private static RunRecord Record(IPlugin plugin, ModelFiles? model, long? seed, System.Text.Json.Nodes.JsonNode? parameters, IReadOnlyDictionary<string, long> timings) =>
-        new(PluginNames.Of(plugin), Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), seed, parameters, timings);
+        new(PluginNames.Of(plugin), plugin.Version, Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), seed, parameters, timings);
 
     /// <summary>Reports an outcome, again and again until the server accepts it, or says the attempt isn't this worker's any more.</summary>
     private async Task ReportAsync(Api api, string path, object report, CancellationToken cancellation)

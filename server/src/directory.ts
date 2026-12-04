@@ -45,7 +45,7 @@ export class Directory {
         if (principal.role === "admin") return { principal, refusal: null };
         if (principal.accountId === null || (await this.store.getMember(poolId, principal.accountId)) === null) return notFound;
         if (principal.role === "client" && (await this.store.getKey(principal.keyId!))?.poolId !== poolId) return refuse("forbidden", "This client key posts to another pool.");
-        return { principal, refusal: null };
+        return { principal: { ...principal, ownsPool: principal.accountId === pool.ownerAccountId }, refusal: null };
     }
 
     /** Whether a pool exists, for a call that carries no key (an upload link's), so that it touches no pool's board for a made-up pool. */

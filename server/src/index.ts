@@ -6,7 +6,7 @@
 import { bearer, principalHeader } from "./auth";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
-import { handleFiles } from "./files";
+import { fileSettings, handleFiles } from "./files";
 
 export { DirectoryObject } from "./directory-object";
 export { PoolObject } from "./pool-object";
@@ -20,9 +20,9 @@ export default {
         if (pools !== "pools" || poolId === undefined) return directory.fetch(request);
         const pool = env.POOLS.get(env.POOLS.idFromName(poolId));
 
-        if (collection === "files" && rest.length === 0) return handleFiles(request, poolId, sha256 ?? null, { files: env.FILES, directory, pool });
+        if (collection === "files" && rest.length <= 2) return handleFiles(request, poolId, sha256 ?? null, rest, { files: env.FILES, directory, pool, settings: fileSettings(env), now: () => new Date() });
 
-        if (collection === "jobs" || collection === "workers" || collection === "board") {
+        if (collection === "jobs" || collection === "workers" || collection === "board" || collection === "models") {
             const authorization = await directory.authorize(bearer(request), poolId);
             if (authorization.principal === null) return errorResponse(authorization.refusal.code, authorization.refusal.message);
             const headers = new Headers(request.headers);

@@ -19,6 +19,9 @@ public sealed class Server : IAsyncLifetime
 {
     public const int LeaseSeconds = 3;
 
+    /// <summary>Files above 6 MiB go up in parts of 5 MiB, R2's smallest, so that small fake model files test them.</summary>
+    public const long SingleUploadMaxBytes = 6 * 1024 * 1024, UploadPartBytes = 5 * 1024 * 1024;
+
     private Process? wrangler;
     private DirectoryInfo? state;
 
@@ -38,7 +41,7 @@ public sealed class Server : IAsyncLifetime
         Url = new Uri($"http://127.0.0.1:{port}");
         AdminKey = $"admin_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))}";
         state = Directory.CreateTempSubdirectory("taiverns-contract-");
-        var start = new ProcessStartInfo("npx", ["wrangler", "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"ADMIN_KEY:{AdminKey}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--persist-to", state.FullName, "--log-level", "warn"])
+        var start = new ProcessStartInfo("npx", ["wrangler", "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"ADMIN_KEY:{AdminKey}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--var", $"UPLOAD_SINGLE_MAX_BYTES:{SingleUploadMaxBytes}", "--var", $"UPLOAD_PART_BYTES:{UploadPartBytes}", "--persist-to", state.FullName, "--log-level", "warn"])
         {
             WorkingDirectory = Path.Combine(RepositoryRoot().FullName, "server"),
             RedirectStandardOutput = true,
@@ -133,6 +136,9 @@ public sealed class Patron(Server server, string accountId, string accountKey)
 
     /// <summary>A peon serving the pools with the test plugin, started; stopping it is pulling its plug.</summary>
     public async Task<RunningWorker> StartWorkerAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools);
+
+    /// <summary>A peon whose test plugin is at a given version.</summary>
+    public async Task<RunningWorker> StartWorkerWithPluginAsync(string pluginVersion, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, pluginVersion);
 }
 
 /// <summary>A worker running in the test's process, with its own test plugin and cache.</summary>
@@ -142,19 +148,17 @@ public sealed class RunningWorker : IAsyncDisposable
     private readonly DirectoryInfo cache = Directory.CreateTempSubdirectory("taiverns-worker-");
     private Task running = Task.CompletedTask;
 
-    public TestPlugin Plugin { get; } = new();
+    public TestPlugin Plugin { get; private init; } = new();
     public string Key { get; private init; } = null!;
+    public TaivernsWorker Worker { get; private set; } = null!;
 
-    /// <summary>The model the worker has on disk, as its local config would name it.</summary>
-    public const string ModelId = "my-test-model";
-
-    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools)
+    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30)
     {
-        var worker = new RunningWorker { Key = key };
-        var model = new ModelFiles(ModelId, []);
-        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { Models = [model] };
+        var worker = new RunningWorker { Key = key, Plugin = new TestPlugin { Version = pluginVersion } };
+        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));
-        worker.running = Task.Run(() => new TaivernsWorker(options, [worker.Plugin], machine, server.Http).RunAsync(worker.stop.Token));
+        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, server.Http);
+        worker.running = Task.Run(() => worker.Worker.RunAsync(worker.stop.Token));
         return worker;
     }
 

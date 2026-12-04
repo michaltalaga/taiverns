@@ -34,8 +34,8 @@ async function call(method, path, key, body) {
 async function uploadFile(pool, key, bytes) {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const asked = await call("POST", `${pool}/files`, key, { sha256, size: bytes.length });
-    if (asked.upload !== null) {
-        const response = await fetch(asked.upload.url, { method: asked.upload.method, headers: asked.upload.headers, body: bytes });
+    for (const part of asked.upload?.parts ?? []) {
+        const response = await fetch(part.url, { method: part.method, headers: part.headers, body: bytes.subarray(part.offset, part.offset + part.length) });
         if (!response.ok) throw new Error(`Upload: ${response.status} ${await response.text()}`);
     }
     console.log(`${sha256}: ${asked.exists ? "already there" : "uploaded"}`);
@@ -83,6 +83,11 @@ console.log(`pool ${opened.id} (public: ${opened.public}), client key ${client.i
 step("The quest giver uploads an input file by hash");
 const input = await uploadFile(pool, client.secret, new TextEncoder().encode("an input picture, in bytes"));
 
+step("The quest giver adds a model to the pool, by its files' hashes, and the name points at its first version");
+const weights = createHash("sha256").update("the weights of a model on a hub").digest("hex");
+const model = await call("POST", `${pool}/models/my-image-model/versions`, client.secret, { plugin: "test", kinds: ["test.echo"], files: [{ role: "weights", sha256: weights, size: 31, url: "https://models.example/my-image-model/weights.bin" }] });
+console.log(`model ${model.name}, version ${model.version}`);
+
 step("The quest giver posts a job");
 const posted = await call("POST", `${pool}/jobs`, client.secret, { kind: "test.echo", input: { text: "turn it into a watercolour" }, files: [input], model: "my-image-model", priority: { class: "interactive", value: 0 } });
 console.log(`job ${posted.id}: ${posted.state}`);
@@ -95,7 +100,7 @@ await expectMessage(events, "state");
 step("A fake peon connects over the WebSocket and registers");
 const peon = openSocket(`${pool}/workers/connect`, worker.secret);
 await peon.opened;
-peon.send({ type: "register", workerVersion: "0.0.0", plugins: [{ name: "test", kinds: ["test.echo"] }], machine: { gpus: [{ name: "a GPU", backends: ["cuda"], vramTotalGb: 8, vramFreeGb: 7 }], ramTotalGb: 32, ramFreeGb: 24 }, loadedModel: null, modelsOnDisk: ["my-image-model"] });
+peon.send({ type: "register", workerVersion: "0.0.0", plugins: [{ name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [{ name: "a GPU", backends: ["cuda"], vramTotalGb: 8, vramFreeGb: 7 }], ramTotalGb: 32, ramFreeGb: 24 }, loadedFiles: [], filesOnDisk: [weights], cache: { usedBytes: 31, budgetBytes: 1_000_000 } });
 await expectMessage(peon, "registered");
 
 step("The peon says it is ready, and is offered the job with a lease");
@@ -104,14 +109,14 @@ const { job: offer } = await expectMessage(peon, "offer");
 await expectMessage(events, "state");
 
 step("The peon sends a heartbeat with progress");
-peon.send({ type: "heartbeat", job: { id: offer.id, attempt: offer.attempt, progress: { stage: "run", step: 1, steps: 2, message: "halfway", preview: null } }, loadedModel: "my-image-model", freeMemory: { ramGb: 20, vramGb: [1.5] } });
+peon.send({ type: "heartbeat", job: { id: offer.id, attempt: offer.attempt, progress: { stage: "run", step: 1, steps: 2, message: "halfway", preview: null } }, loadedFiles: [weights], freeMemory: { ramGb: 20, vramGb: [1.5] } });
 await expectMessage(peon, "heartbeatAck");
 await expectMessage(events, "state");
 await expectMessage(events, "progress");
 
 step("The peon uploads its output and reports the job done");
 const output = await uploadFile(pool, worker.secret, new TextEncoder().encode("the output picture, in bytes"));
-const report = { attempt: offer.attempt, result: { output: { text: offer.input.text, done: true }, files: [output] }, record: { plugin: "test", workerVersion: "0.0.0", model: { id: "my-image-model", files: [] }, seed: 42, parameters: { steps: 2 }, timings: { run: 1200 } } };
+const report = { attempt: offer.attempt, result: { output: { text: offer.input.text, done: true }, files: [output] }, record: { plugin: "test", pluginVersion: "1.0.0", workerVersion: "0.0.0", model: { id: `${offer.model.name}@${offer.model.version}`, files: offer.model.files.map((file) => file.sha256) }, seed: 42, parameters: { steps: 2 }, timings: { run: 1200 } } };
 await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 console.log("done, reported twice: both accepted");

@@ -34,8 +34,8 @@ async function call(method, path, key, body) {
 async function upload(poolId, key, bytes) {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const asked = await call("POST", `/pools/${poolId}/files`, key, { sha256, size: bytes.length });
-    if (asked.upload !== null) {
-        const response = await fetch(asked.upload.url, { method: asked.upload.method, headers: asked.upload.headers, body: bytes });
+    for (const part of asked.upload?.parts ?? []) {
+        const response = await fetch(part.url, { method: part.method, headers: part.headers, body: bytes.subarray(part.offset, part.offset + part.length) });
         if (!response.ok) throw new Error(`Upload: ${response.status} ${await response.text()}`);
     }
     return sha256;
@@ -100,7 +100,7 @@ class Peon {
         this.received = [];
         this.waiters = [];
         this.job = null;
-        this.loadedModel = registration.loadedModel;
+        this.loadedFiles = registration.loadedFiles;
     }
 
     /** Connects and registers; reconnects whenever the connection drops, as when `wrangler dev` reloads. */
@@ -127,7 +127,7 @@ class Peon {
             clearInterval(this.heartbeats);
             setTimeout(() => void this.reconnect(), 1000);
         });
-        this.send({ type: "register", ...this.registration, loadedModel: this.loadedModel });
+        this.send({ type: "register", ...this.registration, loadedFiles: this.loadedFiles });
         await this.expect("registered");
         this.heartbeats = setInterval(() => this.heartbeat(), 10_000);
     }
@@ -160,7 +160,7 @@ class Peon {
 
     heartbeat(progress = null) {
         const free = this.registration.machine;
-        this.send({ type: "heartbeat", job: this.job === null ? null : { id: this.job.id, attempt: this.job.attempt, progress }, loadedModel: this.loadedModel, freeMemory: { ramGb: free.ramFreeGb, vramGb: free.gpus.map((gpu) => gpu.vramFreeGb) } });
+        this.send({ type: "heartbeat", job: this.job === null ? null : { id: this.job.id, attempt: this.job.attempt, progress }, loadedFiles: this.loadedFiles, freeMemory: { ramGb: free.ramFreeGb, vramGb: free.gpus.map((gpu) => gpu.vramFreeGb) } });
     }
 
     /** Says it is free, and waits for a quest. */
@@ -184,15 +184,15 @@ class Peon {
     /** Works through a quest in steps, then hands in a painting as its loot. */
     async run(steps, stepMs, stage = "denoise") {
         const job = this.job;
-        this.loadedModel = job.model;
-        this.heartbeat({ stage: "load", step: null, steps: null, message: `loading ${job.model ?? "the plugin"}`, preview: null });
+        this.loadedFiles = job.model?.files.map((file) => file.sha256) ?? [];
+        this.heartbeat({ stage: "load", step: null, steps: null, message: `loading ${job.model?.name ?? "the plugin"}`, preview: null });
         await sleep(stepMs);
         for (let step = 1; step <= steps; step++) {
             this.heartbeat({ stage, step, steps, message: null, preview: null });
             await sleep(stepMs);
         }
         const seed = 1000 + Math.floor(Math.random() * 9000);
-        const record = { plugin: "stable-diffusion-cpp", workerVersion: "0.1.0", model: { id: job.model, files: [createHash("sha256").update(`${job.model} weights`).digest("hex")] }, seed, parameters: { steps, cfg: 4.5, sampler: "euler", width: 256, height: 192 }, timings: { load: stepMs, run: steps * stepMs } };
+        const record = { plugin: "stable-diffusion-cpp", pluginVersion: "1.0.0", workerVersion: "0.1.0", model: job.model === null ? null : { id: `${job.model.name}@${job.model.version}`, files: job.model.files.map((file) => file.sha256) }, seed, parameters: { steps, cfg: 4.5, sampler: "euler", width: 256, height: 192 }, timings: { load: stepMs, run: steps * stepMs } };
         try {
             const loot = await upload(this.poolId, this.key, painting(seed));
             await call("POST", `/pools/${this.poolId}/jobs/${job.id}/done`, this.key, { attempt: job.attempt, result: { output: { width: 256, height: 192, seed }, files: [loot] }, record });
@@ -205,13 +205,13 @@ class Peon {
     async fail(message) {
         const job = this.job;
         await sleep(800);
-        await call("POST", `/pools/${this.poolId}/jobs/${job.id}/failed`, this.key, { attempt: job.attempt, error: { code: "badInput", message, retryable: false }, record: { plugin: "stable-diffusion-cpp", workerVersion: "0.1.0", model: null, seed: null, parameters: {}, timings: { read: 40 } } });
+        await call("POST", `/pools/${this.poolId}/jobs/${job.id}/failed`, this.key, { attempt: job.attempt, error: { code: "badInput", message, retryable: false }, record: { plugin: "stable-diffusion-cpp", pluginVersion: "1.0.0", workerVersion: "0.1.0", model: null, seed: null, parameters: {}, timings: { read: 40 } } });
         this.job = null;
     }
 }
 
 const gpu = (name, vram, free) => ({ name, backends: ["cuda", "vulkan"], vramTotalGb: vram, vramFreeGb: free });
-const imagePlugin = { name: "stable-diffusion-cpp", kinds: ["image.generate", "image.edit"] };
+const imagePlugin = { name: "stable-diffusion-cpp", version: "1.0.0", kinds: ["image.generate", "image.edit"] };
 
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -236,14 +236,26 @@ const laptopKey = await key(adaOwner, "worker", "laptop");
 const rigKey = await key(bramOwner, "worker", "bram-rig");
 await key(adaOwner, "worker", "old-server");
 
-const desktop = new Peon("desktop-gpu", lab.id, desktopKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin, { name: "test", kinds: ["test.echo"] }], machine: { gpus: [gpu("a 12 GB GPU", 12, 3.4)], ramTotalGb: 32, ramFreeGb: 11.5 }, loadedModel: null, modelsOnDisk: ["my-image-model", "my-edit-model"] }, "work");
-const laptop = new Peon("laptop", lab.id, laptopKey.secret, { workerVersion: "0.1.0", plugins: [{ name: "onnx", kinds: ["image.embed"] }], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedModel: "my-embedding-model", modelsOnDisk: ["my-embedding-model"] }, "idle");
-const rig = new Peon("bram-rig", lab.id, rigKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin], machine: { gpus: [gpu("a 16 GB GPU", 16, 9.1)], ramTotalGb: 64, ramFreeGb: 40 }, loadedModel: "my-image-model", modelsOnDisk: ["my-image-model"] }, "busy");
+// The lab's models, by the hashes of made-up files on a made-up hub: no weights are downloaded, the peons are fake.
+const weights = (name, role, size) => ({ role, sha256: createHash("sha256").update(`${name} ${role}`).digest("hex"), size, url: `https://models.example/${name}/${role}.safetensors` });
+const addModel = (name, version) => call("POST", `/pools/${lab.id}/models/${name}/versions`, photoApp.secret, version);
+const vae = weights("shared", "vae", 335_000_000);
+const imageV1 = await addModel("my-image-model", { plugin: "stable-diffusion-cpp", kinds: ["image.generate"], files: [weights("my-image-model-v1", "diffusion", 12_000_000_000), vae], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, licence: "my-licence", defaults: { steps: 30 } });
+const imageV2 = await addModel("my-image-model", { plugin: "stable-diffusion-cpp", pluginVersion: "1.0", kinds: ["image.generate"], files: [weights("my-image-model-v2", "diffusion", 12_500_000_000), vae], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, licence: "my-licence", defaults: { steps: 28 }, source: "huggingface:my-org/my-image-model@0123456789abcdef0123456789abcdef01234567" });
+const editModel = await addModel("my-edit-model", { plugin: "stable-diffusion-cpp", kinds: ["image.edit"], files: [weights("my-edit-model", "diffusion", 11_000_000_000), vae], licence: "my-licence" });
+const embedding = await addModel("my-embedding-model", { plugin: "onnx", kinds: ["image.embed"], files: [weights("my-embedding-model", "model", 350_000_000)] });
+await addModel("my-3d-model", { plugin: "image-to-3d", kinds: ["mesh.generate"], files: [weights("my-3d-model", "model", 4_000_000_000)] });
+const filesOf = (...versions) => [...new Set(versions.flatMap((version) => version.files.map((file) => file.sha256)))];
+const cache = (budgetGb, ...versions) => ({ usedBytes: versions.flatMap((version) => version.files).reduce((sum, file) => sum + file.size, 0), budgetBytes: budgetGb * 1_000_000_000 });
+
+const desktop = new Peon("desktop-gpu", lab.id, desktopKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin, { name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [gpu("a 12 GB GPU", 12, 3.4)], ramTotalGb: 32, ramFreeGb: 11.5 }, loadedFiles: [], filesOnDisk: filesOf(imageV2, editModel), cache: cache(100, imageV2, editModel) }, "work");
+const laptop = new Peon("laptop", lab.id, laptopKey.secret, { workerVersion: "0.1.0", plugins: [{ name: "onnx", version: "1.0.0", kinds: ["image.embed"] }], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedFiles: filesOf(embedding), filesOnDisk: filesOf(embedding), cache: cache(20, embedding) }, "idle");
+const rig = new Peon("bram-rig", lab.id, rigKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin], machine: { gpus: [gpu("a 16 GB GPU", 16, 9.1)], ramTotalGb: 64, ramFreeGb: 40 }, loadedFiles: filesOf(imageV2), filesOnDisk: filesOf(imageV1, imageV2), cache: cache(50, imageV1, imageV2) }, "busy");
 
 const input = await upload(lab.id, photoApp.secret, photo());
 const post = (giver, job) => call("POST", `/pools/${lab.id}/jobs`, giver.secret, job);
 const edit = (prompt, extra = {}) => post(photoApp, { kind: "image.edit", model: "my-edit-model", input: { prompt, strength: 0.6 }, files: [input], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
-const generate = (prompt, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", input: { prompt, width: 256, height: 192 }, requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
+const generate = (prompt, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", input: { prompt, width: 256, height: 192 }, ...extra });
 
 console.log("Finished quests…");
 await desktop.connect();

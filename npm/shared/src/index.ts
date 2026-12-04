@@ -1,7 +1,8 @@
 // The wire types of tAIverns' API: what quest givers, peons, patrons and admins send to the server and get back.
 // The server and @taiverns/client share them; the server's code is the reference for the protocol (CONTEXT.md, decision 20).
 // Plain words throughout: a tAIvern is a Pool, a quest is a Job, a peon is a Worker, a patron is an Account (CONTEXT.md, decisions 17 and 22).
-// Jobs, files and workers' connections are under their pool: /pools/{pool}/jobs, /pools/{pool}/files, /pools/{pool}/workers/connect.
+// Jobs, models, files and workers' connections are under their pool: /pools/{pool}/jobs, /pools/{pool}/models,
+// /pools/{pool}/files, /pools/{pool}/workers/connect.
 
 /** Any JSON value. A job's input and output are the kind's own JSON, which the server never reads. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -26,7 +27,7 @@ export type ErrorCode =
     | "notLeased" // 409: the job (or this attempt of it) isn't leased to the calling worker any more; stop repeating the call
     | "missingFiles" // 400: files named in the request aren't in the file store
     | "hashMismatch" // 400: an upload's bytes don't have the sha256 it was named by
-    | "tooLarge" // 413: a file too big to go through the server
+    | "tooLarge" // 413: a request or a file too big
     | "lengthRequired"; // 411: an upload without a Content-Length
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -154,9 +155,12 @@ export interface PostJobRequest {
     input?: Json;
     /** Input files, by sha256, uploaded to the pool beforehand. Default []. */
     files?: Sha256[];
-    /** The model's id. A worker with it loaded is preferred, then one with it on disk. Default null: the job needs no model. */
+    /**
+     * A model of the pool, by name: the server resolves it to the version the name points at now, or to version N when
+     * written "name@N", and records that version on the job. Default null: the job needs no model.
+     */
     model?: string | null;
-    /** Default {}. */
+    /** Default {}. The model version's requirements apply too, beneath these: a field given here wins. */
     requirements?: Requirements;
     /** Default { class: "batch", value: 0 }. */
     priority?: Priority;
@@ -198,8 +202,10 @@ export interface JobError {
 export interface RunRecord {
     /** The plugin's name. Plugins are built into the worker, so the worker's version says which plugin ran (CONTEXT.md, decision 21). */
     plugin: string;
+    /** The plugin's own version, exactly: a replay knows what ran it. Null in records made before plugins had versions. */
+    pluginVersion: string | null;
     workerVersion: string;
-    /** The model used, with the sha256 of each of its files. */
+    /** The model used, as "name@version", with the sha256 of each of its files. */
     model: { id: string; files: Sha256[] } | null;
     seed: number | null;
     /** The settings the plugin actually used, defaults included. */
@@ -233,7 +239,11 @@ export interface Job {
     kind: string;
     input: Json;
     files: Sha256[];
+    /** The model's name. */
     model: string | null;
+    /** The version of the model the job runs with, fixed when it was posted. */
+    modelVersion: number | null;
+    /** The job's own requirements over the model version's. */
     requirements: Requirements;
     priority: Priority;
     timeoutSeconds: number | null;
@@ -267,6 +277,7 @@ export interface JobSummary {
     keyId: string;
     kind: string;
     model: string | null;
+    modelVersion: number | null;
     requirements: Requirements;
     priority: Priority;
     state: JobState;
@@ -287,7 +298,7 @@ export interface JobSummary {
 /**
  * Why a queued job hasn't gone to a worker yet:
  * - noWorkers: no registered worker is connected to the pool;
- * - noPlugin: none of the connected workers has a plugin for the job's kind;
+ * - noPlugin: none of the connected workers has a plugin for the job's kind (the plugin its model version names, at that version or newer);
  * - requirements: some have the plugin, but none of their machines meets the job's requirements;
  * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken.
  */
@@ -327,8 +338,14 @@ export interface WorkerStatus {
     version: string | null;
     plugins: Plugin[] | null;
     machine: Machine | null;
-    loadedModel: string | null;
-    modelsOnDisk: string[];
+    /** The pool's model version whose files it has loaded, if it is one of the pool's. */
+    loadedModel: ModelRef | null;
+    /** The pool's model versions whose files are all in its cache. */
+    modelsOnDisk: ModelRef[];
+    /** How many model files its cache holds, of this pool's models or any other's. */
+    filesOnDisk: number;
+    /** How full its cache of model files is. */
+    cache: CacheUse | null;
     /** The pool's job it holds, while it is working. */
     job: JobSummary | null;
     /** Since when it has waited for a job, while it is idle. */
@@ -379,10 +396,17 @@ export type JobEvent =
 // and declines an offer that crossed its `busy`. Once the job's outcome is accepted, it says `ready` to all of them.
 // A job's outcome goes over HTTP (`POST /pools/{pool}/jobs/{id}/done` or `/failed`), repeated until accepted.
 
-/** A plugin the worker has turned on. Plugins are built into the worker and have no version of their own. */
+/** A plugin the worker has turned on. Plugins are built into the worker, and each has a version, such as "1.2.0". */
 export interface Plugin {
     name: string;
+    version: string;
     kinds: string[];
+}
+
+/** How full a worker's cache of model files is, in bytes. */
+export interface CacheUse {
+    usedBytes: number;
+    budgetBytes: number;
 }
 
 export interface Gpu {
@@ -405,16 +429,20 @@ export interface FreeMemory {
     vramGb: number[];
 }
 
-/** Sent first, and again whenever the plugins or the models on disk change. Answered with `registered`. */
+/**
+ * Sent first, and again whenever the plugins or the cache change. Answered with `registered`. A worker keeps no
+ * catalog: it knows models only by their files, and the pool says which of its models those make.
+ */
 export interface RegisterMessage {
     type: "register";
     workerVersion: string;
     plugins: Plugin[];
     machine: Machine;
-    /** The model loaded, by id. */
-    loadedModel: string | null;
-    /** The models whose files are all in the worker's cache, by id. */
-    modelsOnDisk: string[];
+    /** The files of the model loaded; empty when none is. */
+    loadedFiles: Sha256[];
+    /** The model files in the worker's cache. */
+    filesOnDisk: Sha256[];
+    cache: CacheUse | null;
 }
 
 /**
@@ -429,7 +457,8 @@ export interface ReadyMessage {
 export interface HeartbeatMessage {
     type: "heartbeat";
     job: { id: string; attempt: number; progress: Progress | null } | null;
-    loadedModel: string | null;
+    /** The files of the model loaded; empty when none is. */
+    loadedFiles: Sha256[];
     freeMemory: FreeMemory;
 }
 
@@ -447,13 +476,24 @@ export interface DeclineMessage {
 
 export type WorkerMessage = RegisterMessage | ReadyMessage | HeartbeatMessage | BusyMessage | DeclineMessage;
 
+/** The model version a job runs with, as a worker gets it: the plugin it needs, and the files to fetch by hash. */
+export interface OfferedModel {
+    name: string;
+    version: number;
+    plugin: string;
+    /** The plugin's version, at least: null for any. */
+    pluginVersion: string | null;
+    files: ModelFile[];
+    defaults: Json;
+}
+
 /** A job leased to a worker: everything it needs to run it. */
 export interface JobOffer {
     id: string;
     kind: string;
     input: Json;
     files: Sha256[];
-    model: string | null;
+    model: OfferedModel | null;
     requirements: Requirements;
     attempt: number;
     leaseExpiresAt: Instant;
@@ -489,28 +529,124 @@ export interface FailedRequest {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Models, each tAIvern's own (CONTEXT.md, decision 26): /pools/{pool}/models. A model's name is only a label, like a
+// Docker tag. A model has versions, each a set of files by sha256, and the name points at one of them; adding a version
+// moves the pointer. Versions are never removed, so that old jobs can be replayed, and the files they name are kept.
+
+/** One file of a model version. `url` says where to download it, such as a model hub; null when it is in the pool's file store. */
+export interface ModelFile {
+    /** What the file is to the plugin, such as "diffusion", "vae" or "text-encoder". */
+    role: string;
+    sha256: Sha256;
+    /** In bytes. */
+    size: number;
+    url: string | null;
+}
+
+/** A model's name and one of its versions. */
+export interface ModelRef {
+    name: string;
+    version: number;
+}
+
+/** A version of a model: what runs it, and its files. */
+export interface ModelVersion {
+    name: string;
+    /** 1, 2, 3…: the order versions were added in. */
+    version: number;
+    /** The plugin that runs it, by name. */
+    plugin: string;
+    /** The plugin's version, at least; null for any. */
+    pluginVersion: string | null;
+    /** The kinds of job it is for, such as ["image.generate", "image.edit"]. */
+    kinds: string[];
+    files: ModelFile[];
+    requirements: Requirements;
+    licence: string | null;
+    /** Defaults for the plugin's settings, which the worker gets with each job. */
+    defaults: Json;
+    /** Where it came from, such as "huggingface:my-org/my-image-model@<commit>". */
+    source: string | null;
+    /** Who added it. */
+    accountId: string | null;
+    keyId: string | null;
+    createdAt: Instant;
+}
+
+/** `GET /pools/{pool}/models`: each of the pool's models, with the version its name points at. */
+export interface Model {
+    name: string;
+    current: ModelVersion;
+    /** How many versions it has. */
+    versions: number;
+    createdAt: Instant;
+    updatedAt: Instant;
+}
+
+/**
+ * `POST /pools/{pool}/models/{name}/versions`, with the pool's owner's account key, a client key of the pool, or an admin's: adds a version and
+ * points the name at it, 201 with the version. A version like the current one in all but who added it changes nothing:
+ * 200 with the current one. A file with no url must be in the pool's file store already.
+ * `GET /pools/{pool}/models/{name}/versions` lists them, newest first; `GET …/versions/{n}` is one.
+ * `PUT /pools/{pool}/models/{name}/current` ({ version }) points the name at another version, with the same keys.
+ * Any key of the pool reads its models; a worker key adds none: a worker reports what it has and runs what it is given.
+ */
+export interface AddModelVersionRequest {
+    plugin: string;
+    pluginVersion?: string | null;
+    kinds: string[];
+    files: { role: string; sha256: Sha256; size: number; url?: string | null }[];
+    requirements?: Requirements;
+    licence?: string | null;
+    defaults?: Json;
+    source?: string | null;
+}
+
+export interface SetCurrentVersionRequest {
+    version: number;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Files, by sha256, held per pool (DESIGN.md, "Files"). R2 stores each file once, but a pool holds a file only once it
 // was uploaded to that pool, and only that pool's keys can learn that it holds it or read it:
-// `HEAD /pools/{pool}/files/{sha256}` and `GET /pools/{pool}/files/{sha256}`.
+// `HEAD /pools/{pool}/files/{sha256}` and `GET /pools/{pool}/files/{sha256}`. The GET takes a Range, to resume a
+// download; with `?redirect=1` it may answer with a redirect to a presigned R2 link instead of the bytes.
 
-/** `POST /pools/{pool}/files`, with a client or worker key: ask to upload a file. */
+/** `POST /pools/{pool}/files`, with any key of the pool: ask to upload a file. */
 export interface UploadRequest {
     sha256: Sha256;
     /** In bytes. */
     size: number;
 }
 
-/** Where to send the bytes: send exactly this request (method, url, headers), with no key. The link may point elsewhere one day (presigned R2 links); the client doesn't change. */
-export interface UploadLink {
+/** One request of an upload: send exactly this (method, url, headers), with no key, and the bytes from `offset`, `length` of them. */
+export interface UploadPart {
     method: "PUT";
     url: string;
     headers: Record<string, string>;
+    offset: number;
+    length: number;
+}
+
+/**
+ * How to upload a file: send each part, in any order; then, if `complete` is given, send it with the ETag header
+ * each part's response carried (`CompleteUploadRequest`). A small file is one part; a big one comes in many.
+ * The links may point at R2 (presigned) or at the server; the client does the same either way.
+ */
+export interface UploadPlan {
+    parts: UploadPart[];
+    complete: { method: "POST"; url: string; headers: Record<string, string> } | null;
     expiresAt: Instant;
+}
+
+export interface CompleteUploadRequest {
+    /** Each part's number (1 for the first) and the ETag its response carried. */
+    parts: { partNumber: number; etag: string }[];
 }
 
 /** `exists` true: the pool already holds the file, and `upload` is null. A file another pool holds is uploaded again: the upload proves the bytes. */
 export interface UploadResponse {
     sha256: Sha256;
     exists: boolean;
-    upload: UploadLink | null;
+    upload: UploadPlan | null;
 }

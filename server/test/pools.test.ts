@@ -3,7 +3,7 @@
 import type { CreatedKey, ErrorResponse, Member, Pool, UploadResponse } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { addMember, adminKey, call, callJson, done, expectJson, getJob, newKey, newPatron, newPool, poolObject, postJob, TestWorker, workerVersion } from "./helpers";
+import { addMember, adminKey, call, callJson, done, expectJson, getJob, newKey, newPatron, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
 
 const sorted = (ids: string[]) => [...ids].sort();
 
@@ -175,7 +175,7 @@ describe("pools", () => {
         const patron = await newPatron();
         const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);
         const stored = await runInDurableObject(poolObject(patron.pool.id), (_, state) => state.storage.sql.exec("select id, version, plugins from workers").toArray());
-        expect(stored).toEqual([{ id: patron.worker.id, version: workerVersion, plugins: JSON.stringify([{ name: "test", kinds: ["test.echo"] }]) }]);
+        expect(stored).toEqual([{ id: patron.worker.id, version: workerVersion, plugins: JSON.stringify([testPlugin]) }]);
         worker.close();
     });
 });

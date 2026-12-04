@@ -2,20 +2,22 @@
 
 import { describe, expect, it } from "vitest";
 import { assign } from "../src/scheduler";
-import type { JobRow, WorkerRow } from "../src/board-store";
-import { done, getJob, machine, newKey, newPatron, postJob, TestWorker, useManualClock } from "./helpers";
+import type { JobRow, ModelVersionRow, WorkerRow } from "../src/board-store";
+import { compareVersions } from "../src/models";
+import { addModel, done, filesOf, getJob, machine, newKey, newPatron, postJob, TestWorker, testPlugin, useManualClock } from "./helpers";
 
 describe("matching, through the server", () => {
     it("offers jobs for the loaded model first, then one on disk, then one to download, with interactive ones before all", async () => {
         const patron = await newPatron();
         await useManualClock(patron.pool.id);
         const kinds = { kind: "test.echo" };
-        const toDownload = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: "model-to-download" });
-        const onDisk = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: "model-on-disk" });
-        const loaded = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: "model-loaded" });
-        const interactive = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: "model-to-download", priority: { class: "interactive", value: 0 } });
+        const [modelToDownload, modelOnDisk, modelLoaded] = await Promise.all(["model-to-download", "model-on-disk", "model-loaded"].map((name) => addModel(patron.pool.id, patron.key.secret, name)));
+        const toDownload = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelToDownload!.name });
+        const onDisk = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelOnDisk!.name });
+        const loaded = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelLoaded!.name });
+        const interactive = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelToDownload!.name, priority: { class: "interactive", value: 0 } });
 
-        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedModel: "model-loaded", modelsOnDisk: ["model-on-disk"] });
+        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedFiles: filesOf(modelLoaded!), filesOnDisk: [...filesOf(modelLoaded!), ...filesOf(modelOnDisk!)] });
         const order: string[] = [];
         for (;;) {
             const offer = await worker.ready();
@@ -51,22 +53,49 @@ describe("matching, through the server", () => {
         const second = await newKey(patron.account.id, "worker", "a second peon");
         const withoutModel = await TestWorker.start(patron.pool.id, patron.worker.secret);
         expect(await withoutModel.ready()).toBeNull();
-        const withModel = await TestWorker.start(patron.pool.id, second.secret, { loadedModel: "my-image-model" });
+        const model = await addModel(patron.pool.id, patron.client.secret, "my-image-model");
+        const withModel = await TestWorker.start(patron.pool.id, second.secret, { loadedFiles: filesOf(model) });
         expect(await withModel.ready()).toBeNull();
 
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: "my-image-model" });
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: model.name });
         expect(posted.worker).toBe(second.id);
         expect((await withModel.expect("offer")).job.id).toBe(posted.id);
         expect(withoutModel.unread).toEqual([]);
         withoutModel.close();
         withModel.close();
     });
+
+    it("offers a job only to a worker with the plugin its model version names, at that version or newer", async () => {
+        const patron = await newPatron();
+        await useManualClock(patron.pool.id);
+        const [older, newer] = await Promise.all([newKey(patron.account.id, "worker", "a peon with an older plugin"), newKey(patron.account.id, "worker", "a peon with a newer plugin")]);
+        const model = await addModel(patron.pool.id, patron.client.secret, "my-image-model", { pluginVersion: "1.10" });
+        const withOther = await TestWorker.start(patron.pool.id, patron.worker.secret, { plugins: [{ ...testPlugin, name: "another-plugin" }] });
+        const withOlder = await TestWorker.start(patron.pool.id, older.secret, { plugins: [{ ...testPlugin, version: "1.9.5" }] });
+        expect([await withOther.ready(), await withOlder.ready()]).toEqual([null, null]);
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: model.name });
+        expect((await getJob(patron.pool.id, patron.client.secret, posted.id)).waiting?.reason).toBe("noPlugin");
+
+        const withNewer = await TestWorker.start(patron.pool.id, newer.secret, { plugins: [{ ...testPlugin, version: "1.10.1" }] });
+        const offer = (await withNewer.ready())!;
+        expect([offer.id, offer.model]).toEqual([posted.id, { name: model.name, version: model.version, plugin: model.plugin, pluginVersion: model.pluginVersion, files: model.files, defaults: model.defaults }]);
+        for (const worker of [withOther, withOlder, withNewer]) worker.close();
+    });
+});
+
+describe("compareVersions", () => {
+    it("compares dotted versions part by part, as numbers", () => {
+        expect([compareVersions("1.10", "1.9"), compareVersions("1.2", "1.2.0"), compareVersions("0.9", "1.0"), compareVersions("2.0.0", "2.0.0")]).toEqual([1, 0, -1, 0]);
+    });
 });
 
 describe("assign", () => {
-    const worker = (id: string, loadedModel: string | null = null): WorkerRow => ({ id, accountId: "an account", connectionId: `connection of ${id}`, version: "0.1.0", plugins: [{ name: "test", kinds: ["test.echo"] }], machine, loadedModel, modelsOnDisk: [], readySince: 0, lastSeenAt: 0 });
+    const version = (name: string): ModelVersionRow => ({ name, version: 1, plugin: testPlugin.name, pluginVersion: null, kinds: testPlugin.kinds, files: [{ role: "weights", sha256: name.repeat(64).slice(0, 64), size: 1, url: null }], requirements: {}, licence: null, defaults: null, source: null, accountId: null, keyId: null, createdAt: 0 });
+    const worker = (id: string, loaded: ModelVersionRow | null = null): WorkerRow => ({
+        id, accountId: "an account", connectionId: `connection of ${id}`, version: "0.1.0", plugins: [testPlugin], machine, loadedFiles: loaded?.files.map((file) => file.sha256) ?? [], filesOnDisk: [], cache: null, readySince: 0, lastSeenAt: 0,
+    });
     const job = (id: string, seq: number, changes: Partial<JobRow> = {}): JobRow => ({
-        id, seq, poolId: "a pool", accountId: "an account", keyId: "a key", kind: "test.echo", input: null, files: [], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, idempotencyKey: null,
+        id, seq, poolId: "a pool", accountId: "an account", keyId: "a key", kind: "test.echo", input: null, files: [], model: null, modelVersion: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, idempotencyKey: null,
         state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: 0, updatedAt: 0, endedAt: null, ...changes,
     });
     const pairs = (offers: ReturnType<typeof assign>) => offers.map((offer) => [offer.worker.id, offer.job.id]);
@@ -78,8 +107,9 @@ describe("assign", () => {
     });
 
     it("gives each job to the worker with its model, whichever has waited longer", () => {
-        const jobs = [job("for x", 1, { model: "x" }), job("for y", 2, { model: "y" })];
-        expect(pairs(assign([worker("has y", "y"), worker("has x", "x")], jobs))).toEqual([["has x", "for x"], ["has y", "for y"]]);
+        const [x, y] = [version("a"), version("b")];
+        const jobs = [job("for x", 1, { model: x.name, modelVersion: x }), job("for y", 2, { model: y.name, modelVersion: y })];
+        expect(pairs(assign([worker("has y", y), worker("has x", x)], jobs))).toEqual([["has x", "for x"], ["has y", "for y"]]);
     });
 
     it("leaves out workers that haven't registered", () => {

@@ -2,10 +2,10 @@
 
 import type { WorkerStatus } from "@taiverns/shared";
 import type { PoolNames } from "../context";
-import { duration } from "../format";
+import { bytes, duration } from "../format";
 import { href } from "../router";
-import { activities } from "../words";
-import { progressText } from "./jobs";
+import { activities, versionLabel } from "../words";
+import { modelLabel, progressText } from "./jobs";
 import { MemoryBar, ProgressBar, Status, Time } from "./ui";
 
 export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatus; poolId: string; names: PoolNames; now: number }) {
@@ -29,7 +29,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                 <a class="worker-job" href={href({ page: "job", poolId, jobId: worker.job.id })}>
                     <div class="worker-job-title">
                         <span class="kind">{worker.job.kind}</span>
-                        {worker.job.model !== null && <span class="model">{worker.job.model}</span>}
+                        {worker.job.model !== null && <span class="model">{modelLabel(worker.job)}</span>}
                     </div>
                     <ProgressBar step={worker.job.progress?.step ?? null} steps={worker.job.progress?.steps ?? null} label={`Progress of ${worker.job.kind}`} />
                     <div class="muted small">{progressText(worker.job)}</div>
@@ -55,11 +55,18 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
             <dl class="worker-facts">
                 <div>
                     <dt>Model loaded</dt>
-                    <dd>{worker.loadedModel ?? <span class="muted">none</span>}</dd>
+                    <dd>{worker.loadedModel === null ? <span class="muted">none of this tAIvern's</span> : <span class="model">{versionLabel(worker.loadedModel)}</span>}</dd>
                 </div>
                 <div>
-                    <dt>Models on disk</dt>
-                    <dd>{worker.modelsOnDisk.length === 0 ? <span class="muted">none</span> : worker.modelsOnDisk.map((model) => <span key={model} class="tag">{model}</span>)}</dd>
+                    <dt>Models in its cache</dt>
+                    <dd>
+                        {worker.modelsOnDisk.length === 0 ? <span class="muted">none of this tAIvern's</span> : worker.modelsOnDisk.map((model) => <span key={versionLabel(model)} class="tag">{versionLabel(model)}</span>)}
+                        {worker.cache !== null && (
+                            <div class="muted small" title="Model files, by hash: a file several models share is kept once. When the cache is full, the least recently used go.">
+                                {worker.filesOnDisk} {worker.filesOnDisk === 1 ? "file" : "files"}, {bytes(worker.cache.usedBytes)} of {bytes(worker.cache.budgetBytes)}
+                            </div>
+                        )}
+                    </dd>
                 </div>
                 <div>
                     <dt>Can run</dt>
@@ -68,13 +75,15 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                             <span class="muted">nothing declared yet</span>
                         ) : (
                             worker.plugins.map((plugin) => (
-                                <span key={plugin.name} class="plugin" title={`The ${plugin.name} plugin`}>
+                                <span key={plugin.name} class="plugin" title={`The ${plugin.name} plugin, version ${plugin.version}`}>
                                     {plugin.kinds.map((kind) => (
                                         <span key={kind} class="tag">
                                             {kind}
                                         </span>
                                     ))}
-                                    <span class="muted small">via {plugin.name}</span>
+                                    <span class="muted small">
+                                        via {plugin.name} {plugin.version}
+                                    </span>
                                 </span>
                             ))
                         )}

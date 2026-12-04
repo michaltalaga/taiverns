@@ -1,7 +1,7 @@
 // What the tests share: calls to the server, a patron with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, CreatedKey, Job, JobEvent, JobOffer, Machine, Member, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, WorkerMessage } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, CreatedKey, Job, JobEvent, JobOffer, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, WorkerMessage } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
@@ -73,6 +73,25 @@ export async function postJob(poolId: string, key: string, job: PostJobRequest):
 
 export async function getJob(poolId: string, key: string, jobId: string): Promise<Job> {
     return expectJson<Job>(200, "GET", `/pools/${poolId}/jobs/${jobId}`, key);
+}
+
+export async function sha256Of(bytes: Uint8Array | string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes);
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The test plugin, as the fake peon declares it. */
+export const testPlugin = { name: "test", version: "1.2.0", kinds: ["test.echo"] };
+
+/** Adds a version of a model to the pool: by default, for the test plugin, with one made-up file to download from a made-up hub. */
+export async function addModel(poolId: string, key: string, name: string, changes: Partial<AddModelVersionRequest> = {}, status = 201): Promise<ModelVersion> {
+    const file = { role: "weights", sha256: await sha256Of(`the weights of ${name}`), size: 1000, url: `https://models.example/${name}/weights.bin` };
+    return expectJson<ModelVersion>(status, "POST", `/pools/${poolId}/models/${name}/versions`, key, { plugin: testPlugin.name, kinds: testPlugin.kinds, files: [file], ...changes });
+}
+
+/** A model version's files' hashes, as a worker reports the ones it has. */
+export function filesOf(version: ModelVersion): string[] {
+    return version.files.map((file) => file.sha256);
 }
 
 export function poolObject(poolId: string): DurableObjectStub<PoolObject> {
@@ -150,7 +169,7 @@ export const machine: Machine = { gpus: [{ name: "a test GPU", backends: ["cuda"
 
 export const workerVersion = "0.1.0";
 
-export const record: RunRecord = { plugin: "test", workerVersion, model: null, seed: 42, parameters: { steps: 3 }, timings: { run: 1500 } };
+export const record: RunRecord = { plugin: "test", pluginVersion: "1.2.0", workerVersion, model: null, seed: 42, parameters: { steps: 3 }, timings: { run: 1500 } };
 
 /** A fake peon on the other end of `GET /pools/{pool}/workers/connect`. */
 export class TestWorker {
@@ -186,7 +205,7 @@ export class TestWorker {
     }
 
     async register(options: Partial<Omit<Extract<WorkerMessage, { type: "register" }>, "type">> = {}): Promise<void> {
-        this.send({ type: "register", workerVersion, plugins: [{ name: "test", kinds: ["test.echo"] }], machine, loadedModel: null, modelsOnDisk: [], ...options });
+        this.send({ type: "register", workerVersion, plugins: [testPlugin], machine, loadedFiles: [], filesOnDisk: [], cache: null, ...options });
         await this.expect("registered");
     }
 
@@ -206,7 +225,7 @@ export class TestWorker {
     }
 
     async heartbeat(job: { id: string; attempt: number; progress?: Progress | null } | null): Promise<Extract<ServerMessage, { type: "heartbeatAck" }>> {
-        this.send({ type: "heartbeat", job: job === null ? null : { progress: null, ...job }, loadedModel: null, freeMemory: { ramGb: 20, vramGb: [7] } });
+        this.send({ type: "heartbeat", job: job === null ? null : { progress: null, ...job }, loadedFiles: [], freeMemory: { ramGb: 20, vramGb: [7] } });
         return this.expect("heartbeatAck");
     }
 

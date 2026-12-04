@@ -8,6 +8,8 @@ export interface Principal {
     role: Role;
     accountId: string | null;
     keyId: string | null;
+    /** Whether the key's account owns the pool it calls: set when the directory authorizes a call to a pool. */
+    ownsPool?: boolean;
 }
 
 /** The header in which the Cloudflare Worker hands a pool's Durable Object the principal it checked. Only the Cloudflare Worker reaches the Durable Objects, and it overwrites any such header a caller sends. */

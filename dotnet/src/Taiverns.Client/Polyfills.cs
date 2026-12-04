@@ -9,3 +9,18 @@ namespace System.Runtime.CompilerServices
 }
 
 #endif
+
+#if !NET
+namespace Taiverns.Client
+{
+    /// <summary>Lets <c>foreach (var (key, value) in dictionary)</c> compile on .NET Standard 2.0.</summary>
+    internal static class KeyValuePairs
+    {
+        public static void Deconstruct<TKey, TValue>(this KeyValuePair<TKey, TValue> pair, out TKey key, out TValue value)
+        {
+            key = pair.Key;
+            value = pair.Value;
+        }
+    }
+}
+#endif

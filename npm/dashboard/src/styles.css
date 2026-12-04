@@ -1347,3 +1347,17 @@ a:focus-visible,
     color: var(--accent);
     font-weight: 500;
 }
+
+.model-version {
+    margin: 0.25rem 0;
+}
+
+.model-files {
+    list-style: none;
+    margin: 0.35rem 0;
+    padding: 0;
+}
+
+.model-files li {
+    margin: 0.15rem 0;
+}

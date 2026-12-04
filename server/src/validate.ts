@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AddMemberRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
+import type { AddMemberRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 
@@ -22,6 +22,18 @@ export interface Failure {
     attempt: number;
     error: JobError;
     record: RunRecord | null;
+}
+
+/** A model version as added, with every default filled in. */
+export interface NewModelVersion {
+    plugin: string;
+    pluginVersion: string | null;
+    kinds: string[];
+    files: ModelFile[];
+    requirements: Requirements;
+    licence: string | null;
+    defaults: Json;
+    source: string | null;
 }
 
 export const defaultMaxAttempts = 3;
@@ -86,9 +98,46 @@ export function parseAddMember(body: unknown): AddMemberRequest {
     return { accountId: string(object(body, "the member").accountId, "accountId") };
 }
 
+/** The most a file may weigh: R2's limit for one object. */
+export const maxFileBytes = 5 * 1024 ** 4;
+
 export function parseUpload(body: unknown): UploadRequest {
     const fields = object(body, "the upload");
-    return { sha256: sha256(fields.sha256, "sha256"), size: number(fields.size, "size", { integer: true, min: 0 }) };
+    return { sha256: sha256(fields.sha256, "sha256"), size: number(fields.size, "size", { integer: true, min: 0, max: maxFileBytes }) };
+}
+
+export function parseCompleteUpload(body: unknown): CompleteUploadRequest {
+    const fields = object(body, "the parts");
+    return {
+        parts: array(fields.parts, "parts", (value, path) => {
+            const part = object(value, path);
+            return { partNumber: number(part.partNumber, `${path}.partNumber`, { integer: true, min: 1, max: 10_000 }), etag: string(part.etag, `${path}.etag`) };
+        }, 10_000),
+    };
+}
+
+export function parseAddModelVersion(body: unknown): NewModelVersion {
+    const fields = object(body, "the model version");
+    const files = array(fields.files, "files", modelFile, 100);
+    if (files.length === 0) throw new BoardError("invalid", "files must name at least one file.");
+    const kinds = array(fields.kinds, "kinds", (value, path) => string(value, path));
+    if (kinds.length === 0) throw new BoardError("invalid", "kinds must name at least one kind of job.");
+    const defaults = (fields.defaults ?? null) as Json;
+    if (JSON.stringify(defaults).length > 100_000) throw new BoardError("invalid", "defaults may be at most 100000 characters of JSON.");
+    return {
+        plugin: string(fields.plugin, "plugin"),
+        pluginVersion: nullable(fields.pluginVersion, "pluginVersion", (value, path) => string(value, path, 50)),
+        kinds,
+        files,
+        requirements: optional(fields.requirements, "requirements", {}, requirements),
+        licence: nullable(fields.licence, "licence", (value, path) => string(value, path)),
+        defaults,
+        source: nullable(fields.source, "source", (value, path) => string(value, path, 1000)),
+    };
+}
+
+export function parseSetCurrentVersion(body: unknown): number {
+    return number(object(body, "the version").version, "version", { integer: true, min: 1 });
 }
 
 /** A page of jobs, as `GET /pools/{pool}/jobs?state=…&before=…&limit=…` asks for it. */
@@ -125,8 +174,9 @@ export function parseWorkerMessage(text: string): WorkerMessage {
                 workerVersion: string(fields.workerVersion, "workerVersion"),
                 plugins: array(fields.plugins, "plugins", plugin),
                 machine: machine(fields.machine, "machine"),
-                loadedModel: nullable(fields.loadedModel, "loadedModel", (value, path) => string(value, path)),
-                modelsOnDisk: optional(fields.modelsOnDisk, "modelsOnDisk", [], (value, path) => array(value, path, (item, itemPath) => string(item, itemPath), 10_000)),
+                loadedFiles: optional(fields.loadedFiles, "loadedFiles", [], (value, path) => array(value, path, sha256, 100)),
+                filesOnDisk: optional(fields.filesOnDisk, "filesOnDisk", [], (value, path) => array(value, path, sha256, 100_000)),
+                cache: nullable(fields.cache, "cache", cacheUse),
             };
         case "ready":
             return { type: "ready" };
@@ -137,7 +187,7 @@ export function parseWorkerMessage(text: string): WorkerMessage {
                     const job = object(value, path);
                     return { id: string(job.id, `${path}.id`), attempt: attempt(job.attempt, `${path}.attempt`), progress: nullable(job.progress, `${path}.progress`, progress) };
                 }),
-                loadedModel: nullable(fields.loadedModel, "loadedModel", (value, path) => string(value, path)),
+                loadedFiles: optional(fields.loadedFiles, "loadedFiles", [], (value, path) => array(value, path, sha256, 100)),
                 freeMemory: freeMemory(fields.freeMemory, "freeMemory"),
             };
         case "busy":
@@ -190,6 +240,7 @@ function runRecord(value: unknown, path: string): RunRecord {
     const fields = object(value, path);
     return {
         plugin: string(fields.plugin, `${path}.plugin`),
+        pluginVersion: nullable(fields.pluginVersion, `${path}.pluginVersion`, (item, itemPath) => string(item, itemPath, 50)),
         workerVersion: string(fields.workerVersion, `${path}.workerVersion`),
         model: nullable(fields.model, `${path}.model`, (item, itemPath) => {
             const model = object(item, itemPath);
@@ -206,7 +257,34 @@ function runRecord(value: unknown, path: string): RunRecord {
 
 function plugin(value: unknown, path: string): Plugin {
     const fields = object(value, path);
-    return { name: string(fields.name, `${path}.name`), kinds: array(fields.kinds, `${path}.kinds`, (item, itemPath) => string(item, itemPath)) };
+    return { name: string(fields.name, `${path}.name`), version: string(fields.version, `${path}.version`, 50), kinds: array(fields.kinds, `${path}.kinds`, (item, itemPath) => string(item, itemPath)) };
+}
+
+function cacheUse(value: unknown, path: string): CacheUse {
+    const fields = object(value, path);
+    return { usedBytes: number(fields.usedBytes, `${path}.usedBytes`, { integer: true, min: 0 }), budgetBytes: number(fields.budgetBytes, `${path}.budgetBytes`, { integer: true, min: 0 }) };
+}
+
+function modelFile(value: unknown, path: string): ModelFile {
+    const fields = object(value, path);
+    return {
+        role: string(fields.role, `${path}.role`, 100),
+        sha256: sha256(fields.sha256, `${path}.sha256`),
+        size: number(fields.size, `${path}.size`, { integer: true, min: 0, max: maxFileBytes }),
+        url: nullable(fields.url, `${path}.url`, url),
+    };
+}
+
+function url(value: unknown, path: string): string {
+    const text = string(value, path, 2000);
+    let parsed: URL;
+    try {
+        parsed = new URL(text);
+    } catch {
+        throw new BoardError("invalid", `${path} must be an http or https URL.`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new BoardError("invalid", `${path} must be an http or https URL.`);
+    return text;
 }
 
 function machine(value: unknown, path: string): Machine {

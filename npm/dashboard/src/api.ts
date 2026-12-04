@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any patron's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, BoardView, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Pool } from "@taiverns/shared";
+import type { Account, BoardView, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -61,6 +61,10 @@ export const api = {
     },
     job: (poolId: string, id: string) => call<Job>("GET", `${pool(poolId)}/jobs/${encodeURIComponent(id)}`),
     cancel: (poolId: string, id: string) => call<Job>("POST", `${pool(poolId)}/jobs/${encodeURIComponent(id)}/cancel`),
+
+    models: (poolId: string) => call<Model[]>("GET", `${pool(poolId)}/models`),
+    modelVersions: (poolId: string, name: string) => call<ModelVersion[]>("GET", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`),
+    setCurrentVersion: (poolId: string, name: string, version: number) => call<Model>("PUT", `${pool(poolId)}/models/${encodeURIComponent(name)}/current`, { version }),
 
     /** A file's bytes; the call carries the key, so the dashboard can't simply link to it. */
     file: async (poolId: string, sha256: string) => (await request("GET", `${pool(poolId)}/files/${sha256}`)).blob(),

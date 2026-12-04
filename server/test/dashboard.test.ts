@@ -2,7 +2,7 @@
 
 import type { BoardView, ErrorResponse, Job, JobPage, Key, Me, Member } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addMember, adminKey, call, callJson, done, expectJson, getJob, machine, newPatron, postJob, TestWorker, useManualClock } from "./helpers";
+import { addMember, addModel, adminKey, call, callJson, done, expectJson, filesOf, getJob, machine, newPatron, postJob, sha256Of, TestWorker, useManualClock } from "./helpers";
 
 const board = (poolId: string, key: string) => expectJson<BoardView>(200, "GET", `/pools/${poolId}/board`, key);
 
@@ -65,14 +65,18 @@ describe("the dashboard's reads", () => {
     it("shows what each worker is doing, its job and how its attempts ended", async () => {
         const patron = await newPatron();
         const clock = await useManualClock(patron.pool.id);
-        const model = "my-image-model";
-        const modelsOnDisk = [model, "my-other-model"];
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model });
-        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedModel: model, modelsOnDisk });
+        const model = await addModel(patron.pool.id, patron.key.secret, "my-image-model");
+        const other = await addModel(patron.pool.id, patron.key.secret, "my-other-model");
+        const unknownFile = await sha256Of("a file of another pool's model");
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: model.name });
+        const cache = { usedBytes: 3000, budgetBytes: 10_000 };
+        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedFiles: filesOf(model), filesOnDisk: [...filesOf(model), ...filesOf(other), unknownFile], cache });
         const offer = (await worker.ready())!;
         let view = await board(patron.pool.id, patron.key.secret);
         const [leased] = view.workers;
-        expect([leased?.id, leased?.activity, leased?.job?.id, leased?.job?.state, leased?.loadedModel, leased?.modelsOnDisk]).toEqual([patron.worker.id, "working", posted.id, "leased", model, modelsOnDisk]);
+        const ref = (version: typeof model) => ({ name: version.name, version: version.version });
+        expect([leased?.id, leased?.activity, leased?.job?.id, leased?.job?.state, leased?.loadedModel]).toEqual([patron.worker.id, "working", posted.id, "leased", ref(model)]);
+        expect([leased?.modelsOnDisk, leased?.filesOnDisk, leased?.cache]).toEqual([[ref(model), ref(other)], 3, cache]);
 
         const progress = { stage: "run", step: 2, steps: 4, message: "halfway", preview: null };
         await worker.heartbeat({ id: offer.id, attempt: 1, progress });

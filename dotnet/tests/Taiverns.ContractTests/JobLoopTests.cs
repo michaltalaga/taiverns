@@ -37,6 +37,16 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         return (patron, pool, await patron.NewClientAsync(pool));
     }
 
+    /// <summary>A model of the pool for the test plugin, with one small made-up file uploaded to the pool's store.</summary>
+    private async Task<ModelVersion> AddTestModelAsync(TaivernsClient client)
+    {
+        var weights = new FileInfo(Path.GetTempFileName());
+        await File.WriteAllTextAsync(weights.FullName, $"the weights of a test model for {client.Pool}", Cancellation);
+        return await client.AddLocalModelAsync("my-test-model", new Dictionary<string, FileInfo> { ["weights"] = weights }, new NewModelVersion("test", [TestPlugin.Kind], []), cancellation: Cancellation);
+    }
+
+    private static string ModelId(ModelVersion model) => $"{model.Name}@{model.Version}";
+
     [Fact]
     public async Task A_job_goes_to_the_worker_and_its_loot_comes_back()
     {
@@ -46,15 +56,16 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var picture = new FileInfo(Path.GetTempFileName());
         await File.WriteAllBytesAsync(picture.FullName, bytes, Cancellation);
         var (text, steps, seed) = ("turn it into a watercolour", 4, 42L);
+        var model = await AddTestModelAsync(client);
 
-        var job = await client.PostAsync(TestPlugin.Kind, new { text, steps, stepMs = 400, seed }, [picture], new JobOptions(Model: RunningWorker.ModelId), Cancellation);
+        var job = await client.PostAsync(TestPlugin.Kind, new { text, steps, stepMs = 400, seed }, [picture], new JobOptions(Model: model.Name), Cancellation);
         var progress = new List<Progress>();
         await foreach (var reported in job.ProgressAsync(Cancellation)) progress.Add(reported);
         var result = await job.ResultAsync(Cancellation);
 
         Assert.Equal(JobState.Succeeded, job.Job.State);
         Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
-        Assert.Equal(RunningWorker.ModelId, result.Output["model"]!.GetValue<string>());
+        Assert.Equal(ModelId(model), result.Output["model"]!.GetValue<string>());
         Assert.NotEmpty(progress);
         Assert.All(progress, reported => Assert.Equal(steps, reported.Steps));
         Assert.Equal(progress.Select(reported => reported.Step).Order(), progress.Select(reported => reported.Step));
@@ -63,9 +74,9 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal(bytes, await File.ReadAllBytesAsync(output.FullName, Cancellation));
         var attempt = Assert.Single(job.Job.Attempts);
         Assert.Equal(AttemptOutcome.Succeeded, attempt.Outcome);
-        Assert.Equal((PluginNames.Of(worker.Plugin), seed, RunningWorker.ModelId), (attempt.Record!.Plugin, attempt.Record.Seed, attempt.Record.Model!.Id));
+        Assert.Equal((PluginNames.Of(worker.Plugin), worker.Plugin.Version, seed, ModelId(model)), (attempt.Record!.Plugin, attempt.Record.PluginVersion, attempt.Record.Seed, attempt.Record.Model!.Id));
         Assert.Equal(steps, attempt.Record.Parameters!["steps"]!.GetValue<int>());
-        Assert.Equal([RunningWorker.ModelId], worker.Plugin.Loaded);
+        Assert.Equal([ModelId(model)], worker.Plugin.Loaded);
     }
 
     [Fact]
@@ -73,11 +84,12 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     {
         var (patron, pool, client) = await NewPoolAsync("one model");
         var worker = await StartWorkerAsync(patron, pool);
+        var model = await AddTestModelAsync(client);
 
-        await (await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: RunningWorker.ModelId), Cancellation)).ResultAsync(Cancellation);
-        await (await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: RunningWorker.ModelId), Cancellation)).ResultAsync(Cancellation);
+        await (await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: model.Name), Cancellation)).ResultAsync(Cancellation);
+        await (await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: model.Name), Cancellation)).ResultAsync(Cancellation);
 
-        Assert.Equal([RunningWorker.ModelId], worker.Plugin.Loaded);
+        Assert.Equal([ModelId(model)], worker.Plugin.Loaded);
         Assert.Equal(0, worker.Plugin.Unloads);
     }
 
