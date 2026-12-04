@@ -1,4 +1,4 @@
-// A pool's models (DESIGN.md, "Models"; CONTEXT.md, decision 26). Each tAIvern has its own list, kept on its board, so
+// A pool's models (DESIGN.md, "Models"; CONTEXT.md, decision 27). Each tAIvern has its own list, kept on its board, so
 // that a job is resolved to a model version in the same step that posts it. A model's name is only a label, like a
 // Docker tag: it points at one of the model's versions, and adding a version moves it. Versions are never changed or
 // removed, so that an old job can be replayed with exactly what it ran with.
