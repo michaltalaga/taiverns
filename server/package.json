@@ -10,7 +10,8 @@
     "deploy": "wrangler deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
-    "walkthrough": "node scripts/walkthrough.mjs"
+    "walkthrough": "node scripts/walkthrough.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
     "@taiverns/shared": "0.0.0"

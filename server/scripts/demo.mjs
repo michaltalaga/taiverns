@@ -1,0 +1,289 @@
+// Fills a running server with a demo, to look at the dashboard with: two patrons, their tAIverns, quest givers and
+// peons, finished quests with loot, a failed and a cancelled one, quests that wait for different reasons, and a peon
+// that keeps working through the queue while a quest giver keeps posting. Fake peons and fake loot: no GPU needed.
+//
+//   npx wrangler dev                 (in server/, with ADMIN_KEY=… in server/.dev.vars)
+//   npm run demo -w server           (from the repository's root), then open the address it prints
+//
+// It runs until stopped (Ctrl+C). TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY (default: the one in
+// server/.dev.vars) say where and how. Each run adds new patrons: restart `wrangler dev` with a clean .wrangler/ to start over.
+
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { crc32, deflateSync } from "node:zlib";
+
+const server = process.env.TAIVERNS_URL ?? "http://localhost:8787";
+const adminKey = process.env.ADMIN_KEY ?? devVar("ADMIN_KEY");
+
+function devVar(name) {
+    const text = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8");
+    const line = text.split(/\r?\n/).find((candidate) => candidate.startsWith(`${name}=`));
+    if (line === undefined) throw new Error(`Set ${name}, or put ${name}=… in server/.dev.vars.`);
+    return line.slice(name.length + 1).trim();
+}
+
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function call(method, path, key, body) {
+    const response = await fetch(server + path, { method, headers: { Authorization: `Bearer ${key}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
+    return text === "" ? null : JSON.parse(text);
+}
+
+async function upload(poolId, key, bytes) {
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const asked = await call("POST", `/pools/${poolId}/files`, key, { sha256, size: bytes.length });
+    if (asked.upload !== null) {
+        const response = await fetch(asked.upload.url, { method: asked.upload.method, headers: asked.upload.headers, body: bytes });
+        if (!response.ok) throw new Error(`Upload: ${response.status} ${await response.text()}`);
+    }
+    return sha256;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pictures, drawn here so that the loot has something to show: a PNG from a function of each pixel.
+
+function png(width, height, pixel) {
+    const rows = Buffer.alloc((width * 3 + 1) * height);
+    for (let y = 0; y < height; y++) {
+        rows[y * (width * 3 + 1)] = 0;
+        for (let x = 0; x < width; x++) rows.set(pixel(x / width, y / height).map((value) => Math.max(0, Math.min(255, Math.round(value)))), y * (width * 3 + 1) + 1 + x * 3);
+    }
+    const chunk = (type, data) => {
+        const length = Buffer.alloc(4);
+        length.writeUInt32BE(data.length);
+        const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32BE(crc32(body));
+        return Buffer.concat([length, body, crc]);
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    header.set([8, 2, 0, 0, 0], 8);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** A hillside under a sky: the photo a quest giver sends. */
+function photo() {
+    return png(256, 192, (x, y) => {
+        const hill = 0.62 + 0.08 * Math.sin(x * 7) + 0.05 * Math.sin(x * 17 + 1);
+        if (y < hill) return [90 + 120 * y, 150 + 80 * y, 235 - 40 * y];
+        return [60 + 40 * Math.sin(x * 40), 120 + 50 * (y - hill), 60];
+    });
+}
+
+/** The same hillside, softened into colour washes, different for each seed: the loot. */
+function painting(seed) {
+    const hue = (seed % 7) / 7;
+    return png(256, 192, (x, y) => {
+        const wash = Math.sin((x + y) * 9 + seed) * 18 + Math.sin(x * 23 - y * 5) * 10;
+        const hill = 0.6 + 0.1 * Math.sin(x * 6 + seed);
+        const sky = [250 - 60 * y + wash, 205 - 30 * y + 40 * hue + wash, 160 + 60 * y - 50 * hue];
+        const land = [120 + 70 * hue + wash, 150 - 30 * hue + wash, 90 + wash];
+        return y < hill ? sky : land;
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A fake peon over the WebSocket, as the real one will speak.
+
+class Peon {
+    /** `mode` says what it does when free: "work" takes quests, "idle" waits for one it can run, "busy" takes none (it serves another tAIvern). */
+    constructor(name, poolId, key, registration, mode) {
+        this.name = name;
+        this.poolId = poolId;
+        this.key = key;
+        this.registration = registration;
+        this.mode = mode;
+        this.received = [];
+        this.waiters = [];
+        this.job = null;
+        this.loadedModel = registration.loadedModel;
+    }
+
+    /** Connects and registers; reconnects whenever the connection drops, as when `wrangler dev` reloads. */
+    async connect() {
+        for (;;) {
+            try {
+                await this.open();
+                return;
+            } catch {
+                await sleep(1000);
+            }
+        }
+    }
+
+    async open() {
+        const socket = new WebSocket(`${server.replace(/^http/, "ws")}/pools/${this.poolId}/workers/connect`, { headers: { Authorization: `Bearer ${this.key}` } });
+        socket.addEventListener("message", (event) => this.deliver(JSON.parse(event.data)));
+        await new Promise((resolve, reject) => {
+            socket.addEventListener("open", resolve, { once: true });
+            socket.addEventListener("error", () => reject(new Error(`${this.name} couldn't connect.`)), { once: true });
+        });
+        this.socket = socket;
+        socket.addEventListener("close", () => {
+            clearInterval(this.heartbeats);
+            setTimeout(() => void this.reconnect(), 1000);
+        });
+        this.send({ type: "register", ...this.registration, loadedModel: this.loadedModel });
+        await this.expect("registered");
+        this.heartbeats = setInterval(() => this.heartbeat(), 10_000);
+    }
+
+    /** Back after a drop: it goes on with its quest, if it has one, and otherwise says again what it does. */
+    async reconnect() {
+        await this.connect();
+        if (this.mode === "busy") this.send({ type: "busy" });
+        else if (this.job === null) this.send({ type: "ready" });
+        else this.heartbeat();
+    }
+
+    send(message) {
+        if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    }
+
+    /** Hands a message to whoever waits for its type; keeps it for later otherwise. Acks nobody waits for are dropped. */
+    deliver(message) {
+        const index = this.waiters.findIndex((waiter) => waiter.types.includes(message.type));
+        if (index >= 0) this.waiters.splice(index, 1)[0].resolve(message);
+        else if (message.type === "error") console.error(`${this.name}: ${message.message}`);
+        else if (message.type === "offer" || message.type === "cancel") this.received.push(message);
+    }
+
+    expect(...types) {
+        const index = this.received.findIndex((message) => types.includes(message.type));
+        if (index >= 0) return Promise.resolve(this.received.splice(index, 1)[0]);
+        return new Promise((resolve) => this.waiters.push({ types, resolve }));
+    }
+
+    heartbeat(progress = null) {
+        const free = this.registration.machine;
+        this.send({ type: "heartbeat", job: this.job === null ? null : { id: this.job.id, attempt: this.job.attempt, progress }, loadedModel: this.loadedModel, freeMemory: { ramGb: free.ramFreeGb, vramGb: free.gpus.map((gpu) => gpu.vramFreeGb) } });
+    }
+
+    /** Says it is free, and waits for a quest. */
+    async take() {
+        this.send({ type: "ready" });
+        const message = await this.expect("offer");
+        this.job = message.job;
+        return this.job;
+    }
+
+    async idle() {
+        this.send({ type: "ready" });
+        await this.expect("waiting", "offer");
+    }
+
+    async busy() {
+        this.send({ type: "busy" });
+        await this.expect("busyAck");
+    }
+
+    /** Works through a quest in steps, then hands in a painting as its loot. */
+    async run(steps, stepMs, stage = "denoise") {
+        const job = this.job;
+        this.loadedModel = job.model;
+        this.heartbeat({ stage: "load", step: null, steps: null, message: `loading ${job.model ?? "the plugin"}`, preview: null });
+        await sleep(stepMs);
+        for (let step = 1; step <= steps; step++) {
+            this.heartbeat({ stage, step, steps, message: null, preview: null });
+            await sleep(stepMs);
+        }
+        const seed = 1000 + Math.floor(Math.random() * 9000);
+        const record = { plugin: "stable-diffusion-cpp", workerVersion: "0.1.0", model: { id: job.model, files: [createHash("sha256").update(`${job.model} weights`).digest("hex")] }, seed, parameters: { steps, cfg: 4.5, sampler: "euler", width: 256, height: 192 }, timings: { load: stepMs, run: steps * stepMs } };
+        try {
+            const loot = await upload(this.poolId, this.key, painting(seed));
+            await call("POST", `/pools/${this.poolId}/jobs/${job.id}/done`, this.key, { attempt: job.attempt, result: { output: { width: 256, height: 192, seed }, files: [loot] }, record });
+        } catch (error) {
+            console.error(`${this.name}: ${error.message}`);
+        }
+        this.job = null;
+    }
+
+    async fail(message) {
+        const job = this.job;
+        await sleep(800);
+        await call("POST", `/pools/${this.poolId}/jobs/${job.id}/failed`, this.key, { attempt: job.attempt, error: { code: "badInput", message, retryable: false }, record: { plugin: "stable-diffusion-cpp", workerVersion: "0.1.0", model: null, seed: null, parameters: {}, timings: { read: 40 } } });
+        this.job = null;
+    }
+}
+
+const gpu = (name, vram, free) => ({ name, backends: ["cuda", "vulkan"], vramTotalGb: vram, vramFreeGb: free });
+const imagePlugin = { name: "stable-diffusion-cpp", kinds: ["image.generate", "image.edit"] };
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+console.log(`Filling ${server} with a demo…`);
+const ada = await call("POST", "/accounts", adminKey, { name: "Ada" });
+const adaKey = await call("POST", `/accounts/${ada.id}/keys`, adminKey, { role: "account", name: "Ada's browser" });
+const bram = await call("POST", "/accounts", adminKey, { name: "Bram" });
+const bramKey = await call("POST", `/accounts/${bram.id}/keys`, adminKey, { role: "account", name: "Bram's browser" });
+
+const lab = await call("POST", "/pools", adaKey.secret, { name: "Home lab" });
+await call("POST", "/pools", adaKey.secret, { name: "Night batch" });
+await call("POST", "/pools", bramKey.secret, { name: "Open studio", public: true });
+await call("POST", `/pools/${lab.id}/members`, adaKey.secret, { accountId: bram.id });
+
+const key = (owner, role, name, pool) => call("POST", `/accounts/${owner.account.id}/keys`, owner.secret, { role, name, pool });
+const adaOwner = { account: ada, secret: adaKey.secret };
+const bramOwner = { account: bram, secret: bramKey.secret };
+const photoApp = await key(adaOwner, "client", "photo-app", lab.id);
+const notesSearch = await key(bramOwner, "client", "notes-search", lab.id);
+const desktopKey = await key(adaOwner, "worker", "desktop-gpu");
+const laptopKey = await key(adaOwner, "worker", "laptop");
+const rigKey = await key(bramOwner, "worker", "bram-rig");
+await key(adaOwner, "worker", "old-server");
+
+const desktop = new Peon("desktop-gpu", lab.id, desktopKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin, { name: "test", kinds: ["test.echo"] }], machine: { gpus: [gpu("a 12 GB GPU", 12, 3.4)], ramTotalGb: 32, ramFreeGb: 11.5 }, loadedModel: null, modelsOnDisk: ["my-image-model", "my-edit-model"] }, "work");
+const laptop = new Peon("laptop", lab.id, laptopKey.secret, { workerVersion: "0.1.0", plugins: [{ name: "onnx", kinds: ["image.embed"] }], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedModel: "my-embedding-model", modelsOnDisk: ["my-embedding-model"] }, "idle");
+const rig = new Peon("bram-rig", lab.id, rigKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin], machine: { gpus: [gpu("a 16 GB GPU", 16, 9.1)], ramTotalGb: 64, ramFreeGb: 40 }, loadedModel: "my-image-model", modelsOnDisk: ["my-image-model"] }, "busy");
+
+const input = await upload(lab.id, photoApp.secret, photo());
+const post = (giver, job) => call("POST", `/pools/${lab.id}/jobs`, giver.secret, job);
+const edit = (prompt, extra = {}) => post(photoApp, { kind: "image.edit", model: "my-edit-model", input: { prompt, strength: 0.6 }, files: [input], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
+const generate = (prompt, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", input: { prompt, width: 256, height: 192 }, requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
+
+console.log("Finished quests…");
+await desktop.connect();
+for (const prompt of ["turn it into a watercolour", "make it autumn", "add a lighthouse on the hill"]) {
+    await edit(prompt);
+    await desktop.take();
+    await desktop.run(4, 400);
+}
+await edit("a picture it can't read", { input: { prompt: "use the attached picture", strength: 2 } });
+await desktop.take();
+await desktop.fail("strength must be between 0 and 1, not 2.");
+const cancelled = await generate("a castle at night");
+await call("POST", `/pools/${lab.id}/jobs/${cancelled.id}/cancel`, photoApp.secret);
+
+console.log("Peons online, and quests waiting…");
+await rig.connect();
+await rig.busy();
+await laptop.connect();
+await laptop.idle();
+await edit("turn it into an oil painting", { priority: { class: "interactive", value: 0 } });
+await desktop.take();
+const working = desktop.run(40, 1500);
+await generate("a harbour at dawn");
+await generate("a market in the rain", { priority: { class: "batch", value: 5 } });
+await post(notesSearch, { kind: "mesh.generate", model: "my-3d-model", input: { image: input } });
+await edit("print it as a poster", { requirements: { gpu: ["cuda"], vramGb: 24 } });
+await generate("a lantern-lit street");
+
+console.log(`
+The demo is running. Open ${server}/ and paste a patron key:
+
+  Ada (owns "Home lab")   ${adaKey.secret}
+  Bram (a fellow patron)  ${bramKey.secret}
+
+desktop-gpu works through the queue; photo-app posts a new quest now and then. Ctrl+C to stop.`);
+
+await working;
+let posted = 0;
+setInterval(() => void generate(`a scene for the gallery, number ${++posted}`).catch((error) => console.error(error.message)), 45_000);
+for (;;) {
+    await desktop.take();
+    await desktop.run(20, 1500);
+}

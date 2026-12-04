@@ -7,7 +7,7 @@ One queue for every AI job of every project, run by thin workers on any machine 
 - **Built so it can one day be public and open source:** an AI Horde for any AI task, with reputation and badges.
 - **No use case is assumed:** each kind of job is a plugin and a client call.
 
-**Status:** designed, and step 1a (the server) begun. The design docs are committed; the repository has no remote yet.
+**Status:** designed; the server's side of steps 1a and 1b, and the dashboard, built. The peon (`Taiverns.Worker`) and the clients are next.
 
 ## Read first
 
