@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 
-export type PoolTab = "board" | "workers" | "models" | "jobs" | "members";
+export type PoolTab = "board" | "workers" | "models" | "jobs" | "members" | "storage";
 
 export type Route =
     | { page: "home" }
@@ -13,7 +13,7 @@ export type Route =
     | { page: "accounts" }
     | { page: "notFound" };
 
-const tabs: readonly PoolTab[] = ["board", "workers", "models", "jobs", "members"];
+const tabs: readonly PoolTab[] = ["board", "workers", "models", "jobs", "members", "storage"];
 
 export function parseRoute(hash: string): Route {
     const parts = hash.replace(/^#\/?/, "").split("/").filter((part) => part !== "").map(decodeURIComponent);
