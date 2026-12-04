@@ -342,6 +342,8 @@ const result = await job.result<ImageEditResult>();
 
 What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taiverns.Kinds.Image`, and an npm twin once a Node project needs one), and nothing in the server.
 
+`Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
+
 ## How a project moves over
 
 Take a project that runs its own engine today.
@@ -418,7 +420,8 @@ npm/
 package.json      npm workspaces: server, npm/*
 ```
 
-- `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10); `npm install` at the top covers the server and the npm packages.
+- `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
+- `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for .NET Standard 2.0 alone, so the worker and the contract tests run on that build. Run it as well as the plain `dotnet test`.
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
 - `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with patrons, fake peons and quests to look at in the dashboard.

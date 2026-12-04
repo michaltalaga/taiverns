@@ -1,8 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <Description>Post AI jobs to a tAIvern, follow them and collect their results.</Description>
+    <!-- netstandard2.0 reaches .NET Framework 4.6.1+, every .NET Core and .NET, Unity and Mono; net10.0 keeps the modern runtime free of the packages below (CONTEXT.md, decision 25). -->
+    <TargetFramework />
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <!-- An SDK older than 11 can't build net11.0 (NETSDK1045), so only a .NET 11 SDK adds it. -->
+    <TargetFrameworks Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '11.0'))">$(TargetFrameworks);net11.0</TargetFrameworks>
+    <!-- `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for that alone, so the worker and the contract tests run on it. -->
+    <TargetFrameworks Condition="'$(ClientTargetFramework)' != ''">$(ClientTargetFramework)</TargetFrameworks>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Taiverns.Worker" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Text.Json" Version="10.0.15" />
+    <PackageReference Include="System.Net.Http.Json" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
   </ItemGroup>
 </Project>

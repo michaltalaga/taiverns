@@ -220,6 +220,20 @@ Each was met in practice before tAIverns was thought of:
     - **It replaces:** a status line in CLAUDE.md, a dated "Status" log at the end of this document, and "Built" notes under the steps of DESIGN.md's plan.
     - **Why:** they repeated the code and the history, they were the part most likely to fall out of step with the code, so work had to check the code anyway, and every change edited the same lines, so two branches open at once always conflicted there. In the maintainer's words: "the code itself is the status".
     - **Kept:** the decisions and their reasons (here), the design, the plan's order and the open questions (DESIGN.md).
+25. **`Taiverns.Client` targets .NET Standard 2.0 as well as .NET 10 and .NET 11**, so that any .NET project can post quests: .NET Framework 4.6.1 and later, every .NET Core and .NET, Mono and Unity. The kinds' packages of contracts (`Taiverns.Kinds.Image`) follow it, since a project that posts a kind needs its types.
+    - **It replaces** .NET 10 only, which the client had from the shared build settings, like the rest of the .NET code.
+    - **Why:** goal 2 is that any project gets AI work by adding a client call, and the projects that use AI aren't all on the newest .NET: games in Unity and older services on .NET Framework among them. The client is small and only speaks HTTP, JSON and WebSockets, which .NET Standard 2.0 has, with the JSON from packages.
+    - **Weighed:**
+      - .NET Standard 2.0 alone: one build, but every modern app would pull the packages it already has in its runtime, and would lose what .NET 10 does better (below).
+      - .NET Standard 2.1: no packages needed for `IAsyncEnumerable`, but no .NET Framework.
+      - A target per old framework (`net462`, `net6.0`, …): more builds, for nothing .NET Standard 2.0 doesn't already reach.
+    - **Costs accepted:**
+      - On .NET Standard 2.0 the client takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages. On .NET 10 and .NET 11 it takes none.
+      - On .NET Standard 2.0 a WebSocket (a job's events) connects on its own, not through the `HttpClient` handed to the client, so that client's handler (a proxy, say) doesn't apply to it. .NET 10 and .NET 11 use the handler for both.
+      - A few lines differ between the two builds (`#if NET`), and a polyfill lets records compile on .NET Standard 2.0.
+      - The contract tests run twice: as built, and with the client built for .NET Standard 2.0 alone.
+      - net11.0 is built only by a .NET 11 SDK or newer, so a .NET 10 SDK still builds the rest. A package for release must be packed with a .NET 11 SDK to carry it.
+    - **Unchanged:** the worker, its plugins and the tests stay on .NET 10.
 
 ## Research: what exists (December 2026)
 

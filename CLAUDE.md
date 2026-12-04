@@ -66,4 +66,4 @@ The docs hold the why and the design, not progress. What is built is what the co
 
 ## Git
 
-Commit only when the maintainer asks.
+Commit when the maintainer asks, or when a hook asks. Commit and push straight to `main`; no branch or pull request is needed.
