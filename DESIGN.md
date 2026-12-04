@@ -1,0 +1,379 @@
+# tAIvern
+
+**Post AI quests; any free peon takes them.**
+
+tAIvern is one queue for AI work, shared by every project that needs a GPU.
+
+- **A project posts a job:** generate an image, edit one, embed it, run an LLM, make a 3D model.
+- **A thin worker on any machine with a GPU takes it.** It fetches the model files it lacks, runs the job in-process through a plugin, and hands back the result.
+- **The server is central.** Projects reach it through a NuGet or an npm package.
+
+No use case is built in: each kind of job is a plugin on the worker and a call in the client.
+
+It starts private, on our own machines and for our own projects. It is built so that it can one day be public and open source: something like AI Horde, for any AI task, with reputation and badges like Stack Overflow's.
+
+This document says how tAIvern is built; nothing of it is built yet. What it is for, the problems it solves, each decision with what was weighed and turned down, and what already exists are in [CONTEXT.md](CONTEXT.md). Read that first.
+
+The why, in short:
+
+- every project rebuilds its own AI tooling;
+- projects can't run at once, because each locks the GPU its own way, unknown to the others.
+
+One queue and one worker that owns the GPU fix both, even on one machine. Each extra machine is then one more worker.
+
+## The parts
+
+```
+ quest givers (projects)                        tAIvern (server, Docker)
+ ┌──────────────────────┐                      ┌─────────────────────────────┐
+ │ a .NET app ·         │──┐                   │ quest board  leases,        │
+ │   Taivern.Client     │  │                   │              progress       │
+ │ a Node app ·         │──┼── post, watch, ──►│ model catalog  files by hash│
+ │   @taivern/client    │  │   collect loot    │ file store   inputs,        │
+ │ anything over HTTP   │──┘                   │              outputs, models│
+ └──────────────────────┘                      └──────────────▲──────────────┘
+                                                              │ claim, fetch, report
+                         ┌────────────────────────────────────┼──────────────────────┐
+                 ┌───────┴────────┐                  ┌────────┴───────┐      ┌───────┴────────┐
+                 │ peon           │                  │ peon           │      │ peon           │
+                 │ your PC, 8 GB  │                  │ another PC     │      │ a rented GPU   │
+                 │ plugins, cache │                  │ plugins, cache │      │ plugins, cache │
+                 └────────────────┘                  └────────────────┘      └────────────────┘
+```
+
+- **The tavern** (the server, in Docker) holds:
+  - the quest board: jobs, their leases and their progress;
+  - the model catalog: what each model is made of, by file hash;
+  - the file store: inputs, outputs and model files, by hash.
+
+  It knows nothing about AI: a quest is a kind, some JSON, some file hashes and what it needs.
+- **The peons** (the workers) are thin. Each pulls a quest, pulls the model files it lacks, runs the quest through a plugin, reports progress and hands in the loot.
+- **The quest givers** (the projects) use a client package, `Taivern.Client` on NuGet or `@taivern/client` on npm, or the HTTP API directly.
+
+Everyone connects out to the tavern. No peon needs an open port, so a GPU in any house, or a rented one, can join.
+
+## Words
+
+The theme is for what people see: the dashboard, the README, the logo, levels and badges. Everything people type uses plain words: code, the API, packages, commands and configuration. Anyone reading the code or calling the API then knows at once what a job or a worker is, without a glossary, and the theme can change or grow without renaming anything people depend on (CONTEXT.md, decision 17). These docs use the theme in prose and the plain words in code.
+
+| What people see | What it is | In code and the API |
+|---|---|---|
+| the tavern | the server | `Taivern.Server`, the image `taivern/server` |
+| quest | a job | `Job`, `/jobs` |
+| quest giver | a client: an app or project with a key | `TaivernClient`, in `Taivern.Client` and `@taivern/client` |
+| peon | a worker: the program that runs jobs | `Taivern.Worker`, `/workers`, the image `taivern/worker`, the command `taivern worker` |
+| patron | a person's account | `Account`, `/accounts` |
+| loot | a job's result | `JobResult` |
+| the innkeeper | the scheduler | `Scheduler`, inside the server |
+| model (no theme word) | a model | `Model`, `/models` |
+| gold (later) | credits | `Credits` |
+| XP (later) | reputation | `Reputation` |
+| Novice … Guildmaster (later) | a level | display values only |
+
+A patron's peons take quests and earn gold for the patron; the patron's quest givers post quests and spend it.
+
+What is published:
+
+- `Taivern.Client` (NuGet) and `@taivern/client` (npm): what a project uses to post jobs.
+- `Taivern.Plugins` (NuGet): what a plugin is written against (`IPlugin`, `IJobContext`).
+- A package of contracts per kind, such as `Taivern.Kinds.Image` and `@taivern/kinds-image`: a kind's input and result types, shared by the projects that post it and the plugin that runs it.
+- The Docker images `taivern/server` and `taivern/worker`. The worker is also the command `taivern worker`.
+
+Casing:
+
+- **tAIvern** is the brand: logo, headings, prose.
+- **Taivern** in .NET: `Taivern.Client`, `Taivern.Plugins`, `Taivern.Worker`, `Taivern.Server`.
+- **taivern** everywhere else: npm `@taivern/…`, the command `taivern`, the repository and the Docker images `taivern/…`. Docker image names and npm packages must be lowercase.
+
+## Principles
+
+1. **The server knows nothing about AI.** It matches a quest's kind and requirements to what the peons declared, and that's all. A new kind of AI work needs a plugin and a client call, never a change to the server.
+2. **Everyone connects out.** Quest givers and peons call the server; the server never calls them.
+3. **Files never travel inside JSON.** Every file (an input image, an output, a preview, a model's weights) is stored and named by its sha256. A file the server already has is never uploaded again, and a file a peon already has is never downloaded again.
+4. **One quest at a time per peon, and one model loaded.** A peon runs one quest (or one batch for one model) at a time, on its GPU or its CPU, never one on each. It unloads one plugin's model before another plugin loads its own.
+5. **Every quest is recorded well enough to replay it:**
+   - which peon ran it;
+   - which model, and its hash;
+   - which plugin, and its version;
+   - the seed and the parameters;
+   - the input and output hashes.
+
+   That record is what checking results and reputation will be built on later.
+6. **Private first.** Our machines and our projects, then friends, then perhaps everyone. Each step is taken only once the one before it works.
+
+## A quest's life
+
+```
+queued ──claim──► leased ──first progress──► running ──► succeeded
+   ▲                 │                          │   └──► failed
+   └── lease expired (attempts + 1) ────────────┘   └──► cancelled
+```
+
+- **Claim.** A peon asks for work. The innkeeper picks the best quest for it (see below) and leases it to that peon for, say, 60 seconds.
+- **Heartbeat.** While it works, the peon sends a heartbeat every few seconds. Each heartbeat renews the lease and carries progress:
+  - the stage;
+  - the steps done, out of how many;
+  - a message;
+  - now and then, a preview, uploaded by hash like any other file: the heartbeat carries only its hash.
+
+  The server passes progress on to the quest giver as it comes.
+- **Cancel.** The quest giver can cancel. The answer to the next heartbeat says so, and the peon stops mid-pass.
+- **Done.** The peon uploads the loot by hash and reports the quest done, with its record.
+- **A peon vanishes.** Its heartbeats stop, the lease runs out, and the quest goes back on the board with one more attempt counted. So a quest may run more than once, and a plugin must give the same result when it does (results are kept by quest id).
+- **A plugin fails.** By default, a quest that fails in its plugin (a bad prompt, an image it can't read) fails for good: it would fail the same way on every GPU, and GPU time is dear. A plugin can mark an error as worth another try.
+- **A quest crashes its peon twice.** It is failed, not retried: one bad input must not bring down every peon in turn.
+- **Posting twice.** A quest giver may give a quest an idempotency key. Posting the same key again returns the quest already posted.
+
+### What a quest holds
+
+| Field | |
+|---|---|
+| `id` | the server's |
+| `kind` | `image.generate`, `image.edit`, `image.embed`, `llm.chat`, `mesh.generate`, … |
+| `input` | JSON, the kind's own |
+| `files` | input files, by sha256 |
+| `model` | the model's id in the catalog |
+| `requirements` | what the peon must have: `{ "gpu": "cuda", "vramGb": 8 }` |
+| `priority` | interactive or batch, and a number |
+| `timeout`, `maxAttempts`, `idempotencyKey` | |
+| `client` | the quest giver's key |
+| **result** | output JSON, and output files by sha256 |
+| **record** | worker, model hash, plugin and version, seed, timings, attempts, how each attempt ended |
+
+## The innkeeper: who gets which quest
+
+1. **Can it?** The peon has a plugin for the kind and meets the requirements.
+2. **Which quest is cheapest for it?** The peon's heartbeat says which model it has loaded and which it has on disk.
+   - A quest for the model already loaded comes first.
+   - Then one whose model is on its disk.
+   - Last, one whose model it must download, which can take half an hour for 20 GB.
+
+   Loading a model takes longer than a pass, so this matters more than anything but priority.
+3. **Priority.** On one GPU, a two-minute image pass makes everything else wait up to two minutes. Interactive quests (an embedding someone is waiting for) go before batch ones at the next pass.
+   - A peon runs one quest at a time (principle 4), so an interactive quest waits for the pass in progress, even when its model could run on the CPU.
+   - Later, a small model's quest may run on the CPU beside a GPU quest, within a RAM budget the peon declares (CONTEXT.md, decision 14).
+4. **Batches.** A peon may claim several quests for the same model at once, such as one prompt over many images.
+
+## Models
+
+The catalog describes each model once:
+
+```json
+{
+  "id": "my-image-model",
+  "plugin": "stable-diffusion-cpp",
+  "kinds": ["image.generate", "image.edit"],
+  "files": [
+    { "role": "diffusion",    "sha256": "…", "size": 12000000000, "url": "https://…" },
+    { "role": "vae",          "sha256": "…", "size": 250000000,   "url": "https://…" },
+    { "role": "text-encoder", "sha256": "…", "size": 5000000000,  "url": "https://…" }
+  ],
+  "requirements": { "gpu": "cuda|vulkan", "ramGb": 16 },
+  "licence": "…",
+  "defaults": { "steps": 30, "cfg": 4.5 }
+}
+```
+
+- **The cache.** A peon keeps model files in a cache, by hash. A file that several models share (a VAE, a text encoder) is kept once.
+- **Downloads** resume where they broke off. They come from the file's URL (a model hub) or from the tavern's file store (a model of our own, or a converted one).
+- **Eviction.** When the cache's disk budget runs out, the least recently used model goes.
+- **Licences.** The licence is in the catalog because, once others run peons, each peon accepts only the licences its patron chooses.
+
+## Files
+
+- The file store is S3-compatible (MinIO in the compose file). The server hands out presigned URLs, so bytes don't pass through it.
+- To upload, the client asks whether the server has a hash. If not, it uploads to the URL it is given.
+- How long files are kept:
+  - loot, for a while (a TTL per quest giver);
+  - inputs, while a quest that needs them is open;
+  - model files, for as long as the catalog names them.
+
+## The peon (worker)
+
+The peon is one .NET program, `Taivern.Worker`. Every kind of work runs in it through plugins, written against `Taivern.Plugins`: one way of running anything, not one approach per runtime.
+
+```csharp
+public interface IPlugin
+{
+    IReadOnlyList<string> Kinds { get; }
+    bool CanRunOn(Machine machine);
+    Task LoadAsync(ModelFiles model, CancellationToken cancellation);
+    Task<JobResult> RunAsync(Job job, IJobContext context);   // its inputs, progress, cancellation, its outputs
+    void Unload();
+}
+```
+
+- **Its loop:**
+  1. Claim a quest.
+  2. Make sure the model's files are in the cache.
+  3. If the quest needs a different plugin, unload the model the other plugin holds.
+  4. Load the model.
+  5. Run the quest, reporting progress with each heartbeat.
+  6. Upload the loot and report.
+- **A plugin** is a .NET assembly with its native libraries beside it.
+  - stable-diffusion.cpp, llama.cpp and whisper.cpp have C APIs, and ONNX Runtime has a .NET package. All of them load into the peon's process.
+  - A tool that is only a program (COLMAP, OpenMVS) is started by its plugin. To the peon, that plugin looks like any other.
+- **Native libraries can clash** where two plugins bring the same library at different versions: stable-diffusion.cpp and llama.cpp both ship `ggml`. Each plugin links its own copy statically, or the DLLs are renamed.
+- **A crash ends the whole peon**, since its plugins share its process: a native access violation can't be caught in .NET.
+  - A small watchdog (or a Windows service set to restart) starts it again.
+  - The lease brings the quest back.
+  - The rule of two crashes stops a bad quest from going round.
+- **What it reports** with each heartbeat:
+  - its plugins and their versions;
+  - the machine: GPU and disk, and VRAM and RAM, each total and free;
+  - the model loaded and the models on disk.
+- **Other programs share the machine.** The peon owns the GPU among the projects that use tAIvern, not against everything else: a browser, a game or any other program can still take VRAM or RAM.
+  - Requirements are matched against the totals: free memory changes from second to second, and a loaded model takes most of it.
+  - Free memory is reported so that the dashboard can show it.
+  - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
+- **Plugins are installed by whoever runs the peon.** On our own machines, the peon may pull a plugin the catalog names, as it pulls a model, signed and from our own server only. A public peon never downloads code.
+- **The command:** `taivern worker --server https://… --key …` registers the peon, which then waits for quests.
+
+### The first plugins
+
+Each plugin is named after its runtime; the kinds it runs say the task.
+
+1. **`stable-diffusion-cpp`** (`image.generate`, `image.edit`): stable-diffusion.cpp in-process, through its C API.
+   - It handles models bigger than the card. Depending on free memory, it keeps the weights in RAM or reads them from disk.
+   - A failed pass is tried again from disk, or with a fresh engine when the GPU's memory is fragmented.
+   - It runs every model family stable-diffusion.cpp supports.
+   - It starts from an engine already written and tuned for an 8 GB card (CONTEXT.md, decision 8).
+2. **An embedding plugin** (`image.embed`) for an image-embedding model, named after its runtime once that is chosen. Which model and which runtime are an open question.
+3. **Later:**
+   - `llama-cpp` (`llm.chat`), on llama.cpp: a quest is the conversation so far in and one answer out, with the tokens streamed as progress. Live chat, where someone waits on each reply, and an OpenAI-compatible endpoint are not in the first version (CONTEXT.md, decision 16);
+   - `whisper-cpp`, on whisper.cpp;
+   - `onnx`, for models on ONNX Runtime;
+   - 3D (`mesh.generate`): an image-to-3D model, or photogrammetry with COLMAP and OpenMVS.
+
+ComfyUI is not a runtime here (CONTEXT.md, decision 5).
+
+## The tavern (server)
+
+Proposal: ASP.NET Core, PostgreSQL (or SQLite to start) and MinIO, in one `docker-compose.yml`.
+
+The API, in outline:
+
+| For | Call |
+|---|---|
+| quest givers | `POST /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (server-sent events: progress, then the end), `POST /jobs/{id}/cancel` |
+| | `HEAD /files/{sha256}`, `POST /files` (a presigned upload), `GET /files/{sha256}` |
+| | `GET /models`, `GET /models/{id}` |
+| peons | `POST /workers` (register: plugins, machine) |
+| | `POST /jobs/claim` (long-polls until there is a job for it, or a timeout) |
+| | `POST /jobs/{id}/heartbeat` (progress, a preview's hash, loaded models, free memory; the answer may say cancel) |
+| | `POST /jobs/{id}/done`, `POST /jobs/{id}/failed` |
+| admins | accounts, the catalog, keys, the dashboard's data |
+
+- **Accounts and keys.** Each person is a patron, with an account (`/accounts`). Each of a patron's quest givers and peons has its own key, and admins have admin keys. Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
+- **The dashboard** reads the same API and shows:
+  - the board: queued, running, done;
+  - the peons: what each has loaded, what it's doing, how fast;
+  - the history.
+- **The protocol** is written down once, as an OpenAPI document. Both client packages are written by hand against it (it is small). One set of contract tests, run against a real server, holds both to it.
+
+## The clients
+
+The clients are `Taivern.Client` (NuGet) and `@taivern/client` (npm). Their core is untyped: a kind, JSON and files. Typed jobs go on top, from a kind's package of contracts:
+
+```csharp
+var taivern = new TaivernClient(new Uri("http://localhost:8080"), key);
+var job = await taivern.PostAsync(new ImageEdit("my-image-model", "turn it into a watercolour", Seed: 42), files: [photo]);
+await foreach (var progress in job.ProgressAsync()) Console.WriteLine(progress);
+var result = await job.ResultAsync<ImageEditResult>();
+await result.Image.SaveAsync("watercolour.webp");
+```
+
+```ts
+const taivern = new TaivernClient("http://localhost:8080", key);
+const job = await taivern.post("image.edit", { model: "my-image-model", prompt, seed: 42 }, { files: [photo] });
+for await (const progress of job.progress()) console.log(progress);
+const result = await job.result<ImageEditResult>();
+```
+
+What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taivern.Kinds.Image`, `@taivern/kinds-image`), and nothing in the server.
+
+## How a project moves over
+
+Take a project that runs its own engine today.
+
+- **It keeps its pages and its own queue:** they decide what to make.
+- **Where it ran a pass on its own engine,** it now posts a quest and records the loot when it comes back.
+- **Its own logic stays with it,** on the quest giver's side, around generic quests: checks on results, picking among several tries, post-processing.
+- **Its engine moves into a plugin.**
+- **Its GPU lock goes:** the peon owns the GPU.
+
+## What exists
+
+CONTEXT.md, "Research", compares what already exists and says why none of it fits: AI Horde, SwarmUI, LocalAI's distributed mode, GPUStack, Temporal, Hatchet, NATS, the crypto networks and others. In short, none does all of this:
+
+- one queue for one's own projects first;
+- any AI task, through plugins;
+- models fetched and cached by hash, with work going to the worker that holds the model;
+- reputation that unlocks privileges, with no crypto.
+
+## Later: a public tavern
+
+If it opens to others, as an AI Horde for any AI task:
+
+- **Two scores.**
+  - **XP** (reputation) is earned and never spent. It says how far the tavern trusts you.
+  - **Gold** is earned by your peons doing others' quests and spent to put your own ahead.
+
+  Both belong to the patron. They are kept apart so that spending doesn't make you less trusted.
+- **A patron's level unlocks privileges**, as on Stack Overflow:
+
+  | Level | Unlocks |
+  |---|---|
+  | Novice | public quests; every result checked |
+  | Journeyman | checked less often; bigger quests (video, 3D) |
+  | Veteran | private quests (others' inputs); trusted to check others |
+  | Guildmaster | flags abuse; approves models for the catalog |
+
+- **Badges** for achievements: the first quest, a thousand images, a night's shift, five plugins.
+- **Guilds:** teams with a leaderboard, which may pool their gold.
+
+What has to exist before it opens:
+
+1. **Checking results.** Now and then a quest is run again by another peon and the loot compared, by similarity, since the same seed on two GPUs doesn't give the same result bit for bit:
+   - images, by perceptual hash or embedding similarity;
+   - embeddings, by cosine;
+   - text, by similarity.
+
+   New peons are checked often, trusted ones seldom. A failed check costs the peon's patron far more XP than the quest paid.
+2. **Fair credit.** Credit is the quest's standard cost (model × steps × megapixels, measured on a reference machine), not the time it took. Otherwise the slowest GPUs earn the most.
+3. **Abuse and illegal content.** People will try to use a public image network to make images that are illegal to make, and the responsibility lands on whoever runs the tavern and the peons. All of this comes before it opens, not after:
+   - prompt filters;
+   - output classifiers;
+   - a choice, per patron, of what their peons accept;
+   - reports and bans.
+4. **Privacy and licences.** Peons see the inputs, so private quests go only to the peons of trusted patrons. Each peon accepts only the licences its patron chooses.
+5. **Fake accounts.** XP is given only for checked work, and new accounts are limited.
+
+Two things exist from the first version and carry all of this: the record of every quest (principle 5), and a key for every account.
+
+## Plan
+
+1. **One quest, end to end, on localhost:**
+   - the server: quests, leases, heartbeats, done and failed;
+   - one peon with the `stable-diffusion-cpp` plugin;
+   - `Taivern.Client`;
+   - an `image.edit` quest from a test program.
+2. **Files and models by hash.** The file store, the catalog, and the peon's cache and downloads.
+3. **Progress, cancel, priority.** Server-sent events to the quest giver, cancel through the heartbeat, and interactive quests before batch ones.
+4. **The first projects move over.**
+   - A project that runs its own engine today posts quests instead.
+   - A second kind (embeddings) gets its plugin.
+   - Two projects run at once on one GPU.
+5. **More peons.** Choosing by loaded model, batch claims, a second machine.
+6. **`@taivern/client`** and the dashboard.
+7. **Friends.** Accounts, gold and XP, invite only.
+8. **Public**, once checking results and filtering content exist.
+
+## Open questions
+
+- **The server's language.** ASP.NET Core is proposed (the same language as the peon and the .NET client), but anything that runs in Docker would do.
+- **The licence.** MIT or Apache 2.0, which are easier to adopt; or AGPL, as AI Horde uses, which keeps forks of the server open.
+- **The database.** PostgreSQL from the start, or SQLite until there is more than one machine.
+- **Claiming.** HTTP long-polling (proposed: simplest, and works everywhere) or a WebSocket kept open.
+- **The second plugin.** Which image-embedding model, and which runtime.
+- **How generic the kinds are.** How much of a project's pipeline stays with the quest giver, and how much a plugin does: checks on results, trying again with another seed, post-processing.
