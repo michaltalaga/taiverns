@@ -2,7 +2,7 @@
 // only to fit the BoardStore interface.
 
 import type { JobState, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -77,6 +77,15 @@ create table if not exists uploads (
     object_key text not null default '',
     multipart_id text,
     part_bytes integer
+);
+create table if not exists file_store (
+    id integer primary key check (id = 1),
+    endpoint text not null,
+    bucket text not null,
+    access_key_id text not null,
+    secret_access_key text not null,
+    region text not null,
+    connected_at integer not null
 );
 create table if not exists models (
     name text primary key,
@@ -265,6 +274,22 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec("delete from uploads where expires_at <= ?", now);
     }
 
+    async getStoreConfig(): Promise<StoreConfigRow | null> {
+        return this.first("select * from file_store where id = 1", [], toStoreConfig);
+    }
+
+    async putStoreConfig(config: StoreConfigRow): Promise<void> {
+        this.sql.exec(
+            `insert into file_store (id, endpoint, bucket, access_key_id, secret_access_key, region, connected_at) values (1, ?, ?, ?, ?, ?, ?)
+             on conflict (id) do update set endpoint = excluded.endpoint, bucket = excluded.bucket, access_key_id = excluded.access_key_id, secret_access_key = excluded.secret_access_key, region = excluded.region, connected_at = excluded.connected_at`,
+            config.endpoint, config.bucket, config.accessKeyId, config.secretAccessKey, config.region, config.connectedAt,
+        );
+    }
+
+    async deleteStoreConfig(): Promise<void> {
+        this.sql.exec("delete from file_store");
+    }
+
     async putModel(model: ModelRow): Promise<void> {
         this.sql.exec(
             "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, updated_at = excluded.updated_at",
@@ -295,6 +320,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         if (name === null) return this.all("select * from model_versions order by name, version desc", [], toModelVersion);
         return this.all("select * from model_versions where name = ? order by version desc", [name], toModelVersion);
     }
+}
+
+function toStoreConfig(row: Row): StoreConfigRow {
+    return { endpoint: text(row.endpoint), bucket: text(row.bucket), accessKeyId: text(row.access_key_id), secretAccessKey: text(row.secret_access_key), region: text(row.region), connectedAt: integer(row.connected_at) };
 }
 
 function toModel(row: Row): ModelRow {
