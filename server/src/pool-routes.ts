@@ -85,7 +85,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor)
 /**
  * Any key of the pool reads its models. Its owner's own account key and client keys (agents on the owner's projects) and
  * admins add them; a client key of another account doesn't, and a worker's key doesn't: a worker reports what it has
- * and runs what it is given (CONTEXT.md, decision 29).
+ * and runs what it is given (CONTEXT.md, decision 30).
  */
 async function models(request: Request, board: Board, principal: Principal, name: string | undefined, part: string | undefined, number: string | undefined): Promise<Response> {
     const method = request.method;

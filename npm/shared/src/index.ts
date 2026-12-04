@@ -529,7 +529,7 @@ export interface FailedRequest {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Models, each tAIvern's own (CONTEXT.md, decision 26): /pools/{pool}/models. A model's name is only a label, like a
+// Models, each tAIvern's own (CONTEXT.md, decision 27): /pools/{pool}/models. A model's name is only a label, like a
 // Docker tag. A model has versions, each a set of files by sha256, and the name points at one of them; adding a version
 // moves the pointer. Versions are never removed, so that old jobs can be replayed, and the files they name are kept.
 

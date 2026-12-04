@@ -42,7 +42,7 @@ One queue and one worker that owns the GPU fix both, even on one machine. Each e
                  └────────────────┘                  └────────────────┘      └────────────────┘
 ```
 
-- **The server** (on Cloudflare) hosts the tAIverns. A user opens a tAIvern and owns it; peons and quest givers join it, one key at a time, and the quest givers' quests go to its peons (CONTEXT.md, decision 32). The server holds:
+- **The server** (on Cloudflare) hosts the tAIverns. A user opens a tAIvern and owns it; peons and quest givers join it, one key at a time, and the quest givers' quests go to its peons (CONTEXT.md, decision 33). The server holds:
   - a quest board for each tAIvern: its jobs, their leases and their progress, and its models: what each is made of, by file hash;
   - the directory: the users, their keys, their tAIverns, and which peons and quest givers have joined which;
   - the file store: inputs, outputs and model files, by hash.
@@ -170,9 +170,9 @@ Each tAIvern has its own innkeeper, which chooses among that tAIvern's quests. B
 
 ## Models
 
-Each tAIvern has its own models, which no other tAIvern sees (CONTEXT.md, decision 26). There is no shared catalog: a model listed in several tAIverns repeats only its short description, since its files are stored once, by hash. They are data on the server, kept on the tAIvern's board, never a file in the repository.
+Each tAIvern has its own models, which no other tAIvern sees (CONTEXT.md, decision 27). There is no shared catalog: a model listed in several tAIverns repeats only its short description, since its files are stored once, by hash. They are data on the server, kept on the tAIvern's board, never a file in the repository.
 
-A model's name is only a label, like a Docker tag (CONTEXT.md, decision 27). A model has versions, and the name points at one of them:
+A model's name is only a label, like a Docker tag (CONTEXT.md, decision 28). A model has versions, and the name points at one of them:
 
 ```json
 {
@@ -193,7 +193,7 @@ A model's name is only a label, like a Docker tag (CONTEXT.md, decision 27). A m
 }
 ```
 
-- **A version** is a set of files, each with a role, a sha256, a size and where to download it: a URL, such as a model hub's, or none when the file is in the tAIvern's file store. It names the plugin that runs it and, if it needs one, the plugin's version: a peon takes its quests only with that plugin at that version or newer. Each attempt records the exact plugin version that ran it (CONTEXT.md, decision 28).
+- **A version** is a set of files, each with a role, a sha256, a size and where to download it: a URL, such as a model hub's, or none when the file is in the tAIvern's file store. It names the plugin that runs it and, if it needs one, the plugin's version: a peon takes its quests only with that plugin at that version or newer. Each attempt records the exact plugin version that ran it (CONTEXT.md, decision 29).
 - **Adding a version** moves the name to it. Old versions stay, so that an old quest can be replayed, and the files they name are kept as long as they exist. A name can be pointed back at an older version. Adding a version just like the current one changes nothing, so that an agent can repeat itself.
 - **A quest is resolved when it is posted.** The server turns the quest's model name into the version it points at then, or the version the quest names (`my-image-model@1`), and records the version, with its files' hashes, on the quest. The version's requirements apply beneath the quest's own, and its kinds must include the quest's.
 - **The peon keeps no catalog.** It gets the version with the quest, downloads the files it lacks by hash, and hands them to the plugin the version names, with the version's defaults. It tells each tAIvern which model files it has, and the tAIvern works out which of its versions those make: that is what the innkeeper and the dashboard go by.
@@ -201,7 +201,7 @@ A model's name is only a label, like a Docker tag (CONTEXT.md, decision 27). A m
 
 ### Adding a model
 
-The usual way in is an agent working on a project: it finds it needs a model and adds it, with no person clicking anything (CONTEXT.md, decision 29). The tAIvern's owner adds models with their own account key or one of their own quest givers' keys, and admins too. A quest giver of another account adds none, nor does a peon's key: a peon only reports what it has and runs what it is given. Every key of the tAIvern reads its models.
+The usual way in is an agent working on a project: it finds it needs a model and adds it, with no person clicking anything (CONTEXT.md, decision 30). The tAIvern's owner adds models with their own account key or one of their own quest givers' keys, and admins too. A quest giver of another account adds none, nor does a peon's key: a peon only reports what it has and runs what it is given. Every key of the tAIvern reads its models.
 
 | Call | |
 |---|---|
@@ -217,14 +217,14 @@ Two commands of the general `taiverns` command line, each a call of `Taiverns.Cl
 
 ### The peon's cache
 
-- **By hash.** A peon keeps model files in a cache, one file per sha256, so a file several models share (a VAE, a text encoder) is kept once, whichever tAIvern named it (CONTEXT.md, decision 31).
+- **By hash.** A peon keeps model files in a cache, one file per sha256, so a file several models share (a VAE, a text encoder) is kept once, whichever tAIvern named it (CONTEXT.md, decision 32).
 - **Downloads** come from the file's URL, or from the tAIvern's file store (a model of its own). They resume where they broke off, with a Range, and every file is checked against its sha256 before it takes its name.
 - **A disk budget.** When a new file doesn't fit, the least recently used files go first, never one the quest at hand needs, nor the model loaded. Using a file counts as using it, so a shared file goes last. A quest whose files can't fit fails on that peon as worth another try, for a peon with more disk.
 - After downloading, the peon tells its tAIverns again what its cache holds.
 
 ## Files
 
-**Direct transfer** (CONTEXT.md, decision 33; plan, step 4). A quest's inputs and loot go straight between the quest giver and the peon, peer to peer over WebRTC, by default:
+**Direct transfer** (CONTEXT.md, decision 34; plan, step 4). A quest's inputs and loot go straight between the quest giver and the peon, peer to peer over WebRTC, by default:
 
 - The server only introduces the two sides, over the connections each already keeps open (a peon's WebSocket, a quest giver's following its quest), passing on their offers and candidates. Everyone still connects out.
 - On one network, WebRTC finds the local path by itself. Across routers, the public STUN server `stun:stun.cloudflare.com:3478` tells each side its address as the internet sees it; no data passes through it.
@@ -235,7 +235,7 @@ Two commands of the general `taiverns` command line, each a call of `Taiverns.Cl
 
 **The file store**, for tAIverns that have it, for quest givers that can't stay online, and for model files of a tAIvern's own:
 
-- The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned links, signed with an R2 API token's key, so bytes don't pass through it (CONTEXT.md, decision 30). Without the key, as under `wrangler dev`, the links point at the Cloudflare Worker, which streams the bytes into R2; the client does the same either way.
+- The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned links, signed with an R2 API token's key, so bytes don't pass through it (CONTEXT.md, decision 31). Without the key, as under `wrangler dev`, the links point at the Cloudflare Worker, which streams the bytes into R2; the client does the same either way.
 - R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine.
 - To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB, or parts for a bigger one; then, unless the one request went through the Cloudflare Worker, a call that completes it.
   - A file sent in one request is checked by R2 against its sha256 as it is stored.
@@ -265,7 +265,7 @@ public interface IPlugin
 }
 ```
 
-- **A plugin's name** (`stable-diffusion-cpp`, `test`) comes from its class (`StableDiffusionCppPlugin`, `TestPlugin`); the worker reports it and records it. Its **version** is its own, such as "1.2.0": a model version may need a plugin at least that new (CONTEXT.md, decision 28).
+- **A plugin's name** (`stable-diffusion-cpp`, `test`) comes from its class (`StableDiffusionCppPlugin`, `TestPlugin`); the worker reports it and records it. Its **version** is its own, such as "1.2.0": a model version may need a plugin at least that new (CONTEXT.md, decision 29).
 - **What it hands back,** `JobResult`, is the kind's output JSON, its output files, and the seed and parameters it used, for the record. The worker uploads the files by hash and adds the plugin, the worker's version, the model's file hashes and the timings.
 - **A failure** is a `PluginException`, final unless it says another try may succeed; any other exception fails the quest for good. When the quest is cancelled, the plugin stops at its next check of the context's cancellation.
 
@@ -349,7 +349,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | admins | accounts and keys; and everything an owner can, in every tAIvern |
 
 - **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the server never calls anyone.
-- **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 32).
+- **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 33).
   - A user opens a tAIvern and owns it.
   - Each of a user's quest givers has its own key, which posts to one tAIvern: its own owner's, or another's that lets it in.
   - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed.
@@ -520,8 +520,8 @@ What is left for the maintainer to set up:
    - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned R2 links and uploads in parts, each tAIvern's models with their versions, adding models from a hub or from local disk, and the peon's cache and downloads.
-3. **Who is in a tAIvern** (CONTEXT.md, decision 32). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it.
-4. **Direct transfer** (CONTEXT.md, decision 33). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; R2 when no direct path can be made and the tAIvern has it; the peon keeping loot until it is collected.
+3. **Who is in a tAIvern** (CONTEXT.md, decision 33). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it.
+4. **Direct transfer** (CONTEXT.md, decision 34). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; R2 when no direct path can be made and the tAIvern has it; the peon keeping loot until it is collected.
 5. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
 6. **The first projects move over.**
    - A project that runs its own engine today posts quests instead.
