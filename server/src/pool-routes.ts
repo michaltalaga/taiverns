@@ -16,11 +16,17 @@
 //   GET  /pools/{pool}/models/{name}/versions/{n}            any key of the pool
 //   POST /pools/{pool}/models/{name}/versions                the owner's own account and client keys, admin: adds a version, and points the name at it
 //   PUT  /pools/{pool}/models/{name}/current                 the owner's own account and client keys, admin: points the name at another version
+//   GET    /pools/{pool}/store                               the owner's account key, admin: the bucket connected as the pool's store, without its secret
+//   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
+//   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
 
+import type { PoolStore } from "@taiverns/shared";
 import { allow, type Principal, principalHeader } from "./auth";
 import type { Board } from "./board";
+import type { StoreConfigRow } from "./board-store";
 import { BoardError, errorResponse, json, refusal } from "./errors";
-import { parseAddModelVersion, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, readJson } from "./validate";
+import type { S3Credentials } from "./presign";
+import { parseAddModelVersion, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, readJson } from "./validate";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's following a job. */
 export interface WebSocketAcceptor {
@@ -28,15 +34,18 @@ export interface WebSocketAcceptor {
     acceptWatcher(principal: Principal, jobId: string): Promise<Response>;
 }
 
-export async function handlePoolRequest(request: Request, board: Board, sockets: WebSocketAcceptor): Promise<Response> {
+/** Checks that a bucket works as a store before it is connected (s3-store.ts, probeStore); a BoardError says why not. */
+export type StoreProbe = (credentials: S3Credentials) => Promise<void>;
+
+export async function handlePoolRequest(request: Request, board: Board, sockets: WebSocketAcceptor, probe: StoreProbe): Promise<Response> {
     try {
-        return await route(request, board, sockets);
+        return await route(request, board, sockets, probe);
     } catch (error) {
         return refusal(error);
     }
 }
 
-async function route(request: Request, board: Board, sockets: WebSocketAcceptor): Promise<Response> {
+async function route(request: Request, board: Board, sockets: WebSocketAcceptor, probe: StoreProbe): Promise<Response> {
     const header = request.headers.get(principalHeader);
     if (header === null) return errorResponse("unauthorized", "The request didn't come through the Cloudflare Worker.");
     const principal = JSON.parse(header) as Principal;
@@ -46,6 +55,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor)
 
     if (collection === "models") return models(request, board, principal, id, action, number);
     if (number !== undefined) return notFound(request);
+    if (collection === "store" && id === undefined) return store(request, board, principal, probe);
 
     if (collection === "board" && id === undefined && method === "GET") {
         allow(principal, "account", "admin");
@@ -114,6 +124,39 @@ async function models(request: Request, board: Board, principal: Principal, name
 function mayChangeModels(principal: Principal): void {
     if (principal.role === "admin" || ((principal.role === "account" || principal.role === "client") && principal.ownsPool === true)) return;
     throw new BoardError("forbidden", "A pool's models are added and changed by its owner's own account key and client keys, or an admin.");
+}
+
+/**
+ * The pool's store: the bucket its owner connected (CONTEXT.md, decision 36). Only the owner's own account key and admins
+ * see or change it: it holds the key that signs for the bucket, which no call returns, and a project's client key has
+ * no business moving the pool's files elsewhere.
+ */
+async function store(request: Request, board: Board, principal: Principal, probe: StoreProbe): Promise<Response> {
+    if (principal.role !== "admin" && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
+    const none = () => new BoardError("notFound", "The pool has no store connected: its files are in the server's own.");
+    const method = request.method;
+    if (method === "GET") {
+        const connected = await board.storeConfig();
+        if (connected === null) throw none();
+        return json(storeView(connected));
+    }
+    if (method === "PUT") {
+        const credentials = parseConnectStore(await readJson(request));
+        await probe(credentials);
+        const connected = await board.connectStore(credentials);
+        return json(storeView(connected.store), connected.created ? 201 : 200);
+    }
+    if (method === "DELETE") {
+        const removed = await board.disconnectStore();
+        if (removed === null) throw none();
+        return json(storeView(removed));
+    }
+    return notFound(request);
+}
+
+/** Field by field, so that the secret can't slip in. */
+function storeView(store: StoreConfigRow): PoolStore {
+    return { endpoint: store.endpoint, bucket: store.bucket, accessKeyId: store.accessKeyId, region: store.region, connectedAt: new Date(store.connectedAt).toISOString() };
 }
 
 function notFound(request: Request): Response {

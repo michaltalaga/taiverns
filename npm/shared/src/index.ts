@@ -28,7 +28,8 @@ export type ErrorCode =
     | "missingFiles" // 400: files named in the request aren't in the file store
     | "hashMismatch" // 400: an upload's bytes don't have the sha256 it was named by
     | "tooLarge" // 413: a request or a file too big
-    | "lengthRequired"; // 411: an upload without a Content-Length
+    | "lengthRequired" // 411: an upload without a Content-Length
+    | "storeUnreachable"; // 400: a bucket being connected to a pool couldn't be written to and cleaned up; the message says what it answered
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Accounts, keys and pools. Every key belongs to an account and has one role; the admin key from the Cloudflare
@@ -608,10 +609,11 @@ export interface SetCurrentVersionRequest {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Files, by sha256, held per pool (DESIGN.md, "Files"). R2 stores each file once, but a pool holds a file only once it
-// was uploaded to that pool, and only that pool's keys can learn that it holds it or read it:
-// `HEAD /pools/{pool}/files/{sha256}` and `GET /pools/{pool}/files/{sha256}`. The GET takes a Range, to resume a
-// download; with `?redirect=1` it may answer with a redirect to a presigned R2 link instead of the bytes.
+// Files, by sha256, held per pool (DESIGN.md, "Files"). A pool's files sit in the bucket its owner connected (PoolStore),
+// or, while it has none, in the server's own; a pool holds a file only once it was uploaded to that pool, and only that
+// pool's keys can learn that it holds it or read it: `HEAD /pools/{pool}/files/{sha256}` and
+// `GET /pools/{pool}/files/{sha256}`. The GET takes a Range, to resume a download; with `?redirect=1` it may answer with
+// a redirect to a presigned link to the bucket instead of the bytes.
 
 /** `POST /pools/{pool}/files`, with any key of the pool: ask to upload a file. */
 export interface UploadRequest {
@@ -650,4 +652,30 @@ export interface UploadResponse {
     sha256: Sha256;
     exists: boolean;
     upload: UploadPlan | null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A pool's file store: an S3-compatible bucket its owner connects (CONTEXT.md, decision 36), such as one of Cloudflare
+// R2's, whose endpoint is https://{account id}.r2.cloudflarestorage.com. The server signs the pool's upload and download
+// links with its key, so that the bytes go straight between the bucket and the client. `GET`, `PUT` and
+// `DELETE /pools/{pool}/store`, with the owner's account key or an admin's.
+
+/** `GET /pools/{pool}/store`: the bucket connected, without its secret, which no call ever returns. 404 when none is. */
+export interface PoolStore {
+    /** The endpoint's origin: https://host[:port], or http:// for a store on a local network. */
+    endpoint: string;
+    bucket: string;
+    accessKeyId: string;
+    region: string;
+    connectedAt: Instant;
+}
+
+/** `PUT /pools/{pool}/store`: connects a bucket, in place of any connected before. The server first puts one object in it and deletes it again; if either fails, nothing is saved (`storeUnreachable`). */
+export interface ConnectStoreRequest {
+    endpoint: string;
+    bucket: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    /** Default "auto", which R2 takes. */
+    region?: string;
 }

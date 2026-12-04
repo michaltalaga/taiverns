@@ -7,6 +7,7 @@ import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import type { Clock } from "../src/board";
 import type { PoolObject } from "../src/pool-object";
+import type { FetchLike } from "../src/s3-store";
 
 export const adminKey = "test-admin-key";
 export const origin = "http://taiverns.test";
@@ -119,6 +120,13 @@ export async function useManualClock(...poolIds: string[]): Promise<ManualClock>
         });
     }
     return clock;
+}
+
+/** The pool's board reaches buckets being connected as its store through `fetch`, in place of the network. */
+export async function useStoreFetch(poolId: string, fetch: FetchLike): Promise<void> {
+    await runInDurableObject(poolObject(poolId), (instance: PoolObject) => {
+        instance.fetcher = fetch;
+    });
 }
 
 /** Runs the pool's alarm now, and says whether one was set. */

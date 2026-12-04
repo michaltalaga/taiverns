@@ -7,10 +7,11 @@ import type { JobEvent, ServerMessage, Sha256 } from "@taiverns/shared";
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
-import type { UploadRow } from "./board-store";
+import type { StoreConfigRow, UploadRow } from "./board-store";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { handlePoolRequest, type WebSocketAcceptor } from "./pool-routes";
+import { type FetchLike, probeStore } from "./s3-store";
 import { SqliteBoardStore } from "./sqlite-board-store";
 import { parseWorkerMessage } from "./validate";
 
@@ -23,6 +24,8 @@ const watcherTag = (jobId: string) => `job:${jobId}`;
 export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor {
     /** The board's clock. Tests swap it for one they move by hand. */
     clock: Clock = systemClock;
+    /** How the pool reaches a bucket being connected as its store. Tests swap it for a fake one. */
+    fetcher: FetchLike = (request) => fetch(request);
     private readonly board: Board;
 
     constructor(ctx: DurableObjectState, env: Env) {
@@ -32,7 +35,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     }
 
     override async fetch(request: Request): Promise<Response> {
-        return handlePoolRequest(request, this.board, this);
+        return handlePoolRequest(request, this.board, this, (credentials) => probeStore(credentials, this.fetcher, () => new Date(this.clock.now())));
     }
 
     override async alarm(): Promise<void> {
@@ -79,6 +82,11 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     }
 
     // The file routes run in the Cloudflare Worker, and call these.
+
+    /** The bucket the pool's owner connected; null while it has none. */
+    async storeConfig(): Promise<StoreConfigRow | null> {
+        return this.board.storeConfig();
+    }
 
     async holdsFile(sha256: Sha256): Promise<boolean> {
         return this.board.holdsFile(sha256);

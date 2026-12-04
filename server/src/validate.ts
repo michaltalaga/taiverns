@@ -3,6 +3,7 @@
 import type { AddMemberRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
+import type { S3Credentials } from "./presign";
 
 /** A job as posted, with every default filled in. */
 export interface NewJob {
@@ -113,6 +114,24 @@ export function parseCompleteUpload(body: unknown): CompleteUploadRequest {
             const part = object(value, path);
             return { partNumber: number(part.partNumber, `${path}.partNumber`, { integer: true, min: 1, max: 10_000 }), etag: string(part.etag, `${path}.etag`) };
         }, 10_000),
+    };
+}
+
+const bucketPattern = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+
+/** A bucket to connect as a pool's store: an S3 endpoint's origin, the bucket, and an access key. */
+export function parseConnectStore(body: unknown): S3Credentials {
+    const fields = object(body, "the store");
+    const endpoint = new URL(url(fields.endpoint, "endpoint"));
+    if (endpoint.pathname !== "/" || endpoint.search !== "" || endpoint.hash !== "" || endpoint.username !== "" || endpoint.password !== "") throw new BoardError("invalid", "endpoint must be the store's origin alone, such as https://host or https://host:port: the bucket goes in bucket.");
+    const bucket = string(fields.bucket, "bucket", 63);
+    if (!bucketPattern.test(bucket)) throw new BoardError("invalid", "bucket must be a bucket's name: 3 to 63 lowercase letters, digits, dots and hyphens, starting and ending with a letter or digit.");
+    return {
+        endpoint: endpoint.origin,
+        bucket,
+        accessKeyId: string(fields.accessKeyId, "accessKeyId"),
+        secretAccessKey: string(fields.secretAccessKey, "secretAccessKey", 500),
+        region: optional(fields.region, "region", "auto", (value, path) => string(value, path, 50)),
     };
 }
 

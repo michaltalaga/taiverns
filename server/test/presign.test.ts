@@ -1,9 +1,7 @@
-// Presigned R2 links: AWS Signature Version 4 in the query, checked against the example in AWS's own documentation.
+// Presigned links to an S3-compatible bucket: AWS Signature Version 4 in the query, checked against the example in AWS's own documentation.
 
 import { describe, expect, it } from "vitest";
-import type { Env } from "../src/env";
-import { fileSettings } from "../src/files";
-import { base64Sha256, presign, r2Presign } from "../src/presign";
+import { base64Sha256, hexSha256, presign, s3Presign } from "../src/presign";
 
 describe("presign", () => {
     it("signs AWS's documented example of a presigned GET", async () => {
@@ -15,19 +13,23 @@ describe("presign", () => {
         expect(new URL(url).searchParams.get("X-Amz-Signature")).toBe("aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404");
     });
 
-    it("points at the bucket on R2's S3 endpoint, and signs the headers the request must send", async () => {
-        const credentials = { accountId: "my-account", accessKeyId: "my-key-id", secretAccessKey: "my-secret", bucket: "my-bucket" };
+    it("points at the bucket on the store's endpoint, in its region, and signs the headers the request must send", async () => {
+        const credentials = { endpoint: "https://my-store.example", bucket: "my-bucket", accessKeyId: "my-key-id", secretAccessKey: "my-secret", region: "my-region" };
         const checksum = base64Sha256("ab".repeat(32));
-        const link = new URL(await r2Presign(credentials, "PUT", "files/abc", { query: { partNumber: "2", uploadId: "an upload" }, headers: { "x-amz-checksum-sha256": checksum }, expiresSeconds: 60, now: new Date(Date.UTC(2026, 0, 1)) }));
-        expect([link.host, link.pathname]).toEqual([`${credentials.accountId}.r2.cloudflarestorage.com`, `/${credentials.bucket}/files/abc`]);
+        const link = new URL(await s3Presign(credentials, "PUT", "files/abc", { query: { partNumber: "2", uploadId: "an upload" }, headers: { "x-amz-checksum-sha256": checksum }, expiresSeconds: 60, now: new Date(Date.UTC(2026, 0, 1)) }));
+        expect([link.origin, link.pathname]).toEqual([credentials.endpoint, `/${credentials.bucket}/files/abc`]);
         expect([link.searchParams.get("partNumber"), link.searchParams.get("uploadId"), link.searchParams.get("X-Amz-SignedHeaders")]).toEqual(["2", "an upload", "host;x-amz-checksum-sha256"]);
-        expect(atob(checksum).length).toBe(32);
+        expect(link.searchParams.get("X-Amz-Credential")?.split("/")).toEqual([credentials.accessKeyId, "20260101", credentials.region, "s3", "aws4_request"]);
     });
 
-    it("presigns only with all three of R2's credentials", () => {
-        const env = { R2_ACCOUNT_ID: "my-account", R2_ACCESS_KEY_ID: "my-key-id", R2_SECRET_ACCESS_KEY: "my-secret" } as Env;
-        expect(fileSettings(env).r2).not.toBeNull();
-        expect(fileSettings({ ...env, R2_SECRET_ACCESS_KEY: undefined }).r2).toBeNull();
-        expect(fileSettings(env).singleMaxBytes).toBeGreaterThan(fileSettings({} as Env).singleMaxBytes);
+    it("keeps an endpoint's port, which the signed host header carries", async () => {
+        const credentials = { endpoint: "http://192.0.2.10:9000", bucket: "my-bucket", accessKeyId: "my-key-id", secretAccessKey: "my-secret", region: "auto" };
+        expect(new URL(await s3Presign(credentials, "GET", "files/abc", { expiresSeconds: 60, now: new Date() })).origin).toBe(credentials.endpoint);
+    });
+
+    it("turns a sha256 into the base64 of x-amz-checksum-sha256, and back", () => {
+        const sha256 = "0123456789abcdef".repeat(4);
+        expect(atob(base64Sha256(sha256)).length).toBe(32);
+        expect(hexSha256(base64Sha256(sha256))).toBe(sha256);
     });
 });
