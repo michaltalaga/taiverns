@@ -216,6 +216,10 @@ Each was met in practice before tAIverns was thought of:
       - React: the same model, but heavier;
       - no framework: more code for the same pages;
       - a WebSocket for the board, as the quest givers have for a job (decision 18). It is left for when patrons sign in with a cookie. Until then, asking a Durable Object every few seconds costs little for a few patrons.
+24. **The docs record no progress.** What is built is what the code holds; `git log` says when.
+    - **It replaces:** a status line in CLAUDE.md, a dated "Status" log at the end of this document, and "Built" notes under the steps of DESIGN.md's plan.
+    - **Why:** they repeated the code and the history, they were the part most likely to fall out of step with the code, so work had to check the code anyway, and every change edited the same lines, so two branches open at once always conflicted there. In the maintainer's words: "the code itself is the status".
+    - **Kept:** the decisions and their reasons (here), the design, the plan's order and the open questions (DESIGN.md).
 
 ## Research: what exists (December 2026)
 
@@ -312,21 +316,8 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **Identity by object reference** in code, not by string ids. No display-name fields on types: labels come from the class. On the wire, ids are needed, of course.
 - **No sentinel enum values** (`None`, `Empty`, `Default`) for absence: use a nullable field.
 - **Extend through providers and typed extension points**, with one entry point per pluggable part. The `IPlugin` plugins work this way.
-- **Tests** assert on values the test itself put in, never on copied content. Nothing is left to chance, the clock or test order.
+- **Tests test logic, not data.**
+  - A test checks that what should happen happens: the job comes back, the worker that ran it is another one, the error is the one the plugin raised.
+  - It never hard-codes a string or value the code under test produces, such as a message, a label, a name or a step of progress. It compares with what the test itself put in, or with what the code exposes for it (a constant, or the function that makes the value).
+  - Nothing is left to chance, the clock or test order.
 - **Generic examples.** Examples in docs and code are generic (`my-image-model`, "turn it into a watercolour"). They name no project and no model that anyone in particular runs.
-
-## Status
-
-- **2026-12-04:** the idea worked out, the name chosen, and CONTEXT.md, DESIGN.md and CLAUDE.md written. Nothing built yet.
-- **2026-12-04, later:** four points settled with the maintainer (decisions 13–16): previews by hash, one quest at a time per worker, other programs' use of the GPU, and what an `llm.chat` quest is.
-- **2026-12-04, later still:** the names settled (decisions 12 and 17): patron for a person, peon for the worker, plain words in code, the API and packages, no theme word for a model, plugins named after their runtime, and `mesh.generate` for 3D.
-- **2026-12-04, last:** the design docs committed, as the repository's first commit. There is no remote yet.
-- **2026-12-04, after that:** the server moved to Cloudflare (decision 4, reopened), and claims and progress to WebSockets (decision 18).
-- **2026-12-04, then:** the licence chosen: MIT (decision 19).
-- **2026-12-04, then:** the repository's layout set, step 1 split into 1a to 1c, and no separate protocol spec (decision 20).
-- **2026-12-04, then:** plugins built into the worker (decision 21), and step 1a begun with the server.
-- **2026-12-04, then:** renamed tAIverns, and the server hosts many tAIverns, each a group of patrons, private or public, called a pool in code (decisions 11, 12 and 22).
-- **2026-12-04, then:** the server's side of steps 1a and 1b built and tested (`server/`, `npm/shared/`): pools with their members, keys, jobs, the peon's WebSocket with leases and heartbeats, done and failed, attempts and the record, and files by hash held per pool. A patron manages their account's keys and pools with a key of a fourth role, `account`, beside `client`, `worker` and `admin`.
-- **2026-12-04, then:** the dashboard moved before the worker (decision 23), and built: `npm/dashboard`, served by the Cloudflare Worker, with the server's reads for it, and a demo that fills a local server with fake peons and quests (`npm run demo -w server`). Patrons open it with their account key until signing in comes.
-- **2026-12-04, then:** the .NET side of step 1a built (`dotnet/`): `Taiverns.Worker` with the `test` plugin, `Taiverns.Client`'s untyped core, and the contract tests, which run both against the real server under `wrangler dev`.
-- **Next:** step 1c of DESIGN.md's plan, the `stable-diffusion-cpp` plugin, with the watchdog, finding the machine's GPUs and models in the peon's local config; and settle the open questions with the maintainer before building on them, signing in among them.
