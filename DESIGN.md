@@ -283,19 +283,20 @@ public interface IPlugin
   - A tool that is only a program (COLMAP, OpenMVS) is started by its plugin. To the peon, that plugin looks like any other.
 - **Native libraries can clash** where two plugins bring the same library at different versions: stable-diffusion.cpp and llama.cpp both ship `ggml`. Each plugin links its own copy statically, or the DLLs are renamed.
 - **A crash ends the whole peon**, since its plugins share its process: a native access violation can't be caught in .NET.
-  - A small watchdog (or a Windows service set to restart) starts it again.
+  - The watchdog starts it again. `taiverns worker` is the watchdog: it runs the peon as a child process (the same program, with `--watched`) and starts it again whenever it ends with any exit code but 0, after 1 second, then twice as long after each crash in a row, up to a minute, and back to 1 second after a run of 5 minutes. It tells the peon to stop by closing the peon's standard input, so the peon also stops when the watchdog is killed. `--no-watchdog` runs the peon in the command's own process, for a machine where the system restarts it (a Windows service, systemd, Docker's restart policy).
   - The lease brings the quest back.
   - The rule of two crashes stops a bad quest from going round.
 - **What it reports** with each heartbeat:
   - the worker's version, and the plugins it has turned on, with their versions and kinds;
   - the machine: GPU and disk, and VRAM and RAM, each total and free;
   - the files of the model loaded, the model files in its cache, and how full the cache is. It knows models only by their files: each tAIvern says which of its models those make.
+- **Finding the GPUs.** The peon finds NVIDIA's GPUs through NVML, the library that comes with NVIDIA's driver, and reports them with the backends `cuda` and `vulkan`. It finds the others (AMD's, Intel's) through the Vulkan loader, with the backend `vulkan`, leaving out software renderers. Both are asked for free VRAM at every heartbeat; through Vulkan it comes from `VK_EXT_memory_budget`, and where a driver doesn't have that, free VRAM is reported as unknown (null). A machine without either library finds no GPUs, and its plugins that need one aren't turned on.
 - **Other programs share the machine.** The peon owns the GPU among the projects that use tAIverns, not against everything else: a browser, a game or any other program can still take VRAM or RAM.
   - Requirements are matched against the totals: free memory changes from second to second, and a loaded model takes most of it.
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
-- **The command:** `taiverns worker --server https://… --key … --pool … --plugin …` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
+- **The command:** `taiverns worker --server https://… --key … --pool … --plugin … [--no-watchdog]` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
 - **Stopping it is pulling the plug.** Its connections drop and its quest is not reported: the lease brings the quest back for another peon. A graceful stop, which finishes the quest first, can come later.
 
 ### The first plugins

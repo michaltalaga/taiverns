@@ -414,7 +414,8 @@ export interface Gpu {
     /** Such as ["cuda", "vulkan"]. */
     backends: string[];
     vramTotalGb: number;
-    vramFreeGb: number;
+    /** Null where the driver doesn't say. */
+    vramFreeGb: number | null;
 }
 
 export interface Machine {
@@ -423,10 +424,10 @@ export interface Machine {
     ramFreeGb: number;
 }
 
-/** Free memory now: RAM, and VRAM on each GPU in the order of `Machine.gpus`. */
+/** Free memory now: RAM, and VRAM on each GPU in the order of `Machine.gpus`, null where the driver doesn't say. */
 export interface FreeMemory {
     ramGb: number;
-    vramGb: number[];
+    vramGb: (number | null)[];
 }
 
 /**

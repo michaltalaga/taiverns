@@ -42,17 +42,15 @@ export function ProgressBar({ step, steps, label }: { step: number | null; steps
     );
 }
 
-/** Memory in use out of the total, with what is free. */
-export function MemoryBar({ label, free, total }: { label: string; free: number; total: number }) {
-    const used = Math.max(0, total - free);
-    const percent = total > 0 ? Math.round((used / total) * 100) : 0;
+/** Memory in use out of the total, with what is free; only the total where the driver doesn't say what is free. */
+export function MemoryBar({ label, free, total }: { label: string; free: number | null; total: number }) {
+    const used = free === null ? null : Math.max(0, total - free);
+    const percent = used === null ? 0 : total > 0 ? Math.round((used / total) * 100) : 0;
     return (
         <div class="memory">
             <div class="memory-label">
                 <span>{label}</span>
-                <span class="muted">
-                    {formatGb(used)} of {formatGb(total)} in use
-                </span>
+                <span class="muted">{used === null ? `${formatGb(total)}, use unknown` : `${formatGb(used)} of ${formatGb(total)} in use`}</span>
             </div>
             <div class={`memory-bar ${percent >= 90 ? "memory-full" : ""}`}>
                 <div class="memory-fill" style={{ width: `${percent}%` }} />
