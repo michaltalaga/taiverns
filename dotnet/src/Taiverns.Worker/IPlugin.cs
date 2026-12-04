@@ -11,6 +11,9 @@ namespace Taiverns.Worker;
 /// </summary>
 public interface IPlugin
 {
+    /// <summary>The plugin's version, such as "1.2.0", which the worker reports: a model version may need a plugin at least this new.</summary>
+    string Version { get; }
+
     IReadOnlyList<string> Kinds { get; }
 
     /// <summary>Whether this machine can run the plugin at all. A plugin that can't is not reported to the server.</summary>
@@ -48,8 +51,15 @@ public interface IJobContext
     void Report(Progress progress);
 }
 
-/// <summary>A model's files on this machine, by role ("diffusion", "vae", …).</summary>
-public sealed record ModelFiles(string Id, IReadOnlyList<ModelFile> Files);
+/// <summary>A model version's files on this machine, by role ("diffusion", "vae", …), and the defaults for the plugin's settings that came with it.</summary>
+public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFile> Files, JsonNode? Defaults = null)
+{
+    /// <summary>"name@version", as the record has it.</summary>
+    public string Id => $"{Name}@{Version}";
+
+    /// <summary>Whether two hold the same files: a worker knows a model by its files, whichever pool named it.</summary>
+    public bool SameFiles(ModelFiles other) => Files.Select(file => file.Sha256).Order(StringComparer.Ordinal).SequenceEqual(other.Files.Select(file => file.Sha256).Order(StringComparer.Ordinal));
+}
 
 public sealed record ModelFile(string Role, FileInfo Path, string Sha256);
 

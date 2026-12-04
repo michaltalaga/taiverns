@@ -80,6 +80,7 @@ public sealed class PluginTests
 
     private sealed class StableDiffusionCppPlugin : IPlugin
     {
+        public string Version => "0.0.0";
         public IReadOnlyList<string> Kinds => [];
         public bool CanRunOn(Machine machine) => false;
         public Task LoadAsync(ModelFiles model, CancellationToken cancellation) => Task.CompletedTask;

@@ -147,7 +147,7 @@ describe("leases", () => {
         await runAlarm(patron.pool.id);
         expect((await worker.expect("cancel")).reason).toBe("lost");
 
-        worker.send({ type: "heartbeat", job: { id: posted.id, attempt: 1, progress: null }, loadedModel: null, freeMemory: { ramGb: 20, vramGb: [7] } });
+        worker.send({ type: "heartbeat", job: { id: posted.id, attempt: 1, progress: null }, loadedFiles: [], freeMemory: { ramGb: 20, vramGb: [7] } });
         expect(await worker.expect("cancel")).toEqual({ type: "cancel", jobId: posted.id, attempt: 1, reason: "lost" });
         expect((await worker.expect("heartbeatAck")).lease).toBeNull();
         worker.close();

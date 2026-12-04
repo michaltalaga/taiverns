@@ -1,47 +1,111 @@
-// The command: taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache …]
-// The key may come from TAIVERNS_KEY instead, which keeps it out of the list of processes.
+// The command, taiverns:
+//   taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache <folder>] [--cache-gb <n>]
+//   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+//   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+// The worker runs with a worker key. Models are added with the tAIvern's owner's account key or a quest giver's key: a
+// peon's key adds none, since a peon only reports what it has and runs what it is given. The key may come from
+// TAIVERNS_KEY instead, which keeps it out of the list of processes; a Hugging Face token, for gated or private models,
+// from HF_TOKEN.
 
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Taiverns.Client;
 using Taiverns.Worker;
 using Taiverns.Worker.Plugins;
 
-const string usage = "Usage: taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>]\n       The key may also come from TAIVERNS_KEY.";
+const string usage = """
+    Usage:
+      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>] [--cache-gb <n>]
+      taiverns model add-hf --server <url> --key <owner's or quest giver's key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+      taiverns model add-local --server <url> --key <owner's or quest giver's key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+    The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN.
+    """;
 
-if (args.Length == 0 || args[0] != "worker")
+if (args.Length == 0) return Fail();
+var command = args[0] == "model" && args.Length > 1 ? $"model {args[1]}" : args[0];
+var options = new Dictionary<string, List<string>>();
+for (var index = command.Contains(' ') ? 2 : 1; index < args.Length; index += 2)
 {
-    Console.Error.WriteLine(usage);
+    if (!args[index].StartsWith("--", StringComparison.Ordinal) || index + 1 >= args.Length) return Fail($"{args[index]} needs a value.");
+    if (!options.TryGetValue(args[index], out var values)) options[args[index]] = values = [];
+    values.Add(args[index + 1]);
+}
+string? One(string name) => options.TryGetValue(name, out var values) ? values[^1] : null;
+IReadOnlyList<string> All(string name) => options.TryGetValue(name, out var values) ? values : [];
+
+var server = One("--server") is { } url ? new Uri(url) : null;
+var key = One("--key") ?? Environment.GetEnvironmentVariable("TAIVERNS_KEY");
+var hubToken = Environment.GetEnvironmentVariable("HF_TOKEN");
+if (server is null || key is null) return Fail();
+
+switch (command)
+{
+    case "worker": return await WorkerAsync();
+    case "model add-hf": return await AddModelAsync(local: false);
+    case "model add-local": return await AddModelAsync(local: true);
+    default: return Fail();
+}
+
+async Task<int> WorkerAsync()
+{
+    var pools = All("--pool");
+    if (pools.Count == 0) return Fail();
+    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--cache", "--cache-gb"]).ToList();
+    if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
+    var cache = One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "taiverns", "worker"));
+    var available = BuiltInPlugins.All.Select(create => create()).ToDictionary(PluginNames.Of);
+    var unknown = All("--plugin").Where(name => !available.ContainsKey(name)).ToList();
+    if (unknown.Count > 0) return Fail($"No such plugin: {string.Join(", ", unknown)}. Built in: {(available.Count == 0 ? "none yet" : string.Join(", ", available.Keys))}.");
+
+    var workerOptions = new WorkerOptions(server, key, pools, cache)
+    {
+        UrlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null,
+    };
+    if (One("--cache-gb") is { } gb) workerOptions = workerOptions with { CacheBudgetBytes = (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) };
+    var worker = new TaivernsWorker(workerOptions, All("--plugin").Select(name => available[name]), log: line => Console.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {line}"));
+    if (worker.Plugins.Count == 0) Console.WriteLine("No plugins are turned on: this worker will take no jobs.");
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    Console.WriteLine($"taiverns worker {TaivernsWorker.Version}, serving {string.Join(", ", pools)} at {server}.");
+    await worker.RunAsync(stop.Token);
+    return 0;
+}
+
+async Task<int> AddModelAsync(bool local)
+{
+    var pool = One("--pool");
+    var name = One("--name");
+    var plugin = One("--plugin");
+    var kinds = All("--kind");
+    var files = new Dictionary<string, string>();
+    foreach (var file in All("--file"))
+    {
+        var equals = file.IndexOf('=');
+        if (equals <= 0) return Fail($"--file takes <role>=<path>, not {file}.");
+        files[file[..equals]] = file[(equals + 1)..];
+    }
+    if (pool is null || name is null || plugin is null || kinds.Count == 0 || files.Count == 0 || (!local && One("--repo") is null)) return Fail();
+
+    using var client = new TaivernsClient(server, pool, key);
+    var version = new NewModelVersion(plugin, kinds, [], One("--plugin-version"), Licence: One("--licence"));
+    ModelVersion added;
+    if (local)
+    {
+        var missing = files.Values.Where(path => !File.Exists(path)).ToList();
+        if (missing.Count > 0) return Fail($"No such file: {string.Join(", ", missing)}.");
+        added = await client.AddLocalModelAsync(name, files.ToDictionary(pair => pair.Key, pair => new FileInfo(pair.Value)), version, log: Console.WriteLine);
+    }
+    else
+    {
+        using var http = new HttpClient();
+        added = await client.AddHuggingFaceModelAsync(name, One("--repo")!, files, version, One("--revision") ?? "main", new HuggingFace(http, token: hubToken));
+    }
+    Console.WriteLine(JsonSerializer.Serialize(added, new JsonSerializerOptions(Wire.Json) { WriteIndented = true }));
+    return 0;
+}
+
+int Fail(string? message = null)
+{
+    Console.Error.WriteLine(message is null ? usage : $"{message}\n{usage}");
     return 2;
 }
-
-Uri? server = null;
-var key = Environment.GetEnvironmentVariable("TAIVERNS_KEY");
-var pools = new List<string>();
-var pluginNames = new List<string>();
-var cache = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "taiverns", "worker"));
-for (var index = 1; index < args.Length; index++)
-{
-    var value = index + 1 < args.Length ? args[index + 1] : null;
-    if (value is null) { Console.Error.WriteLine($"{args[index]} needs a value.\n{usage}"); return 2; }
-    switch (args[index])
-    {
-        case "--server": server = new Uri(value); break;
-        case "--key": key = value; break;
-        case "--pool": pools.Add(value); break;
-        case "--plugin": pluginNames.Add(value); break;
-        case "--cache": cache = new DirectoryInfo(value); break;
-        default: Console.Error.WriteLine($"Unknown option {args[index]}.\n{usage}"); return 2;
-    }
-    index++;
-}
-if (server is null || key is null || pools.Count == 0) { Console.Error.WriteLine(usage); return 2; }
-
-var available = BuiltInPlugins.All.Select(create => create()).ToDictionary(PluginNames.Of);
-var unknown = pluginNames.Where(name => !available.ContainsKey(name)).ToList();
-if (unknown.Count > 0) { Console.Error.WriteLine($"No such plugin: {string.Join(", ", unknown)}. Built in: {(available.Count == 0 ? "none yet" : string.Join(", ", available.Keys))}."); return 2; }
-
-var worker = new TaivernsWorker(new WorkerOptions(server, key, pools, cache), pluginNames.Select(name => available[name]), log: line => Console.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {line}"));
-if (worker.Plugins.Count == 0) Console.WriteLine("No plugins are turned on: this worker will take no jobs.");
-using var stop = new CancellationTokenSource();
-Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
-Console.WriteLine($"taiverns worker {TaivernsWorker.Version}, serving {string.Join(", ", pools)} at {server}.");
-await worker.RunAsync(stop.Token);
-return 0;

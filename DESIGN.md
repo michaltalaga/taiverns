@@ -2,10 +2,10 @@
 
 **Post AI quests; any free peon takes them.**
 
-tAIverns is one queue for AI work, shared by every project that needs a GPU, for as many groups as want one. Each group is a tAIvern, with a queue of its own: private, where its patrons invite whom they want, or public, open to anyone.
+tAIverns is one queue for AI work, shared by every project that needs a GPU, for as many as want one. Each is a tAIvern, with a queue of its own: a user opens one and owns it, and peons and quest givers join it, each with its owner's consent and the tAIvern's.
 
 - **A project posts a job:** generate an image, edit one, embed it, run an LLM, make a 3D model.
-- **A thin worker on any machine with a GPU takes it.** It fetches the model files it lacks, runs the job in-process through a plugin, and hands back the result.
+- **A thin worker on any machine with a GPU takes it.** It fetches the model files it lacks, by hash, runs the job in-process through a plugin, and hands back the result.
 - **The server is central.** Projects reach it through a NuGet or an npm package.
 
 No use case is built in: each kind of job is a plugin on the worker and a call in the client.
@@ -28,8 +28,9 @@ One queue and one worker that owns the GPU fix both, even on one machine. Each e
  ┌───────────────────────┐                     ┌─────────────────────────────┐
  │ a .NET app ·          │──┐                  │ quest boards one per        │
  │   Taiverns.Client     │  │                  │              tAIvern        │
- │ a Node app ·          │──┼── post, watch, ─►│ model catalog  files by hash│
- │   @taiverns/client    │  │   collect loot   │ file store   inputs,        │
+ │ a Node app ·          │──┼── post, watch, ─►│ models     one list per     │
+ │   @taiverns/client    │  │   collect loot   │            tAIvern, by hash │
+ │                       │  │                  │ file store   inputs,        │
  │ anything over HTTP    │──┘                  │              outputs, models│
  └───────────────────────┘                     └──────────────▲──────────────┘
                                                               │ claim, fetch, report
@@ -41,14 +42,13 @@ One queue and one worker that owns the GPU fix both, even on one machine. Each e
                  └────────────────┘                  └────────────────┘      └────────────────┘
 ```
 
-- **The server** (on Cloudflare) hosts the tAIverns. A tAIvern is a group of patrons who share their quests and their peons: private, where its patrons invite whom they want, or public, where anyone can join. The server holds:
-  - a quest board for each tAIvern: its jobs, their leases and their progress;
-  - the directory: the patrons, their keys, and who belongs to which tAIvern;
-  - the model catalog: what each model is made of, by file hash, shared by all tAIverns;
+- **The server** (on Cloudflare) hosts the tAIverns. A user opens a tAIvern and owns it; peons and quest givers join it, one key at a time, and the quest givers' quests go to its peons (CONTEXT.md, decision 32). The server holds:
+  - a quest board for each tAIvern: its jobs, their leases and their progress, and its models: what each is made of, by file hash;
+  - the directory: the users, their keys, their tAIverns, and which peons and quest givers have joined which;
   - the file store: inputs, outputs and model files, by hash.
 
   It knows nothing about AI: a quest is a kind, some JSON, some file hashes and what it needs.
-- **The peons** (the workers) are thin. Each serves the tAIverns its patron chooses: it pulls a quest from any of them, pulls the model files it lacks, runs the quest through a plugin, reports progress and hands in the loot.
+- **The peons** (the workers) are thin. Each serves the tAIverns it has joined: it pulls a quest from any of them, pulls the model files it lacks, runs the quest through a plugin, reports progress and hands in the loot.
 - **The quest givers** (the projects) post to one tAIvern each, through a client package, `Taiverns.Client` on NuGet or `@taiverns/client` on npm, or the HTTP API directly.
 
 Everyone connects out to the server. No peon needs an open port, so a GPU in any house, or a rented one, can join.
@@ -60,19 +60,22 @@ The theme is for what people see: the dashboard, the README, the logo, levels an
 | What people see | What it is | In code and the API |
 |---|---|---|
 | tAIverns | the server, and the site people use | a Cloudflare Worker named `taiverns`, with a Durable Object for each pool and one for the directory |
-| a tAIvern | a pool: a group of patrons who share their jobs and their workers, private (invite only) or public | `Pool`, `/pools/{pool}`, under which are its `/jobs`, `/files` and `/workers` |
+| a tAIvern | a pool: a user's queue, which workers and clients join | `Pool`, `/pools/{pool}`, under which are its `/jobs`, `/models`, `/files` and `/workers` |
 | quest | a job | `Job`, `/jobs` |
 | quest giver | a client: an app or project with a key | `TaivernsClient`, in `Taiverns.Client` and `@taiverns/client` |
 | peon | a worker: the program that runs jobs | `Taiverns.Worker`, `/workers`, the image `taiverns/worker`, the command `taiverns worker` |
-| patron | a person's account | `Account`, `/accounts` |
+| user (no theme word) | a person, with an account | `Account`, `/accounts` |
+| owner | the user who opened a tAIvern | the pool's owner, `ownerAccountId` |
 | loot | a job's result | `JobResult` |
 | the innkeeper | the scheduler | `Scheduler`, inside the server |
-| model (no theme word) | a model | `Model`, `/models` |
+| model (no theme word) | a model, and its versions | `Model`, `ModelVersion`, `/pools/{pool}/models` |
 | gold (later) | credits | `Credits` |
 | XP (later) | reputation | `Reputation` |
 | Novice … Guildmaster (later) | a level | display values only |
 
-A patron's peons take quests and earn gold for the patron; the patron's quest givers post quests and spend it. A patron may belong to several tAIverns: each of their quest givers posts to one, and their peons serve the ones the patron chooses.
+Users own tAIverns, peons and quest givers. A peon joins a tAIvern only if both its owner and the tAIvern's owner agree, and may serve several; a quest giver (a project) joins one tAIvern, if its owner lets it in. A user's peons earn gold for them, and their quest givers spend it.
+
+For example: a user has two projects and one PC. That is one tAIvern, two quest givers and one peon. A friend lends a GPU: their peon joins the tAIvern. A friend's project either joins that tAIvern as another quest giver, or the friend opens a tAIvern of their own and invites the first user's peon.
 
 A Cloudflare Worker is Cloudflare's name for code it runs on request, and has nothing to do with tAIverns' workers (the peons). These docs always write it in full: "Cloudflare Worker".
 
@@ -97,14 +100,14 @@ Casing:
 4. **One quest at a time per peon, and one model loaded.** A peon runs one quest (or one batch for one model) at a time, on its GPU or its CPU, never one on each. It unloads one plugin's model before another plugin loads its own.
 5. **Every quest is recorded well enough to replay it:**
    - which peon ran it;
-   - which model, and its hash;
+   - which model version, and its files' hashes;
    - which plugin, and the worker's version;
    - the seed and the parameters;
    - the input and output hashes.
 
    That record is what checking results and reputation will be built on later.
 6. **Private first.** A private tAIvern for our machines and our projects, then friends invited to it, then perhaps public tAIverns for everyone. Each step is taken only once the one before it works, and private tAIverns stay private when public ones open.
-7. **A tAIvern's work stays in it.** Only the peons that serve a tAIvern take its quests, and only its patrons see its quests, its files and its loot.
+7. **A tAIvern's work stays in it.** Only the peons that have joined a tAIvern take its quests, and only those in it see its quests, its files and its loot. What a quest giver or a peon from another user's account may see is open (open questions).
 
 ## A quest's life
 
@@ -140,8 +143,9 @@ queued ──claim──► leased ──first progress──► running ──�
 | `kind` | `image.generate`, `image.edit`, `image.embed`, `llm.chat`, `mesh.generate`, … |
 | `input` | JSON, the kind's own |
 | `files` | input files, by sha256 |
-| `model` | the model's id in the catalog |
-| `requirements` | what the peon must have: `{ "gpu": "cuda", "vramGb": 8 }` |
+| `model` | the model's name, as posted ("my-image-model", or "my-image-model@3" for version 3) |
+| `modelVersion` | the version the name was resolved to when the quest was posted, recorded with its files' hashes and its plugin |
+| `requirements` | what the peon must have: `{ "gpu": "cuda", "vramGb": 8 }`, over the model version's own |
 | `priority` | interactive or batch, and a number |
 | `timeout`, `maxAttempts`, `idempotencyKey` | |
 | `client` | the quest giver's key |
@@ -152,10 +156,10 @@ queued ──claim──► leased ──first progress──► running ──�
 
 Each tAIvern has its own innkeeper, which chooses among that tAIvern's quests. Between tAIverns, a peon takes the first offer (see "Claim", above).
 
-1. **Can it?** The peon has a plugin for the kind and meets the requirements.
-2. **Which quest is cheapest for it?** The peon's heartbeat says which model it has loaded and which it has on disk.
+1. **Can it?** The peon has a plugin for the kind (for a quest with a model, the plugin its version names, at that version or newer) and meets the requirements.
+2. **Which quest is cheapest for it?** The peon says which model files it has loaded and which are in its cache; the tAIvern knows which of its model versions those make.
    - A quest for the model already loaded comes first.
-   - Then one whose model is on its disk.
+   - Then one whose model's files are all on its disk.
    - Last, one whose model it must download, which can take half an hour for 20 GB.
 
    Loading a model takes longer than a pass, so this matters more than anything but priority.
@@ -166,40 +170,73 @@ Each tAIvern has its own innkeeper, which chooses among that tAIvern's quests. B
 
 ## Models
 
-The catalog describes each model once, for all tAIverns:
+Each tAIvern has its own models, which no other tAIvern sees (CONTEXT.md, decision 26). There is no shared catalog: a model listed in several tAIverns repeats only its short description, since its files are stored once, by hash. They are data on the server, kept on the tAIvern's board, never a file in the repository.
+
+A model's name is only a label, like a Docker tag (CONTEXT.md, decision 27). A model has versions, and the name points at one of them:
 
 ```json
 {
-  "id": "my-image-model",
+  "name": "my-image-model",
+  "version": 2,
   "plugin": "stable-diffusion-cpp",
+  "pluginVersion": "1.2",
   "kinds": ["image.generate", "image.edit"],
   "files": [
     { "role": "diffusion",    "sha256": "…", "size": 12000000000, "url": "https://…" },
     { "role": "vae",          "sha256": "…", "size": 250000000,   "url": "https://…" },
-    { "role": "text-encoder", "sha256": "…", "size": 5000000000,  "url": "https://…" }
+    { "role": "text-encoder", "sha256": "…", "size": 5000000000,  "url": null }
   ],
-  "requirements": { "gpu": "cuda|vulkan", "ramGb": 16 },
+  "requirements": { "gpu": ["cuda", "vulkan"], "ramGb": 16 },
   "licence": "…",
-  "defaults": { "steps": 30, "cfg": 4.5 }
+  "defaults": { "steps": 30, "cfg": 4.5 },
+  "source": "huggingface:my-org/my-image-model@<commit>"
 }
 ```
 
-- **The cache.** A peon keeps model files in a cache, by hash. A file that several models share (a VAE, a text encoder) is kept once.
-- **Downloads** resume where they broke off. They come from the file's URL (a model hub) or from the server's file store (a model of our own, or a converted one).
-- **Eviction.** When the cache's disk budget runs out, the least recently used model goes.
-- **Licences.** The licence is in the catalog because, once others run peons, each peon accepts only the licences its patron chooses.
+- **A version** is a set of files, each with a role, a sha256, a size and where to download it: a URL, such as a model hub's, or none when the file is in the tAIvern's file store. It names the plugin that runs it and, if it needs one, the plugin's version: a peon takes its quests only with that plugin at that version or newer. Each attempt records the exact plugin version that ran it (CONTEXT.md, decision 28).
+- **Adding a version** moves the name to it. Old versions stay, so that an old quest can be replayed, and the files they name are kept as long as they exist. A name can be pointed back at an older version. Adding a version just like the current one changes nothing, so that an agent can repeat itself.
+- **A quest is resolved when it is posted.** The server turns the quest's model name into the version it points at then, or the version the quest names (`my-image-model@1`), and records the version, with its files' hashes, on the quest. The version's requirements apply beneath the quest's own, and its kinds must include the quest's.
+- **The peon keeps no catalog.** It gets the version with the quest, downloads the files it lacks by hash, and hands them to the plugin the version names, with the version's defaults. It tells each tAIvern which model files it has, and the tAIvern works out which of its versions those make: that is what the innkeeper and the dashboard go by.
+- **Licences.** The licence is on each version because, once others run peons, each peon accepts only the licences its owner chooses.
+
+### Adding a model
+
+The usual way in is an agent working on a project: it finds it needs a model and adds it, with no person clicking anything (CONTEXT.md, decision 29). The tAIvern's owner adds models with their own account key, its quest givers with theirs, and admins too. A peon's key adds none: a peon only reports what it has and runs what it is given. Every key of the tAIvern reads its models.
+
+| Call | |
+|---|---|
+| `POST /pools/{pool}/models/{name}/versions` | adds a version and points the name at it: plugin, kinds, files by hash, and the rest |
+| `GET /pools/{pool}/models`, `GET /pools/{pool}/models/{name}` | the models, each with its current version |
+| `GET /pools/{pool}/models/{name}/versions`, `…/versions/{n}` | a model's versions, newest first, or one |
+| `PUT /pools/{pool}/models/{name}/current` | points the name at another version |
+
+Two commands of the general `taiverns` command line, each a call of `Taiverns.Client` too, do the work around it. They run with an owner's or a quest giver's key:
+
+- **From a model hub:** `taiverns model add-hf --pool … --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin stable-diffusion-cpp --kind image.generate` reads the Hugging Face hub's metadata for the repository at a revision, pinned to its commit. The hub keeps big files in Git LFS, whose pointer carries the file's sha256 and size, so no weights are downloaded; a small file kept in Git is downloaded and hashed. The URLs name the commit, so they never move. The licence comes from the model card unless one is given. `HF_TOKEN` reaches gated or private models.
+- **From local disk:** `taiverns model add-local --pool … --name my-own-model --file diffusion=./model.safetensors --plugin … --kind …` hashes the files, uploads those the tAIvern lacks to its file store (in parts when big), and adds the version with no URLs.
+
+### The peon's cache
+
+- **By hash.** A peon keeps model files in a cache, one file per sha256, so a file several models share (a VAE, a text encoder) is kept once, whichever tAIvern named it (CONTEXT.md, decision 31).
+- **Downloads** come from the file's URL, or from the tAIvern's file store (a model of its own). They resume where they broke off, with a Range, and every file is checked against its sha256 before it takes its name.
+- **A disk budget.** When a new file doesn't fit, the least recently used files go first, never one the quest at hand needs, nor the model loaded. Using a file counts as using it, so a shared file goes last. A quest whose files can't fit fails on that peon as worth another try, for a peon with more disk.
+- After downloading, the peon tells its tAIverns again what its cache holds.
 
 ## Files
 
-- The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned URLs, so bytes don't pass through it.
-- R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine. A file over 5 GB (a model of our own) is uploaded in parts.
-- To upload, the client asks whether its tAIvern has a hash. If not, it uploads to the URL it is given.
-- **Files are stored once, but held per tAIvern.** Whether a tAIvern has a file is answered for that tAIvern only, so nobody can learn what another tAIvern holds by asking for hashes. A client uploads a file its tAIvern lacks even when another tAIvern holds it already: the upload proves it has the bytes. Reading a file needs the key of a tAIvern that holds it.
-- Model files are shared by all tAIverns, like the catalog.
+- The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned links, signed with an R2 API token's key, so bytes don't pass through it (CONTEXT.md, decision 30). Without the key, as under `wrangler dev`, the links point at the Cloudflare Worker, which streams the bytes into R2; the client does the same either way.
+- R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine.
+- To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB, or parts for a bigger one; then, unless the one request went through the Cloudflare Worker, a call that completes it.
+  - A file sent in one request is checked by R2 against its sha256 as it is stored.
+  - R2 can't check the whole of a file sent in parts. The peon checks the sha256 of every file it downloads, and an upload in parts never replaces bytes R2 already holds under that hash.
+- To download, the client sends its key and, to resume, a Range. A peon asks for a redirect to a presigned link, and gets the bytes from R2 directly when the server can sign one.
+- **Files are stored once, but held per tAIvern.** Whether a tAIvern has a file is answered for that tAIvern only, so nobody can learn what another tAIvern holds by asking for hashes. A client uploads a file its tAIvern lacks even when another tAIvern holds it already: the upload proves it has the bytes. Reading a file needs the key of a tAIvern that holds it. A tAIvern's own model files are files like any other.
 - How long files are kept:
   - loot, for a while (a TTL per quest giver);
   - inputs, while a quest that needs them is open;
-  - model files, for as long as the catalog names them.
+  - model files, for as long as a model version names them.
+
+  Nothing deletes files yet (open questions).
 
 ## The peon (worker)
 
@@ -208,6 +245,7 @@ The peon is one .NET program, `Taiverns.Worker`. Every kind of work runs in it t
 ```csharp
 public interface IPlugin
 {
+    string Version { get; }
     IReadOnlyList<string> Kinds { get; }
     bool CanRunOn(Machine machine);
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
@@ -216,13 +254,13 @@ public interface IPlugin
 }
 ```
 
-- **A plugin's name** (`stable-diffusion-cpp`, `test`) comes from its class (`StableDiffusionCppPlugin`, `TestPlugin`); the worker reports it and records it.
+- **A plugin's name** (`stable-diffusion-cpp`, `test`) comes from its class (`StableDiffusionCppPlugin`, `TestPlugin`); the worker reports it and records it. Its **version** is its own, such as "1.2.0": a model version may need a plugin at least that new (CONTEXT.md, decision 28).
 - **What it hands back,** `JobResult`, is the kind's output JSON, its output files, and the seed and parameters it used, for the record. The worker uploads the files by hash and adds the plugin, the worker's version, the model's file hashes and the timings.
 - **A failure** is a `PluginException`, final unless it says another try may succeed; any other exception fails the quest for good. When the quest is cancelled, the plugin stops at its next check of the context's cancellation.
 
 - **Its loop:**
   1. Claim a quest.
-  2. Make sure the model's files are in the cache.
+  2. Make sure the model version's files are in the cache, downloading by hash those it lacks.
   3. If the quest needs a different plugin, unload the model the other plugin holds.
   4. Load the model.
   5. Run the quest, reporting progress with each heartbeat.
@@ -238,15 +276,15 @@ public interface IPlugin
   - The lease brings the quest back.
   - The rule of two crashes stops a bad quest from going round.
 - **What it reports** with each heartbeat:
-  - the worker's version, and the plugins it has turned on, with their kinds;
+  - the worker's version, and the plugins it has turned on, with their versions and kinds;
   - the machine: GPU and disk, and VRAM and RAM, each total and free;
-  - the model loaded and the models on disk.
+  - the files of the model loaded, the model files in its cache, and how full the cache is. It knows models only by their files: each tAIvern says which of its models those make.
 - **Other programs share the machine.** The peon owns the GPU among the projects that use tAIverns, not against everything else: a browser, a game or any other program can still take VRAM or RAM.
   - Requirements are matched against the totals: free memory changes from second to second, and a loaded model takes most of it.
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
-- **The command:** `taiverns worker --server https://… --key … --pool … --plugin …` connects the peon to each tAIvern it is given (`--pool` once for each), among those its patron belongs to, turns on the plugins named (`--plugin` once for each), and waits for quests. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed.
+- **The command:** `taiverns worker --server https://… --key … --pool … --plugin …` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with an owner's or a quest giver's key, not the peon's ("Adding a model").
 - **Stopping it is pulling the plug.** Its connections drop and its quest is not reported: the lease brings the quest back for another peon. A graceful stop, which finishes the quest first, can come later.
 
 ### The first plugins
@@ -277,45 +315,46 @@ The server runs on Cloudflare (CONTEXT.md, decisions 4 and 22):
   - Its alarms expire leases.
   - A busy tAIvern doesn't slow the others down, since each board is an object of its own.
   - Its logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible if Cloudflare ever stops fitting.
-- **The directory** is one more Durable Object. It holds the accounts and keys, the list of tAIverns, who belongs to which, and the model catalog.
+- **The directory** is one more Durable Object. It holds the accounts and keys, the list of tAIverns, and which peons and quest givers have joined which. Each tAIvern's models are on its board.
 - **Files** are in R2 (see "Files").
-- **The dashboard** is static files served by the same Cloudflare Worker (`npm/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Patrons will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a patron opens it with their account key, which the browser keeps.
-- **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`). `wrangler dev` runs all of it on one machine, the Durable Objects and R2 included, for development and for the contract tests.
+- **The dashboard** is static files served by the same Cloudflare Worker (`npm/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Users will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a user opens it with their account key, which the browser keeps.
+- **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`), with an R2 API token's key as secrets (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`) for presigned links. `wrangler dev` runs all of it on one machine, the Durable Objects and R2 included, for development and for the contract tests.
 
-The API, in outline. Everything a quest giver or a peon does with quests and files is under its tAIvern, `/pools/{pool}`; accounts and the catalog are not.
+The API, in outline. Everything a quest giver or a peon does with quests, models and files is under its tAIvern, `/pools/{pool}`; accounts are not.
 
 | For | Call |
 |---|---|
-| patrons | open a tAIvern, invite patrons to it, join a public one: `/pools` |
-| | `GET /me`: who a key is, and the tAIverns its patron belongs to |
-| | `GET /pools/{pool}/members` and `GET /pools/{pool}/keys`: the tAIvern's patrons, quest givers and peons, by name |
+| users | open a tAIvern: `/pools`; let peons and quest givers in, and offer their own peons to others' tAIverns (plan, step 3) |
+| | `GET /me`: who a key is, and its account's tAIverns |
+| | `GET /pools/{pool}/keys`: the tAIvern's quest givers and peons, by name |
 | | `GET /pools/{pool}/board`: the board at a glance: counts, every peon and what it is doing, the quests in progress, the queue in line order with why each quest waits, and the latest to end |
 | | `GET /pools/{pool}/jobs?state=…&before=…`: the tAIvern's quests, newest first, a page at a time; `GET /pools/{pool}/jobs/{id}`: any of them; `POST /pools/{pool}/jobs/{id}/cancel`: their own |
 | quest givers | `POST /pools/{pool}/jobs`, `GET /pools/{pool}/jobs/{id}`, `POST /pools/{pool}/jobs/{id}/cancel` |
 | | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end |
-| | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (a presigned upload), `GET /pools/{pool}/files/{sha256}` |
-| | `GET /models`, `GET /models/{id}` |
+| | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect) |
+| the owner, quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
 | peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
-| admins | accounts, the catalog, keys; and everything a patron can, in every tAIvern |
+| admins | accounts and keys; and everything an owner can, in every tAIvern |
 
 - **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the server never calls anyone.
-- **Accounts, tAIverns and keys.** Each person is a patron, with an account (`/accounts`).
-  - A patron opens a tAIvern, private unless they make it public, and invites other patrons to it. Anyone can join a public one.
-  - Each of a patron's quest givers has its own key, which posts to one tAIvern.
-  - Each of a patron's peons has its own key, and serves the tAIverns its patron chooses, among those the patron belongs to.
-  - A patron manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns, invites to them and joins public ones, reads their boards and cancels the patron's own quests, but neither posts quests nor runs them. The dashboard uses it until patrons sign in.
-  - Who sees which quests: a tAIvern's patrons see every quest on its board, whoever posted it, with its input and loot (principle 7). A quest giver's key sees only its own account's quests.
+- **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 32).
+  - A user opens a tAIvern and owns it.
+  - Each of a user's quest givers has its own key, which posts to one tAIvern: its own owner's, or another's that lets it in.
+  - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed.
+  - A user manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns and lets peons and quest givers in, reads their boards and cancels the user's own quests, but neither posts quests nor runs them. The dashboard uses it until users sign in.
+  - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot (principle 7). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
   - Admins have admin keys. The first is a secret of the Cloudflare Worker (`ADMIN_KEY`), and it makes the accounts.
   - Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
-- **The dashboard** reads the same API, and refreshes every few seconds while it is in view. A browser's WebSocket can't carry the key, so it asks rather than listens until patrons sign in. It shows:
-  - the patron's tAIverns, each with its counts, and the public ones they may join;
+- **The dashboard** reads the same API, and refreshes every few seconds while it is in view. A browser's WebSocket can't carry the key, so it asks rather than listens until users sign in. It shows:
+  - the user's tAIverns, each with its counts;
   - a tAIvern's board: the quests in progress with their progress, the queue in line order with why each quest waits (no peon online, none that runs its kind, none that meets its needs, or all busy), and the latest to end;
-  - its peons: what each is doing, its machine's memory, the model it has loaded and those on its disk, what it can run, and how its quests went and how long they took;
-  - its history, by state, and its patrons and quest givers; its owner adds and removes patrons;
+  - its peons: what each is doing, its machine's memory, the model version it has loaded and those in its cache, how full the cache is, what it can run (with each plugin's version), and how its quests went and how long they took;
+  - its models: each name, the version it points at, its files and where they come from, and the older versions, which the owner can point the name back at;
+  - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
-  - the patron's keys, made and revoked there, with a new key's secret shown once;
-  - for admins, the patrons, each made with a first key.
+  - the user's keys, made and revoked there, with a new key's secret shown once;
+  - for admins, the users, each made with a first key.
 - **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
   - Both client packages are written by hand (the protocol is small).
   - The server and `@taiverns/client` share their TypeScript types through `npm/shared`, a workspace package that isn't published.
@@ -365,21 +404,21 @@ CONTEXT.md, "Research", compares what already exists and says why none of it fit
 
 ## Later: public tAIverns
 
-If tAIverns opens to others, as an AI Horde for any AI task, anyone can open a tAIvern, and anyone can join a public one. What follows is for public tAIverns, where patrons don't know each other; in a private one, the patrons chose each other.
+If tAIverns opens to others, as an AI Horde for any AI task, anyone can open a tAIvern, and offer their peons to public ones. What follows is for public tAIverns, where users don't know each other; in a private one, the owner chose each peon and quest giver.
 
 - **Two scores.**
   - **XP** (reputation) is earned and never spent. It says how far you are trusted.
   - **Gold** is earned by your peons doing others' quests and spent to put your own ahead.
 
-  Both belong to the patron. They are kept apart so that spending doesn't make you less trusted. Whether they count across all tAIverns or in each one is an open question (see the end).
-- **A patron's level unlocks privileges**, as on Stack Overflow:
+  Both belong to the user. They are kept apart so that spending doesn't make you less trusted. Whether they count across all tAIverns or in each one is an open question (see the end).
+- **A user's level unlocks privileges**, as on Stack Overflow:
 
   | Level | Unlocks |
   |---|---|
   | Novice | public quests; every result checked |
   | Journeyman | checked less often; bigger quests (video, 3D) |
   | Veteran | private quests (others' inputs); trusted to check others |
-  | Guildmaster | flags abuse; approves models for the catalog |
+  | Guildmaster | flags abuse; approves models for public tAIverns |
 
 - **Badges** for achievements: the first quest, a thousand images, a night's shift, five plugins.
 - **Guilds:** teams with a leaderboard, which may share their gold.
@@ -391,14 +430,14 @@ What has to exist before it opens:
    - embeddings, by cosine;
    - text, by similarity.
 
-   New peons are checked often, trusted ones seldom. A failed check costs the peon's patron far more XP than the quest paid.
+   New peons are checked often, trusted ones seldom. A failed check costs the peon's owner far more XP than the quest paid.
 2. **Fair credit.** Credit is the quest's standard cost (model × steps × megapixels, measured on a reference machine), not the time it took. Otherwise the slowest GPUs earn the most.
 3. **Abuse and illegal content.** People will try to use a public image network to make images that are illegal to make, and the responsibility lands on whoever runs the server and the peons. All of this comes before it opens, not after:
    - prompt filters;
    - output classifiers;
-   - a choice, per patron, of what their peons accept;
+   - a choice, per user, of what their peons accept;
    - reports and bans.
-4. **Privacy and licences.** Peons see the inputs, so in a public tAIvern, private quests go only to the peons of trusted patrons. Each peon accepts only the licences its patron chooses.
+4. **Privacy and licences.** Peons see the inputs, so in a public tAIvern, private quests go only to the peons of trusted users. Each peon accepts only the licences its owner chooses.
 5. **Fake accounts.** XP is given only for checked work, and new accounts are limited.
 
 Two things exist from the first version and carry all of this: the record of every quest (principle 5), and a key for every account.
@@ -426,7 +465,7 @@ scripts/ci/       what CI checks of a change (plan.mjs), and its tests
 - `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for .NET Standard 2.0 alone, so the worker and the contract tests run on that build. Run it as well as the plain `dotnet test`.
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
-- `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with patrons, fake peons and quests to look at in the dashboard.
+- `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with users, fake peons and quests to look at in the dashboard.
 
 ## CI
 
@@ -462,29 +501,30 @@ What is left for the maintainer to set up:
 
 1. **One quest, end to end, on localhost**, in three parts. The queue is the new part, and the engine already exists, so the queue comes first, tested with a plugin that needs no GPU and no model.
    - **1a, the job loop, with no GPU:**
-     - the server under `wrangler dev`: accounts and keys, pools (a patron opens one and invites others), jobs, the peon's WebSocket, leases, heartbeats, done and failed, attempts, the record;
+     - the server under `wrangler dev`: accounts and keys, pools (a user opens one and invites others), jobs, the peon's WebSocket, leases, heartbeats, done and failed, attempts, the record;
      - `Taiverns.Worker` with the `test` plugin, which echoes its input and reports a few progress steps;
      - `Taiverns.Client`;
      - contract tests, among them a peon killed mid-job whose job comes back, a peon serving two pools that takes one job at a time, and a key that can't reach another pool's jobs or files.
    - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
    - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
-2. **Files and models by hash.** Presigned R2 links, the catalog, and the peon's cache and downloads.
-3. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
-4. **The first projects move over.**
+2. **Files and models by hash.** Presigned R2 links and uploads in parts, each tAIvern's models with their versions, adding models from a hub or from local disk, and the peon's cache and downloads.
+3. **Who is in a tAIvern** (CONTEXT.md, decision 32). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it.
+4. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
+5. **The first projects move over.**
    - A project that runs its own engine today posts quests instead.
    - A second kind (embeddings) gets its plugin.
    - Two projects run at once on one GPU.
-5. **More peons.** Choosing by loaded model, batch claims, a second machine.
-6. **`@taiverns/client`**, and signing in to the dashboard, if it hasn't come sooner.
-7. **Friends.** Friends join our private tAIvern, with peons of their own; gold and XP.
-8. **Public tAIverns**, once checking results and filtering content exist.
+6. **More peons.** Choosing by loaded model, batch claims, a second machine.
+7. **`@taiverns/client`**, and signing in to the dashboard, if it hasn't come sooner.
+8. **Friends.** Friends' peons and projects join our tAIvern; gold and XP.
+9. **Public tAIverns**, once checking results and filtering content exist.
 
 ## Open questions
 
 - **The second plugin.** Which image-embedding model, and which runtime.
 - **How generic the kinds are.** How much of a project's pipeline stays with the quest giver, and how much a plugin does: checks on results, trying again with another seed, post-processing.
-- **Gold and XP across tAIverns.** Whether a patron's gold and XP count across all tAIverns or in each one. Proposed: XP follows the patron everywhere but is earned only for checked work, which means public tAIverns; gold is kept per tAIvern, so gold earned among friends can't buy priority among strangers. Also whether guilds are still needed, now that a team can open a tAIvern of its own.
-- **Signing in.** How patrons sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a patron's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
-- **What a public tAIvern's patrons see of each other's quests.** In a private tAIvern every patron sees every quest, with its input and loot. In a public one, where patrons don't know each other, a quest's input and loot may be for its own patron only. To settle before public tAIverns open.
-- **Models of a tAIvern's own.** The catalog is shared by all tAIverns. Whether a tAIvern can keep a model to itself (one of its own, or one whose licence allows only its patrons) is to be settled before others open tAIverns.
+- **Gold and XP across tAIverns.** Whether a user's gold and XP count across all tAIverns or in each one. Proposed: XP follows the user everywhere but is earned only for checked work, which means public tAIverns; gold is kept per tAIvern, so gold earned among friends can't buy priority among strangers. Also whether guilds are still needed, now that a team can open a tAIvern of its own.
+- **Signing in.** How users sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a user's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
+- **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. To settle with step 3, and again before public tAIverns open.
+- **Removing models and files.** Model versions are never removed, so that old quests can be replayed, and nothing deletes files yet. Whether an owner can remove a version, and when files that nothing names any more are deleted (loot after its TTL, inputs once their quests end, model files once no version names them), is to be settled before storage grows.

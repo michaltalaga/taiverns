@@ -10,11 +10,17 @@
 //   POST /pools/{pool}/jobs/{id}/done       worker
 //   POST /pools/{pool}/jobs/{id}/failed     worker
 //   GET  /pools/{pool}/workers/connect      worker: a WebSocket
+//   GET  /pools/{pool}/models                                any key of the pool: its models, each with its current version
+//   GET  /pools/{pool}/models/{name}                         any key of the pool
+//   GET  /pools/{pool}/models/{name}/versions                any key of the pool: newest first
+//   GET  /pools/{pool}/models/{name}/versions/{n}            any key of the pool
+//   POST /pools/{pool}/models/{name}/versions                the owner's account key, a client key of the pool, admin: adds a version, and points the name at it
+//   PUT  /pools/{pool}/models/{name}/current                 the owner's account key, a client key of the pool, admin: points the name at another version
 
 import { allow, type Principal, principalHeader } from "./auth";
 import type { Board } from "./board";
 import { BoardError, errorResponse, json, refusal } from "./errors";
-import { parseDone, parseFailed, parseJobListQuery, parsePostJob, readJson } from "./validate";
+import { parseAddModelVersion, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, readJson } from "./validate";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's following a job. */
 export interface WebSocketAcceptor {
@@ -35,8 +41,11 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor)
     if (header === null) return errorResponse("unauthorized", "The request didn't come through the Cloudflare Worker.");
     const principal = JSON.parse(header) as Principal;
     const method = request.method;
-    const [pools, poolId, collection, id, action, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
+    const [pools, poolId, collection, id, action, number, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
     if (pools !== "pools" || poolId === undefined || rest.length > 0) return notFound(request);
+
+    if (collection === "models") return models(request, board, principal, id, action, number);
+    if (number !== undefined) return notFound(request);
 
     if (collection === "board" && id === undefined && method === "GET") {
         allow(principal, "account", "admin");
@@ -71,6 +80,39 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor)
     }
 
     return notFound(request);
+}
+
+/**
+ * Any key of the pool reads its models. Its owner's account key, its quest givers' keys (agents on projects) and admins
+ * add them; a worker's key doesn't: a worker reports what it has and runs what it is given (CONTEXT.md, decision 29).
+ */
+async function models(request: Request, board: Board, principal: Principal, name: string | undefined, part: string | undefined, number: string | undefined): Promise<Response> {
+    const method = request.method;
+    if (name === undefined) return method === "GET" ? json(await board.models.list()) : notFound(request);
+    if (part === undefined && method === "GET") return json(await board.models.get(name));
+    if (part === "versions" && number === undefined) {
+        if (method === "GET") return json(await board.models.versions(name));
+        if (method === "POST") {
+            mayChangeModels(principal);
+            const added = await board.models.add(principal, name, parseAddModelVersion(await readJson(request)));
+            return json(added.version, added.created ? 201 : 200);
+        }
+    }
+    if (part === "versions" && number !== undefined && method === "GET") {
+        const version = Number(number);
+        if (!Number.isInteger(version)) return notFound(request);
+        return json(await board.models.version(name, version));
+    }
+    if (part === "current" && number === undefined && method === "PUT") {
+        mayChangeModels(principal);
+        return json(await board.models.setCurrent(name, parseSetCurrentVersion(await readJson(request))));
+    }
+    return notFound(request);
+}
+
+function mayChangeModels(principal: Principal): void {
+    if (principal.role === "admin" || principal.role === "client" || (principal.role === "account" && principal.ownsPool === true)) return;
+    throw new BoardError("forbidden", "A pool's models are added and changed by its owner's account key, its client keys, or an admin.");
 }
 
 function notFound(request: Request): Response {

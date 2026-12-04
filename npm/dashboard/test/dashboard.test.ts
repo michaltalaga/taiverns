@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ago, between, bytes, duration } from "../src/format";
 import { pictureType } from "../src/pictures";
 import { href, parseRoute, type Route } from "../src/router";
-import { ordinal, requirements, waitingReason } from "../src/words";
+import { ordinal, requirements, versionLabel, waitingReason } from "../src/words";
 
 describe("addresses", () => {
     it("reads each page from its address, and writes it back", () => {
@@ -14,6 +14,7 @@ describe("addresses", () => {
             { page: "home" },
             { page: "pool", poolId: "pool-1", tab: "board" },
             { page: "pool", poolId: "pool-1", tab: "workers" },
+            { page: "pool", poolId: "pool-1", tab: "models" },
             { page: "pool", poolId: "pool-1", tab: "jobs" },
             { page: "pool", poolId: "pool-1", tab: "members" },
             { page: "pool", poolId: "a pool", tab: "board" },
@@ -47,6 +48,13 @@ describe("words", () => {
         expect(waitingReason("requirements", kind, needs)).toContain(kind);
         expect(waitingReason("requirements", kind, needs)).toContain(requirements(needs)!);
         for (const reason of ["noWorkers", "busy"] as const) expect([reason, waitingReason(reason, kind, needs)]).toEqual([reason, waitingReason(reason, "image.edit", {})]);
+    });
+
+    it("names the model a quest waits for a plugin for, and its version", () => {
+        const model = versionLabel({ name: "my-image-model", version: 3 });
+        expect([model.includes("my-image-model"), model.includes("3")]).toEqual([true, true]);
+        expect(versionLabel({ name: "my-image-model", version: 4 })).not.toBe(model);
+        expect(waitingReason("noPlugin", "image.edit", {}, model)).toContain(model);
     });
 
     it("says what a quest needs, part by part", () => {

@@ -6,6 +6,7 @@ import { api } from "../api";
 import { JobRow } from "../components/jobs";
 import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section, Tile } from "../components/ui";
 import { WorkerCard } from "../components/workers";
+import { ModelsTab } from "./models";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago, when } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
@@ -14,6 +15,7 @@ import { href, type PoolTab } from "../router";
 const tabs: { tab: PoolTab; label: string }[] = [
     { tab: "board", label: "Board" },
     { tab: "workers", label: "Peons" },
+    { tab: "models", label: "Models" },
     { tab: "jobs", label: "History" },
     { tab: "members", label: "Patrons" },
 ];
@@ -45,12 +47,13 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     </a>
                 ))}
             </nav>
-            {view === null && tab !== "jobs" && tab !== "members" ? (
+            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" ? (
                 board.error === null ? <Loading /> : <ErrorNote error={board.error} />
             ) : (
                 <>
                     {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} />}
                     {tab === "workers" && view !== null && <WorkersTab poolId={poolId} view={view} names={names} now={now} />}
+                    {tab === "models" && <ModelsTab poolId={poolId} names={names} now={now} />}
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
                     {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} />}
                 </>

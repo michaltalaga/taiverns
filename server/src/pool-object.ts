@@ -6,7 +6,8 @@
 import type { JobEvent, ServerMessage, Sha256 } from "@taiverns/shared";
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
-import { type AlarmScheduler, Board, type Clock, type Connections, systemClock } from "./board";
+import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
+import type { UploadRow } from "./board-store";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { handlePoolRequest, type WebSocketAcceptor } from "./pool-routes";
@@ -26,7 +27,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
-        const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000, uploadLinkMs: 60 * 60 * 1000 };
+        const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000 };
         this.board = new Board(new SqliteBoardStore(ctx.storage.sql), { now: () => this.clock.now() }, new SocketConnections(ctx), new StorageAlarm(ctx.storage), settings);
     }
 
@@ -87,13 +88,16 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         await this.board.addFile(sha256, size);
     }
 
-    async createUpload(accountId: string | null, sha256: Sha256, size: number): Promise<{ token: string; expiresAt: number }> {
-        return this.board.createUpload(accountId, sha256, size);
+    async createUpload(upload: NewUpload): Promise<{ token: string; expiresAt: number }> {
+        return this.board.createUpload(upload);
     }
 
-    async checkUpload(token: string, sha256: Sha256): Promise<{ size: number } | null> {
-        const upload = await this.board.checkUpload(token, sha256);
-        return upload === null ? null : { size: upload.size };
+    async checkUpload(token: string, sha256: Sha256): Promise<UploadRow | null> {
+        return this.board.checkUpload(token, sha256);
+    }
+
+    async finishUpload(token: string): Promise<void> {
+        await this.board.finishUpload(token);
     }
 
     // The directory calls this when a worker key is revoked or its account leaves the pool.

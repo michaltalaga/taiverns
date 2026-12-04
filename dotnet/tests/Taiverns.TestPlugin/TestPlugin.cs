@@ -19,8 +19,13 @@ public sealed class TestPlugin : IPlugin
 {
     public const string Kind = "test.echo";
 
+    /// <summary>The version it declares, unless a test gives another.</summary>
+    public const string DefaultVersion = "1.2.0";
+
     private readonly Lock counting = new();
     private int running;
+
+    public string Version { get; init; } = DefaultVersion;
 
     public IReadOnlyList<string> Kinds { get; } = [Kind];
 
@@ -30,16 +35,28 @@ public sealed class TestPlugin : IPlugin
     /// <summary>The jobs it started, by id, in order.</summary>
     public List<string> Started { get; } = [];
 
-    /// <summary>The models it loaded, by id, in order, and how many times it unloaded one.</summary>
+    /// <summary>The models it loaded, by id ("name@version"), in order, and how many times it unloaded one.</summary>
     public List<string> Loaded { get; } = [];
+
+    /// <summary>The files of the models it loaded, as it found them on disk: each one's role and the sha256 of its bytes.</summary>
+    public List<(string Role, string Sha256)> LoadedFiles { get; } = [];
     public int Unloads { get; private set; }
 
     public bool CanRunOn(Machine machine) => true;
 
-    public Task LoadAsync(ModelFiles model, CancellationToken cancellation)
+    public async Task LoadAsync(ModelFiles model, CancellationToken cancellation)
     {
-        lock (counting) Loaded.Add(model.Id);
-        return Task.CompletedTask;
+        var files = new List<(string, string)>();
+        foreach (var file in model.Files)
+        {
+            using var stream = file.Path.OpenRead();
+            files.Add((file.Role, Convert.ToHexStringLower(await System.Security.Cryptography.SHA256.HashDataAsync(stream, cancellation))));
+        }
+        lock (counting)
+        {
+            Loaded.Add(model.Id);
+            LoadedFiles.AddRange(files);
+        }
     }
 
     public void Unload()

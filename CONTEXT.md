@@ -34,7 +34,7 @@ Each was met in practice before tAIverns was thought of:
 - **Long jobs with big results.** Progress and cancelling matter. Results are files (images, 3D models), often megabytes.
 - **Different machines.** Engines come in CUDA or Vulkan builds, cards have different amounts of VRAM, and machines run Windows or Linux.
 - **Workers on other networks**, behind NAT, with no port open to them.
-- **Model licences.** Open-weight models come under many licences. Some forbid commercial use; some restrict where or by whom the model may be used. Once others run workers, the catalog must give each model's licence, and each worker must accept only the licences its owner chooses.
+- **Model licences.** Open-weight models come under many licences. Some forbid commercial use; some restrict where or by whom the model may be used. Once others run workers, each model version must give its licence, and each worker must accept only the licences its owner chooses.
 - **The same tooling, built again in each project** (goal 2).
 
 ## Decisions, and what was weighed
@@ -47,7 +47,7 @@ Each was met in practice before tAIverns was thought of:
    The core is small (about a dozen endpoints), and the parts that matter for AI are exactly the ones the general queues lack.
 2. **Everyone connects out (pull).** Workers claim work; the server never calls them, so any GPU behind any NAT can join. Turned down: anything where the server must reach the workers (SwarmUI, GPUStack, Xinference, ComfyUI-Distributed).
 3. **The server knows nothing about AI.** A quest is a kind, some JSON, file hashes and requirements. The server matches kinds and requirements to what the workers declared. A new kind of AI work never changes the server.
-4. **The server runs on Cloudflare:** the API as a Cloudflare Worker in TypeScript, each tAIvern's board in a Durable Object of its own, with one more for the directory (decision 22; it was one Durable Object for everything), files in R2, and the dashboard served by the same Cloudflare Worker.
+4. **The server runs on Cloudflare:** the API as a Cloudflare Worker in TypeScript, each tAIvern's board (with its models, decision 26) in a Durable Object of its own, with one more for the directory (decision 22; it was one Durable Object for everything), files in R2, and the dashboard served by the same Cloudflare Worker.
    - **History:** Cloudflare was the first idea (a Durable Object as the dispatcher, D1, R2). It was dropped once Docker was allowed ("server can be anything, it's gonna be docker anyway"), and ASP.NET Core in Docker was proposed instead. On 2026-12-04 Cloudflare came back.
    - **Why:**
      - The maintainer wants a well-known central hub that is always up. The machines may share a network today and not tomorrow, and no machine should have to stay on for the others to work.
@@ -109,7 +109,7 @@ Each was met in practice before tAIverns was thought of:
       - **tAIverns** for the brand, and **a tAIvern** for one group. The lowercase t makes "AI" stand out; "TAIverns" reads as "TAI" + "verns".
       - **Taiverns** in .NET. .NET names are PascalCase, which `tAIverns` breaks.
       - **taiverns** for npm, the command, the repository, the Cloudflare Worker and the Docker image. npm and Docker require lowercase, and a lowercase clone folder avoids case trouble on Linux.
-12. **The theme's words**, for what people see (decision 17):
+12. **The theme's words**, for what people see (decision 17). "Patron" was dropped later, for "user" (decision 32):
     - the server and its site: tAIverns, the brand, with no theme word of its own;
     - a group of patrons (a pool): a tAIvern;
     - job: quest;
@@ -168,7 +168,7 @@ Each was met in practice before tAIverns was thought of:
       - AGPL, as AI Horde uses: it keeps forks of the server open, which the maintainer doesn't need.
       - 0BSD or the Unlicense: they ask nothing at all, but the Unlicense is shaky where there is no public domain, and some companies avoid it.
     - **"The tAIverns contributors"** hold the copyright rather than a named person, since committed files carry no personal details.
-    - The licence covers tAIverns' code only. Each model keeps its own licence, recorded in the catalog.
+    - The licence covers tAIverns' code only. Each model keeps its own licence, recorded with each of its versions.
 20. **No separate protocol spec.** The server's code is the reference for the protocol.
     - **It replaces** an OpenAPI document with the WebSocket messages beside it, which DESIGN.md had planned.
     - **Why:** we own all the code, no third party needs the spec, and anyone who does has the source. A spec written by hand drifts from the code, and generating one (from zod schemas, say) is tooling to keep running for no reader.
@@ -176,25 +176,26 @@ Each was met in practice before tAIverns was thought of:
     - **Kinds work the same way.** A kind's .NET package (`Taiverns.Kinds.Image`) is the reference, since plugins run in the .NET worker. An npm twin is written by hand when a Node project first needs one, with a contract test that a job posted from npm runs on the .NET plugin. Generating one language's types from the other was turned down: tooling for a handful of records that rarely change.
 21. **Plugins are built into the worker**, not loaded at run time.
     - **It replaces** plugins as separate assemblies loaded at run time and written against a published `Taiverns.Plugins` package, which peons on our own machines could pull, signed, from the server.
-    - **Why:** the maintainer expects a handful of plugins, not an open-ended number, and owns all the code. Loading at run time, a published plugin package, plugin versions apart from the worker's and signed plugin downloads all cost more than they give.
+    - **Why:** the maintainer expects a handful of plugins, not an open-ended number, and owns all the code. Loading at run time, a published plugin package and signed plugin downloads all cost more than they give.
+    - **Changed since:** each plugin now has a version of its own, which the peon reports, so that a model version can need a plugin at least that new (decision 28). Plugins are still built into the worker. The line above had also turned down "plugin versions apart from the worker's".
     - **Kept:**
       - `IPlugin`, as the seam inside the worker (one entry point per pluggable part), with each plugin in its own folder;
       - each machine turns on, in its config, the plugins it wants;
       - the `test` plugin lives with the tests, which hand it to the worker.
     - **Unchanged:** everything still runs in the worker's process, with the watchdog, leases and the rule of two crashes (decision 7). Native engines are still separate libraries, so the `ggml` clash is the same, and each plugin downloads its engine build, pinned by hash.
     - **Costs accepted:** adding a plugin means a new worker release, and others add plugins by contributing them to the repository.
-22. **The server hosts many tAIverns.** A tAIvern is a group of patrons who share their quests and their peons: private, where its patrons invite whom they want, or public, where anyone can join. In code it is a pool (`Pool`, `/pools/{pool}`).
+22. **The server hosts many tAIverns.** Decision 32 changed who is in one: users own tAIverns, which peons and quest givers join. As first decided, a tAIvern is a group of patrons who share their quests and their peons: private, where its patrons invite whom they want, or public, where anyone can join. In code it is a pool (`Pool`, `/pools/{pool}`).
     - **Why:** the maintainer wants people to "setup their own private" groups "where they invite patrons so the work is not public or shared with outsiders", beside public ones: "just logical grouping".
     - **It replaces:**
       - one board for the whole server, in one Durable Object (decision 4);
       - going public as one step for everyone. Going public now means opening public tAIverns beside the private ones, which stay private (decision 9).
     - **How:**
-      - Each tAIvern's board is a Durable Object of its own, so a busy tAIvern doesn't slow the others. One more Durable Object, the directory, holds the accounts and keys, the list of tAIverns, who belongs to which, and the model catalog.
+      - Each tAIvern's board is a Durable Object of its own, so a busy tAIvern doesn't slow the others. One more Durable Object, the directory, holds the accounts and keys, the list of tAIverns, and who belongs to which. Each tAIvern's models are on its board (decision 26); the directory held one model catalog for all tAIverns until then.
       - A quest is posted to one tAIvern, and only the peons that serve it can take it. A quest giver's key posts to one tAIvern.
       - A peon's key belongs to its patron. The peon serves the tAIverns its patron chooses, among those the patron belongs to, and runs one quest at a time across all of them (decision 14).
-      - Files are stored once in R2, by hash, but whether a tAIvern has a file is answered for that tAIvern only, so nobody can probe another tAIvern's files. Model files and the catalog are shared by all tAIverns.
+      - Files are stored once in R2, by hash, but whether a tAIvern has a file is answered for that tAIvern only, so nobody can probe another tAIvern's files. Model files are files like any other: a tAIvern's own model files are held by that tAIvern (decision 26; until then, model files and the catalog were to be shared by all tAIverns).
     - **The plain word, `pool`:** a pool of peons and the quests they share ("AI Pool" was turned down as the project's name for being plain, which is what a word in code should be). "Group" and "team" say only people, and "workspace" and "organization" say a company's account rather than shared machines.
-    - **Open:** whether gold and XP count across tAIverns or in each one, and whether a tAIvern can keep a model to itself (DESIGN.md, open questions).
+    - **Open:** whether gold and XP count across tAIverns or in each one (DESIGN.md, open questions). Whether a tAIvern can keep a model to itself was open too, until decision 26 gave every tAIvern only its own.
 23. **The dashboard comes before the worker and the client**, as part of finishing the server's side. It was step 6 of the plan, after the first projects had moved over.
     - **Why:** the maintainer wants the server finished first, with a friendly dashboard that makes clear what is going on: a tAIvern, its peons, what waits and why. In their words: "dashboards first, so make it user-friendly".
     - **Accounts from the start, signing in later:** "consider there will be users that log in, so you have to have an account. But don't implement the logging in." The dashboard opens as a patron (an account), never as a bare tAIvern. Until patrons sign in, it opens with the patron's account key, which the browser keeps. One module, `session.ts`, holds it, so signing in replaces only that. How patrons sign in is open (DESIGN.md, open questions). Cloudflare Access, which DESIGN.md had in front of the dashboard, is one way, but it needs the maintainer's Cloudflare account for every patron.
@@ -244,6 +245,45 @@ Each was met in practice before tAIverns was thought of:
       - Following imports file by file, to pick single tests: each part's checks take a minute or two, so picking within a part saves little for more code to keep right.
       - Deploying from `main` on every push, or from CI with a Cloudflare key: what is live should be what passed, and Cloudflare's own builds need no key in GitHub.
     - **.NET 11 SDK in CI,** so that the client's net11.0 (decision 25) is built and checked there; the .NET 10 runtime runs the worker and the tests.
+
+26. **Each tAIvern has its own models, and there is no shared catalog, now or later.** A tAIvern's models are data on the server, kept with its board, and no other tAIvern sees them. Its owner adds to the list, or agents with a quest giver's key; admins can too (decision 29).
+    - **It replaces:** one catalog shared by all tAIverns, with model files shared by all of them too (decision 22, and DESIGN.md until then). Before this, the maintainer had also settled on two levels: a shared catalog that only admins change, under each tAIvern's own models. That was dropped in the same conversation, before it was built.
+    - **Why not a file in the repository:** the repository is public and must not show which models anyone runs, and adding a model mustn't need a deploy.
+    - **Why no shared catalog:** a model listed in several tAIverns costs only its short description, repeated: its files are stored once by hash whatever lists them. One list per tAIvern is simpler, needs no admins to keep a shared one, and keeps a tAIvern's work in it (principle 7) for public tAIverns too.
+    - **Where it lives:** on each tAIvern's board, in its Durable Object, not in the directory. The maintainer first put the catalog in the directory, when it was shared; once each tAIvern has its own, the board is where a quest is posted, so the model is resolved and the quest recorded in one step, and the files the model needs from the tAIvern's store are checked there too.
+    - **Settles** the open question "Models of a tAIvern's own".
+    - **A later idea, not built:** templates, a starter list of models that a new tAIvern can copy in.
+27. **A model's name is only a label, like a Docker tag.** A model has versions; a version is a set of files, each with a role, a sha256, a size and where to download it (a hub's URL, or none for the tAIvern's own store), with the plugin that runs it. The name points at one version, and adding a version moves it.
+    - **Old versions stay,** so that an old quest can be replayed with exactly what it ran with, and the files a version names are kept as long as it exists. Nothing removes versions yet (DESIGN.md, open questions).
+    - **A quest is resolved when it is posted:** the server turns its model's name into the version the name points at then (or the version it names, "name@3"), and records that version, with its files' hashes, on the quest. A new version changes nothing for quests already posted.
+    - **The peon keeps no catalog.** It gets the version, with its files' hashes and URLs, with the quest, downloads by hash, and needs only the plugin the version names. It tells the server which files it has; the tAIvern works out which of its models those make. A model is known to a peon by its files, so the same files listed in two tAIverns are one model on its disk.
+    - **Adding the same version again changes nothing,** so that an agent that repeats itself doesn't make new versions.
+    - **Weighed:** a model as one fixed record, changed in place (DESIGN.md had that). It can't replay an old quest once the model changes, and a peon would need the catalog to know what a name means.
+28. **Plugins have versions, and a model version can need one.** Each plugin declares a version, which the peon reports. A model version may name the plugin version it needs; a peon then takes its quests only if its plugin is that version or newer.
+    - **Why:** a model may need what a plugin learned to do in a later release, and quests for it shouldn't go to peons that can't run it.
+    - **"Or newer", not "exactly":** a plugin stays compatible with what it ran before, so an older model needn't wait for a peon with an old release. The maintainer chose it over "exactly".
+    - **The record keeps the exact version.** Each attempt records the version of the plugin that ran it, so that a replay knows exactly what to use, even though the model asked only for a minimum.
+    - It changes decision 21, where plugins had no version apart from the worker's.
+29. **Models are added through the API, easily, by agents.** The usual way in is an agent working on a project: it finds that it needs a model and adds it, with no person clicking anything.
+    - **Who adds a model:** the tAIvern's owner, with their own account key; its quest givers, with their keys; and admins. Every key of the tAIvern reads its models.
+    - **Not a peon's key:** a peon only reports what it has and runs what it is given. Weighed: any key of the tAIvern's people, peons' too, which was suggested so that a command on the peon's machine could add a model with the key at hand. The maintainer turned it down.
+    - **From a hub:** `taiverns model add-hf` (and `TaivernsClient.AddHuggingFaceModelAsync`) reads a Hugging Face model's file hashes from the hub's metadata, without downloading the weights: the hub keeps big files in Git LFS, whose pointer is the file's sha256. A small file kept in Git has no sha256 there, so it is downloaded and hashed. The version records the commit, so the URLs never move.
+    - **From local disk:** `taiverns model add-local` (and `AddLocalModelAsync`) hashes the files, uploads those the tAIvern lacks to its store (in parts when big), and adds the version. It is part of the general command line, run with an owner's or a quest giver's key, not a peon command, since peon keys add no models.
+30. **Files go straight to R2 and back, through presigned links, and big ones in parts.** The server hands out links signed with an R2 API token's key (AWS Signature Version 4), so the bytes of a 20 GB model don't pass through the Cloudflare Worker. A file up to 5 GiB goes up in one request; a bigger one in parts.
+    - **Checking the bytes:** a file sent in one request is checked by R2 against its sha256 (the link signs the checksum header). R2 can't check the whole of a file sent in parts, so the peon checks the sha256 of every file it downloads, and an upload in parts never replaces bytes R2 already holds under that hash.
+    - **Without R2's keys,** as under `wrangler dev` and in the tests, the links point at the Cloudflare Worker, which streams the bytes into R2, in parts too. The client sends what the plan says either way.
+    - **Downloads** take a Range, so a broken one resumes, and a peon may ask for a redirect to a presigned link instead of the bytes.
+    - **Weighed:** checking a big upload's hash on the server, by reading it back. It costs a Cloudflare Worker minutes of CPU for every big model, to catch what every peon catches anyway.
+31. **The peon's cache is by file, within a disk budget, least recently used out first.** Downloads resume where they broke off and are checked by hash. When a file doesn't fit, the least recently used files go, never one the quest at hand needs or the model loaded.
+    - **By file, not by model,** since the peon keeps no catalog (decision 27). A file several models share (a VAE, a text encoder) is kept once and goes last if any of them is used.
+    - **A quest whose files can't fit** fails on that peon as worth another try, so another peon with more disk may take it.
+
+32. **People own tAIverns; peons and quest givers join them.** People are called users, on the surface too. The user who opens a tAIvern is its owner. What joins a tAIvern is peons and quest givers, one key at a time, and joining takes both sides' consent: a peon joins another user's tAIvern only if its own owner accepts, and a quest giver only if the tAIvern's owner lets it in. A quest giver is a project. A peon may still serve several tAIverns.
+    - **For example,** in generic words: one user has two projects and one PC. That is one tAIvern, two quest givers and one peon. A friend lends a GPU: their peon joins the tAIvern. A friend's project either joins that tAIvern as another quest giver, or the friend opens a tAIvern of their own and invites the first user's peon.
+    - **It replaces** a tAIvern as a group of patrons, where a patron was a member of tAIverns, the owner added and removed members, anyone joined a public tAIvern, and every member's peons served it (decision 22, and the members API, `/pools/{pool}/members` and `/pools/{pool}/join`).
+    - **Why:** what a tAIvern shares is machines and projects, not people. Lending a GPU, or letting a friend's project in, is a choice about one peon or one project, which its owner and the tAIvern's owner both make, rather than letting a person, and all their peons and projects, in at once.
+    - **The word "patron" goes.** A user who owns no tAIvern, such as one who only lends a peon, needs a word, and "user" fits everyone. "Taverner", for the owner, was proposed in the same conversation and dropped for the same reason: "owner" is plain and needs no glossary. The innkeeper stays: it is the part that picks which quest goes to which peon, not a person. In code, the plain word stays `Account`, with the pool's owner (`ownerAccountId`).
+    - **Rebuilding membership** is its own change, after step 2 (DESIGN.md, plan). Until then the code still has members. What a quest giver or a peon from another user's account may see of a tAIvern's board is open (DESIGN.md, open questions).
 
 ## Research: what exists (December 2026)
 

@@ -2,8 +2,8 @@
 // only to fit the BoardStore interface.
 
 import type { JobState, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
-import { fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import { addMissingColumns, dropColumns, fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists jobs (
@@ -16,6 +16,7 @@ create table if not exists jobs (
     input text not null,
     files text not null,
     model text,
+    model_version text,
     requirements text not null,
     priority text not null,
     timeout_seconds integer,
@@ -55,8 +56,9 @@ create table if not exists workers (
     version text,
     plugins text,
     machine text,
-    loaded_model text,
-    models_on_disk text not null,
+    loaded_files text not null default '[]',
+    files_on_disk text not null default '[]',
+    cache text,
     ready_since integer,
     last_seen_at integer not null
 );
@@ -70,7 +72,33 @@ create table if not exists uploads (
     sha256 text not null,
     size integer not null,
     account_id text,
-    expires_at integer not null
+    expires_at integer not null,
+    method text not null default 'single',
+    object_key text not null default '',
+    multipart_id text,
+    part_bytes integer
+);
+create table if not exists models (
+    name text primary key,
+    current integer not null,
+    created_at integer not null,
+    updated_at integer not null
+);
+create table if not exists model_versions (
+    name text not null,
+    version integer not null,
+    plugin text not null,
+    plugin_version text,
+    kinds text not null,
+    files text not null,
+    requirements text not null,
+    licence text,
+    defaults text not null,
+    source text,
+    account_id text,
+    key_id text,
+    created_at integer not null,
+    primary key (name, version)
 );
 `;
 
@@ -78,13 +106,18 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     constructor(sql: SqlStorage) {
         super(sql);
         sql.exec(schema);
+        // Tables made before models came (DESIGN.md, plan, step 2).
+        addMissingColumns(sql, "jobs", { model_version: "text" });
+        addMissingColumns(sql, "workers", { loaded_files: "text not null default '[]'", files_on_disk: "text not null default '[]'", cache: "text" });
+        dropColumns(sql, "workers", ["loaded_model", "models_on_disk"]);
+        addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
     }
 
     async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
         this.sql.exec(
-            `insert into jobs (id, pool_id, account_id, key_id, kind, input, files, model, requirements, priority, timeout_seconds, max_attempts, idempotency_key, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.input), JSON.stringify(job.files), job.model, JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey,
+            `insert into jobs (id, pool_id, account_id, key_id, kind, input, files, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.input), JSON.stringify(job.files), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey,
             job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.createdAt, job.updatedAt, job.endedAt,
         );
         const stored = await this.getJob(job.id);
@@ -186,10 +219,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async putWorker(worker: WorkerRow): Promise<void> {
         this.sql.exec(
-            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_model, models_on_disk, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_files, files_on_disk, cache, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              on conflict (id) do update set account_id = excluded.account_id, connection_id = excluded.connection_id, version = excluded.version, plugins = excluded.plugins, machine = excluded.machine,
-             loaded_model = excluded.loaded_model, models_on_disk = excluded.models_on_disk, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
-            worker.id, worker.accountId, worker.connectionId, worker.version, toJson(worker.plugins), toJson(worker.machine), worker.loadedModel, JSON.stringify(worker.modelsOnDisk), worker.readySince, worker.lastSeenAt,
+             loaded_files = excluded.loaded_files, files_on_disk = excluded.files_on_disk, cache = excluded.cache, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
+            worker.id, worker.accountId, worker.connectionId, worker.version, toJson(worker.plugins), toJson(worker.machine), JSON.stringify(worker.loadedFiles), JSON.stringify(worker.filesOnDisk), toJson(worker.cache), worker.readySince, worker.lastSeenAt,
         );
     }
 
@@ -214,16 +247,65 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async insertUpload(upload: UploadRow): Promise<void> {
-        this.sql.exec("insert into uploads (token_hash, sha256, size, account_id, expires_at) values (?, ?, ?, ?, ?)", upload.tokenHash, upload.sha256, upload.size, upload.accountId, upload.expiresAt);
+        this.sql.exec(
+            "insert into uploads (token_hash, sha256, size, account_id, expires_at, method, object_key, multipart_id, part_bytes) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            upload.tokenHash, upload.sha256, upload.size, upload.accountId, upload.expiresAt, upload.method, upload.objectKey, upload.multipartId, upload.partBytes,
+        );
     }
 
     async getUpload(tokenHash: string): Promise<UploadRow | null> {
         return this.first("select * from uploads where token_hash = ?", [tokenHash], toUpload);
     }
 
+    async deleteUpload(tokenHash: string): Promise<void> {
+        this.sql.exec("delete from uploads where token_hash = ?", tokenHash);
+    }
+
     async deleteUploadsExpiredBy(now: number): Promise<void> {
         this.sql.exec("delete from uploads where expires_at <= ?", now);
     }
+
+    async putModel(model: ModelRow): Promise<void> {
+        this.sql.exec(
+            "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, updated_at = excluded.updated_at",
+            model.name, model.current, model.createdAt, model.updatedAt,
+        );
+    }
+
+    async getModel(name: string): Promise<ModelRow | null> {
+        return this.first("select * from models where name = ?", [name], toModel);
+    }
+
+    async listModels(): Promise<ModelRow[]> {
+        return this.all("select * from models order by name", [], toModel);
+    }
+
+    async insertModelVersion(version: ModelVersionRow): Promise<void> {
+        this.sql.exec(
+            "insert into model_versions (name, version, plugin, plugin_version, kinds, files, requirements, licence, defaults, source, account_id, key_id, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            version.name, version.version, version.plugin, version.pluginVersion, JSON.stringify(version.kinds), JSON.stringify(version.files), JSON.stringify(version.requirements), version.licence, JSON.stringify(version.defaults), version.source, version.accountId, version.keyId, version.createdAt,
+        );
+    }
+
+    async getModelVersion(name: string, version: number): Promise<ModelVersionRow | null> {
+        return this.first("select * from model_versions where name = ? and version = ?", [name, version], toModelVersion);
+    }
+
+    async listModelVersions(name: string | null): Promise<ModelVersionRow[]> {
+        if (name === null) return this.all("select * from model_versions order by name, version desc", [], toModelVersion);
+        return this.all("select * from model_versions where name = ? order by version desc", [name], toModelVersion);
+    }
+}
+
+function toModel(row: Row): ModelRow {
+    return { name: text(row.name), current: integer(row.current), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at) };
+}
+
+function toModelVersion(row: Row): ModelVersionRow {
+    return {
+        name: text(row.name), version: integer(row.version), plugin: text(row.plugin), pluginVersion: nullableText(row.plugin_version), kinds: fromJson(row.kinds), files: fromJson(row.files), requirements: fromJson(row.requirements),
+        licence: nullableText(row.licence), defaults: fromJson(row.defaults), source: nullableText(row.source), accountId: nullableText(row.account_id), keyId: nullableText(row.key_id), createdAt: integer(row.created_at),
+    };
 }
 
 function counts(rows: { state: string; count: number }[]): Partial<Record<JobState, number>> {
@@ -232,7 +314,7 @@ function counts(rows: { state: string; count: number }[]): Partial<Record<JobSta
 
 function toJob(row: Row): JobRow {
     return {
-        id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), input: fromJson(row.input), files: fromJson(row.files), model: nullableText(row.model),
+        id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), input: fromJson(row.input), files: fromJson(row.files), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
         requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key),
         state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),
         progress: fromNullableJson(row.progress), result: fromNullableJson(row.result), error: fromNullableJson(row.error), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at), endedAt: nullableInteger(row.ended_at),
@@ -249,10 +331,13 @@ function toAttempt(row: Row): AttemptRow {
 function toWorker(row: Row): WorkerRow {
     return {
         id: text(row.id), accountId: text(row.account_id), connectionId: nullableText(row.connection_id), version: nullableText(row.version), plugins: fromNullableJson(row.plugins), machine: fromNullableJson(row.machine),
-        loadedModel: nullableText(row.loaded_model), modelsOnDisk: fromJson(row.models_on_disk), readySince: nullableInteger(row.ready_since), lastSeenAt: integer(row.last_seen_at),
+        loadedFiles: fromJson(row.loaded_files), filesOnDisk: fromJson(row.files_on_disk), cache: fromNullableJson(row.cache), readySince: nullableInteger(row.ready_since), lastSeenAt: integer(row.last_seen_at),
     };
 }
 
 function toUpload(row: Row): UploadRow {
-    return { tokenHash: text(row.token_hash), sha256: text(row.sha256), size: integer(row.size), accountId: nullableText(row.account_id), expiresAt: integer(row.expires_at) };
+    return {
+        tokenHash: text(row.token_hash), sha256: text(row.sha256), size: integer(row.size), accountId: nullableText(row.account_id), expiresAt: integer(row.expires_at), method: text(row.method) as UploadRow["method"], objectKey: text(row.object_key),
+        multipartId: nullableText(row.multipart_id), partBytes: nullableInteger(row.part_bytes),
+    };
 }

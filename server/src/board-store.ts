@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AttemptOutcome, Json, JobError, JobResult, JobState, Machine, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, WorkerStats } from "@taiverns/shared";
+import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, WorkerStats } from "@taiverns/shared";
 
 export interface JobRow {
     id: string;
@@ -17,7 +17,11 @@ export interface JobRow {
     kind: string;
     input: Json;
     files: Sha256[];
+    /** The model's name, as posted. */
     model: string | null;
+    /** The model version the name was resolved to when the job was posted, as it was then. */
+    modelVersion: ModelVersionRow | null;
+    /** The job's own requirements over the model version's. */
     requirements: Requirements;
     priority: Priority;
     timeoutSeconds: number | null;
@@ -61,8 +65,11 @@ export interface WorkerRow {
     /** The plugins it turned on, declared on this connection; null until it registers. */
     plugins: Plugin[] | null;
     machine: Machine | null;
-    loadedModel: string | null;
-    modelsOnDisk: string[];
+    /** The files of the model it has loaded. */
+    loadedFiles: Sha256[];
+    /** The model files in its cache. */
+    filesOnDisk: Sha256[];
+    cache: CacheUse | null;
     /** When it last said it was free; null while it is busy, here or in another pool, or hasn't said so. */
     readySince: number | null;
     lastSeenAt: number;
@@ -96,6 +103,39 @@ export interface UploadRow {
     size: number;
     accountId: string | null;
     expiresAt: number;
+    /** How the bytes go: in one request through the Cloudflare Worker, which adds the file as it stores it; in one request to R2, presigned; or in parts. The last two end with a call to complete. */
+    method: "single" | "presigned" | "multipart";
+    /** Where the bytes go in R2. */
+    objectKey: string;
+    /** R2's id for a multipart upload. */
+    multipartId: string | null;
+    /** The size of each part but the last, for a multipart upload. */
+    partBytes: number | null;
+}
+
+/** A model of the pool: its name, and the version the name points at. */
+export interface ModelRow {
+    name: string;
+    current: number;
+    createdAt: number;
+    updatedAt: number;
+}
+
+/** A version of a model. Never changed or removed once added. */
+export interface ModelVersionRow {
+    name: string;
+    version: number;
+    plugin: string;
+    pluginVersion: string | null;
+    kinds: string[];
+    files: ModelFile[];
+    requirements: Requirements;
+    licence: string | null;
+    defaults: Json;
+    source: string | null;
+    accountId: string | null;
+    keyId: string | null;
+    createdAt: number;
 }
 
 export interface BoardStore {
@@ -141,5 +181,15 @@ export interface BoardStore {
 
     insertUpload(upload: UploadRow): Promise<void>;
     getUpload(tokenHash: string): Promise<UploadRow | null>;
+    deleteUpload(tokenHash: string): Promise<void>;
     deleteUploadsExpiredBy(now: number): Promise<void>;
+
+    putModel(model: ModelRow): Promise<void>;
+    getModel(name: string): Promise<ModelRow | null>;
+    /** By name. */
+    listModels(): Promise<ModelRow[]>;
+    insertModelVersion(version: ModelVersionRow): Promise<void>;
+    getModelVersion(name: string, version: number): Promise<ModelVersionRow | null>;
+    /** A model's versions, newest first; or every model's, when `name` is null. */
+    listModelVersions(name: string | null): Promise<ModelVersionRow[]>;
 }

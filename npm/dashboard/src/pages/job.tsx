@@ -3,7 +3,7 @@
 import type { Attempt, Job } from "@taiverns/shared";
 import { api } from "../api";
 import { FileList, FileView } from "../components/files";
-import { progressText } from "../components/jobs";
+import { modelLabel, progressText } from "../components/jobs";
 import { Chip, Empty, ErrorNote, Fact, Facts, IdLine, JsonView, Loading, PageHeader, ProgressBar, Section, Status, Time } from "../components/ui";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { between, duration, when } from "../format";
@@ -41,7 +41,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
             <PageHeader back={back} title={<span class="kind">{quest.kind}</span>}>
                 <div class="chips">
                     <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
-                    {quest.model !== null && <span class="model">{quest.model}</span>}
+                    {quest.model !== null && <span class="model">{modelLabel(quest)}</span>}
                     {quest.priority.class === "interactive" && <span class="tag">interactive</span>}
                 </div>
                 <p class="muted">{state.meaning}</p>
@@ -50,7 +50,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
 
             {quest.waiting !== null && (
                 <div class={`callout ${quest.waiting.reason === "busy" ? "callout-waiting" : "callout-warning"}`}>
-                    <strong>{ordinal(quest.waiting.position)} in line.</strong> {waitingReason(quest.waiting.reason, quest.kind, quest.requirements)}
+                    <strong>{ordinal(quest.waiting.position)} in line.</strong> {waitingReason(quest.waiting.reason, quest.kind, quest.requirements, modelLabel(quest))}
                     {quest.waiting.reason === "noPlugin" && <> A peon takes it once one that runs <code>{quest.kind}</code> joins.</>}
                 </div>
             )}
@@ -161,7 +161,8 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
                     <summary>The record: how to run it again</summary>
                     <Facts>
                         <Fact label="Plugin">
-                            {record.plugin} <span class="muted">· peon version {record.workerVersion}</span>
+                            {record.plugin}
+                            {record.pluginVersion !== null && ` ${record.pluginVersion}`} <span class="muted">· peon version {record.workerVersion}</span>
                         </Fact>
                         <Fact label="Model">{record.model === null ? <span class="muted">none</span> : <>{record.model.id}</>}</Fact>
                         {record.model !== null && record.model.files.length > 0 && (

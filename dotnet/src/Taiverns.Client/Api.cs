@@ -30,6 +30,7 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
 {
     public Uri Server { get; } = server;
     public string Pool { get; } = pool;
+    public HttpClient Http => http;
 
     public string PoolPath(string rest = "") => $"/pools/{Uri.EscapeDataString(Pool)}{rest}";
 
@@ -43,40 +44,61 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
         return (await response.Content.ReadFromJsonAsync<T>(Wire.Json, cancellation))!;
     }
 
-    /// <summary>Uploads a file to the pool by its sha256, unless the pool already holds it, and returns the sha256.</summary>
-    public async Task<string> UploadAsync(FileInfo file, CancellationToken cancellation)
+    /// <summary>A request to the server, with the key.</summary>
+    public HttpRequestMessage Request(HttpMethod method, string pathAndQuery)
     {
-        var sha256 = await Sha256Async(file, cancellation);
+        var request = new HttpRequestMessage(method, new Uri(Server, pathAndQuery));
+        request.Headers.Authorization = new("Bearer", key);
+        return request;
+    }
+
+    /// <summary>
+    /// Uploads a file to the pool by its sha256, unless the pool already holds it, and returns the sha256. A big file goes
+    /// in parts, each tried again a few times if it breaks off; the links may go to R2 or to the server, the same either way.
+    /// </summary>
+    public async Task<string> UploadAsync(FileInfo file, CancellationToken cancellation, string? sha256 = null)
+    {
+        sha256 ??= await Sha256Async(file, cancellation);
         var asked = await SendAsync<UploadResponse>(HttpMethod.Post, PoolPath("/files"), new UploadRequest(sha256, file.Length), cancellation);
-        if (asked.Upload is not { } link) return sha256;
-        using var stream = file.OpenRead();
-        using var request = new HttpRequestMessage(new HttpMethod(link.Method), link.Url) { Content = new StreamContent(stream) };
-        foreach (var header in link.Headers) if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value)) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-        request.Content.Headers.ContentLength = file.Length;
-        using var response = await http.SendAsync(request, cancellation);
-        await ThrowIfRefusedAsync(response, cancellation);
+        if (asked.Upload is not { } plan) return sha256;
+        var completed = new List<CompletedPart>();
+        for (var index = 0; index < plan.Parts.Count; index++)
+        {
+            var part = plan.Parts[index];
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    completed.Add(new CompletedPart(index + 1, await SendPartAsync(file, part, cancellation)));
+                    break;
+                }
+                catch (Exception error) when (attempt < 3 && error is HttpRequestException or IOException && !cancellation.IsCancellationRequested) { }
+            }
+        }
+        if (plan.Complete is { } complete)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(complete.Method), complete.Url) { Content = JsonContent.Create(new CompleteUploadRequest(completed), options: Wire.Json) };
+            using var response = await http.SendAsync(request, cancellation);
+            await ThrowIfRefusedAsync(response, cancellation);
+        }
         return sha256;
     }
 
-    /// <summary>Downloads a file the pool holds to <paramref name="destination"/>, and checks its sha256 before it takes the name.</summary>
-    public async Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation)
+    /// <summary>Sends one part's bytes, and returns the ETag its response carried.</summary>
+    private async Task<string> SendPartAsync(FileInfo file, UploadPart part, CancellationToken cancellation)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Server, PoolPath($"/files/{sha256}")));
-        request.Headers.Authorization = new("Bearer", key);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
+        using var stream = file.OpenRead();
+        stream.Seek(part.Offset, SeekOrigin.Begin);
+        using var request = new HttpRequestMessage(new HttpMethod(part.Method), part.Url) { Content = new StreamContent(new Slice(stream, part.Length)) };
+        foreach (var header in part.Headers) if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value)) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        request.Content.Headers.ContentLength = part.Length;
+        using var response = await http.SendAsync(request, cancellation);
         await ThrowIfRefusedAsync(response, cancellation);
-        destination.Directory?.Create();
-        var partial = new FileInfo(destination.FullName + ".partial");
-        using (var source = await response.Content.ReadAsStreamAsync()) using (var target = partial.Create()) await source.CopyToAsync(target, 81920, cancellation);
-        var actual = await Sha256Async(partial, cancellation);
-        if (actual != sha256) { partial.Delete(); throw new InvalidDataException($"The file downloaded as {sha256} has the sha256 {actual}."); }
-#if NET
-        partial.MoveTo(destination.FullName, overwrite: true);
-#else
-        if (destination.Exists) File.Replace(partial.FullName, destination.FullName, destinationBackupFileName: null);
-        else partial.MoveTo(destination.FullName);
-#endif
+        return response.Headers.ETag?.Tag ?? (response.Headers.TryGetValues("ETag", out var values) ? values.First() : "");
     }
+
+    /// <summary>Downloads a file the pool holds to <paramref name="destination"/>, and checks its sha256 before it takes the name.</summary>
+    public Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation) => Downloads.FetchAsync(http, () => Request(HttpMethod.Get, PoolPath($"/files/{sha256}?redirect=1")), sha256, destination, cancellation);
 
     public async Task<ClientWebSocket> ConnectAsync(string path, CancellationToken cancellation)
     {
@@ -115,7 +137,7 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
 #endif
     }
 
-    private static async Task ThrowIfRefusedAsync(HttpResponseMessage response, CancellationToken cancellation)
+    internal static async Task ThrowIfRefusedAsync(HttpResponseMessage response, CancellationToken cancellation)
     {
         if (response.IsSuccessStatusCode) return;
         var text = await response.Content.ReadAsStringAsync();
@@ -123,6 +145,93 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
         try { error = JsonSerializer.Deserialize<ErrorResponse>(text, Wire.Json); } catch (JsonException) { }
         throw new TaivernsException(response.StatusCode, error?.Error.Code ?? response.StatusCode.ToString(), error?.Error.Message ?? text);
     }
+}
+
+/// <summary>
+/// Downloads by sha256: into "name.partial" beside the destination, resumed from where it broke off with a Range, and
+/// checked against the hash before it takes its name.
+/// </summary>
+public static class Downloads
+{
+    /// <summary>
+    /// Fetches what <paramref name="request"/> asks for into <paramref name="destination"/>. A partial file left by an
+    /// earlier try is resumed; a server that ignores the Range starts it over. Bytes that don't have the hash are deleted.
+    /// </summary>
+    public static async Task FetchAsync(HttpClient http, Func<HttpRequestMessage> request, string sha256, FileInfo destination, CancellationToken cancellation, Action<long>? progress = null)
+    {
+        destination.Directory?.Create();
+        var partial = new FileInfo(destination.FullName + ".partial");
+        var from = partial.Exists ? partial.Length : 0;
+        using (var message = request())
+        {
+            if (from > 0) message.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, null);
+            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) from = -1;
+            else
+            {
+                await Api.ThrowIfRefusedAsync(response, cancellation);
+                var resumed = from > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+                using var source = await response.Content.ReadAsStreamAsync();
+                using var target = new FileStream(partial.FullName, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write);
+                var buffer = new byte[1 << 16];
+                var written = resumed ? from : 0;
+                int read;
+                while ((read = await source.ReadAsync(buffer, 0, buffer.Length, cancellation)) > 0)
+                {
+                    await target.WriteAsync(buffer, 0, read, cancellation);
+                    written += read;
+                    progress?.Invoke(written);
+                }
+            }
+        }
+        partial.Refresh();
+        var actual = partial.Exists ? await Api.Sha256Async(partial, cancellation) : "";
+        if (actual != sha256)
+        {
+            if (partial.Exists) partial.Delete();
+            throw new InvalidDataException($"The file downloaded as {sha256} has the sha256 {(actual == "" ? "of nothing" : actual)}.");
+        }
+#if NET
+        partial.MoveTo(destination.FullName, overwrite: true);
+#else
+        if (destination.Exists) File.Replace(partial.FullName, destination.FullName, destinationBackupFileName: null);
+        else partial.MoveTo(destination.FullName);
+#endif
+    }
+}
+
+/// <summary>A stretch of another stream: at most <c>length</c> bytes from where it stands.</summary>
+internal sealed class Slice(Stream inner, long length) : Stream
+{
+    private readonly long size = length;
+    private long left = length;
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => size;
+    public override long Position { get => size - left; set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (left <= 0) return 0;
+        var read = inner.Read(buffer, offset, (int)Math.Min(count, left));
+        left -= read;
+        return read;
+    }
+
+    public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellation)
+    {
+        if (left <= 0) return 0;
+        var read = await inner.ReadAsync(buffer, offset, (int)Math.Min(count, left), cancellation);
+        left -= read;
+        return read;
+    }
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
 /// <summary>Reads whole text messages from a WebSocket.</summary>

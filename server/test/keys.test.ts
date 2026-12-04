@@ -26,7 +26,6 @@ describe("keys", () => {
             [patron.worker.secret, "POST", `${jobs}/${job.id}/cancel`, undefined],
             [patron.client.secret, "POST", `${jobs}/${job.id}/done`, doneReport],
             [patron.client.secret, "POST", `${jobs}/${job.id}/failed`, { attempt: 1, error: { message: "no" } }],
-            [patron.key.secret, "POST", `/pools/${patron.pool.id}/files`, { sha256: "0".repeat(64), size: 1 }],
             [patron.client.secret, "POST", "/accounts", { name: "another" }],
             [patron.key.secret, "GET", "/accounts", undefined],
             [patron.worker.secret, "GET", `/accounts/${patron.account.id}/keys`, undefined],
