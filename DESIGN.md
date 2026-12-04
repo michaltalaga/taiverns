@@ -77,15 +77,14 @@ A Cloudflare Worker is Cloudflare's name for code it runs on request, and has no
 What is published:
 
 - `Taivern.Client` (NuGet) and `@taivern/client` (npm): what a project uses to post jobs.
-- `Taivern.Plugins` (NuGet): what a plugin is written against (`IPlugin`, `IJobContext`).
-- A package of contracts per kind, such as `Taivern.Kinds.Image` and `@taivern/kinds-image`: a kind's input and result types, shared by the projects that post it and the plugin that runs it.
+- A package of contracts per kind, such as `Taivern.Kinds.Image`: a kind's input and result types, shared by the projects that post it and the plugin that runs it. The .NET package is the reference, since plugins run in the .NET worker. Its npm twin (`@taivern/kinds-image`) is written by hand when a Node project first needs one.
 - The Docker image `taivern/worker`. The worker is also the command `taivern worker`.
 - The server isn't a package: it is deployed from the repository to a Cloudflare account.
 
 Casing:
 
 - **tAIvern** is the brand: logo, headings, prose.
-- **Taivern** in .NET: `Taivern.Client`, `Taivern.Plugins`, `Taivern.Worker`.
+- **Taivern** in .NET: `Taivern.Client`, `Taivern.Worker`, `Taivern.Kinds.Image`.
 - **taivern** everywhere else: npm `@taivern/…`, the command `taivern`, the repository, the Cloudflare Worker and the Docker image `taivern/worker`. Docker image names and npm packages must be lowercase.
 
 ## Principles
@@ -97,7 +96,7 @@ Casing:
 5. **Every quest is recorded well enough to replay it:**
    - which peon ran it;
    - which model, and its hash;
-   - which plugin, and its version;
+   - which plugin, and the worker's version;
    - the seed and the parameters;
    - the input and output hashes.
 
@@ -141,7 +140,7 @@ queued ──claim──► leased ──first progress──► running ──�
 | `timeout`, `maxAttempts`, `idempotencyKey` | |
 | `client` | the quest giver's key |
 | **result** | output JSON, and output files by sha256 |
-| **record** | worker, model hash, plugin and version, seed, timings, attempts, how each attempt ended |
+| **record** | worker, model hash, plugin and the worker's version, seed, timings, attempts, how each attempt ended |
 
 ## The innkeeper: who gets which quest
 
@@ -194,7 +193,7 @@ The catalog describes each model once:
 
 ## The peon (worker)
 
-The peon is one .NET program, `Taivern.Worker`. Every kind of work runs in it through plugins, written against `Taivern.Plugins`: one way of running anything, not one approach per runtime.
+The peon is one .NET program, `Taivern.Worker`. Every kind of work runs in it through plugins built into it: one way of running anything, not one approach per runtime.
 
 ```csharp
 public interface IPlugin
@@ -214,7 +213,9 @@ public interface IPlugin
   4. Load the model.
   5. Run the quest, reporting progress with each heartbeat.
   6. Upload the loot and report.
-- **A plugin** is a .NET assembly with its native libraries beside it.
+- **A plugin** is a folder of the worker that implements `IPlugin`, such as `Taivern.Worker/Plugins/StableDiffusionCpp/`. Plugins are built into the worker, not loaded at run time: there are only a handful, and adding one means a new worker release (CONTEXT.md, decision 21).
+  - Each machine turns on, in its config, the plugins it wants. A machine with no GPU leaves `stable-diffusion-cpp` off.
+  - A plugin's native engine isn't part of the build. The plugin downloads the engine build for the machine's GPU, pinned by its hash.
   - stable-diffusion.cpp, llama.cpp and whisper.cpp have C APIs, and ONNX Runtime has a .NET package. All of them load into the peon's process.
   - A tool that is only a program (COLMAP, OpenMVS) is started by its plugin. To the peon, that plugin looks like any other.
 - **Native libraries can clash** where two plugins bring the same library at different versions: stable-diffusion.cpp and llama.cpp both ship `ggml`. Each plugin links its own copy statically, or the DLLs are renamed.
@@ -223,14 +224,14 @@ public interface IPlugin
   - The lease brings the quest back.
   - The rule of two crashes stops a bad quest from going round.
 - **What it reports** with each heartbeat:
-  - its plugins and their versions;
+  - the worker's version, and the plugins it has turned on, with their kinds;
   - the machine: GPU and disk, and VRAM and RAM, each total and free;
   - the model loaded and the models on disk.
 - **Other programs share the machine.** The peon owns the GPU among the projects that use tAIvern, not against everything else: a browser, a game or any other program can still take VRAM or RAM.
   - Requirements are matched against the totals: free memory changes from second to second, and a loaded model takes most of it.
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
-- **Plugins are installed by whoever runs the peon.** On our own machines, the peon may pull a plugin the catalog names, as it pulls a model, signed and from our own server only. A public peon never downloads code.
+- **A peon never downloads tAIvern code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
 - **The command:** `taivern worker --server https://… --key …` registers the peon, which then waits for quests.
 
 ### The first plugins
@@ -282,7 +283,10 @@ The API, in outline:
   - the board: queued, running, done;
   - the peons: what each has loaded, what it's doing, how fast;
   - the history.
-- **The protocol** is written down once, as an OpenAPI document with the WebSocket messages beside it. Both client packages are written by hand against it (it is small). One set of contract tests, run against the real server under `wrangler dev`, holds both to it.
+- **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
+  - Both client packages are written by hand (the protocol is small).
+  - The server and `@taivern/client` share their TypeScript types through `npm/shared`, a workspace package that isn't published.
+  - One set of contract tests, run against the real server under `wrangler dev`, holds the .NET side to it.
 
 ## The clients
 
@@ -303,7 +307,7 @@ for await (const progress of job.progress()) console.log(progress);
 const result = await job.result<ImageEditResult>();
 ```
 
-What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taivern.Kinds.Image`, `@taivern/kinds-image`), and nothing in the server.
+What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taivern.Kinds.Image`, and an npm twin once a Node project needs one), and nothing in the server.
 
 ## How a project moves over
 
@@ -364,14 +368,36 @@ What has to exist before it opens:
 
 Two things exist from the first version and carry all of this: the record of every quest (principle 5), and a key for every account.
 
+## The repository
+
+One folder per toolchain:
+
+```
+server/           the Cloudflare Worker and the board's Durable Object (TypeScript)
+dotnet/
+  src/            Taivern.Client, Taivern.Worker (its plugins in Plugins/), Taivern.Kinds.Image
+  tests/          Taivern.Worker.Tests, Taivern.ContractTests, and the test plugin they hand to the worker
+npm/
+  shared/         TypeScript types shared by the server and the client; not published
+  client/         @taivern/client, whose build bundles the shared types
+  dashboard/      later
+package.json      npm workspaces: server, npm/*
+```
+
+- `dotnet build` and `dotnet test` cover everything .NET; `npm install` at the top covers the server and the npm packages.
+- Native engine builds and model weights are never committed. A plugin downloads its engine build.
+
 ## Plan
 
-1. **One quest, end to end, on localhost:**
-   - the server, under `wrangler dev`: quests, leases, heartbeats, done and failed;
-   - one peon with the `stable-diffusion-cpp` plugin;
-   - `Taivern.Client`;
-   - an `image.edit` quest from a test program.
-2. **Files and models by hash.** The file store, the catalog, and the peon's cache and downloads.
+1. **One quest, end to end, on localhost**, in three parts. The queue is the new part, and the engine already exists, so the queue comes first, tested with a plugin that needs no GPU and no model.
+   - **1a, the job loop, with no GPU:**
+     - the server under `wrangler dev`: jobs, the peon's WebSocket, leases, heartbeats, done and failed, attempts, the record, accounts and keys;
+     - `Taivern.Worker` with the `test` plugin, which echoes its input and reports a few progress steps;
+     - `Taivern.Client`;
+     - contract tests, among them a peon killed mid-job whose job comes back.
+   - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
+   - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config. Done when an `image.edit` quest from a test program comes back with the edited image.
+2. **Files and models by hash.** Presigned R2 links, the catalog, and the peon's cache and downloads.
 3. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
 4. **The first projects move over.**
    - A project that runs its own engine today posts quests instead.

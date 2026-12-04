@@ -57,7 +57,7 @@ Each was met in practice before tAIvern was thought of:
      - ASP.NET Core in Docker on one of the machines: when that machine is off, the hub is gone.
      - The same on a small VPS: portable and all .NET, but a machine to keep up, for about the same price.
    - **Costs accepted:**
-     - The server is TypeScript while the rest is .NET. The OpenAPI contract tests hold both clients to it.
+     - The server is TypeScript while the rest is .NET. The contract tests hold the .NET side to it (decision 20).
      - Running a tavern needs a Cloudflare account. The open-source path is "deploy it to your own Cloudflare account". The board's logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible.
      - Inputs and results are stored with Cloudflare. That is fine while private; it is to be said plainly once others' quests go through it.
      - There is no server image: `taivern/server` went, and only the worker has a Docker image.
@@ -145,7 +145,7 @@ Each was met in practice before tAIvern was thought of:
     - **Weighed:** the theme's words in the API too, as the first samples had them (`/quests`, `Quest`, `Loot`, `TavernClient`). It had been left open.
     - **At the same time:**
       - the plugin interface became `IPlugin` (it was `IRuntime`), since the docs call them plugins everywhere;
-      - the published names were set: `Taivern.Client` and `@taivern/client`, `Taivern.Plugins`, a contracts package per kind (such as `Taivern.Kinds.Image`), and the image `taivern/worker` (a server image, `taivern/server`, went when the server moved to Cloudflare, decision 4);
+      - the published names were set: `Taivern.Client` and `@taivern/client`, a contracts package per kind (such as `Taivern.Kinds.Image`), and the image `taivern/worker` (a server image, `taivern/server`, went when the server moved to Cloudflare, decision 4). `Taivern.Plugins`, for writing plugins, was on the list until plugins were built into the worker (decision 21);
       - plugins are named after their runtime (`stable-diffusion-cpp`, `llama-cpp`, `whisper-cpp`, `onnx`), since the kind already says the task. The first two plugins had been `stable-diffusion` and `embeddings`, one named after a runtime and one after a task;
       - the 3D kind became `mesh.generate` (it was `model3d.generate`), since "model" means an AI model everywhere else.
 18. **Peons claim and report progress over a WebSocket they open, and quest givers follow progress over one too.**
@@ -162,6 +162,20 @@ Each was met in practice before tAIvern was thought of:
       - 0BSD or the Unlicense: they ask nothing at all, but the Unlicense is shaky where there is no public domain, and some companies avoid it.
     - **"The tAIvern contributors"** hold the copyright rather than a named person, since committed files carry no personal details.
     - The licence covers tAIvern's code only. Each model keeps its own licence, recorded in the catalog.
+20. **No separate protocol spec.** The server's code is the reference for the protocol.
+    - **It replaces** an OpenAPI document with the WebSocket messages beside it, which DESIGN.md had planned.
+    - **Why:** we own all the code, no third party needs the spec, and anyone who does has the source. A spec written by hand drifts from the code, and generating one (from zod schemas, say) is tooling to keep running for no reader.
+    - **What keeps the sides in step:** the server and `@taivern/client` share their TypeScript types through `npm/shared`, which isn't published. The contract tests run the .NET client and worker against the real server under `wrangler dev`.
+    - **Kinds work the same way.** A kind's .NET package (`Taivern.Kinds.Image`) is the reference, since plugins run in the .NET worker. An npm twin is written by hand when a Node project first needs one, with a contract test that a job posted from npm runs on the .NET plugin. Generating one language's types from the other was turned down: tooling for a handful of records that rarely change.
+21. **Plugins are built into the worker**, not loaded at run time.
+    - **It replaces** plugins as separate assemblies loaded at run time and written against a published `Taivern.Plugins` package, which peons on our own machines could pull, signed, from the server.
+    - **Why:** the maintainer expects a handful of plugins, not an open-ended number, and owns all the code. Loading at run time, a published plugin package, plugin versions apart from the worker's and signed plugin downloads all cost more than they give.
+    - **Kept:**
+      - `IPlugin`, as the seam inside the worker (one entry point per pluggable part), with each plugin in its own folder;
+      - each machine turns on, in its config, the plugins it wants;
+      - the `test` plugin lives with the tests, which hand it to the worker.
+    - **Unchanged:** everything still runs in the worker's process, with the watchdog, leases and the rule of two crashes (decision 7). Native engines are still separate libraries, so the `ggml` clash is the same, and each plugin downloads its engine build, pinned by hash.
+    - **Costs accepted:** adding a plugin means a new worker release, and others add plugins by contributing them to the repository.
 
 ## Research: what exists (December 2026)
 
@@ -269,4 +283,6 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **2026-12-04, last:** the design docs committed, as the repository's first commit. There is no remote yet.
 - **2026-12-04, after that:** the server moved to Cloudflare (decision 4, reopened), and claims and progress to WebSockets (decision 18).
 - **2026-12-04, then:** the licence chosen: MIT (decision 19).
+- **2026-12-04, then:** the repository's layout set, step 1 split into 1a to 1c, and no separate protocol spec (decision 20).
+- **2026-12-04, then:** plugins built into the worker (decision 21).
 - **Next:** settle DESIGN.md's open questions with the maintainer, then do step 1 of its plan.
