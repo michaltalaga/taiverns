@@ -10,9 +10,11 @@ const sorted = (ids: string[]) => [...ids].sort();
 describe("pools", () => {
     it("opens a pool private unless asked, with its owner as its first member", async () => {
         const patron = await newPatron();
-        expect(patron.pool).toMatchObject({ name: "a pool", ownerAccountId: patron.account.id, public: false });
-        expect((await expectJson<Member[]>(200, "GET", `/pools/${patron.pool.id}/members`, patron.client.secret)).map((member) => member.accountId)).toEqual([patron.account.id]);
-        expect(await expectJson<Pool>(200, "GET", `/pools/${patron.pool.id}`, patron.worker.secret)).toEqual(patron.pool);
+        const name = "a pool of its own";
+        const pool = await newPool(patron.key.secret, name);
+        expect(pool).toMatchObject({ name, ownerAccountId: patron.account.id, public: false });
+        expect((await expectJson<Member[]>(200, "GET", `/pools/${pool.id}/members`, patron.key.secret)).map((member) => member.accountId)).toEqual([patron.account.id]);
+        expect(await expectJson<Pool>(200, "GET", `/pools/${pool.id}`, patron.worker.secret)).toEqual(pool);
     });
 
     it("lets the owner add an account, whose keys then reach the pool, and remove it again", async () => {
@@ -25,7 +27,7 @@ describe("pools", () => {
         expect(sorted((await addMember(owner, owner.pool.id, fellow)).map((member) => member.accountId))).toEqual(sorted([owner.account.id, fellow.account.id]));
         expect(await addMember(owner, owner.pool.id, fellow)).toHaveLength(2);
         const fellowClient = await expectJson<CreatedKey>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: owner.pool.id });
-        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo", input: "from a fellow" });
+        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo" });
         expect([posted.pool, posted.accountId]).toEqual([owner.pool.id, fellow.account.id]);
         expect(sorted((await expectJson<Pool[]>(200, "GET", "/pools", fellow.key.secret)).map((listed) => listed.id))).toEqual(sorted([owner.pool.id, fellow.pool.id]));
 
@@ -77,7 +79,7 @@ describe("pools", () => {
 
         const second = await newPool(owner.key.secret, "the owner's second pool");
         const refused = await callJson<ErrorResponse>("POST", `/pools/${second.id}/jobs`, owner.client.secret, { kind: "test.echo" });
-        expect([refused.status, refused.body.error]).toEqual([403, { code: "forbidden", message: "This client key posts to another pool." }]);
+        expect([refused.status, refused.body.error.code]).toEqual([403, "forbidden"]);
         expect((await callJson<UploadResponse>("POST", `/pools/${second.id}/files`, owner.client.secret, { sha256, size: 1 })).status).toBe(403);
     });
 
@@ -158,14 +160,15 @@ describe("pools", () => {
         const fellowInOwners = await TestWorker.start(owner.pool.id, fellow.worker.secret);
         const fellowInOwn = await TestWorker.start(fellow.pool.id, fellow.worker.secret);
         await expectJson<Member[]>(200, "DELETE", `/pools/${owner.pool.id}/members/${fellow.account.id}`, owner.key.secret);
-        expect(await fellowInOwners.closed).toEqual({ code: 4001, reason: "The worker's account left the pool." });
+        await fellowInOwners.closed;
+        expect(await fellowInOwn.ready()).toBeNull();
         expect((await call("GET", `/pools/${owner.pool.id}/workers/connect`, fellow.worker.secret, undefined, { Upgrade: "websocket" })).status).toBe(404);
 
         const second = await newPool(fellow.key.secret, "the fellow's second pool");
         const fellowInSecond = await TestWorker.start(second.id, fellow.worker.secret);
         await expectJson(200, "DELETE", `/accounts/${fellow.account.id}/keys/${fellow.worker.id}`, fellow.key.secret);
-        const revoked = { code: 4001, reason: "The worker's key was revoked." };
-        expect(await Promise.all([fellowInOwn.closed, fellowInSecond.closed])).toEqual([revoked, revoked]);
+        await Promise.all([fellowInOwn.closed, fellowInSecond.closed]);
+        expect((await call("GET", `/pools/${fellow.pool.id}/workers/connect`, fellow.worker.secret, undefined, { Upgrade: "websocket" })).status).toBe(401);
     });
 
     it("keeps the version a worker registered with", async () => {

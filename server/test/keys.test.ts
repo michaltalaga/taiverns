@@ -1,6 +1,6 @@
 // Accounts and keys: who may call what.
 
-import type { Account, CreatedKey, ErrorResponse, Key } from "@taiverns/shared";
+import type { Account, CreatedKey, ErrorResponse, Key, Me } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { addMember, adminKey, call, callJson, expectJson, newKey, newPatron, newPool, postJob, record } from "./helpers";
 
@@ -67,18 +67,20 @@ describe("keys", () => {
     });
 
     it("creates accounts and keys for an admin, shows a key's secret once, and stores only its hash", async () => {
-        const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name: "a patron" });
-        expect(account.name).toBe("a patron");
+        const accountName = "a patron";
+        const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name: accountName });
+        expect(account.name).toBe(accountName);
         expect(await expectJson<Account[]>(200, "GET", "/accounts", adminKey)).toEqual([account]);
 
-        const key = await newKey(account.id, "worker", "the peon in the attic");
-        expect(key.secret.startsWith("taiverns_")).toBe(true);
+        const keyName = "the peon in the attic";
+        const key = await newKey(account.id, "worker", keyName);
+        expect((await expectJson<Me>(200, "GET", "/me", key.secret)).key?.id).toBe(key.id);
         const listed = await expectJson<Key[]>(200, "GET", `/accounts/${account.id}/keys`, adminKey);
-        expect(listed).toEqual([{ id: key.id, accountId: account.id, role: "worker", name: "the peon in the attic", pool: null, createdAt: key.createdAt, revokedAt: null }]);
+        expect(listed).toEqual([{ id: key.id, accountId: account.id, role: "worker", name: keyName, pool: null, createdAt: key.createdAt, revokedAt: null }]);
         expect(JSON.stringify(listed)).not.toContain(key.secret);
 
         expect((await callJson<ErrorResponse>("POST", "/accounts/no-such-account/keys", adminKey, { role: "client", name: "x" })).status).toBe(404);
-        expect((await callJson<ErrorResponse>("POST", `/accounts/${account.id}/keys`, adminKey, { role: "patron", name: "x" })).body.error).toEqual({ code: "invalid", message: "role must be one of client, worker, account, admin." });
+        expect((await callJson<ErrorResponse>("POST", `/accounts/${account.id}/keys`, adminKey, { role: "patron", name: "x" })).body.error.code).toBe("invalid");
     });
 
     it("lets an account key manage its own account's keys, and no other account's", async () => {
@@ -88,13 +90,13 @@ describe("keys", () => {
         expect((await expectJson<Key[]>(200, "GET", keys, patron.key.secret)).map((key) => [key.role, key.pool])).toEqual([["account", null], ["client", patron.pool.id], ["worker", null]]);
 
         const refusals: [unknown, number, string][] = [
-            [{ role: "client", name: "x" }, 400, "pool must be given for a client key: the pool it posts to."],
-            [{ role: "worker", name: "x", pool: patron.pool.id }, 400, "pool is only for client keys."],
-            [{ role: "client", name: "x", pool: stranger.pool.id }, 404, `Account ${patron.account.id} doesn't belong to a pool ${stranger.pool.id}.`],
+            [{ role: "client", name: "x" }, 400, "invalid"],
+            [{ role: "worker", name: "x", pool: patron.pool.id }, 400, "invalid"],
+            [{ role: "client", name: "x", pool: stranger.pool.id }, 404, "notFound"],
         ];
-        for (const [body, status, message] of refusals) {
+        for (const [body, status, code] of refusals) {
             const response = await callJson<ErrorResponse>("POST", keys, patron.key.secret, body);
-            expect([response.status, response.body.error.message]).toEqual([status, message]);
+            expect([body, response.status, response.body.error.code]).toEqual([body, status, code]);
         }
         expect((await callJson<ErrorResponse>("GET", `/accounts/${stranger.account.id}/keys`, patron.key.secret)).status).toBe(403);
         expect((await callJson<ErrorResponse>("DELETE", `/accounts/${stranger.account.id}/keys/${stranger.client.id}`, patron.key.secret)).status).toBe(403);

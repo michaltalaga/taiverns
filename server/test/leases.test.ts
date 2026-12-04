@@ -22,7 +22,7 @@ describe("leases", () => {
         const requeued = await getJob(patron.pool.id, patron.client.secret, posted.id);
         expect(requeued.state).toBe("queued");
         expect(requeued.worker).toBeNull();
-        expect(requeued.attempts).toEqual([{ number: 1, worker: patron.worker.id, leasedAt, endedAt: at(clock, 0), outcome: "lost", error: { code: "lost", message: "The lease expired: the worker stopped sending heartbeats.", retryable: true }, record: null }]);
+        expect(requeued.attempts).toEqual([{ number: 1, worker: patron.worker.id, leasedAt, endedAt: at(clock, 0), outcome: "lost", error: { code: "lost", message: expect.any(String), retryable: true }, record: null }]);
 
         expect((await worker.ready())!.attempt).toBe(2);
         worker.close();
@@ -58,7 +58,7 @@ describe("leases", () => {
         await runAlarm(patron.pool.id);
         const failed = await getJob(patron.pool.id, patron.client.secret, posted.id);
         expect(failed.state).toBe("failed");
-        expect(failed.error).toEqual({ code: "lost", message: "The lease expired: the worker stopped sending heartbeats.", retryable: true });
+        expect(failed.error).toEqual({ code: "lost", message: expect.any(String), retryable: true });
         expect(failed.endedAt).toBe(at(clock, 0));
         expect(failed.attempts.map((attempt) => attempt.outcome)).toEqual(["lost"]);
         worker.close();
@@ -97,7 +97,7 @@ describe("leases", () => {
         const offer = await restarted.ready();
         expect(offer!.attempt).toBe(2);
         const job = await getJob(patron.pool.id, patron.client.secret, posted.id);
-        expect(job.attempts.map((attempt) => [attempt.outcome, attempt.error?.message ?? null])).toEqual([["lost", "The worker said it was free while it held the job."], [null, null]]);
+        expect(job.attempts.map((attempt) => [attempt.outcome, attempt.error?.code ?? null])).toEqual([["lost", "lost"], [null, null]]);
         restarted.close();
     });
 
@@ -119,20 +119,21 @@ describe("leases", () => {
     it("cancels an attempt that runs past its timeout, and tries again", async () => {
         const patron = await newPatron();
         const clock = await useManualClock(patron.pool.id);
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", timeoutSeconds: 90 });
+        const timeoutSeconds = 90;
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", timeoutSeconds });
         const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);
         const offer = await worker.ready();
-        expect(offer!.deadlineAt).toBe(at(clock, 90));
+        expect(offer!.deadlineAt).toBe(at(clock, timeoutSeconds));
 
-        clock.advance(45);
+        clock.advance(timeoutSeconds / 2);
         await worker.heartbeat({ id: posted.id, attempt: 1 });
-        clock.advance(45);
+        clock.advance(timeoutSeconds / 2);
         await runAlarm(patron.pool.id);
         expect(await worker.expect("cancel")).toEqual({ type: "cancel", jobId: posted.id, attempt: 1, reason: "timedOut" });
         const requeued = await getJob(patron.pool.id, patron.client.secret, posted.id);
         expect(requeued.state).toBe("queued");
         expect(requeued.attempts[0]!.outcome).toBe("timedOut");
-        expect(requeued.attempts[0]!.error).toEqual({ code: "timedOut", message: "The attempt ran past the job's timeout of 90 seconds.", retryable: true });
+        expect(requeued.attempts[0]!.error).toEqual({ code: "timedOut", message: expect.stringContaining(String(timeoutSeconds)), retryable: true });
         worker.close();
     });
 

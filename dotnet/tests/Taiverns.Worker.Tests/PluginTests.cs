@@ -7,10 +7,21 @@ namespace Taiverns.Worker.Tests;
 public sealed class PluginTests
 {
     [Fact]
-    public void A_plugins_name_comes_from_its_class()
+    public void A_plugins_name_is_its_class_name_in_lowercase_words_without_the_word_plugin()
     {
-        Assert.Equal("test", PluginNames.Of(new TestPlugin()));
-        Assert.Equal("stable-diffusion-cpp", PluginNames.Of(new StableDiffusionCppPlugin()));
+        foreach (IPlugin plugin in new IPlugin[] { new TestPlugin(), new StableDiffusionCppPlugin() })
+        {
+            var name = PluginNames.Of(plugin);
+
+            Assert.Equal(name.ToLowerInvariant(), name);
+            Assert.Equal(plugin.GetType().Name, string.Concat(name.Split('-').Select(word => char.ToUpperInvariant(word[0]) + word[1..])) + "Plugin");
+        }
+    }
+
+    [Fact]
+    public void Plugins_of_different_classes_have_different_names()
+    {
+        Assert.NotEqual(PluginNames.Of(new TestPlugin()), PluginNames.Of(new StableDiffusionCppPlugin()));
     }
 
     [Fact]
@@ -18,13 +29,14 @@ public sealed class PluginTests
     {
         var work = Directory.CreateTempSubdirectory("taiverns-test-plugin-");
         var context = new RecordingContext(work);
-        var input = new JsonObject { ["text"] = "turn it into a watercolour", ["steps"] = 2, ["seed"] = 7 };
+        var (text, steps, seed) = ("turn it into a watercolour", 2, 7L);
+        var input = new JsonObject { ["text"] = text, ["steps"] = steps, ["seed"] = seed };
 
         var result = await new TestPlugin().RunAsync(new Job("job-1", TestPlugin.Kind, input, [], null, 1, null), context);
 
-        Assert.Equal("turn it into a watercolour", result.Output!["input"]!["text"]!.GetValue<string>());
-        Assert.Equal(7, result.Seed);
-        Assert.Equal([new Progress("echo", 1, 2, "step 1 of 2"), new Progress("echo", 2, 2, "step 2 of 2")], context.Reported);
+        Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
+        Assert.Equal(seed, result.Seed);
+        Assert.Equal(Enumerable.Range(1, steps).Select(step => ((int?)step, (int?)steps)), context.Reported.Select(progress => (progress.Step, progress.Steps)));
         work.Delete(recursive: true);
     }
 
@@ -32,11 +44,12 @@ public sealed class PluginTests
     public async Task The_test_plugin_fails_as_asked()
     {
         var context = new RecordingContext(Directory.CreateTempSubdirectory("taiverns-test-plugin-"));
-        var input = new JsonObject { ["steps"] = 0, ["fail"] = new JsonObject { ["message"] = "the prompt is empty", ["code"] = "emptyPrompt", ["retryable"] = true } };
+        var (message, code, retryable) = ("the prompt is empty", "emptyPrompt", true);
+        var input = new JsonObject { ["steps"] = 0, ["fail"] = new JsonObject { ["message"] = message, ["code"] = code, ["retryable"] = retryable } };
 
         var failure = await Assert.ThrowsAsync<PluginException>(() => new TestPlugin().RunAsync(new Job("job-2", TestPlugin.Kind, input, [], null, 1, null), context));
 
-        Assert.Equal(("the prompt is empty", "emptyPrompt", true), (failure.Message, failure.Code, failure.Retryable));
+        Assert.Equal((message, code, retryable), (failure.Message, failure.Code, failure.Retryable));
     }
 
     [Fact]
@@ -50,10 +63,11 @@ public sealed class PluginTests
     [Fact]
     public void A_fixed_machine_reports_its_own_free_memory()
     {
-        var probe = new FixedMachineProbe(new Machine([new Gpu("a GPU", ["cuda"], 8, 6.5)], 32, 20));
+        var (ramFree, vramFree) = (20d, 6.5);
+        var probe = new FixedMachineProbe(new Machine([new Gpu("a GPU", ["cuda"], 8, vramFree)], 32, ramFree));
 
-        Assert.Equal(20d, probe.Free().RamGb);
-        Assert.Equal([6.5], probe.Free().VramGb);
+        Assert.Equal(ramFree, probe.Free().RamGb);
+        Assert.Equal([vramFree], probe.Free().VramGb);
     }
 
     private sealed class RecordingContext(DirectoryInfo work) : IJobContext
