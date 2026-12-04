@@ -1,0 +1,17 @@
+{
+  "name": "@taiverns/shared",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The wire types shared by tAIverns' server and its npm client. Not published: the client's build bundles them.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

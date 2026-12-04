@@ -295,7 +295,8 @@ The API, in outline. Everything a quest giver or a peon does with quests and fil
   - A patron opens a tAIvern, private unless they make it public, and invites other patrons to it. Anyone can join a public one.
   - Each of a patron's quest givers has its own key, which posts to one tAIvern.
   - Each of a patron's peons has its own key, and serves the tAIverns its patron chooses, among those the patron belongs to.
-  - Admins have admin keys.
+  - A patron manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns, invites to them and joins public ones, but neither posts quests nor runs them.
+  - Admins have admin keys. The first is a secret of the Cloudflare Worker (`ADMIN_KEY`), and it makes the accounts.
   - Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
 - **The dashboard** reads the same API and shows, for each of the patron's tAIverns:
   - the board: queued, running, done;
@@ -413,7 +414,9 @@ package.json      npm workspaces: server, npm/*
      - `Taiverns.Worker` with the `test` plugin, which echoes its input and reports a few progress steps;
      - `Taiverns.Client`;
      - contract tests, among them a peon killed mid-job whose job comes back, a peon serving two pools that takes one job at a time, and a key that can't reach another pool's jobs or files.
+     - **Built so far, the server's side** (2026-12-04): `server/`, with the wire types in `npm/shared`. Its tests run in the Workers runtime with the clock moved by hand, among them the three above with a fake peon, and a scripted walk-through runs one quest under `wrangler dev`. A peon serving several pools says `busy` to the others while it runs a quest, and declines an offer that crossed it. `Taiverns.Worker`, `Taiverns.Client` and the contract tests that run them are next.
    - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
+     - **Built, the server's side** (2026-12-04): upload links through the Cloudflare Worker, R2's check of the sha256, and files held per pool.
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned R2 links, the catalog, and the peon's cache and downloads.
 3. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.

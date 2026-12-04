@@ -1,0 +1,252 @@
+// What the tests share: calls to the server, a patron with an account, a pool and keys, a worker and a quest giver
+// over WebSockets, and a clock moved by hand.
+
+import type { Account, CreatedKey, Job, JobEvent, JobOffer, Machine, Member, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, WorkerMessage } from "@taiverns/shared";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import { expect } from "vitest";
+import type { Clock } from "../src/board";
+import type { PoolObject } from "../src/pool-object";
+
+export const adminKey = "test-admin-key";
+const origin = "http://taiverns.test";
+
+export function call(method: string, path: string, key: string | null, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+    const allHeaders: Record<string, string> = { ...headers };
+    if (key !== null) allHeaders.Authorization = `Bearer ${key}`;
+    if (body !== undefined) allHeaders["Content-Type"] = "application/json";
+    return exports.default.fetch(new Request(origin + path, { method, headers: allHeaders, body: body === undefined ? null : JSON.stringify(body) }));
+}
+
+export async function callJson<T>(method: string, path: string, key: string | null, body?: unknown): Promise<{ status: number; body: T }> {
+    const response = await call(method, path, key, body);
+    return { status: response.status, body: (await response.json()) as T };
+}
+
+/** Calls the server and expects a status, returning the body. */
+export async function expectJson<T>(status: number, method: string, path: string, key: string | null, body?: unknown): Promise<T> {
+    const response = await callJson<T>(method, path, key, body);
+    expect(response.status, JSON.stringify(response.body)).toBe(status);
+    return response.body;
+}
+
+export interface Patron {
+    account: Account;
+    /** The account's own key, which manages its keys and pools. */
+    key: CreatedKey;
+    /** A private pool the patron opened. */
+    pool: Pool;
+    /** A quest giver's key, which posts to the pool. */
+    client: CreatedKey;
+    /** A peon's key; its id is the worker's id. */
+    worker: CreatedKey;
+}
+
+/** An admin makes a key for an account; a client key posts to `pool`. */
+export async function newKey(accountId: string, role: Role, name: string, pool?: string): Promise<CreatedKey> {
+    return expectJson<CreatedKey>(201, "POST", `/accounts/${accountId}/keys`, adminKey, { role, name, pool });
+}
+
+/** An account, with its own key, a private pool it opened, and a client key for the pool and a worker key. */
+export async function newPatron(name = "a patron"): Promise<Patron> {
+    const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name });
+    const key = await newKey(account.id, "account", "the patron's own key");
+    const pool = await newPool(key.secret, "a pool");
+    const client = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "client", name: "a quest giver", pool: pool.id });
+    const worker = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "worker", name: "a peon" });
+    return { account, key, pool, client, worker };
+}
+
+/** An account key opens a pool for its account. */
+export async function newPool(accountKey: string, name: string, isPublic = false): Promise<Pool> {
+    return expectJson<Pool>(201, "POST", "/pools", accountKey, { name, public: isPublic });
+}
+
+/** The pool's owner adds another patron's account to the pool. */
+export async function addMember(owner: Patron, poolId: string, member: Patron): Promise<Member[]> {
+    return expectJson<Member[]>(200, "POST", `/pools/${poolId}/members`, owner.key.secret, { accountId: member.account.id });
+}
+
+export async function postJob(poolId: string, key: string, job: PostJobRequest): Promise<Job> {
+    return expectJson<Job>(201, "POST", `/pools/${poolId}/jobs`, key, job);
+}
+
+export async function getJob(poolId: string, key: string, jobId: string): Promise<Job> {
+    return expectJson<Job>(200, "GET", `/pools/${poolId}/jobs/${jobId}`, key);
+}
+
+export function poolObject(poolId: string): DurableObjectStub<PoolObject> {
+    return env.POOLS.get(env.POOLS.idFromName(poolId));
+}
+
+export class ManualClock implements Clock {
+    constructor(public time: number) {}
+
+    now(): number {
+        return this.time;
+    }
+
+    advance(seconds: number): void {
+        this.time += seconds * 1000;
+    }
+}
+
+/** The pools' boards share a clock that starts at 2100-01-01, far ahead of the real time, so that the runtime never fires an alarm set by it on its own: tests run alarms with runAlarm. */
+export async function useManualClock(...poolIds: string[]): Promise<ManualClock> {
+    const clock = new ManualClock(Date.UTC(2100, 0, 1));
+    for (const poolId of poolIds) {
+        await runInDurableObject(poolObject(poolId), (instance: PoolObject) => {
+            instance.clock = clock;
+        });
+    }
+    return clock;
+}
+
+/** Runs the pool's alarm now, and says whether one was set. */
+export function runAlarm(poolId: string): Promise<boolean> {
+    return runDurableObjectAlarm(poolObject(poolId));
+}
+
+export function at(clock: ManualClock, seconds: number): string {
+    return new Date(clock.time + seconds * 1000).toISOString();
+}
+
+/** A WebSocket's messages, in order, each taken once, and how it closed. */
+class Inbox<T> {
+    private readonly received: T[] = [];
+    private readonly waiting: ((message: T) => void)[] = [];
+    readonly closed: Promise<{ code: number; reason: string }>;
+
+    constructor(readonly socket: WebSocket) {
+        socket.addEventListener("message", (event) => {
+            const message = JSON.parse(event.data as string) as T;
+            const waiter = this.waiting.shift();
+            if (waiter === undefined) this.received.push(message);
+            else waiter(message);
+        });
+        this.closed = new Promise((resolve) => socket.addEventListener("close", (event) => resolve({ code: event.code, reason: event.reason })));
+    }
+
+    next(): Promise<T> {
+        const message = this.received.shift();
+        return message === undefined ? new Promise((resolve) => this.waiting.push(resolve)) : Promise.resolve(message);
+    }
+
+    /** Messages that arrived and weren't taken. */
+    get unread(): readonly T[] {
+        return this.received;
+    }
+}
+
+async function openSocket(path: string, key: string): Promise<WebSocket> {
+    const response = await call("GET", path, key, undefined, { Upgrade: "websocket" });
+    const socket = response.webSocket;
+    if (socket === null) throw new Error(`No WebSocket from ${path}: ${response.status} ${await response.text()}`);
+    socket.accept();
+    return socket;
+}
+
+export const machine: Machine = { gpus: [{ name: "a test GPU", backends: ["cuda", "vulkan"], vramTotalGb: 8, vramFreeGb: 7 }], ramTotalGb: 32, ramFreeGb: 20 };
+
+export const workerVersion = "0.1.0";
+
+export const record: RunRecord = { plugin: "test", workerVersion, model: null, seed: 42, parameters: { steps: 3 }, timings: { run: 1500 } };
+
+/** A fake peon on the other end of `GET /pools/{pool}/workers/connect`. */
+export class TestWorker {
+    private readonly inbox: Inbox<ServerMessage>;
+
+    private constructor(socket: WebSocket) {
+        this.inbox = new Inbox(socket);
+    }
+
+    static async connect(poolId: string, key: string): Promise<TestWorker> {
+        return new TestWorker(await openSocket(`/pools/${poolId}/workers/connect`, key));
+    }
+
+    /** Connects, registers with a test plugin, and says it is ready. */
+    static async start(poolId: string, key: string, options: Partial<Omit<Extract<WorkerMessage, { type: "register" }>, "type">> = {}): Promise<TestWorker> {
+        const worker = await TestWorker.connect(poolId, key);
+        await worker.register(options);
+        return worker;
+    }
+
+    send(message: WorkerMessage): void {
+        this.inbox.socket.send(JSON.stringify(message));
+    }
+
+    next(): Promise<ServerMessage> {
+        return this.inbox.next();
+    }
+
+    async expect<T extends ServerMessage["type"]>(type: T): Promise<Extract<ServerMessage, { type: T }>> {
+        const message = await this.next();
+        expect(message.type, JSON.stringify(message)).toBe(type);
+        return message as Extract<ServerMessage, { type: T }>;
+    }
+
+    async register(options: Partial<Omit<Extract<WorkerMessage, { type: "register" }>, "type">> = {}): Promise<void> {
+        this.send({ type: "register", workerVersion, plugins: [{ name: "test", kinds: ["test.echo"] }], machine, loadedModel: null, modelsOnDisk: [], ...options });
+        await this.expect("registered");
+    }
+
+    /** Says it is ready, and returns the job it is offered, or null when it is told to wait. */
+    async ready(): Promise<JobOffer | null> {
+        this.send({ type: "ready" });
+        const message = await this.next();
+        if (message.type === "waiting") return null;
+        expect(message.type, JSON.stringify(message)).toBe("offer");
+        return (message as Extract<ServerMessage, { type: "offer" }>).job;
+    }
+
+    /** Says it took a job in another pool. */
+    async busy(): Promise<void> {
+        this.send({ type: "busy" });
+        await this.expect("busyAck");
+    }
+
+    async heartbeat(job: { id: string; attempt: number; progress?: Progress | null } | null): Promise<Extract<ServerMessage, { type: "heartbeatAck" }>> {
+        this.send({ type: "heartbeat", job: job === null ? null : { progress: null, ...job }, loadedModel: null, freeMemory: { ramGb: 20, vramGb: [7] } });
+        return this.expect("heartbeatAck");
+    }
+
+    get unread(): readonly ServerMessage[] {
+        return this.inbox.unread;
+    }
+
+    /** How the server closed the connection, when it does. */
+    get closed(): Promise<{ code: number; reason: string }> {
+        return this.inbox.closed;
+    }
+
+    close(): void {
+        this.inbox.socket.close(1000, "The test is done.");
+    }
+}
+
+/** A quest giver following a job over `GET /pools/{pool}/jobs/{id}/events`. */
+export class JobWatcher {
+    private readonly inbox: Inbox<JobEvent>;
+
+    private constructor(socket: WebSocket) {
+        this.inbox = new Inbox(socket);
+    }
+
+    static async open(poolId: string, key: string, jobId: string): Promise<JobWatcher> {
+        return new JobWatcher(await openSocket(`/pools/${poolId}/jobs/${jobId}/events`, key));
+    }
+
+    next(): Promise<JobEvent> {
+        return this.inbox.next();
+    }
+
+    async expect<T extends JobEvent["type"]>(type: T): Promise<Extract<JobEvent, { type: T }>> {
+        const event = await this.next();
+        expect(event.type, JSON.stringify(event)).toBe(type);
+        return event as Extract<JobEvent, { type: T }>;
+    }
+}
+
+export async function done(poolId: string, workerKey: string, offer: JobOffer, output: unknown = { echoed: offer.input }, files: string[] = []): Promise<Job> {
+    return expectJson<Job>(200, "POST", `/pools/${poolId}/jobs/${offer.id}/done`, workerKey, { attempt: offer.attempt, result: { output, files }, record });
+}

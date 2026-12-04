@@ -1,0 +1,264 @@
+// Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
+
+import type { AddMemberRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, Machine, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
+import { BoardError } from "./errors";
+
+/** A job as posted, with every default filled in. */
+export interface NewJob {
+    kind: string;
+    input: Json;
+    files: Sha256[];
+    model: string | null;
+    requirements: Requirements;
+    priority: Priority;
+    timeoutSeconds: number | null;
+    maxAttempts: number;
+    idempotencyKey: string | null;
+}
+
+/** A failure as reported, with its defaults filled in. */
+export interface Failure {
+    attempt: number;
+    error: JobError;
+    record: RunRecord | null;
+}
+
+export const defaultMaxAttempts = 3;
+const maxAttemptsLimit = 20;
+const sha256Pattern = /^[0-9a-f]{64}$/;
+
+export function isSha256(value: string): boolean {
+    return sha256Pattern.test(value);
+}
+
+export function parsePostJob(body: unknown): NewJob {
+    const fields = object(body, "the job");
+    return {
+        kind: string(fields.kind, "kind"),
+        input: (fields.input ?? null) as Json,
+        files: optional(fields.files, "files", [], (value, path) => array(value, path, sha256)),
+        model: nullable(fields.model, "model", (value, path) => string(value, path)),
+        requirements: optional(fields.requirements, "requirements", {}, requirements),
+        priority: optional(fields.priority, "priority", { class: "batch", value: 0 }, priority),
+        timeoutSeconds: nullable(fields.timeoutSeconds, "timeoutSeconds", (value, path) => number(value, path, { integer: true, min: 1 })),
+        maxAttempts: optional(fields.maxAttempts, "maxAttempts", defaultMaxAttempts, (value, path) => number(value, path, { integer: true, min: 1, max: maxAttemptsLimit })),
+        idempotencyKey: nullable(fields.idempotencyKey, "idempotencyKey", (value, path) => string(value, path)),
+    };
+}
+
+export function parseDone(body: unknown): DoneRequest {
+    const fields = object(body, "the report");
+    const result = object(fields.result, "result");
+    const jobResult: JobResult = { output: (result.output ?? null) as Json, files: optional(result.files, "result.files", [], (value, path) => array(value, path, sha256)) };
+    return { attempt: attempt(fields.attempt), result: jobResult, record: runRecord(fields.record, "record") };
+}
+
+export function parseFailed(body: unknown): Failure {
+    const fields = object(body, "the report");
+    const error = object(fields.error, "error");
+    return {
+        attempt: attempt(fields.attempt),
+        error: { message: string(error.message, "error.message", 10_000), code: nullable(error.code, "error.code", (value, path) => string(value, path)), retryable: optional(error.retryable, "error.retryable", false, boolean) },
+        record: nullable(fields.record, "record", runRecord),
+    };
+}
+
+export function parseCreateAccount(body: unknown): CreateAccountRequest {
+    return { name: string(object(body, "the account").name, "name") };
+}
+
+export function parseCreateKey(body: unknown): CreateKeyRequest {
+    const fields = object(body, "the key");
+    const key: CreateKeyRequest = { role: oneOf(fields.role, "role", ["client", "worker", "account", "admin"] as const satisfies readonly Role[]), name: string(fields.name, "name") };
+    if (fields.pool !== undefined && fields.pool !== null) key.pool = string(fields.pool, "pool");
+    return key;
+}
+
+export function parseCreatePool(body: unknown): CreatePoolRequest {
+    const fields = object(body, "the pool");
+    const pool: CreatePoolRequest = { name: string(fields.name, "name"), public: optional(fields.public, "public", false, boolean) };
+    if (fields.ownerAccountId !== undefined && fields.ownerAccountId !== null) pool.ownerAccountId = string(fields.ownerAccountId, "ownerAccountId");
+    return pool;
+}
+
+export function parseAddMember(body: unknown): AddMemberRequest {
+    return { accountId: string(object(body, "the member").accountId, "accountId") };
+}
+
+export function parseUpload(body: unknown): UploadRequest {
+    const fields = object(body, "the upload");
+    return { sha256: sha256(fields.sha256, "sha256"), size: number(fields.size, "size", { integer: true, min: 0 }) };
+}
+
+export function parseWorkerMessage(text: string): WorkerMessage {
+    let body: unknown;
+    try {
+        body = JSON.parse(text);
+    } catch {
+        throw new BoardError("invalid", "A message must be JSON.");
+    }
+    const fields = object(body, "the message");
+    switch (fields.type) {
+        case "register":
+            return {
+                type: "register",
+                workerVersion: string(fields.workerVersion, "workerVersion"),
+                plugins: array(fields.plugins, "plugins", plugin),
+                machine: machine(fields.machine, "machine"),
+                loadedModel: nullable(fields.loadedModel, "loadedModel", (value, path) => string(value, path)),
+                modelsOnDisk: optional(fields.modelsOnDisk, "modelsOnDisk", [], (value, path) => array(value, path, (item, itemPath) => string(item, itemPath), 10_000)),
+            };
+        case "ready":
+            return { type: "ready" };
+        case "heartbeat":
+            return {
+                type: "heartbeat",
+                job: nullable(fields.job, "job", (value, path) => {
+                    const job = object(value, path);
+                    return { id: string(job.id, `${path}.id`), attempt: attempt(job.attempt, `${path}.attempt`), progress: nullable(job.progress, `${path}.progress`, progress) };
+                }),
+                loadedModel: nullable(fields.loadedModel, "loadedModel", (value, path) => string(value, path)),
+                freeMemory: freeMemory(fields.freeMemory, "freeMemory"),
+            };
+        case "busy":
+            return { type: "busy" };
+        case "decline":
+            return { type: "decline", jobId: string(fields.jobId, "jobId"), attempt: attempt(fields.attempt) };
+        default:
+            throw new BoardError("invalid", "type must be register, ready, heartbeat, busy or decline.");
+    }
+}
+
+/** Parses a request's JSON body, refusing one over `maxLength` characters. */
+export async function readJson(request: Request, maxLength = 1 << 20): Promise<unknown> {
+    const text = await request.text();
+    if (text.length > maxLength) throw new BoardError("tooLarge", `A request's JSON may be at most ${maxLength} characters: files go by hash, never inside JSON.`);
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw new BoardError("invalid", "The body must be JSON.");
+    }
+}
+
+function requirements(value: unknown, path: string): Requirements {
+    const fields = object(value, path);
+    for (const name of Object.keys(fields)) if (!["gpu", "vramGb", "ramGb"].includes(name)) throw new BoardError("invalid", `${path}.${name} isn't a requirement the server knows: use gpu, vramGb or ramGb.`);
+    const result: Requirements = {};
+    if (fields.gpu !== undefined) result.gpu = array(fields.gpu, `${path}.gpu`, (item, itemPath) => string(item, itemPath));
+    if (fields.vramGb !== undefined) result.vramGb = number(fields.vramGb, `${path}.vramGb`, { min: 0 });
+    if (fields.ramGb !== undefined) result.ramGb = number(fields.ramGb, `${path}.ramGb`, { min: 0 });
+    return result;
+}
+
+function priority(value: unknown, path: string): Priority {
+    const fields = object(value, path);
+    return { class: oneOf(fields.class, `${path}.class`, ["interactive", "batch"] as const), value: optional(fields.value, `${path}.value`, 0, (item, itemPath) => number(item, itemPath, { integer: true })) };
+}
+
+function progress(value: unknown, path: string): Progress {
+    const fields = object(value, path);
+    return {
+        stage: nullable(fields.stage, `${path}.stage`, (item, itemPath) => string(item, itemPath)),
+        step: nullable(fields.step, `${path}.step`, (item, itemPath) => number(item, itemPath, { min: 0 })),
+        steps: nullable(fields.steps, `${path}.steps`, (item, itemPath) => number(item, itemPath, { min: 0 })),
+        message: nullable(fields.message, `${path}.message`, (item, itemPath) => string(item, itemPath, 10_000)),
+        preview: nullable(fields.preview, `${path}.preview`, sha256),
+    };
+}
+
+function runRecord(value: unknown, path: string): RunRecord {
+    const fields = object(value, path);
+    return {
+        plugin: string(fields.plugin, `${path}.plugin`),
+        workerVersion: string(fields.workerVersion, `${path}.workerVersion`),
+        model: nullable(fields.model, `${path}.model`, (item, itemPath) => {
+            const model = object(item, itemPath);
+            return { id: string(model.id, `${itemPath}.id`), files: optional(model.files, `${itemPath}.files`, [], (files, filesPath) => array(files, filesPath, sha256)) };
+        }),
+        seed: nullable(fields.seed, `${path}.seed`, (item, itemPath) => number(item, itemPath, { integer: true })),
+        parameters: (fields.parameters ?? null) as Json,
+        timings: optional(fields.timings, `${path}.timings`, {}, (item, itemPath) => {
+            const timings = object(item, itemPath);
+            return Object.fromEntries(Object.entries(timings).map(([name, milliseconds]) => [name, number(milliseconds, `${itemPath}.${name}`, { min: 0 })]));
+        }),
+    };
+}
+
+function plugin(value: unknown, path: string): Plugin {
+    const fields = object(value, path);
+    return { name: string(fields.name, `${path}.name`), kinds: array(fields.kinds, `${path}.kinds`, (item, itemPath) => string(item, itemPath)) };
+}
+
+function machine(value: unknown, path: string): Machine {
+    const fields = object(value, path);
+    return { gpus: array(fields.gpus, `${path}.gpus`, gpu), ramTotalGb: number(fields.ramTotalGb, `${path}.ramTotalGb`, { min: 0 }), ramFreeGb: number(fields.ramFreeGb, `${path}.ramFreeGb`, { min: 0 }) };
+}
+
+function gpu(value: unknown, path: string): Gpu {
+    const fields = object(value, path);
+    return {
+        name: string(fields.name, `${path}.name`),
+        backends: array(fields.backends, `${path}.backends`, (item, itemPath) => string(item, itemPath)),
+        vramTotalGb: number(fields.vramTotalGb, `${path}.vramTotalGb`, { min: 0 }),
+        vramFreeGb: number(fields.vramFreeGb, `${path}.vramFreeGb`, { min: 0 }),
+    };
+}
+
+function freeMemory(value: unknown, path: string): FreeMemory {
+    const fields = object(value, path);
+    return { ramGb: number(fields.ramGb, `${path}.ramGb`, { min: 0 }), vramGb: array(fields.vramGb, `${path}.vramGb`, (item, itemPath) => number(item, itemPath, { min: 0 })) };
+}
+
+function attempt(value: unknown, path = "attempt"): number {
+    return number(value, path, { integer: true, min: 1 });
+}
+
+function object(value: unknown, path: string): Record<string, unknown> {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new BoardError("invalid", `${path} must be an object.`);
+    return value as Record<string, unknown>;
+}
+
+function string(value: unknown, path: string, maxLength = 200): string {
+    if (typeof value !== "string" || value.length === 0) throw new BoardError("invalid", `${path} must be a non-empty string.`);
+    if (value.length > maxLength) throw new BoardError("invalid", `${path} may be at most ${maxLength} characters.`);
+    return value;
+}
+
+function number(value: unknown, path: string, limits: { integer?: boolean; min?: number; max?: number }): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new BoardError("invalid", `${path} must be a number.`);
+    if (limits.integer === true && !Number.isInteger(value)) throw new BoardError("invalid", `${path} must be a whole number.`);
+    if (limits.min !== undefined && value < limits.min) throw new BoardError("invalid", `${path} must be at least ${limits.min}.`);
+    if (limits.max !== undefined && value > limits.max) throw new BoardError("invalid", `${path} may be at most ${limits.max}.`);
+    return value;
+}
+
+function boolean(value: unknown, path: string): boolean {
+    if (typeof value !== "boolean") throw new BoardError("invalid", `${path} must be true or false.`);
+    return value;
+}
+
+function sha256(value: unknown, path: string): Sha256 {
+    if (typeof value !== "string" || !isSha256(value)) throw new BoardError("invalid", `${path} must be a sha256: 64 lowercase hex digits.`);
+    return value;
+}
+
+function oneOf<T extends string>(value: unknown, path: string, options: readonly T[]): T {
+    if (typeof value !== "string" || !(options as readonly string[]).includes(value)) throw new BoardError("invalid", `${path} must be one of ${options.join(", ")}.`);
+    return value as T;
+}
+
+function array<T>(value: unknown, path: string, item: (value: unknown, path: string) => T, maxItems = 1000): T[] {
+    if (!Array.isArray(value)) throw new BoardError("invalid", `${path} must be an array.`);
+    if (value.length > maxItems) throw new BoardError("invalid", `${path} may hold at most ${maxItems} items.`);
+    return value.map((element, index) => item(element, `${path}[${index}]`));
+}
+
+/** A field that may be left out, which gives it its default. */
+function optional<T>(value: unknown, path: string, fallback: T, parse: (value: unknown, path: string) => T): T {
+    return value === undefined ? fallback : parse(value, path);
+}
+
+/** A field that may be null or left out, which both give null. */
+function nullable<T>(value: unknown, path: string, parse: (value: unknown, path: string) => T): T | null {
+    return value === undefined || value === null ? null : parse(value, path);
+}
