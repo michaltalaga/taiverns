@@ -24,7 +24,7 @@ One queue and one worker that owns the GPU fix both, even on one machine. Each e
 ## The parts
 
 ```
- quest givers (projects)                        tAIvern (server, Docker)
+ quest givers (projects)                        tAIvern (server, Cloudflare)
  ┌──────────────────────┐                      ┌─────────────────────────────┐
  │ a .NET app ·         │──┐                   │ quest board  leases,        │
  │   Taivern.Client     │  │                   │              progress       │
@@ -41,7 +41,7 @@ One queue and one worker that owns the GPU fix both, even on one machine. Each e
                  └────────────────┘                  └────────────────┘      └────────────────┘
 ```
 
-- **The tavern** (the server, in Docker) holds:
+- **The tavern** (the server, on Cloudflare) holds:
   - the quest board: jobs, their leases and their progress;
   - the model catalog: what each model is made of, by file hash;
   - the file store: inputs, outputs and model files, by hash.
@@ -58,7 +58,7 @@ The theme is for what people see: the dashboard, the README, the logo, levels an
 
 | What people see | What it is | In code and the API |
 |---|---|---|
-| the tavern | the server | `Taivern.Server`, the image `taivern/server` |
+| the tavern | the server | a Cloudflare Worker named `taivern`, with one Durable Object |
 | quest | a job | `Job`, `/jobs` |
 | quest giver | a client: an app or project with a key | `TaivernClient`, in `Taivern.Client` and `@taivern/client` |
 | peon | a worker: the program that runs jobs | `Taivern.Worker`, `/workers`, the image `taivern/worker`, the command `taivern worker` |
@@ -72,18 +72,21 @@ The theme is for what people see: the dashboard, the README, the logo, levels an
 
 A patron's peons take quests and earn gold for the patron; the patron's quest givers post quests and spend it.
 
+A Cloudflare Worker is Cloudflare's name for code it runs on request, and has nothing to do with tAIvern's workers (the peons). These docs always write it in full: "Cloudflare Worker".
+
 What is published:
 
 - `Taivern.Client` (NuGet) and `@taivern/client` (npm): what a project uses to post jobs.
 - `Taivern.Plugins` (NuGet): what a plugin is written against (`IPlugin`, `IJobContext`).
 - A package of contracts per kind, such as `Taivern.Kinds.Image` and `@taivern/kinds-image`: a kind's input and result types, shared by the projects that post it and the plugin that runs it.
-- The Docker images `taivern/server` and `taivern/worker`. The worker is also the command `taivern worker`.
+- The Docker image `taivern/worker`. The worker is also the command `taivern worker`.
+- The server isn't a package: it is deployed from the repository to a Cloudflare account.
 
 Casing:
 
 - **tAIvern** is the brand: logo, headings, prose.
-- **Taivern** in .NET: `Taivern.Client`, `Taivern.Plugins`, `Taivern.Worker`, `Taivern.Server`.
-- **taivern** everywhere else: npm `@taivern/…`, the command `taivern`, the repository and the Docker images `taivern/…`. Docker image names and npm packages must be lowercase.
+- **Taivern** in .NET: `Taivern.Client`, `Taivern.Plugins`, `Taivern.Worker`.
+- **taivern** everywhere else: npm `@taivern/…`, the command `taivern`, the repository, the Cloudflare Worker and the Docker image `taivern/worker`. Docker image names and npm packages must be lowercase.
 
 ## Principles
 
@@ -109,16 +112,16 @@ queued ──claim──► leased ──first progress──► running ──�
    └── lease expired (attempts + 1) ────────────┘   └──► cancelled
 ```
 
-- **Claim.** A peon asks for work. The innkeeper picks the best quest for it (see below) and leases it to that peon for, say, 60 seconds.
-- **Heartbeat.** While it works, the peon sends a heartbeat every few seconds. Each heartbeat renews the lease and carries progress:
+- **Claim.** A peon keeps a WebSocket open to the tavern and says over it when it is free. The innkeeper picks the best quest for it (see below), offers it over the socket, and leases it to that peon for, say, 60 seconds.
+- **Heartbeat.** While it works, the peon sends a heartbeat over its WebSocket every few seconds. Each heartbeat renews the lease and carries progress:
   - the stage;
   - the steps done, out of how many;
   - a message;
   - now and then, a preview, uploaded by hash like any other file: the heartbeat carries only its hash.
 
   The server passes progress on to the quest giver as it comes.
-- **Cancel.** The quest giver can cancel. The answer to the next heartbeat says so, and the peon stops mid-pass.
-- **Done.** The peon uploads the loot by hash and reports the quest done, with its record.
+- **Cancel.** The quest giver can cancel. The tavern tells the peon over its WebSocket, and the peon stops mid-pass.
+- **Done.** The peon uploads the loot by hash and reports the quest done, with its record. It reports over HTTP and repeats the request until it is accepted, so a dropped socket can't lose the outcome.
 - **A peon vanishes.** Its heartbeats stop, the lease runs out, and the quest goes back on the board with one more attempt counted. So a quest may run more than once, and a plugin must give the same result when it does (results are kept by quest id).
 - **A plugin fails.** By default, a quest that fails in its plugin (a bad prompt, an image it can't read) fails for good: it would fail the same way on every GPU, and GPU time is dear. A plugin can mark an error as worth another try.
 - **A quest crashes its peon twice.** It is failed, not retried: one bad input must not bring down every peon in turn.
@@ -181,7 +184,8 @@ The catalog describes each model once:
 
 ## Files
 
-- The file store is S3-compatible (MinIO in the compose file). The server hands out presigned URLs, so bytes don't pass through it.
+- The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned URLs, so bytes don't pass through it.
+- R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine. A file over 5 GB (a model of our own) is uploaded in parts.
 - To upload, the client asks whether the server has a hash. If not, it uploads to the URL it is given.
 - How long files are kept:
   - loot, for a while (a TTL per quest giver);
@@ -249,27 +253,36 @@ ComfyUI is not a runtime here (CONTEXT.md, decision 5).
 
 ## The tavern (server)
 
-Proposal: ASP.NET Core, PostgreSQL (or SQLite to start) and MinIO, in one `docker-compose.yml`.
+The tavern runs on Cloudflare (CONTEXT.md, decision 4):
+
+- **The API** is a Cloudflare Worker, written in TypeScript.
+- **The board** is one Durable Object: an object with its own SQLite storage that handles one request at a time. It holds the jobs and their leases, the peons, the accounts and keys, and the catalog.
+  - Since it handles one request at a time, each job goes to exactly one peon, without locks.
+  - Its alarms expire leases.
+  - Its logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible if Cloudflare ever stops fitting.
+- **Files** are in R2 (see "Files").
+- **The dashboard** is static files served by the same Cloudflare Worker, behind Cloudflare Access.
+- **Running a tavern:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`). `wrangler dev` runs all of it on one machine, the Durable Object and R2 included, for development and for the contract tests.
 
 The API, in outline:
 
 | For | Call |
 |---|---|
-| quest givers | `POST /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/events` (server-sent events: progress, then the end), `POST /jobs/{id}/cancel` |
+| quest givers | `POST /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/cancel` |
+| | `GET /jobs/{id}/events`: a WebSocket that carries progress, then the end |
 | | `HEAD /files/{sha256}`, `POST /files` (a presigned upload), `GET /files/{sha256}` |
 | | `GET /models`, `GET /models/{id}` |
-| peons | `POST /workers` (register: plugins, machine) |
-| | `POST /jobs/claim` (long-polls until there is a job for it, or a timeout) |
-| | `POST /jobs/{id}/heartbeat` (progress, a preview's hash, loaded models, free memory; the answer may say cancel) |
-| | `POST /jobs/{id}/done`, `POST /jobs/{id}/failed` |
+| peons | `GET /workers/connect`: a WebSocket the peon keeps open. Over it the peon registers (plugins, machine), says when it is free, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
+| | `POST /jobs/{id}/done`, `POST /jobs/{id}/failed`, repeated until accepted |
 | admins | accounts, the catalog, keys, the dashboard's data |
 
+- **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the tavern never calls anyone.
 - **Accounts and keys.** Each person is a patron, with an account (`/accounts`). Each of a patron's quest givers and peons has its own key, and admins have admin keys. Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
 - **The dashboard** reads the same API and shows:
   - the board: queued, running, done;
   - the peons: what each has loaded, what it's doing, how fast;
   - the history.
-- **The protocol** is written down once, as an OpenAPI document. Both client packages are written by hand against it (it is small). One set of contract tests, run against a real server, holds both to it.
+- **The protocol** is written down once, as an OpenAPI document with the WebSocket messages beside it. Both client packages are written by hand against it (it is small). One set of contract tests, run against the real server under `wrangler dev`, holds both to it.
 
 ## The clients
 
@@ -354,12 +367,12 @@ Two things exist from the first version and carry all of this: the record of eve
 ## Plan
 
 1. **One quest, end to end, on localhost:**
-   - the server: quests, leases, heartbeats, done and failed;
+   - the server, under `wrangler dev`: quests, leases, heartbeats, done and failed;
    - one peon with the `stable-diffusion-cpp` plugin;
    - `Taivern.Client`;
    - an `image.edit` quest from a test program.
 2. **Files and models by hash.** The file store, the catalog, and the peon's cache and downloads.
-3. **Progress, cancel, priority.** Server-sent events to the quest giver, cancel through the heartbeat, and interactive quests before batch ones.
+3. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
 4. **The first projects move over.**
    - A project that runs its own engine today posts quests instead.
    - A second kind (embeddings) gets its plugin.
@@ -371,9 +384,6 @@ Two things exist from the first version and carry all of this: the record of eve
 
 ## Open questions
 
-- **The server's language.** ASP.NET Core is proposed (the same language as the peon and the .NET client), but anything that runs in Docker would do.
 - **The licence.** MIT or Apache 2.0, which are easier to adopt; or AGPL, as AI Horde uses, which keeps forks of the server open.
-- **The database.** PostgreSQL from the start, or SQLite until there is more than one machine.
-- **Claiming.** HTTP long-polling (proposed: simplest, and works everywhere) or a WebSocket kept open.
 - **The second plugin.** Which image-embedding model, and which runtime.
 - **How generic the kinds are.** How much of a project's pipeline stays with the quest giver, and how much a plugin does: checks on results, trying again with another seed, post-processing.
