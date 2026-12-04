@@ -18,13 +18,14 @@ One queue for every AI job of every project, run by thin workers on any machine 
    - models and files by hash;
    - the worker and its plugins;
    - the API and the clients;
+   - the repository's layout;
    - the plan and the open questions.
 3. `CLAUDE.local.md`, if it exists. It is never committed and holds private notes for the maintainer's machine: where the code to reuse is, the machine, how the maintainer likes to work.
 
 ## Settled: don't reopen without the maintainer
 
 - **No ComfyUI**, in any role.
-- **Every scenario runs in the worker's process, through plugins** (`IPlugin`): one approach for all, not a separate program per runtime. Crashes are handled by a watchdog, leases and the rule of two crashes.
+- **Every scenario runs in the worker's process, through plugins built into the worker** (`IPlugin`): one approach for all, not a separate program per runtime. Crashes are handled by a watchdog, leases and the rule of two crashes.
 - **The worker is thin:** it pulls quests, pulls model files by hash, runs, and reports.
 - **Everyone connects out;** the server never calls a worker or a client.
 - **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, one Durable Object for the board, R2 for files.
