@@ -47,7 +47,20 @@ Each was met in practice before tAIvern was thought of:
    The core is small (about a dozen endpoints), and the parts that matter for AI are exactly the ones the general queues lack.
 2. **Everyone connects out (pull).** Workers claim work; the server never calls them, so any GPU behind any NAT can join. Turned down: anything where the server must reach the workers (SwarmUI, GPUStack, Xinference, ComfyUI-Distributed).
 3. **The server knows nothing about AI.** A quest is a kind, some JSON, file hashes and requirements. The server matches kinds and requirements to what the workers declared. A new kind of AI work never changes the server.
-4. **The server runs in Docker, in any language.** In the maintainer's words: "server can be anything, it's gonna be docker anyway". The first idea, Cloudflare (a Durable Object as the dispatcher, D1, R2), was dropped once Docker was allowed. ASP.NET Core is proposed (DESIGN.md, open questions).
+4. **The server runs on Cloudflare:** the API as a Cloudflare Worker in TypeScript, the board in one Durable Object, files in R2, and the dashboard served by the same Cloudflare Worker.
+   - **History:** Cloudflare was the first idea (a Durable Object as the dispatcher, D1, R2). It was dropped once Docker was allowed ("server can be anything, it's gonna be docker anyway"), and ASP.NET Core in Docker was proposed instead. On 2026-12-04 Cloudflare came back.
+   - **Why:**
+     - The maintainer wants a well-known central hub that is always up. The machines may share a network today and not tomorrow, and no machine should have to stay on for the others to work.
+     - Cloudflare is cheap, needs no machine kept up, patched or backed up, and holds the data and the dashboard in one place.
+     - The server knows nothing about AI (decision 3), so it is small, which suits Cloudflare Workers.
+   - **Weighed:**
+     - ASP.NET Core in Docker on one of the machines: when that machine is off, the hub is gone.
+     - The same on a small VPS: portable and all .NET, but a machine to keep up, for about the same price.
+   - **Costs accepted:**
+     - The server is TypeScript while the rest is .NET. The OpenAPI contract tests hold both clients to it.
+     - Running a tavern needs a Cloudflare account. The open-source path is "deploy it to your own Cloudflare account". The board's logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible.
+     - Inputs and results are stored with Cloudflare. That is fine while private; it is to be said plainly once others' quests go through it.
+     - There is no server image: `taivern/server` went, and only the worker has a Docker image.
 5. **No ComfyUI.** The maintainer ruled it out from experience: it is too heavy for a thin worker, and it broke too often to leave a worker running unattended.
    - This took out:
      - SwarmUI (a .NET server over ComfyUI backends);
@@ -90,7 +103,7 @@ Each was met in practice before tAIvern was thought of:
     - **Casing:**
       - **tAIvern** for the brand. The lowercase t makes "AI" stand out; "TAIvern" reads as "TAI" + "vern".
       - **Taivern** in .NET. .NET names are PascalCase, which `tAIvern` breaks.
-      - **taivern** for npm, the command, the repository and the Docker images. npm and Docker require lowercase, and a lowercase clone folder avoids case trouble on Linux.
+      - **taivern** for npm, the command, the repository, the Cloudflare Worker and the Docker image. npm and Docker require lowercase, and a lowercase clone folder avoids case trouble on Linux.
 12. **The theme's words**, for what people see (decision 17):
     - server: the tavern;
     - job: quest;
@@ -132,9 +145,15 @@ Each was met in practice before tAIvern was thought of:
     - **Weighed:** the theme's words in the API too, as the first samples had them (`/quests`, `Quest`, `Loot`, `TavernClient`). It had been left open.
     - **At the same time:**
       - the plugin interface became `IPlugin` (it was `IRuntime`), since the docs call them plugins everywhere;
-      - the published names were set: `Taivern.Client` and `@taivern/client`, `Taivern.Plugins`, a contracts package per kind (such as `Taivern.Kinds.Image`), and the images `taivern/server` and `taivern/worker`;
+      - the published names were set: `Taivern.Client` and `@taivern/client`, `Taivern.Plugins`, a contracts package per kind (such as `Taivern.Kinds.Image`), and the image `taivern/worker` (a server image, `taivern/server`, went when the server moved to Cloudflare, decision 4);
       - plugins are named after their runtime (`stable-diffusion-cpp`, `llama-cpp`, `whisper-cpp`, `onnx`), since the kind already says the task. The first two plugins had been `stable-diffusion` and `embeddings`, one named after a runtime and one after a task;
       - the 3D kind became `mesh.generate` (it was `model3d.generate`), since "model" means an AI model everywhere else.
+18. **Peons claim and report progress over a WebSocket they open, and quest givers follow progress over one too.**
+    - **It replaces** HTTP long-polling for claims and server-sent events for progress, which DESIGN.md had proposed.
+    - **Why:** a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles (decision 4). The peon still opens the connection, so everyone still connects out (decision 2).
+    - **Kept:**
+      - Leases stay. A socket that drops stops the heartbeats, and the lease brings the job back.
+      - A job's outcome (done, failed) goes over HTTP, and the peon repeats the request until it is accepted, so a dropped socket can't lose it.
 
 ## Research: what exists (December 2026)
 
@@ -240,4 +259,5 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **2026-12-04, later:** four points settled with the maintainer (decisions 13–16): previews by hash, one quest at a time per worker, other programs' use of the GPU, and what an `llm.chat` quest is.
 - **2026-12-04, later still:** the names settled (decisions 12 and 17): patron for a person, peon for the worker, plain words in code, the API and packages, no theme word for a model, plugins named after their runtime, and `mesh.generate` for 3D.
 - **2026-12-04, last:** the design docs committed, as the repository's first commit. There is no remote yet.
+- **2026-12-04, after that:** the server moved to Cloudflare (decision 4, reopened), and claims and progress to WebSockets (decision 18).
 - **Next:** settle DESIGN.md's open questions with the maintainer, then do step 1 of its plan.

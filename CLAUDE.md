@@ -27,14 +27,15 @@ One queue for every AI job of every project, run by thin workers on any machine 
 - **Every scenario runs in the worker's process, through plugins** (`IPlugin`): one approach for all, not a separate program per runtime. Crashes are handled by a watchdog, leases and the rule of two crashes.
 - **The worker is thin:** it pulls quests, pulls model files by hash, runs, and reports.
 - **Everyone connects out;** the server never calls a worker or a client.
-- **The server knows nothing about AI,** and runs in Docker.
+- **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, one Durable Object for the board, R2 for files.
 - **Private first.** From the first version, every quest is recorded well enough to replay it, and every quest giver and worker has a key.
 - **The name and its casing:**
   - tAIvern, the brand;
   - `Taivern` in .NET;
-  - `taivern` for npm, the command, the repository and the Docker images (`taivern/server`, `taivern/worker`).
+  - `taivern` for npm, the command, the repository, the Cloudflare Worker and the Docker image `taivern/worker`.
 - **The theme's words:** tavern, quest, quest giver, patron (a person), peon (the worker), loot, innkeeper, gold, XP. A model has no theme word.
 - **Plain words underneath, the theme on the surface.** The theme is for what people see: the dashboard, the README, the logo, levels and badges. Code, the API, packages, commands and configuration use plain words (`Job`, `Worker`, `Account`, `/jobs`, `Taivern.Worker`). DESIGN.md, "Words", gives each pair.
+- **"Cloudflare Worker" in full,** never a bare "Worker": in tAIvern, a worker is a peon.
 
 What is still open is listed at the end of DESIGN.md. Settle those questions with the maintainer before building on them.
 
