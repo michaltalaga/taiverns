@@ -1,6 +1,6 @@
-# tAIvern: why, what for, and how we got here
+# tAIverns: why, what for, and how we got here
 
-Written on 2026-12-04, from the conversation in which the idea was worked out (a Claude Code session). [DESIGN.md](DESIGN.md) says how tAIvern is built. This document says what it is for, which problems it has to solve, what was decided and why, what was weighed and turned down, and what already exists. Read it first. Don't reopen a decision here without knowing what was weighed, and not without the maintainer.
+Written on 2026-12-04, from the conversation in which the idea was worked out (a Claude Code session). [DESIGN.md](DESIGN.md) says how tAIverns is built. This document says what it is for, which problems it has to solve, what was decided and why, what was weighed and turned down, and what already exists. Read it first. Don't reopen a decision here without knowing what was weighed, and not without the maintainer.
 
 ## In one sentence
 
@@ -17,16 +17,16 @@ One queue for every AI job of every project, run by thin workers on any machine 
 ### Not goals
 
 - Splitting one model across several GPUs (as Petals does): a quest runs on one machine.
-- Training. tAIvern runs inference.
+- Training. tAIverns runs inference.
 - Being the user interface for making things. That stays in the projects, which decide what to make.
 - Crypto tokens of any kind.
 - ComfyUI, as a runtime or in any other role (decision 5).
 
 ## The problems it has to solve
 
-Each was met in practice before tAIvern was thought of:
+Each was met in practice before tAIverns was thought of:
 
-- **Projects fight over the GPU.** Each project that runs a model locks the GPU its own way, and no other project knows about the lock. A second model, or even a browser tab with a WebGL page holding a couple of GB of VRAM, makes the engine run out of GPU memory mid-pass. stable-diffusion.cpp aborts the whole process on that error. Two heavy jobs side by side, one on the GPU and one on the CPU, can also use up all the RAM. tAIvern ends the fights among the projects that use it; it can't stop other programs (decision 15).
+- **Projects fight over the GPU.** Each project that runs a model locks the GPU its own way, and no other project knows about the lock. A second model, or even a browser tab with a WebGL page holding a couple of GB of VRAM, makes the engine run out of GPU memory mid-pass. stable-diffusion.cpp aborts the whole process on that error. Two heavy jobs side by side, one on the GPU and one on the CPU, can also use up all the RAM. tAIverns ends the fights among the projects that use it; it can't stop other programs (decision 15).
 - **Models bigger than the card.** The design target is a consumer card (8 GB of VRAM, 32 GB of RAM) running image models of 11–27 GB.
   - Depending on free memory, an engine keeps the weights in RAM or reads them from disk at every step, which is several times slower.
   - When a pass fails, it tries again from disk, or with a fresh engine when the GPU's memory is fragmented.
@@ -47,7 +47,7 @@ Each was met in practice before tAIvern was thought of:
    The core is small (about a dozen endpoints), and the parts that matter for AI are exactly the ones the general queues lack.
 2. **Everyone connects out (pull).** Workers claim work; the server never calls them, so any GPU behind any NAT can join. Turned down: anything where the server must reach the workers (SwarmUI, GPUStack, Xinference, ComfyUI-Distributed).
 3. **The server knows nothing about AI.** A quest is a kind, some JSON, file hashes and requirements. The server matches kinds and requirements to what the workers declared. A new kind of AI work never changes the server.
-4. **The server runs on Cloudflare:** the API as a Cloudflare Worker in TypeScript, the board in one Durable Object, files in R2, and the dashboard served by the same Cloudflare Worker.
+4. **The server runs on Cloudflare:** the API as a Cloudflare Worker in TypeScript, each tAIvern's board in a Durable Object of its own, with one more for the directory (decision 22; it was one Durable Object for everything), files in R2, and the dashboard served by the same Cloudflare Worker.
    - **History:** Cloudflare was the first idea (a Durable Object as the dispatcher, D1, R2). It was dropped once Docker was allowed ("server can be anything, it's gonna be docker anyway"), and ASP.NET Core in Docker was proposed instead. On 2026-12-04 Cloudflare came back.
    - **Why:**
      - The maintainer wants a well-known central hub that is always up. The machines may share a network today and not tomorrow, and no machine should have to stay on for the others to work.
@@ -58,9 +58,9 @@ Each was met in practice before tAIvern was thought of:
      - The same on a small VPS: portable and all .NET, but a machine to keep up, for about the same price.
    - **Costs accepted:**
      - The server is TypeScript while the rest is .NET. The contract tests hold the .NET side to it (decision 20).
-     - Running a tavern needs a Cloudflare account. The open-source path is "deploy it to your own Cloudflare account". The board's logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible.
+     - Running a server of one's own needs a Cloudflare account. The open-source path is "deploy it to your own Cloudflare account". The board's logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible.
      - Inputs and results are stored with Cloudflare. That is fine while private; it is to be said plainly once others' quests go through it.
-     - There is no server image: `taivern/server` went, and only the worker has a Docker image.
+     - There is no server image: the one planned for Docker went, and only the worker has a Docker image.
 5. **No ComfyUI.** The maintainer ruled it out from experience: it is too heavy for a thin worker, and it broke too often to leave a worker running unattended.
    - This took out:
      - SwarmUI (a .NET server over ComfyUI backends);
@@ -86,26 +86,32 @@ Each was met in practice before tAIvern was thought of:
 9. **Private first; public later.** Own machines and projects first, then invited friends, then perhaps everyone. It is built now so that the public version needs no new model:
    - every quest is recorded well enough to replay and check it;
    - every quest giver and every worker has a key from the start.
+
+   Since decision 22 this goes through tAIverns: a private tAIvern first, public ones later, and private ones stay private when public ones open.
 10. **Two scores, for the public version.**
     - **XP** (reputation) is earned and never spent. It unlocks privileges, as Stack Overflow's reputation does.
     - **Gold** is earned by doing others' quests and spent on one's own.
 
-    AI Horde merges both into kudos. They are kept apart here so that spending doesn't make anyone less trusted. Badges and guilds come on top. Details are in DESIGN.md, "Later: a public tavern".
-11. **The name: tAIvern.** How it was reached, since the reasons constrain any rename:
+    AI Horde merges both into kudos. They are kept apart here so that spending doesn't make anyone less trusted. Badges and guilds come on top. Details are in DESIGN.md, "Later: public tAIverns". Whether they count across all tAIverns or in each one is open (DESIGN.md, open questions).
+11. **The name: tAIverns.** How it was reached, since the reasons constrain any rename:
     - **Gristmill** was turned down: "none of those names immediately tell me what it is; ai horde is so much more obvious". AI Farm and AI Pool were obvious but plain.
     - **Game words.** The maintainer offered peon and grunt as a theme. Those are what the workers would be called, not the project. Themes that came from them:
       - the camp they work for (Warcamp, Great Hall);
       - the board where work is posted (Bounty Board, Quest Board);
       - the band (War Party, Warhost).
     - **The tavern.** "Tavern is where people come to get quests." Plain "Tavern" collides with SillyTavern and TavernAI (AI chat front-ends), and `tavern` is taken on npm.
-    - **An AI twist** was worked in: TAIvern, Token Tavern (sounds like crypto), Tensor Tavern, Innference (looks like a typo). One word is better than two, so TAIvern was chosen.
+    - **An AI twist** was worked in: TAIvern, Token Tavern (sounds like crypto), Tensor Tavern, Innference (looks like a typo). One word is better than two, so TAIvern was chosen, written tAIvern.
+    - **Then the plural, tAIverns** (2026-12-04, later). The server came to host many groups, each one a tAIvern (decision 22), so the project is named for all of them: in the maintainer's words, "taiverns makes more sense as a project name as it can host many taiverns". The brand and the groups share the word: tAIverns for the whole, a tAIvern for one group.
+      - **Turned down by the maintainer:** the brand tAIverns with each group a plain "tavern". A group is a tAIvern, which also keeps clear of plain "tavern" (above).
+      - `Taivern` and `taivern` became `Taiverns` and `taiverns` everywhere, and the copyright holder "the tAIverns contributors" (decision 19). Nothing had been published under the old names.
     - **Also turned down, for clashes with well-known projects:** Grunt (a JavaScript task runner), Golem (the Golem Network, distributed computing), Kobold (KoboldAI).
     - **Casing:**
-      - **tAIvern** for the brand. The lowercase t makes "AI" stand out; "TAIvern" reads as "TAI" + "vern".
-      - **Taivern** in .NET. .NET names are PascalCase, which `tAIvern` breaks.
-      - **taivern** for npm, the command, the repository, the Cloudflare Worker and the Docker image. npm and Docker require lowercase, and a lowercase clone folder avoids case trouble on Linux.
+      - **tAIverns** for the brand, and **a tAIvern** for one group. The lowercase t makes "AI" stand out; "TAIverns" reads as "TAI" + "verns".
+      - **Taiverns** in .NET. .NET names are PascalCase, which `tAIverns` breaks.
+      - **taiverns** for npm, the command, the repository, the Cloudflare Worker and the Docker image. npm and Docker require lowercase, and a lowercase clone folder avoids case trouble on Linux.
 12. **The theme's words**, for what people see (decision 17):
-    - server: the tavern;
+    - the server and its site: tAIverns, the brand, with no theme word of its own;
+    - a group of patrons (a pool): a tAIvern;
     - job: quest;
     - client (an app that posts jobs): quest giver;
     - worker: peon;
@@ -127,25 +133,26 @@ Each was met in practice before tAIvern was thought of:
       - regular: clashes with "regular expression";
       - chief: easy to misspell;
       - master: sounds bad beside "peon".
+    - **The server stopped being "the tavern"** later the same day, when it came to host many groups. Each group is a tAIvern (decisions 11 and 22), and the server is called the server, or tAIverns as a whole.
 13. **Previews are files, by hash.** The worker uploads a preview by its sha256, like any other file, and the heartbeat carries only the hash.
     - **Weighed:** a small image inline in the heartbeat. It is simpler, but it breaks the rule that files never travel inside JSON, and the server would hold and pass on the bytes.
 14. **One quest at a time per worker, in the first version.** A worker runs one quest (or one batch for one model) at a time, on its GPU or its CPU, never one on each.
     - **It replaces** a line in DESIGN.md that let a small model run on the CPU beside a GPU quest, where its plugin allowed.
     - **Why:** two heavy jobs side by side, one on the GPU and one on the CPU, have already used up a machine's RAM (the problems, above).
     - **Later:** a CPU slot beside the GPU quest, within a RAM budget the worker declares.
-15. **tAIvern owns the GPU only among the projects that use it.** A browser, a game or any other program can still take VRAM or RAM, and the worker can't stop them.
+15. **tAIverns owns the GPU only among the projects that use it.** A browser, a game or any other program can still take VRAM or RAM, and the worker can't stop them.
     - The heartbeat reports free VRAM and RAM as well as the totals, so the dashboard can show them.
     - Requirements are matched against the totals: free memory changes from second to second, and a loaded model takes most of it.
     - A pass that runs out of memory anyway is its plugin's to handle. The `stable-diffusion-cpp` plugin tries again from disk, or with a fresh engine.
 16. **An `llm.chat` quest is the conversation so far in and one answer out**, with the tokens streamed as progress.
     - **Not in the first version:** live chat, where someone waits on each reply, and an OpenAI-compatible endpoint.
     - **Why:** a model takes about a minute to load and an image pass can hold the GPU for over 15 minutes, so a queue can't promise a quick reply. An OpenAI-compatible endpoint would also teach the server one kind of AI work (decision 3).
-17. **Plain words underneath, the theme on the surface.** The theme goes where people look: the dashboard, the README, the logo, levels and badges. Everything people type uses plain words: code, the API, packages, commands and configuration (`Job`, `Worker`, `Account`, `/jobs`, `Taivern.Worker`, `taivern worker`). DESIGN.md, "Words", gives each pair.
+17. **Plain words underneath, the theme on the surface.** The theme goes where people look: the dashboard, the README, the logo, levels and badges. Everything people type uses plain words: code, the API, packages, commands and configuration (`Job`, `Worker`, `Account`, `Pool`, `/jobs`, `Taiverns.Worker`, `taiverns worker`). DESIGN.md, "Words", gives each pair.
     - **Why:** anyone reading the code or calling the API knows at once what a job or a worker is, without a glossary. The theme can also change or grow without renaming anything people depend on.
     - **Weighed:** the theme's words in the API too, as the first samples had them (`/quests`, `Quest`, `Loot`, `TavernClient`). It had been left open.
     - **At the same time:**
       - the plugin interface became `IPlugin` (it was `IRuntime`), since the docs call them plugins everywhere;
-      - the published names were set: `Taivern.Client` and `@taivern/client`, a contracts package per kind (such as `Taivern.Kinds.Image`), and the image `taivern/worker` (a server image, `taivern/server`, went when the server moved to Cloudflare, decision 4). `Taivern.Plugins`, for writing plugins, was on the list until plugins were built into the worker (decision 21);
+      - the published names were set: `Taiverns.Client` and `@taiverns/client`, a contracts package per kind (such as `Taiverns.Kinds.Image`), and the image `taiverns/worker` (a server image went when the server moved to Cloudflare, decision 4). They were named `Taivern` and `taivern` until the rename (decision 11). `Taiverns.Plugins`, for writing plugins, was on the list until plugins were built into the worker (decision 21);
       - plugins are named after their runtime (`stable-diffusion-cpp`, `llama-cpp`, `whisper-cpp`, `onnx`), since the kind already says the task. The first two plugins had been `stable-diffusion` and `embeddings`, one named after a runtime and one after a task;
       - the 3D kind became `mesh.generate` (it was `model3d.generate`), since "model" means an AI model everywhere else.
 18. **Peons claim and report progress over a WebSocket they open, and quest givers follow progress over one too.**
@@ -154,21 +161,21 @@ Each was met in practice before tAIvern was thought of:
     - **Kept:**
       - Leases stay. A socket that drops stops the heartbeats, and the lease brings the job back.
       - A job's outcome (done, failed) goes over HTTP, and the peon repeats the request until it is accepted, so a dropped socket can't lose it.
-19. **The licence is MIT**, for all of tAIvern (`LICENSE`), with the copyright held by "the tAIvern contributors".
-    - **Why:** the maintainer is fine with anyone doing anything with it. MIT asks only that the notice is kept. It is what .NET, most npm packages and the runtimes the plugins call use, so nobody has to check anything before adopting tAIvern.
+19. **The licence is MIT**, for all of tAIverns (`LICENSE`), with the copyright held by "the tAIverns contributors".
+    - **Why:** the maintainer is fine with anyone doing anything with it. MIT asks only that the notice is kept. It is what .NET, most npm packages and the runtimes the plugins call use, so nobody has to check anything before adopting tAIverns.
     - **Weighed:**
       - Apache 2.0: it adds a patent grant, which matters for projects with large company contributors, and asks more of everyone.
       - AGPL, as AI Horde uses: it keeps forks of the server open, which the maintainer doesn't need.
       - 0BSD or the Unlicense: they ask nothing at all, but the Unlicense is shaky where there is no public domain, and some companies avoid it.
-    - **"The tAIvern contributors"** hold the copyright rather than a named person, since committed files carry no personal details.
-    - The licence covers tAIvern's code only. Each model keeps its own licence, recorded in the catalog.
+    - **"The tAIverns contributors"** hold the copyright rather than a named person, since committed files carry no personal details.
+    - The licence covers tAIverns' code only. Each model keeps its own licence, recorded in the catalog.
 20. **No separate protocol spec.** The server's code is the reference for the protocol.
     - **It replaces** an OpenAPI document with the WebSocket messages beside it, which DESIGN.md had planned.
     - **Why:** we own all the code, no third party needs the spec, and anyone who does has the source. A spec written by hand drifts from the code, and generating one (from zod schemas, say) is tooling to keep running for no reader.
-    - **What keeps the sides in step:** the server and `@taivern/client` share their TypeScript types through `npm/shared`, which isn't published. The contract tests run the .NET client and worker against the real server under `wrangler dev`.
-    - **Kinds work the same way.** A kind's .NET package (`Taivern.Kinds.Image`) is the reference, since plugins run in the .NET worker. An npm twin is written by hand when a Node project first needs one, with a contract test that a job posted from npm runs on the .NET plugin. Generating one language's types from the other was turned down: tooling for a handful of records that rarely change.
+    - **What keeps the sides in step:** the server and `@taiverns/client` share their TypeScript types through `npm/shared`, which isn't published. The contract tests run the .NET client and worker against the real server under `wrangler dev`.
+    - **Kinds work the same way.** A kind's .NET package (`Taiverns.Kinds.Image`) is the reference, since plugins run in the .NET worker. An npm twin is written by hand when a Node project first needs one, with a contract test that a job posted from npm runs on the .NET plugin. Generating one language's types from the other was turned down: tooling for a handful of records that rarely change.
 21. **Plugins are built into the worker**, not loaded at run time.
-    - **It replaces** plugins as separate assemblies loaded at run time and written against a published `Taivern.Plugins` package, which peons on our own machines could pull, signed, from the server.
+    - **It replaces** plugins as separate assemblies loaded at run time and written against a published `Taiverns.Plugins` package, which peons on our own machines could pull, signed, from the server.
     - **Why:** the maintainer expects a handful of plugins, not an open-ended number, and owns all the code. Loading at run time, a published plugin package, plugin versions apart from the worker's and signed plugin downloads all cost more than they give.
     - **Kept:**
       - `IPlugin`, as the seam inside the worker (one entry point per pluggable part), with each plugin in its own folder;
@@ -176,14 +183,26 @@ Each was met in practice before tAIvern was thought of:
       - the `test` plugin lives with the tests, which hand it to the worker.
     - **Unchanged:** everything still runs in the worker's process, with the watchdog, leases and the rule of two crashes (decision 7). Native engines are still separate libraries, so the `ggml` clash is the same, and each plugin downloads its engine build, pinned by hash.
     - **Costs accepted:** adding a plugin means a new worker release, and others add plugins by contributing them to the repository.
+22. **The server hosts many tAIverns.** A tAIvern is a group of patrons who share their quests and their peons: private, where its patrons invite whom they want, or public, where anyone can join. In code it is a pool (`Pool`, `/pools/{pool}`).
+    - **Why:** the maintainer wants people to "setup their own private" groups "where they invite patrons so the work is not public or shared with outsiders", beside public ones: "just logical grouping".
+    - **It replaces:**
+      - one board for the whole server, in one Durable Object (decision 4);
+      - going public as one step for everyone. Going public now means opening public tAIverns beside the private ones, which stay private (decision 9).
+    - **How:**
+      - Each tAIvern's board is a Durable Object of its own, so a busy tAIvern doesn't slow the others. One more Durable Object, the directory, holds the accounts and keys, the list of tAIverns, who belongs to which, and the model catalog.
+      - A quest is posted to one tAIvern, and only the peons that serve it can take it. A quest giver's key posts to one tAIvern.
+      - A peon's key belongs to its patron. The peon serves the tAIverns its patron chooses, among those the patron belongs to, and runs one quest at a time across all of them (decision 14).
+      - Files are stored once in R2, by hash, but whether a tAIvern has a file is answered for that tAIvern only, so nobody can probe another tAIvern's files. Model files and the catalog are shared by all tAIverns.
+    - **The plain word, `pool`:** a pool of peons and the quests they share ("AI Pool" was turned down as the project's name for being plain, which is what a word in code should be). "Group" and "team" say only people, and "workspace" and "organization" say a company's account rather than shared machines.
+    - **Open:** whether gold and XP count across tAIverns or in each one, and whether a tAIvern can keep a model to itself (DESIGN.md, open questions).
 
 ## Research: what exists (December 2026)
 
-These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIvern's needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
+These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
 
 ### Systems that already run AI models
 
-| | What it is | Why it didn't fit tAIvern |
+| | What it is | Why it didn't fit tAIverns |
 |---|---|---|
 | **AI Horde** | volunteers' GPUs for images and text. Kudos are earned by working (scaled by the job's cost, plus a little for time online), spent on priority, and never bought or sold. A trust system, separate from kudos, flags workers that return bad results; there are limits for new users and per IP. Its image worker (horde-worker-reGen) is built on ComfyUI through hordelib. | images and text only; Python; ComfyUI; made for a public crowd rather than private deployment; no levels or badges |
 | **SwarmUI** | a .NET server that spreads generations across ComfyUI backends on many machines | ComfyUI; the server must reach every backend; images only |
@@ -207,7 +226,7 @@ These are notes from a web search on 2026-12-04, mostly from each project's own 
 
 ### General job queues
 
-| | What it is | Why it didn't fit tAIvern |
+| | What it is | Why it didn't fit tAIverns |
 |---|---|---|
 | **Temporal** | durable workflows; workers long-poll over gRPC; heartbeats with progress, cancelling, retries; official .NET and TypeScript SDKs | payloads are limited to a few MB, with large ones stored externally; no notion of which worker has a model loaded (a queue per model comes close); a workflow engine to learn and run. It was the strongest candidate while ComfyUI was the runtime |
 | **Hatchet** | a task queue on PostgreSQL, with worker labels, weighted affinity and worker slots | SDKs for Python, TypeScript, Go and Ruby; no .NET |
@@ -236,7 +255,7 @@ None of them does all of this:
 - reputation that unlocks privileges, with no crypto;
 - .NET and npm clients.
 
-That is tAIvern's place.
+That is tAIverns' place.
 
 ### Sources
 
@@ -261,7 +280,7 @@ That is tAIvern's place.
 The first plugin's engine already exists in another of the maintainer's projects and will be moved over. It is stable-diffusion.cpp through its C API, with the memory handling described above. The same project has:
 
 - model downloads that resume where they broke off;
-- a GPU lock, which tAIvern replaces;
+- a GPU lock, which tAIverns replaces;
 - a job runner, which becomes a quest giver.
 
 Agents on the maintainer's machine find where these are, and what each file holds, in `CLAUDE.local.md`, which isn't committed.
@@ -284,5 +303,6 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **2026-12-04, after that:** the server moved to Cloudflare (decision 4, reopened), and claims and progress to WebSockets (decision 18).
 - **2026-12-04, then:** the licence chosen: MIT (decision 19).
 - **2026-12-04, then:** the repository's layout set, step 1 split into 1a to 1c, and no separate protocol spec (decision 20).
-- **2026-12-04, then:** plugins built into the worker (decision 21).
-- **Next:** settle DESIGN.md's open questions with the maintainer, then do step 1 of its plan.
+- **2026-12-04, then:** plugins built into the worker (decision 21), and step 1a begun with the server.
+- **2026-12-04, then:** renamed tAIverns, and the server hosts many tAIverns, each a group of patrons, private or public, called a pool in code (decisions 11, 12 and 22).
+- **Next:** finish step 1 of DESIGN.md's plan, and settle its open questions with the maintainer before building on them.
