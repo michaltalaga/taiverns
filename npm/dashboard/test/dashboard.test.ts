@@ -1,5 +1,7 @@
-// The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart.
+// The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
+// themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
+import type { Requirements, WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { ago, between, bytes, duration } from "../src/format";
 import { pictureType } from "../src/pictures";
@@ -8,62 +10,99 @@ import { ordinal, requirements, waitingReason } from "../src/words";
 
 describe("addresses", () => {
     it("reads each page from its address, and writes it back", () => {
-        const routes: [string, Route][] = [
-            ["#/", { page: "home" }],
-            ["#/pools/pool-1", { page: "pool", poolId: "pool-1", tab: "board" }],
-            ["#/pools/pool-1/workers", { page: "pool", poolId: "pool-1", tab: "workers" }],
-            ["#/pools/pool-1/jobs", { page: "pool", poolId: "pool-1", tab: "jobs" }],
-            ["#/pools/pool-1/members", { page: "pool", poolId: "pool-1", tab: "members" }],
-            ["#/pools/pool-1/jobs/job-7", { page: "job", poolId: "pool-1", jobId: "job-7" }],
-            ["#/keys", { page: "keys" }],
-            ["#/accounts", { page: "accounts" }],
+        const routes: Route[] = [
+            { page: "home" },
+            { page: "pool", poolId: "pool-1", tab: "board" },
+            { page: "pool", poolId: "pool-1", tab: "workers" },
+            { page: "pool", poolId: "pool-1", tab: "jobs" },
+            { page: "pool", poolId: "pool-1", tab: "members" },
+            { page: "pool", poolId: "a pool", tab: "board" },
+            { page: "job", poolId: "pool-1", jobId: "job-7" },
+            { page: "keys" },
+            { page: "accounts" },
         ];
-        for (const [address, route] of routes) {
-            expect([address, parseRoute(address)]).toEqual([address, route]);
-            expect([route, href(route)]).toEqual([route, address]);
-        }
+        for (const route of routes) expect([route, parseRoute(href(route))]).toEqual([route, route]);
+        expect(new Set(routes.map(href)).size).toBe(routes.length);
+    });
+
+    it("reads an address a person typed or bookmarked", () => {
         expect(parseRoute("")).toEqual({ page: "home" });
         expect(parseRoute("#/pools/pool-1/cellar")).toEqual({ page: "notFound" });
         expect(parseRoute("#/pools/a%20pool")).toEqual({ page: "pool", poolId: "a pool", tab: "board" });
+        expect(parseRoute("#/pools/pool-1/jobs/job-7")).toEqual({ page: "job", poolId: "pool-1", jobId: "job-7" });
     });
 });
 
 describe("words", () => {
-    it("says why a quest waits", () => {
-        expect(waitingReason("noWorkers", "image.edit", {})).toBe("No peon is online in this tAIvern.");
-        expect(waitingReason("noPlugin", "mesh.generate", {})).toBe("No peon online can run mesh.generate quests.");
-        expect(waitingReason("requirements", "image.edit", { gpu: ["cuda"], vramGb: 24 })).toBe("Peons that run image.edit are online, but none has a cuda GPU with 24 GB.");
-        expect(waitingReason("busy", "image.edit", {})).toBe("Waiting for a free peon.");
+    const reasons: WaitingReason[] = ["noWorkers", "noPlugin", "requirements", "busy"];
+    const needs: Requirements = { gpu: ["cuda"], vramGb: 24 };
+
+    it("says why a quest waits, a different sentence for each reason", () => {
+        expect(new Set(reasons.map((reason) => waitingReason(reason, "image.edit", needs))).size).toBe(reasons.length);
     });
 
-    it("says what a quest needs", () => {
+    it("names the quest's kind, and what it needs, where they are why it waits", () => {
+        const kind = "mesh.generate";
+        expect(waitingReason("noPlugin", kind, {})).toContain(kind);
+        expect(waitingReason("requirements", kind, needs)).toContain(kind);
+        expect(waitingReason("requirements", kind, needs)).toContain(requirements(needs)!);
+        for (const reason of ["noWorkers", "busy"] as const) expect([reason, waitingReason(reason, kind, needs)]).toEqual([reason, waitingReason(reason, "image.edit", {})]);
+    });
+
+    it("says what a quest needs, part by part", () => {
+        const backends = ["cuda", "vulkan"];
+        const gpu: Requirements = { gpu: backends, vramGb: 8 };
+        const ram: Requirements = { ramGb: 16 };
         expect(requirements({})).toBeNull();
-        expect(requirements({ gpu: ["cuda", "vulkan"], vramGb: 8, ramGb: 16 })).toBe("a cuda or vulkan GPU with 8 GB, 16 GB of RAM");
-        expect(requirements({ ramGb: 4 })).toBe("4 GB of RAM");
+        const both = requirements({ ...gpu, ...ram })!;
+        for (const part of [requirements(gpu)!, requirements(ram)!, ...backends, String(gpu.vramGb), String(ram.ramGb)]) expect([part, both.includes(part)]).toEqual([part, true]);
+        expect(requirements({ ramGb: 4 })).not.toBe(requirements({ vramGb: 4 }));
     });
 
     it("counts places in line", () => {
-        expect([1, 2, 3, 4, 11, 12, 13, 21, 102, 111].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "102nd", "111th"]);
+        const suffix = (position: number) => {
+            const said = ordinal(position);
+            expect([position, said.startsWith(String(position))]).toEqual([position, true]);
+            return said.slice(String(position).length);
+        };
+        expect(new Set([1, 2, 3, 4].map(suffix)).size).toBe(4);
+        expect([11, 12, 13, 14, 111, 112].map(suffix)).toEqual(Array(6).fill(suffix(4)));
+        expect([21, 22, 23, 24, 102].map(suffix)).toEqual([1, 2, 3, 4, 2].map(suffix));
     });
 });
 
 describe("times and sizes", () => {
     const now = Date.UTC(2026, 11, 4, 12, 0, 0);
     const before = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+    const unit = (said: string) => said.replace(/[\d.]+/g, "");
 
-    it("says how long ago", () => {
-        expect([2, 12, 300, 3 * 3600, 3 * 86400].map((seconds) => ago(before(seconds), now))).toEqual(["just now", "12 s ago", "5 min ago", "3 h ago", "3 days ago"]);
-        expect(ago(before(-40), now)).toBe("in 40 s");
+    it("says how long ago, and how far ahead", () => {
+        expect([0, 2, 4].map((seconds) => ago(before(seconds), now))).toEqual(Array(3).fill(ago(before(0), now)));
+        expect(ago(before(2), now)).not.toContain("2");
+        expect(ago(before(40), now)).toContain("40");
+        expect(ago(before(-40), now)).toContain("40");
+        expect(ago(before(-40), now)).not.toBe(ago(before(40), now));
+        const counts: [number, number][] = [[12, 12], [300, 5], [3 * 3600, 3], [3 * 86400, 3]];
+        for (const [seconds, count] of counts) expect([seconds, ago(before(seconds), now).includes(String(count))]).toEqual([seconds, true]);
+        expect(new Set([12, 12 * 60, 12 * 3600, 3 * 86400].map((seconds) => unit(ago(before(seconds), now)))).size).toBe(4);
     });
 
     it("says how long", () => {
-        expect([850, 42_000, 92_000, 120_000, 7_500_000, 7_200_000].map(duration)).toEqual(["850 ms", "42 s", "1 min 32 s", "2 min", "2 h 5 min", "2 h"]);
-        expect(between(before(90), before(0), now)).toBe("1 min 30 s");
-        expect(between(before(30), null, now)).toBe("30 s");
+        expect(duration(850)).toContain("850");
+        expect(duration(42_000)).toContain("42");
+        expect(new Set([850, 42_000, 120_000, 7_200_000].map((milliseconds) => unit(duration(milliseconds)))).size).toBe(4);
+        expect([duration(92_000).startsWith(duration(60_000)), duration(92_000).endsWith(duration(32_000))]).toEqual([true, true]);
+        expect([duration(7_500_000).startsWith(duration(7_200_000)), duration(7_500_000).endsWith(duration(300_000))]).toEqual([true, true]);
+        expect(duration(121_000).startsWith(duration(120_000))).toBe(true);
+        expect(between(before(90), before(0), now)).toBe(duration(90_000));
+        expect(between(before(30), null, now)).toBe(duration(30_000));
     });
 
-    it("says how big", () => {
-        expect([512, 34_000, 2_400_000, 12_000_000_000].map(bytes)).toEqual(["512 B", "34 KB", "2.4 MB", "12 GB"]);
+    it("says how big, in powers of 1000", () => {
+        const counts: [number, string][] = [[512, "512"], [34_000, "34"], [2_400_000, "2.4"], [12_000_000_000, "12"]];
+        for (const [value, count] of counts) expect([value, bytes(value).includes(count)]).toEqual([value, true]);
+        expect(new Set([512, 34_000, 2_400_000, 12_000_000_000].map((value) => unit(bytes(value)))).size).toBe(4);
+        expect([unit(bytes(999)), unit(bytes(1000))]).toEqual([unit(bytes(512)), unit(bytes(34_000))]);
     });
 });
 

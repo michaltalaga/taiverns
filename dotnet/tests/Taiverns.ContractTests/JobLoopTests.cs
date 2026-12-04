@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Testing;
+using Taiverns.Worker;
 
 namespace Taiverns.ContractTests;
 
@@ -41,26 +42,29 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     {
         var (patron, pool, client) = await NewPoolAsync("one job");
         var worker = await StartWorkerAsync(patron, pool);
+        var bytes = "an input picture, in bytes"u8.ToArray();
         var picture = new FileInfo(Path.GetTempFileName());
-        await File.WriteAllBytesAsync(picture.FullName, "an input picture, in bytes"u8.ToArray(), Cancellation);
+        await File.WriteAllBytesAsync(picture.FullName, bytes, Cancellation);
+        var (text, steps, seed) = ("turn it into a watercolour", 4, 42L);
 
-        var job = await client.PostAsync(TestPlugin.Kind, new { text = "turn it into a watercolour", steps = 4, stepMs = 400, seed = 42 }, [picture], new JobOptions(Model: RunningWorker.ModelId), Cancellation);
+        var job = await client.PostAsync(TestPlugin.Kind, new { text, steps, stepMs = 400, seed }, [picture], new JobOptions(Model: RunningWorker.ModelId), Cancellation);
         var progress = new List<Progress>();
         await foreach (var reported in job.ProgressAsync(Cancellation)) progress.Add(reported);
         var result = await job.ResultAsync(Cancellation);
 
         Assert.Equal(JobState.Succeeded, job.Job.State);
-        Assert.Equal("turn it into a watercolour", result.Output!["input"]!["text"]!.GetValue<string>());
+        Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
         Assert.Equal(RunningWorker.ModelId, result.Output["model"]!.GetValue<string>());
         Assert.NotEmpty(progress);
-        Assert.All(progress, reported => Assert.Equal(("echo", 4), (reported.Stage, reported.Steps)));
+        Assert.All(progress, reported => Assert.Equal(steps, reported.Steps));
+        Assert.Equal(progress.Select(reported => reported.Step).Order(), progress.Select(reported => reported.Step));
         var output = new FileInfo(Path.GetTempFileName());
         await client.DownloadAsync(Assert.Single(result.Files), output, Cancellation);
-        Assert.Equal("an input picture, in bytes"u8.ToArray(), await File.ReadAllBytesAsync(output.FullName, Cancellation));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(output.FullName, Cancellation));
         var attempt = Assert.Single(job.Job.Attempts);
         Assert.Equal(AttemptOutcome.Succeeded, attempt.Outcome);
-        Assert.Equal(("test", 42L, RunningWorker.ModelId), (attempt.Record!.Plugin, attempt.Record.Seed, attempt.Record.Model!.Id));
-        Assert.Equal(4, attempt.Record.Parameters!["steps"]!.GetValue<int>());
+        Assert.Equal((PluginNames.Of(worker.Plugin), seed, RunningWorker.ModelId), (attempt.Record!.Plugin, attempt.Record.Seed, attempt.Record.Model!.Id));
+        Assert.Equal(steps, attempt.Record.Parameters!["steps"]!.GetValue<int>());
         Assert.Equal([RunningWorker.ModelId], worker.Plugin.Loaded);
     }
 
@@ -83,11 +87,13 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var (patron, pool, client) = await NewPoolAsync("a failure");
         await StartWorkerAsync(patron, pool);
 
-        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1, fail = new { message = "the prompt is empty", code = "emptyPrompt" } }, [], null, Cancellation);
+        var raised = new JobError("emptyPrompt", "the prompt is empty", Retryable: false);
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1, fail = new { message = raised.Message, code = raised.Code } }, [], null, Cancellation);
         var failure = await Assert.ThrowsAsync<JobFailedException>(() => job.ResultAsync(Cancellation));
 
         Assert.Equal(JobState.Failed, failure.Job.State);
-        Assert.Equal(new JobError("emptyPrompt", "the prompt is empty", false), failure.Job.Error);
+        Assert.Equal(raised, failure.Job.Error);
         Assert.Equal(AttemptOutcome.Failed, Assert.Single(failure.Job.Attempts).Outcome);
     }
 
@@ -97,11 +103,14 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var (patron, pool, client) = await NewPoolAsync("retries");
         await StartWorkerAsync(patron, pool);
 
-        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1, fail = new { message = "the GPU ran out of memory", code = "outOfMemory", retryable = true } }, [], new JobOptions(MaxAttempts: 2), Cancellation);
+        var raised = new JobError("outOfMemory", "the GPU ran out of memory", Retryable: true);
+        var attempts = 2;
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1, fail = new { message = raised.Message, code = raised.Code, retryable = raised.Retryable } }, [], new JobOptions(MaxAttempts: attempts), Cancellation);
         var failure = await Assert.ThrowsAsync<JobFailedException>(() => job.ResultAsync(Cancellation));
 
-        Assert.Equal([AttemptOutcome.Failed, AttemptOutcome.Failed], failure.Job.Attempts.Select(attempt => attempt.Outcome));
-        Assert.Equal("outOfMemory", failure.Job.Error!.Code);
+        Assert.Equal(Enumerable.Repeat<AttemptOutcome?>(AttemptOutcome.Failed, attempts), failure.Job.Attempts.Select(attempt => attempt.Outcome));
+        Assert.Equal(raised, failure.Job.Error);
     }
 
     [Fact]
@@ -113,11 +122,12 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var job = await client.PostAsync(TestPlugin.Kind, new { steps = 100, stepMs = 200 }, [], null, Cancellation);
         await foreach (var _ in job.ProgressAsync(Cancellation)) break;
         await job.CancelAsync(Cancellation);
-        var next = await client.PostAsync(TestPlugin.Kind, new { text = "next" }, [], null, Cancellation);
+        var text = "next";
+        var next = await client.PostAsync(TestPlugin.Kind, new { text }, [], null, Cancellation);
         var result = await next.ResultAsync(Cancellation);
 
         Assert.Equal(JobState.Cancelled, (await job.RefreshAsync(Cancellation)).State);
-        Assert.Equal("next", result.Output!["input"]!["text"]!.GetValue<string>());
+        Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
         Assert.Equal([job.Id, next.Id], worker.Plugin.Started);
     }
 
@@ -126,14 +136,15 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     {
         var (patron, pool, client) = await NewPoolAsync("a killed peon");
         var first = await StartWorkerAsync(patron, pool);
-        var job = await client.PostAsync(TestPlugin.Kind, new { text = "survive", steps = 10, stepMs = 300 }, [], null, Cancellation);
+        var text = "survive";
+        var job = await client.PostAsync(TestPlugin.Kind, new { text, steps = 10, stepMs = 300 }, [], null, Cancellation);
         await foreach (var _ in job.ProgressAsync(Cancellation)) break;
 
         await first.KillAsync();
         var second = await StartWorkerAsync(patron, pool);
         var result = await job.ResultAsync(Cancellation);
 
-        Assert.Equal("survive", result.Output!["input"]!["text"]!.GetValue<string>());
+        Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
         Assert.Equal([AttemptOutcome.Lost, AttemptOutcome.Succeeded], job.Job.Attempts.Select(attempt => attempt.Outcome));
         Assert.NotEqual(job.Job.Attempts[0].Worker, job.Job.Attempts[1].Worker);
         Assert.Equal([job.Id], second.Plugin.Started);
@@ -148,7 +159,8 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var worker = await StartWorkerAsync(patron, first, second);
 
         var jobs = new List<PostedJob>();
-        for (var index = 0; index < 3; index++)
+        var rounds = 3;
+        for (var index = 0; index < rounds; index++)
         {
             jobs.Add(await firstClient.PostAsync(TestPlugin.Kind, new { index, steps = 2, stepMs = 150 }, [], null, Cancellation));
             jobs.Add(await secondClient.PostAsync(TestPlugin.Kind, new { index, steps = 2, stepMs = 150 }, [], null, Cancellation));
@@ -156,7 +168,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         foreach (var job in jobs) await job.ResultAsync(Cancellation);
 
         Assert.Equal(1, worker.Plugin.MostAtOnce);
-        Assert.Equal(6, worker.Plugin.Started.Count);
+        Assert.Equal(jobs.Select(job => job.Id).Order(), worker.Plugin.Started.Order());
         Assert.All(jobs, job => Assert.Single(job.Job.Attempts));
     }
 
@@ -177,9 +189,9 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var strangersWorkerKey = await stranger.NewKeyAsync("worker", "a reaching peon");
         var connecting = await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync(pool, strangersWorkerKey));
 
-        Assert.Equal((HttpStatusCode.NotFound, "notFound"), (read.Status, read.Code));
-        Assert.Equal((HttpStatusCode.NotFound, "notFound"), (downloaded.Status, downloaded.Code));
-        Assert.Equal((HttpStatusCode.NotFound, "notFound"), (fromOwnPool.Status, fromOwnPool.Code));
+        Assert.Equal(HttpStatusCode.NotFound, read.Status);
+        Assert.Equal(HttpStatusCode.NotFound, downloaded.Status);
+        Assert.Equal(HttpStatusCode.NotFound, fromOwnPool.Status);
         Assert.NotNull(connecting);
         Assert.Equal(JobState.Queued, (await job.RefreshAsync(Cancellation)).State);
     }

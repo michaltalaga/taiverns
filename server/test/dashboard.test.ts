@@ -17,15 +17,17 @@ describe("the dashboard's reads", () => {
     });
 
     it("names a pool's members and the keys that act in it, for its members only", async () => {
-        const owner = await newPatron("the owner");
-        const fellow = await newPatron("a fellow patron");
+        const ownerName = "the owner";
+        const fellowName = "a fellow patron";
+        const owner = await newPatron(ownerName);
+        const fellow = await newPatron(fellowName);
         const stranger = await newPatron("a stranger");
         await addMember(owner, owner.pool.id, fellow);
         const members = await expectJson<Member[]>(200, "GET", `/pools/${owner.pool.id}/members`, fellow.key.secret);
-        expect(members.map((member) => [member.accountId, member.name])).toEqual([[owner.account.id, "the owner"], [fellow.account.id, "a fellow patron"]]);
+        expect(members.map((member) => [member.accountId, member.name])).toEqual([[owner.account.id, ownerName], [fellow.account.id, fellowName]]);
 
         const keys = await expectJson<Key[]>(200, "GET", `/pools/${owner.pool.id}/keys`, fellow.key.secret);
-        expect(keys.map((key) => [key.id, key.name, key.role])).toEqual([[owner.client.id, "a quest giver", "client"], [owner.worker.id, "a peon", "worker"], [fellow.worker.id, "a peon", "worker"]]);
+        expect(keys.map((key) => [key.id, key.name, key.role])).toEqual([[owner.client.id, owner.client.name, "client"], [owner.worker.id, owner.worker.name, "worker"], [fellow.worker.id, fellow.worker.name, "worker"]]);
         expect(keys.some((key) => "secret" in key || "hash" in key)).toBe(false);
         expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/keys`, stranger.key.secret)).status).toBe(404);
     });
@@ -63,12 +65,14 @@ describe("the dashboard's reads", () => {
     it("shows what each worker is doing, its job and how its attempts ended", async () => {
         const patron = await newPatron();
         const clock = await useManualClock(patron.pool.id);
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: "my-image-model" });
-        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedModel: "my-image-model", modelsOnDisk: ["my-image-model", "my-other-model"] });
+        const model = "my-image-model";
+        const modelsOnDisk = [model, "my-other-model"];
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model });
+        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedModel: model, modelsOnDisk });
         const offer = (await worker.ready())!;
         let view = await board(patron.pool.id, patron.key.secret);
         const [leased] = view.workers;
-        expect([leased?.id, leased?.activity, leased?.job?.id, leased?.job?.state, leased?.loadedModel, leased?.modelsOnDisk]).toEqual([patron.worker.id, "working", posted.id, "leased", "my-image-model", ["my-image-model", "my-other-model"]]);
+        expect([leased?.id, leased?.activity, leased?.job?.id, leased?.job?.state, leased?.loadedModel, leased?.modelsOnDisk]).toEqual([patron.worker.id, "working", posted.id, "leased", model, modelsOnDisk]);
 
         const progress = { stage: "run", step: 2, steps: 4, message: "halfway", preview: null };
         await worker.heartbeat({ id: offer.id, attempt: 1, progress });
@@ -113,10 +117,11 @@ describe("the dashboard's reads", () => {
         const stranger = await newPatron("a stranger");
         await addMember(owner, owner.pool.id, fellow);
         const fellowClient = await expectJson<{ secret: string }>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: owner.pool.id });
-        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo", input: "the fellow's" });
+        const input = "the fellow's";
+        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo", input });
         const jobs = `/pools/${owner.pool.id}/jobs`;
 
-        expect((await getJob(owner.pool.id, owner.key.secret, posted.id)).input).toBe("the fellow's");
+        expect((await getJob(owner.pool.id, owner.key.secret, posted.id)).input).toBe(input);
         expect((await callJson<ErrorResponse>("POST", `${jobs}/${posted.id}/cancel`, owner.key.secret)).body.error.code).toBe("forbidden");
         expect((await expectJson<Job>(200, "POST", `${jobs}/${posted.id}/cancel`, fellow.key.secret)).state).toBe("cancelled");
 
