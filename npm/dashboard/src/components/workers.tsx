@@ -1,0 +1,108 @@
+// A peon, as a card: what it is doing, its machine, its models and how its quests went.
+
+import type { WorkerStatus } from "@taiverns/shared";
+import type { PoolNames } from "../context";
+import { duration } from "../format";
+import { href } from "../router";
+import { activities } from "../words";
+import { progressText } from "./jobs";
+import { MemoryBar, ProgressBar, Status, Time } from "./ui";
+
+export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatus; poolId: string; names: PoolNames; now: number }) {
+    const activity = activities[worker.activity];
+    const online = worker.activity !== "offline";
+    const machine = worker.machine;
+    const finished = worker.stats.succeeded + worker.stats.failed + worker.stats.lost;
+    return (
+        <article class={`card worker ${online ? "" : "worker-offline"}`}>
+            <header class="worker-header">
+                <div>
+                    <h3>{names.key(worker.id)}</h3>
+                    <div class="muted small">
+                        {names.patron(worker.accountId)}'s peon{worker.version !== null && ` · version ${worker.version}`}
+                    </div>
+                </div>
+                <Status tone={activity.tone} label={activity.label} title={activity.meaning} pulse={worker.activity === "working"} />
+            </header>
+
+            {worker.job !== null && (
+                <a class="worker-job" href={href({ page: "job", poolId, jobId: worker.job.id })}>
+                    <div class="worker-job-title">
+                        <span class="kind">{worker.job.kind}</span>
+                        {worker.job.model !== null && <span class="model">{worker.job.model}</span>}
+                    </div>
+                    <ProgressBar step={worker.job.progress?.step ?? null} steps={worker.job.progress?.steps ?? null} label={`Progress of ${worker.job.kind}`} />
+                    <div class="muted small">{progressText(worker.job)}</div>
+                </a>
+            )}
+            {worker.activity === "idle" && worker.readySince !== null && (
+                <p class="muted small">
+                    Waiting for a quest since <Time instant={worker.readySince} now={now} />.
+                </p>
+            )}
+            {worker.activity !== "idle" && worker.activity !== "working" && <p class="muted small">{activity.meaning}</p>}
+
+            {machine !== null && (
+                <div class="machine">
+                    {machine.gpus.map((gpu, index) => (
+                        <MemoryBar key={index} label={`${gpu.name} (${gpu.backends.join(", ")})`} free={gpu.vramFreeGb} total={gpu.vramTotalGb} />
+                    ))}
+                    {machine.gpus.length === 0 && <p class="muted small">No GPU: it runs quests on its CPU.</p>}
+                    <MemoryBar label="RAM" free={machine.ramFreeGb} total={machine.ramTotalGb} />
+                </div>
+            )}
+
+            <dl class="worker-facts">
+                <div>
+                    <dt>Model loaded</dt>
+                    <dd>{worker.loadedModel ?? <span class="muted">none</span>}</dd>
+                </div>
+                <div>
+                    <dt>Models on disk</dt>
+                    <dd>{worker.modelsOnDisk.length === 0 ? <span class="muted">none</span> : worker.modelsOnDisk.map((model) => <span key={model} class="tag">{model}</span>)}</dd>
+                </div>
+                <div>
+                    <dt>Can run</dt>
+                    <dd>
+                        {worker.plugins === null || worker.plugins.length === 0 ? (
+                            <span class="muted">nothing declared yet</span>
+                        ) : (
+                            worker.plugins.map((plugin) => (
+                                <span key={plugin.name} class="plugin" title={`The ${plugin.name} plugin`}>
+                                    {plugin.kinds.map((kind) => (
+                                        <span key={kind} class="tag">
+                                            {kind}
+                                        </span>
+                                    ))}
+                                    <span class="muted small">via {plugin.name}</span>
+                                </span>
+                            ))
+                        )}
+                    </dd>
+                </div>
+                <div>
+                    <dt>Quests here</dt>
+                    <dd>
+                        {finished === 0 ? (
+                            <span class="muted">none finished yet</span>
+                        ) : (
+                            <>
+                                {worker.stats.succeeded} done
+                                {worker.stats.failed > 0 && `, ${worker.stats.failed} failed`}
+                                {worker.stats.lost > 0 && `, ${worker.stats.lost} lost`}
+                                {worker.stats.averageMs !== null && <span class="muted"> · {duration(worker.stats.averageMs)} each on average</span>}
+                            </>
+                        )}
+                    </dd>
+                </div>
+                <div>
+                    <dt>Last heard from</dt>
+                    <dd>
+                        <Time instant={worker.lastSeenAt} now={now} />
+                    </dd>
+                </div>
+            </dl>
+        </article>
+    );
+}
+

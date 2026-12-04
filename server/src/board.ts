@@ -4,11 +4,12 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, CancelReason, Job, JobError, JobEvent, JobResult, RunRecord, ServerMessage, Sha256, WorkerMessage } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import { queuedShown, recentShown } from "@taiverns/shared";
 import { accountOf, type Principal } from "./auth";
-import type { AttemptRow, BoardStore, JobRow, UploadRow, WorkerRow } from "./board-store";
+import type { AttemptRow, BoardStore, JobRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
-import { assign } from "./scheduler";
+import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
 import type { Failure, NewJob } from "./validate";
 
@@ -76,8 +77,10 @@ export class Board {
         return this.view(await this.visibleJob(principal, jobId));
     }
 
+    /** A client key cancels its own account's jobs, and so does an account key, which sees the others too; an admin cancels any. */
     async cancelJob(principal: Principal, jobId: string): Promise<Job> {
         const job = await this.visibleJob(principal, jobId);
+        if (principal.role === "account" && job.accountId !== principal.accountId) throw new BoardError("forbidden", "A patron cancels only their own account's jobs.");
         if (job.state === "cancelled") return this.view(job);
         if (job.state === "succeeded" || job.state === "failed") throw new BoardError("conflict", `The job already ${job.state}.`);
         if (job.workerId !== null) {
@@ -85,6 +88,71 @@ export class Board {
             this.connections.sendToWorker(job.workerId, { type: "cancel", jobId: job.id, attempt: job.attempts, reason: "cancelled" });
         }
         return this.view(await this.finish(job, "cancelled", null, null));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // The board at a glance, for the pool's members and admins (the dashboard)
+
+    async boardView(): Promise<BoardView> {
+        const now = this.clock.now();
+        const workers = await this.store.listWorkers();
+        const connected = workers.filter((worker) => this.isConnected(worker));
+        const active = await this.store.listActiveJobs();
+        const queued = (await this.store.listQueuedJobs()).sort(lineOrder);
+        const stats = new Map((await this.store.workerStats()).map((row) => [row.workerId, row]));
+        const counts = await this.store.countJobs();
+        const lastDay = await this.store.countEndedSince(now - 24 * 60 * 60 * 1000);
+        const activeByWorker = new Map(active.map((job) => [job.workerId, job]));
+        const statuses = workers.map((worker) => this.workerStatus(worker, activeByWorker.get(worker.id) ?? null, stats.get(worker.id) ?? null)).sort(byActivity);
+        return {
+            counts: { queued: 0, leased: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, ...counts },
+            lastDay: { succeeded: lastDay.succeeded ?? 0, failed: lastDay.failed ?? 0, cancelled: lastDay.cancelled ?? 0 },
+            workers: statuses,
+            active: active.map((job) => summary(job, null)),
+            queued: queued.slice(0, queuedShown).map((job, index) => summary(job, { reason: waitingReason(connected, job), position: index + 1 })),
+            recent: (await this.store.listJobs({ states: endedStates, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
+        };
+    }
+
+    /** The pool's jobs, newest first, a page at a time. A queued job's place in line is counted among all queued jobs. */
+    async listJobs(states: readonly JobState[] | null, before: string | null, limit: number): Promise<JobPage> {
+        let beforeSeq: number | null = null;
+        if (before !== null) {
+            const after = await this.store.getJob(before);
+            if (after === null) throw new BoardError("invalid", `before names no job of the pool: ${before}.`);
+            beforeSeq = after.seq;
+        }
+        const jobs = await this.store.listJobs({ states, beforeSeq, limit: limit + 1 });
+        const page = jobs.slice(0, limit);
+        const waiting = page.some((job) => job.state === "queued") ? await this.waitingOf() : new Map<string, Waiting>();
+        return { jobs: page.map((job) => summary(job, waiting.get(job.id) ?? null)), next: jobs.length > limit ? page[page.length - 1]!.id : null };
+    }
+
+    /** Why each queued job waits, and its place in line. */
+    private async waitingOf(): Promise<Map<string, Waiting>> {
+        const connected = (await this.store.listWorkers()).filter((worker) => this.isConnected(worker));
+        const queued = (await this.store.listQueuedJobs()).sort(lineOrder);
+        return new Map(queued.map((job, index) => [job.id, { reason: waitingReason(connected, job), position: index + 1 }]));
+    }
+
+    private workerStatus(worker: WorkerRow, job: JobRow | null, stats: WorkerStatsRow | null): WorkerStatus {
+        return {
+            id: worker.id, accountId: worker.accountId, activity: this.activity(worker, job), version: worker.version, plugins: worker.plugins, machine: worker.machine, loadedModel: worker.loadedModel, modelsOnDisk: worker.modelsOnDisk,
+            job: job === null ? null : summary(job, null), readySince: nullableInstant(worker.readySince), lastSeenAt: instant(worker.lastSeenAt),
+            stats: { succeeded: stats?.succeeded ?? 0, failed: stats?.failed ?? 0, lost: stats?.lost ?? 0, averageMs: stats?.averageMs ?? null },
+        };
+    }
+
+    /** A job the worker still holds shows it working even while it is away: it may come back to it before the lease runs out. */
+    private activity(worker: WorkerRow, job: JobRow | null): WorkerActivity {
+        if (job !== null) return "working";
+        if (!this.isConnected(worker)) return "offline";
+        if (worker.plugins === null) return "connecting";
+        return worker.readySince === null ? "busy" : "idle";
+    }
+
+    private isConnected(worker: WorkerRow): boolean {
+        return worker.connectionId !== null && this.connections.isWorkerConnected(worker.id);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -332,9 +400,11 @@ export class Board {
         return { job, current };
     }
 
+    /** A client key sees its own account's jobs; an account key, every job of the pool, which its account belongs to (the directory checked); an admin, any. */
     private async visibleJob(principal: Principal, jobId: string): Promise<JobRow> {
         const job = await this.store.getJob(jobId);
-        if (job === null || (principal.role !== "admin" && job.accountId !== principal.accountId)) throw new BoardError("notFound", `There is no job ${jobId}.`);
+        const visible = principal.role === "admin" || principal.role === "account" || job?.accountId === principal.accountId;
+        if (job === null || !visible) throw new BoardError("notFound", `There is no job ${jobId}.`);
         return job;
     }
 
@@ -350,9 +420,10 @@ export class Board {
 
     private async view(job: JobRow): Promise<Job> {
         const attempts = await this.store.listAttempts(job.id);
+        const waiting = job.state === "queued" ? ((await this.waitingOf()).get(job.id) ?? null) : null;
         return {
             id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, input: job.input, files: job.files, model: job.model, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
-            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error,
+            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
             attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
         };
     }
@@ -370,6 +441,22 @@ function cancelReason(outcome: AttemptOutcome | null): CancelReason {
     if (outcome === "cancelled") return "cancelled";
     if (outcome === "timedOut") return "timedOut";
     return "lost";
+}
+
+const endedStates: readonly JobState[] = ["succeeded", "failed", "cancelled"];
+
+const activityOrder: readonly WorkerActivity[] = ["working", "idle", "busy", "connecting", "offline"];
+
+/** Working, idle, busy, connecting, then offline; within each, the most recently seen first. */
+function byActivity(a: WorkerStatus, b: WorkerStatus): number {
+    return activityOrder.indexOf(a.activity) - activityOrder.indexOf(b.activity) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.id.localeCompare(b.id);
+}
+
+function summary(job: JobRow, waiting: Waiting | null): JobSummary {
+    return {
+        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, requirements: job.requirements, priority: job.priority, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
+        error: job.error, waiting, createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
+    };
 }
 
 function isEnded(state: Job["state"]): boolean {

@@ -1,6 +1,7 @@
 // The directory's Durable Object: one for the whole server. It holds the Directory, gives it SQLite storage, answers the
 // account and pool routes, and authorizes every call that reaches a pool for the Cloudflare Worker.
 //
+//   GET    /me                                    any key: who it is
 //   POST   /accounts                              admin
 //   GET    /accounts                              admin
 //   POST   /accounts/{id}/keys                    admin, or the account's own account key
@@ -10,6 +11,7 @@
 //   GET    /pools                                 any key: the pools its account belongs to and the public ones; all for an admin
 //   GET    /pools/{pool}                          any key of a member, or any key for a public pool
 //   GET    /pools/{pool}/members                  any key of a member
+//   GET    /pools/{pool}/keys                     any key of a member: the pool's quest givers and its members' workers
 //   POST   /pools/{pool}/members                  the owner's account key, admin
 //   DELETE /pools/{pool}/members/{accountId}      the owner's account key, admin
 //   POST   /pools/{pool}/join                     account key, for a public pool
@@ -60,6 +62,8 @@ export class DirectoryObject extends DurableObject<Env> {
         const [collection, id, part, partId, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
         if (rest.length > 0) return notFound(request);
 
+        if (collection === "me" && id === undefined && method === "GET") return json(await this.directory.me(principal));
+
         if (collection === "accounts") {
             if (id === undefined && part === undefined) {
                 if (method === "POST") return json(await this.directory.createAccount(principal, parseCreateAccount(await readJson(request)).name), 201);
@@ -83,6 +87,7 @@ export class DirectoryObject extends DurableObject<Env> {
                 if (partId === undefined && method === "POST") return json(await this.directory.addMember(principal, id, parseAddMember(await readJson(request)).accountId));
                 if (partId !== undefined && method === "DELETE") return json(await this.directory.removeMember(principal, id, partId));
             }
+            if (id !== undefined && part === "keys" && partId === undefined && method === "GET") return json(await this.directory.listPoolKeys(principal, id));
             if (id !== undefined && part === "join" && partId === undefined && method === "POST") return json(await this.directory.join(principal, id));
         }
 

@@ -195,6 +195,27 @@ Each was met in practice before tAIverns was thought of:
       - Files are stored once in R2, by hash, but whether a tAIvern has a file is answered for that tAIvern only, so nobody can probe another tAIvern's files. Model files and the catalog are shared by all tAIverns.
     - **The plain word, `pool`:** a pool of peons and the quests they share ("AI Pool" was turned down as the project's name for being plain, which is what a word in code should be). "Group" and "team" say only people, and "workspace" and "organization" say a company's account rather than shared machines.
     - **Open:** whether gold and XP count across tAIverns or in each one, and whether a tAIvern can keep a model to itself (DESIGN.md, open questions).
+23. **The dashboard comes before the worker and the client**, as part of finishing the server's side. It was step 6 of the plan, after the first projects had moved over.
+    - **Why:** the maintainer wants the server finished first, with a friendly dashboard that makes clear what is going on: a tAIvern, its peons, what waits and why. In their words: "dashboards first, so make it user-friendly".
+    - **Accounts from the start, signing in later:** "consider there will be users that log in, so you have to have an account. But don't implement the logging in." The dashboard opens as a patron (an account), never as a bare tAIvern. Until patrons sign in, it opens with the patron's account key, which the browser keeps. One module, `session.ts`, holds it, so signing in replaces only that. How patrons sign in is open (DESIGN.md, open questions). Cloudflare Access, which DESIGN.md had in front of the dashboard, is one way, but it needs the maintainer's Cloudflare account for every patron.
+    - **What came with it:**
+      - **Reads for patrons:**
+        - an account key reads its tAIverns' boards, pages of their quests and any of their quests;
+        - it cancels its own patron's quests;
+        - `GET /me` says who a key is;
+        - `GET /pools/{pool}/keys` names a tAIvern's peons and quest givers for its patrons;
+        - a member carries its patron's name.
+      - **Every patron of a tAIvern sees all its quests,** whoever posted them, with their input and loot. That was already so for its files (principle 7). A quest giver's key still sees only its own account's quests. What a public tAIvern's patrons should see of each other's quests is open.
+      - **A queued quest says why it waits,** and its place in line, by the innkeeper's own matching: no peon online; none that runs its kind; none that meets its needs; or all busy. The quest giver sees it too.
+      - **Each peon's activity:** working, idle, busy, connecting or offline. Also how its attempts ended, and their average time.
+    - **How it is built:**
+      - Preact, built with Vite, in `npm/dashboard`.
+      - It is served as the Cloudflare Worker's static files, and addressed after `#`, so one page serves every address and no address clashes with the API's.
+      - It asks for the board every few seconds while it is in view, since a browser's WebSocket can't carry a key in a header.
+    - **Weighed:**
+      - React: the same model, but heavier;
+      - no framework: more code for the same pages;
+      - a WebSocket for the board, as the quest givers have for a job (decision 18). It is left for when patrons sign in with a cookie. Until then, asking a Durable Object every few seconds costs little for a few patrons.
 
 ## Research: what exists (December 2026)
 
@@ -306,4 +327,5 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **2026-12-04, then:** plugins built into the worker (decision 21), and step 1a begun with the server.
 - **2026-12-04, then:** renamed tAIverns, and the server hosts many tAIverns, each a group of patrons, private or public, called a pool in code (decisions 11, 12 and 22).
 - **2026-12-04, then:** the server's side of steps 1a and 1b built and tested (`server/`, `npm/shared/`): pools with their members, keys, jobs, the peon's WebSocket with leases and heartbeats, done and failed, attempts and the record, and files by hash held per pool. A patron manages their account's keys and pools with a key of a fourth role, `account`, beside `client`, `worker` and `admin`.
-- **Next:** finish step 1 of DESIGN.md's plan (`Taiverns.Worker` with the `test` plugin, `Taiverns.Client`, the contract tests, then 1c), and settle its open questions with the maintainer before building on them.
+- **2026-12-04, then:** the dashboard moved before the worker (decision 23), and built: `npm/dashboard`, served by the Cloudflare Worker, with the server's reads for it, and a demo that fills a local server with fake peons and quests (`npm run demo -w server`). Patrons open it with their account key until signing in comes.
+- **Next:** finish step 1 of DESIGN.md's plan (`Taiverns.Worker` with the `test` plugin, `Taiverns.Client`, the contract tests, then 1c), and settle its open questions with the maintainer before building on them, signing in among them.

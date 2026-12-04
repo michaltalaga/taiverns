@@ -1,0 +1,130 @@
+// What the dashboard reads: who a key is, a pool's members and keys by name, the board at a glance, and pages of jobs.
+
+import type { BoardView, ErrorResponse, Job, JobPage, Key, Me, Member } from "@taiverns/shared";
+import { describe, expect, it } from "vitest";
+import { addMember, adminKey, call, callJson, done, expectJson, getJob, machine, newPatron, postJob, TestWorker, useManualClock } from "./helpers";
+
+const board = (poolId: string, key: string) => expectJson<BoardView>(200, "GET", `/pools/${poolId}/board`, key);
+
+describe("the dashboard's reads", () => {
+    it("tells a key who it is", async () => {
+        const patron = await newPatron("a patron to name");
+        const me = await expectJson<Me>(200, "GET", "/me", patron.key.secret);
+        expect([me.role, me.account, me.key?.id, me.key?.role, me.pools]).toEqual(["account", patron.account, patron.key.id, "account", [patron.pool.id]]);
+        expect((await expectJson<Me>(200, "GET", "/me", patron.worker.secret)).key?.id).toBe(patron.worker.id);
+        expect(await expectJson<Me>(200, "GET", "/me", adminKey)).toEqual({ role: "admin", account: null, key: null, pools: [] });
+        expect((await call("GET", "/me", null)).status).toBe(401);
+    });
+
+    it("names a pool's members and the keys that act in it, for its members only", async () => {
+        const owner = await newPatron("the owner");
+        const fellow = await newPatron("a fellow patron");
+        const stranger = await newPatron("a stranger");
+        await addMember(owner, owner.pool.id, fellow);
+        const members = await expectJson<Member[]>(200, "GET", `/pools/${owner.pool.id}/members`, fellow.key.secret);
+        expect(members.map((member) => [member.accountId, member.name])).toEqual([[owner.account.id, "the owner"], [fellow.account.id, "a fellow patron"]]);
+
+        const keys = await expectJson<Key[]>(200, "GET", `/pools/${owner.pool.id}/keys`, fellow.key.secret);
+        expect(keys.map((key) => [key.id, key.name, key.role])).toEqual([[owner.client.id, "a quest giver", "client"], [owner.worker.id, "a peon", "worker"], [fellow.worker.id, "a peon", "worker"]]);
+        expect(keys.some((key) => "secret" in key || "hash" in key)).toBe(false);
+        expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/keys`, stranger.key.secret)).status).toBe(404);
+    });
+
+    it("shows queued jobs in line order, with why each waits", async () => {
+        const patron = await newPatron();
+        const batch = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo" });
+        const interactive = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", priority: { class: "interactive", value: 0 } });
+        const urgentBatch = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", priority: { class: "batch", value: 5 } });
+        let view = await board(patron.pool.id, patron.key.secret);
+        expect(view.queued.map((job) => [job.id, job.waiting])).toEqual([
+            [interactive.id, { reason: "noWorkers", position: 1 }],
+            [urgentBatch.id, { reason: "noWorkers", position: 2 }],
+            [batch.id, { reason: "noWorkers", position: 3 }],
+        ]);
+        expect(view.counts).toEqual({ queued: 3, leased: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0 });
+
+        const worker = await TestWorker.connect(patron.pool.id, patron.worker.secret);
+        expect((await board(patron.pool.id, patron.key.secret)).workers.map((status) => [status.id, status.activity])).toEqual([[patron.worker.id, "connecting"]]);
+        await worker.register();
+        const otherKind = await postJob(patron.pool.id, patron.client.secret, { kind: "image.edit" });
+        const tooBig = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", requirements: { vramGb: machine.gpus[0]!.vramTotalGb + 1 } });
+        view = await board(patron.pool.id, patron.key.secret);
+        expect(view.workers.map((status) => [status.id, status.activity])).toEqual([[patron.worker.id, "busy"]]);
+        expect(Object.fromEntries(view.queued.map((job) => [job.id, job.waiting]))).toEqual({
+            [interactive.id]: { reason: "busy", position: 1 },
+            [urgentBatch.id]: { reason: "busy", position: 2 },
+            [batch.id]: { reason: "busy", position: 3 },
+            [otherKind.id]: { reason: "noPlugin", position: 4 },
+            [tooBig.id]: { reason: "requirements", position: 5 },
+        });
+        worker.close();
+    });
+
+    it("shows what each worker is doing, its job and how its attempts ended", async () => {
+        const patron = await newPatron();
+        const clock = await useManualClock(patron.pool.id);
+        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: "my-image-model" });
+        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedModel: "my-image-model", modelsOnDisk: ["my-image-model", "my-other-model"] });
+        const offer = (await worker.ready())!;
+        let view = await board(patron.pool.id, patron.key.secret);
+        const [leased] = view.workers;
+        expect([leased?.id, leased?.activity, leased?.job?.id, leased?.job?.state, leased?.loadedModel, leased?.modelsOnDisk]).toEqual([patron.worker.id, "working", posted.id, "leased", "my-image-model", ["my-image-model", "my-other-model"]]);
+
+        const progress = { stage: "run", step: 2, steps: 4, message: "halfway", preview: null };
+        await worker.heartbeat({ id: offer.id, attempt: 1, progress });
+        view = await board(patron.pool.id, patron.key.secret);
+        expect([view.workers[0]?.job?.state, view.workers[0]?.job?.progress]).toEqual(["running", progress]);
+        expect(view.active.map((job) => [job.id, job.worker, job.attemptCount])).toEqual([[posted.id, patron.worker.id, 1]]);
+
+        clock.advance(10);
+        await done(patron.pool.id, patron.worker.secret, offer);
+        expect(await worker.ready()).toBeNull();
+        view = await board(patron.pool.id, patron.key.secret);
+        expect([view.workers[0]?.activity, view.workers[0]?.readySince, view.workers[0]?.stats]).toEqual(["idle", new Date(clock.time).toISOString(), { succeeded: 1, failed: 0, lost: 0, averageMs: 10_000 }]);
+        expect([view.lastDay, view.recent.map((job) => [job.id, job.state])]).toEqual([{ succeeded: 1, failed: 0, cancelled: 0 }, [[posted.id, "succeeded"]]]);
+
+        worker.close();
+        await worker.closed;
+        expect((await board(patron.pool.id, patron.key.secret)).workers.map((status) => status.activity)).toEqual(["offline"]);
+    });
+
+    it("lists the pool's jobs newest first, a page at a time, by state", async () => {
+        const patron = await newPatron();
+        const jobs = `/pools/${patron.pool.id}/jobs`;
+        const first = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: 1 });
+        const second = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: 2 });
+        const third = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: 3 });
+        await expectJson<Job>(200, "POST", `${jobs}/${second.id}/cancel`, patron.client.secret);
+
+        const page = await expectJson<JobPage>(200, "GET", `${jobs}?limit=2`, patron.key.secret);
+        expect([page.jobs.map((job) => job.id), page.next]).toEqual([[third.id, second.id], second.id]);
+        expect(page.jobs[0]?.waiting).toEqual({ reason: "noWorkers", position: 2 });
+        expect((await getJob(patron.pool.id, patron.client.secret, first.id)).waiting).toEqual({ reason: "noWorkers", position: 1 });
+        const last = await expectJson<JobPage>(200, "GET", `${jobs}?limit=2&before=${page.next}`, patron.key.secret);
+        expect([last.jobs.map((job) => job.id), last.next]).toEqual([[first.id], null]);
+        const cancelled = await expectJson<JobPage>(200, "GET", `${jobs}?state=cancelled&state=failed`, patron.key.secret);
+        expect(cancelled.jobs.map((job) => [job.id, job.state])).toEqual([[second.id, "cancelled"]]);
+        expect((await callJson<ErrorResponse>("GET", `${jobs}?state=lost`, patron.key.secret)).body.error.code).toBe("invalid");
+    });
+
+    it("lets a member's account key read every job of the pool, and cancel only its own account's", async () => {
+        const owner = await newPatron("the owner");
+        const fellow = await newPatron("a fellow patron");
+        const stranger = await newPatron("a stranger");
+        await addMember(owner, owner.pool.id, fellow);
+        const fellowClient = await expectJson<{ secret: string }>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: owner.pool.id });
+        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo", input: "the fellow's" });
+        const jobs = `/pools/${owner.pool.id}/jobs`;
+
+        expect((await getJob(owner.pool.id, owner.key.secret, posted.id)).input).toBe("the fellow's");
+        expect((await callJson<ErrorResponse>("POST", `${jobs}/${posted.id}/cancel`, owner.key.secret)).body.error.code).toBe("forbidden");
+        expect((await expectJson<Job>(200, "POST", `${jobs}/${posted.id}/cancel`, fellow.key.secret)).state).toBe("cancelled");
+
+        for (const key of [owner.client.secret, owner.worker.secret]) {
+            expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/board`, key)).status).toBe(403);
+            expect((await callJson<ErrorResponse>("GET", jobs, key)).status).toBe(403);
+        }
+        expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/board`, stranger.key.secret)).status).toBe(404);
+        expect((await board(owner.pool.id, adminKey)).recent.map((job) => job.id)).toEqual([posted.id]);
+    });
+});

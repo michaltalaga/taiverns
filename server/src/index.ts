@@ -1,6 +1,7 @@
 // tAIverns' server: the Cloudflare Worker named taiverns. A pool's jobs and workers' connections go to the pool's own
 // Durable Object, once the directory has authorized the key for the pool; its files are served here, from R2; accounts
-// and the managing of pools go to the directory.
+// and the managing of pools go to the directory. The dashboard's static files are served ahead of all of it, by
+// Cloudflare (wrangler.jsonc, "assets"), from npm/dashboard's build.
 
 import { bearer, principalHeader } from "./auth";
 import type { Env } from "./env";
@@ -21,7 +22,7 @@ export default {
 
         if (collection === "files" && rest.length === 0) return handleFiles(request, poolId, sha256 ?? null, { files: env.FILES, directory, pool });
 
-        if (collection === "jobs" || collection === "workers") {
+        if (collection === "jobs" || collection === "workers" || collection === "board") {
             const authorization = await directory.authorize(bearer(request), poolId);
             if (authorization.principal === null) return errorResponse(authorization.refusal.code, authorization.refusal.message);
             const headers = new Headers(request.headers);
