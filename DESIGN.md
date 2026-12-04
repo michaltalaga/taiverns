@@ -211,10 +211,14 @@ public interface IPlugin
     IReadOnlyList<string> Kinds { get; }
     bool CanRunOn(Machine machine);
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
-    Task<JobResult> RunAsync(Job job, IJobContext context);   // its inputs, progress, cancellation, its outputs
+    Task<JobResult> RunAsync(Job job, IJobContext context);   // the job's input and files; the context carries progress, cancellation and a folder for outputs
     void Unload();
 }
 ```
+
+- **A plugin's name** (`stable-diffusion-cpp`, `test`) comes from its class (`StableDiffusionCppPlugin`, `TestPlugin`); the worker reports it and records it.
+- **What it hands back,** `JobResult`, is the kind's output JSON, its output files, and the seed and parameters it used, for the record. The worker uploads the files by hash and adds the plugin, the worker's version, the model's file hashes and the timings.
+- **A failure** is a `PluginException`, final unless it says another try may succeed; any other exception fails the quest for good. When the quest is cancelled, the plugin stops at its next check of the context's cancellation.
 
 - **Its loop:**
   1. Claim a quest.
@@ -242,7 +246,8 @@ public interface IPlugin
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
-- **The command:** `taiverns worker --server https://… --key … --pool …` connects the peon to each tAIvern it is given (`--pool` once for each), among those its patron belongs to, and it waits for quests.
+- **The command:** `taiverns worker --server https://… --key … --pool … --plugin …` connects the peon to each tAIvern it is given (`--pool` once for each), among those its patron belongs to, turns on the plugins named (`--plugin` once for each), and waits for quests. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed.
+- **Stopping it is pulling the plug.** Its connections drop and its quest is not reported: the lease brings the quest back for another peon. A graceful stop, which finishes the quest first, can come later.
 
 ### The first plugins
 
@@ -318,7 +323,7 @@ The API, in outline. Everything a quest giver or a peon does with quests and fil
 
 ## The clients
 
-The clients are `Taiverns.Client` (NuGet) and `@taiverns/client` (npm). Their core is untyped: a kind, JSON and files. Typed jobs go on top, from a kind's package of contracts:
+The clients are `Taiverns.Client` (NuGet) and `@taiverns/client` (npm). Their core is untyped: a kind, JSON and files (`taiverns.PostAsync("image.edit", input, files: [photo])`, built in step 1a). Typed jobs go on top, from a kind's package of contracts:
 
 ```csharp
 var taiverns = new TaivernsClient(new Uri("http://localhost:8787"), pool: "my-pool", key);
@@ -404,7 +409,8 @@ One folder per toolchain:
 server/           the Cloudflare Worker, and the Durable Objects for the boards and the directory (TypeScript)
 dotnet/
   src/            Taiverns.Client, Taiverns.Worker (its plugins in Plugins/), Taiverns.Kinds.Image
-  tests/          Taiverns.Worker.Tests, Taiverns.ContractTests, and the test plugin they hand to the worker
+  tests/          Taiverns.Worker.Tests, Taiverns.ContractTests, and Taiverns.TestPlugin, the test plugin they hand to the worker
+  Taiverns.slnx
 npm/
   shared/         TypeScript types shared by the server and the client; not published
   client/         @taiverns/client, whose build bundles the shared types
@@ -412,7 +418,8 @@ npm/
 package.json      npm workspaces: server, npm/*
 ```
 
-- `dotnet build` and `dotnet test` cover everything .NET; `npm install` at the top covers the server and the npm packages.
+- `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10); `npm install` at the top covers the server and the npm packages.
+- The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
 
 ## Plan
@@ -423,7 +430,9 @@ package.json      npm workspaces: server, npm/*
      - `Taiverns.Worker` with the `test` plugin, which echoes its input and reports a few progress steps;
      - `Taiverns.Client`;
      - contract tests, among them a peon killed mid-job whose job comes back, a peon serving two pools that takes one job at a time, and a key that can't reach another pool's jobs or files.
-     - **Built so far, the server's side** (2026-12-04): `server/`, with the wire types in `npm/shared`. Its tests run in the Workers runtime with the clock moved by hand, among them the three above with a fake peon, and a scripted walk-through runs one quest under `wrangler dev`. A peon serving several pools says `busy` to the others while it runs a quest, and declines an offer that crossed it. `Taiverns.Worker`, `Taiverns.Client` and the contract tests that run them are next.
+     - **Built, the server's side** (2026-12-04): `server/`, with the wire types in `npm/shared`. Its tests run in the Workers runtime with the clock moved by hand, among them the three above with a fake peon, and a scripted walk-through runs one quest under `wrangler dev`. A peon serving several pools says `busy` to the others while it runs a quest, and declines an offer that crossed it.
+     - **Built, the .NET side** (2026-12-04): `Taiverns.Worker` (the peon and its command, with no plugin built in yet), the `test` plugin in `Taiverns.TestPlugin`, and `Taiverns.Client`'s untyped core: post with files, follow progress, collect the loot, cancel, files by hash. The contract tests run both, in the test's process, against the real server under `wrangler dev`: the three above (the killed peon's plug pulled in-process), and a quest's loot and record, a model loaded once for two quests, a final and a retryable failure, and a cancel.
+     - **Not yet:** the watchdog that restarts a crashed peon, finding the machine's GPUs (only its RAM is found), and models from the peon's local config file (the worker takes them in code). They come with 1c, which needs them.
    - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
      - **Built, the server's side** (2026-12-04): upload links through the Cloudflare Worker, R2's check of the sha256, and files held per pool.
    - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
