@@ -96,6 +96,20 @@ describe("the dashboard's reads", () => {
         expect((await board(patron.pool.id, patron.key.secret)).workers.map((status) => status.activity)).toEqual(["offline"]);
     });
 
+    it("shows each GPU's free VRAM from the latest heartbeat, and none where the driver doesn't say", async () => {
+        const patron = await newPatron();
+        const [known, unknown] = [{ ...machine.gpus[0]!, vramFreeGb: 6 }, { ...machine.gpus[0]!, name: "a GPU that doesn't say", vramFreeGb: null }];
+        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { machine: { ...machine, gpus: [known, unknown] } });
+        const free = (await board(patron.pool.id, patron.key.secret)).workers[0]?.machine?.gpus.map((gpu) => gpu.vramFreeGb);
+        expect(free).toEqual([known.vramFreeGb, null]);
+
+        const now = [known.vramFreeGb - 1, null];
+        worker.send({ type: "heartbeat", job: null, loadedFiles: [], freeMemory: { ramGb: machine.ramFreeGb, vramGb: now } });
+        await worker.expect("heartbeatAck");
+        expect((await board(patron.pool.id, patron.key.secret)).workers[0]?.machine?.gpus.map((gpu) => gpu.vramFreeGb)).toEqual(now);
+        worker.close();
+    });
+
     it("lists the pool's jobs newest first, a page at a time, by state", async () => {
         const patron = await newPatron();
         const jobs = `/pools/${patron.pool.id}/jobs`;

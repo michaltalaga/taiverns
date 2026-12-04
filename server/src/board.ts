@@ -269,7 +269,7 @@ export class Board {
 
     private async heartbeat(worker: WorkerRow, message: Extract<WorkerMessage, { type: "heartbeat" }>): Promise<void> {
         const now = this.clock.now();
-        const machine = worker.machine === null ? null : { ...worker.machine, ramFreeGb: message.freeMemory.ramGb, gpus: worker.machine.gpus.map((gpu, index) => ({ ...gpu, vramFreeGb: message.freeMemory.vramGb[index] ?? gpu.vramFreeGb })) };
+        const machine = worker.machine === null ? null : { ...worker.machine, ramFreeGb: message.freeMemory.ramGb, gpus: worker.machine.gpus.map((gpu, index) => ({ ...gpu, vramFreeGb: message.freeMemory.vramGb[index] === undefined ? gpu.vramFreeGb : message.freeMemory.vramGb[index] })) };
         await this.store.putWorker({ ...worker, machine, loadedFiles: message.loadedFiles, lastSeenAt: now });
         if (message.job === null) {
             this.send(worker.id, { type: "heartbeatAck", lease: null });

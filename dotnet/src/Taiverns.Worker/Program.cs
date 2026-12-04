@@ -1,13 +1,16 @@
 // The command, taiverns:
-//   taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache <folder>] [--cache-gb <n>]
+//   taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache <folder>] [--cache-gb <n>] [--no-watchdog]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 //   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 // The worker runs with a worker key. Models are added with the tAIvern's owner's account key or one of the owner's quest giver keys: a
 // peon's key adds none, since a peon only reports what it has and runs what it is given. The key may come from
 // TAIVERNS_KEY instead, which keeps it out of the list of processes; a Hugging Face token, for gated or private models,
 // from HF_TOKEN.
+// By default taiverns worker is the peon's watchdog: it runs the peon as a child process, started with --watched, and starts
+// it again whenever it crashes. --no-watchdog runs the peon in this process, for a machine where the system restarts it.
 
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Taiverns.Client;
 using Taiverns.Worker;
@@ -15,20 +18,25 @@ using Taiverns.Worker.Plugins;
 
 const string usage = """
     Usage:
-      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>] [--cache-gb <n>]
+      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>] [--cache-gb <n>] [--no-watchdog]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
     The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN.
     """;
 
 if (args.Length == 0) return Fail();
-var command = args[0] == "model" && args.Length > 1 ? $"model {args[1]}" : args[0];
+// The watchdog's flags take no value; the other options all take one.
+var watchdog = !args.Contains("--no-watchdog") && !args.Contains("--watched");
+var watched = args.Contains("--watched");
+var line = args.Where(argument => argument is not ("--no-watchdog" or "--watched")).ToArray();
+if (line.Length == 0) return Fail();
+var command = line[0] == "model" && line.Length > 1 ? $"model {line[1]}" : line[0];
 var options = new Dictionary<string, List<string>>();
-for (var index = command.Contains(' ') ? 2 : 1; index < args.Length; index += 2)
+for (var index = command.Contains(' ') ? 2 : 1; index < line.Length; index += 2)
 {
-    if (!args[index].StartsWith("--", StringComparison.Ordinal) || index + 1 >= args.Length) return Fail($"{args[index]} needs a value.");
-    if (!options.TryGetValue(args[index], out var values)) options[args[index]] = values = [];
-    values.Add(args[index + 1]);
+    if (!line[index].StartsWith("--", StringComparison.Ordinal) || index + 1 >= line.Length) return Fail($"{line[index]} needs a value.");
+    if (!options.TryGetValue(line[index], out var values)) options[line[index]] = values = [];
+    values.Add(line[index + 1]);
 }
 string? One(string name) => options.TryGetValue(name, out var values) ? values[^1] : null;
 IReadOnlyList<string> All(string name) => options.TryGetValue(name, out var values) ? values : [];
@@ -62,10 +70,27 @@ async Task<int> WorkerAsync()
         UrlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null,
     };
     if (One("--cache-gb") is { } gb) workerOptions = workerOptions with { CacheBudgetBytes = (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) };
-    var worker = new TaivernsWorker(workerOptions, All("--plugin").Select(name => available[name]), log: line => Console.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {line}"));
-    if (worker.Plugins.Count == 0) Console.WriteLine("No plugins are turned on: this worker will take no jobs.");
+    void Log(string text) => Console.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {text}");
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
+
+    if (watchdog)
+    {
+        // The child is this same program: the apphost (taiverns), or the dotnet host with this program's assembly first.
+        var host = Environment.ProcessPath ?? throw new InvalidOperationException("The worker can't find its own program to start.");
+        var self = Path.GetFileNameWithoutExtension(host) == "dotnet" ? [typeof(TaivernsWorker).Assembly.Location] : Array.Empty<string>();
+        var childArguments = self.Concat(args).Append("--watched").ToList();
+        Console.WriteLine($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.");
+        return await new Watchdog(token => Watchdog.RunProcessAsync(host, childArguments, TimeSpan.FromSeconds(10), token), Log).RunAsync(stop.Token);
+    }
+    if (watched) Watchdog.StopWhenInputCloses(stop);
+
+    using var probe = new SystemMachineProbe(Log);
+    var worker = new TaivernsWorker(workerOptions, All("--plugin").Select(name => available[name]), probe, log: Log);
+    var machine = probe.Describe();
+    Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM.")));
+    if (worker.Plugins.Count == 0) Console.WriteLine("No plugins are turned on: this worker will take no jobs.");
     Console.WriteLine($"taiverns worker {TaivernsWorker.Version}, serving {string.Join(", ", pools)} at {server}.");
     await worker.RunAsync(stop.Token);
     return 0;

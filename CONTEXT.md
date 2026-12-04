@@ -299,6 +299,15 @@ Each was met in practice before tAIverns was thought of:
     - **Weighed:** a TURN relay, which would always connect, but would carry the bytes through a server someone pays for, which is what this avoids.
     - Built as its own step of DESIGN.md's plan, after membership.
 
+35. **The watchdog is built into the command, and GPUs are found through NVML and Vulkan** (DESIGN.md, "The peon"). Both settled with the maintainer at step 1c.
+    - **The watchdog:** `taiverns worker` runs the peon as a child process of its own and starts it again after a crash, waiting longer after each crash in a row.
+      - **Why:** it works the same on Windows, Linux and in Docker, with nothing to set up on the machine.
+      - **Weighed:** leaving it to the system (Windows service recovery, systemd, Docker's restart policy). `--no-watchdog` keeps that possible.
+    - **Finding the GPUs:** NVML for NVIDIA's cards, the Vulkan loader for the others, both called in-process.
+      - **Why:** both come with the driver, need no other program, and are cheap enough to ask for free VRAM at every heartbeat.
+      - **Weighed:** reading `nvidia-smi`'s output (NVIDIA only, and a process started at every heartbeat); GPUs described by hand in the config (no free VRAM).
+      - **With it:** free VRAM became nullable, on the wire and in the dashboard, since a Vulkan driver without `VK_EXT_memory_budget` doesn't say.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

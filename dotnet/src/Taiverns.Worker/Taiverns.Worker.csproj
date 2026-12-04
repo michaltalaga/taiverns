@@ -4,6 +4,7 @@
     <Description>The worker (peon) of tAIverns: it takes jobs from the tAIverns it serves and runs them through its plugins.</Description>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>taiverns</ToolCommandName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Taiverns.Client/Taiverns.Client.csproj" />

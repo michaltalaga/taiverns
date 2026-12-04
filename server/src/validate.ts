@@ -298,13 +298,13 @@ function gpu(value: unknown, path: string): Gpu {
         name: string(fields.name, `${path}.name`),
         backends: array(fields.backends, `${path}.backends`, (item, itemPath) => string(item, itemPath)),
         vramTotalGb: number(fields.vramTotalGb, `${path}.vramTotalGb`, { min: 0 }),
-        vramFreeGb: number(fields.vramFreeGb, `${path}.vramFreeGb`, { min: 0 }),
+        vramFreeGb: nullable(fields.vramFreeGb, `${path}.vramFreeGb`, (item, itemPath) => number(item, itemPath, { min: 0 })),
     };
 }
 
 function freeMemory(value: unknown, path: string): FreeMemory {
     const fields = object(value, path);
-    return { ramGb: number(fields.ramGb, `${path}.ramGb`, { min: 0 }), vramGb: array(fields.vramGb, `${path}.vramGb`, (item, itemPath) => number(item, itemPath, { min: 0 })) };
+    return { ramGb: number(fields.ramGb, `${path}.ramGb`, { min: 0 }), vramGb: array(fields.vramGb, `${path}.vramGb`, (item, itemPath) => nullable(item, itemPath, (free, freePath) => number(free, freePath, { min: 0 }))) };
 }
 
 function attempt(value: unknown, path = "attempt"): number {
