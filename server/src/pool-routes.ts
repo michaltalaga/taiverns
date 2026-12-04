@@ -14,8 +14,8 @@
 //   GET  /pools/{pool}/models/{name}                         any key of the pool
 //   GET  /pools/{pool}/models/{name}/versions                any key of the pool: newest first
 //   GET  /pools/{pool}/models/{name}/versions/{n}            any key of the pool
-//   POST /pools/{pool}/models/{name}/versions                the owner's account key, a client key of the pool, admin: adds a version, and points the name at it
-//   PUT  /pools/{pool}/models/{name}/current                 the owner's account key, a client key of the pool, admin: points the name at another version
+//   POST /pools/{pool}/models/{name}/versions                the owner's own account and client keys, admin: adds a version, and points the name at it
+//   PUT  /pools/{pool}/models/{name}/current                 the owner's own account and client keys, admin: points the name at another version
 
 import { allow, type Principal, principalHeader } from "./auth";
 import type { Board } from "./board";
@@ -83,8 +83,9 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor)
 }
 
 /**
- * Any key of the pool reads its models. Its owner's account key, its quest givers' keys (agents on projects) and admins
- * add them; a worker's key doesn't: a worker reports what it has and runs what it is given (CONTEXT.md, decision 29).
+ * Any key of the pool reads its models. Its owner's own account key and client keys (agents on the owner's projects) and
+ * admins add them; a client key of another account doesn't, and a worker's key doesn't: a worker reports what it has
+ * and runs what it is given (CONTEXT.md, decision 29).
  */
 async function models(request: Request, board: Board, principal: Principal, name: string | undefined, part: string | undefined, number: string | undefined): Promise<Response> {
     const method = request.method;
@@ -111,8 +112,8 @@ async function models(request: Request, board: Board, principal: Principal, name
 }
 
 function mayChangeModels(principal: Principal): void {
-    if (principal.role === "admin" || principal.role === "client" || (principal.role === "account" && principal.ownsPool === true)) return;
-    throw new BoardError("forbidden", "A pool's models are added and changed by its owner's account key, its client keys, or an admin.");
+    if (principal.role === "admin" || ((principal.role === "account" || principal.role === "client") && principal.ownsPool === true)) return;
+    throw new BoardError("forbidden", "A pool's models are added and changed by its owner's own account key and client keys, or an admin.");
 }
 
 function notFound(request: Request): Response {
