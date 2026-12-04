@@ -1,0 +1,51 @@
+// The messages of a worker's WebSocket to a pool (GET /pools/{pool}/workers/connect), and its reports. They follow the
+// server's types in npm/shared, the reference for the protocol (CONTEXT.md, decision 20).
+
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Taiverns.Client;
+
+namespace Taiverns.Worker;
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(RegisterMessage), "register")]
+[JsonDerivedType(typeof(ReadyMessage), "ready")]
+[JsonDerivedType(typeof(HeartbeatMessage), "heartbeat")]
+[JsonDerivedType(typeof(BusyMessage), "busy")]
+[JsonDerivedType(typeof(DeclineMessage), "decline")]
+internal abstract record WorkerMessage;
+
+internal sealed record PluginDeclaration(string Name, IReadOnlyList<string> Kinds);
+
+internal sealed record RegisterMessage(string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, string? LoadedModel, IReadOnlyList<string> ModelsOnDisk) : WorkerMessage;
+
+internal sealed record ReadyMessage : WorkerMessage;
+
+internal sealed record HeartbeatJob(string Id, int Attempt, Progress? Progress);
+
+internal sealed record HeartbeatMessage(HeartbeatJob? Job, string? LoadedModel, FreeMemory FreeMemory) : WorkerMessage;
+
+internal sealed record BusyMessage : WorkerMessage;
+
+internal sealed record DeclineMessage(string JobId, int Attempt) : WorkerMessage;
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type", IgnoreUnrecognizedTypeDiscriminators = true)]
+[JsonDerivedType(typeof(RegisteredMessage), "registered")]
+[JsonDerivedType(typeof(OfferMessage), "offer")]
+[JsonDerivedType(typeof(CancelMessage), "cancel")]
+[JsonDerivedType(typeof(ServerErrorMessage), "error")]
+internal record ServerMessage;
+
+internal sealed record RegisteredMessage(string WorkerId, double LeaseSeconds) : ServerMessage;
+
+internal sealed record JobOffer(string Id, string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, Requirements Requirements, int Attempt, DateTimeOffset LeaseExpiresAt, DateTimeOffset? DeadlineAt);
+
+internal sealed record OfferMessage(JobOffer Job) : ServerMessage;
+
+internal sealed record CancelMessage(string JobId, int Attempt, string Reason) : ServerMessage;
+
+internal sealed record ServerErrorMessage(string Code, string Message) : ServerMessage;
+
+internal sealed record DoneRequest(int Attempt, Client.JobResult Result, RunRecord Record);
+
+internal sealed record FailedRequest(int Attempt, JobError Error, RunRecord? Record);

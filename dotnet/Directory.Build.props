@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.0.0</Version>
+    <Authors>the tAIverns contributors</Authors>
+    <Copyright>Copyright (c) the tAIverns contributors</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- The repository's objects are named by sha256, which the SDK's git reader (for Source Link) can't open. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+</Project>

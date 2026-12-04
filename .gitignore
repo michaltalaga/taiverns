@@ -6,3 +6,7 @@ node_modules/
 npm/dashboard/dist/
 .wrangler/
 .dev.vars
+# .NET's builds and test results.
+bin/
+obj/
+TestResults/

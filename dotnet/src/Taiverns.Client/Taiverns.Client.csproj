@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Post AI jobs to a tAIvern, follow them and collect their results.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Taiverns.Worker" />
+  </ItemGroup>
+</Project>

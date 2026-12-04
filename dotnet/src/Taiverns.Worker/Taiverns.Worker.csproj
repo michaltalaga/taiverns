@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Description>The worker (peon) of tAIverns: it takes jobs from the tAIverns it serves and runs them through its plugins.</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>taiverns</ToolCommandName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Taiverns.Client/Taiverns.Client.csproj" />
+  </ItemGroup>
+</Project>
