@@ -1,0 +1,59 @@
+name: Node, the npm packages, and .NET
+description: >-
+  Node, and the repository's node_modules (all its npm workspaces) as its lock file has them: from a cache of the folder itself where there
+  is one, else by `npm ci`. With `dotnet` "true", also the .NET 10 and .NET 11 SDKs and the NuGet packages. Not from a cache where `fresh`
+  is "true": the nightly check installs everything anew, so that a lock file npm refuses, or a package gone, is found within a day.
+
+inputs:
+  dotnet:
+    description: Set up .NET too ("true").
+    default: "false"
+  fresh:
+    description: Install the packages anew, whatever the cache holds ("true").
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - id: cache
+      if: inputs.fresh != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --no-audit --no-fund
+    # Before any check runs, so that what the checks write in there is not kept with it. From main alone: a pull request's is seen by no
+    # other. Two jobs may come to it at once; the second one's is refused, which is no failure.
+    - if: inputs.fresh != 'true' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: node_modules
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    # The .NET 11 SDK builds everything, the client's net11.0 too, which an older SDK leaves out; the .NET 10 runtime, which comes with the
+    # .NET 10 SDK, runs the worker and the tests, which target net10.0.
+    - if: inputs.dotnet == 'true'
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: |
+          10.0.x
+          11.0.x
+    - if: inputs.dotnet == 'true' && inputs.fresh != 'true'
+      uses: actions/cache@v6
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('dotnet/**/*.csproj', 'dotnet/**/*.props') }}
+    # The SDK that builds must be 11 or newer, or the client's net11.0 is quietly left out.
+    - if: inputs.dotnet == 'true'
+      shell: bash
+      working-directory: dotnet
+      run: |
+        version=$(dotnet --version)
+        echo "The .NET SDK: $version"
+        [ "${version%%.*}" -ge 11 ] || { echo "::error::The .NET SDK is $version, which does not build net11.0."; exit 1; }
