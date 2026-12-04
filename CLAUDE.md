@@ -27,7 +27,7 @@ One queue for every AI job of every project, run by thin workers on any machine 
 - **Every scenario runs in the worker's process, through plugins built into the worker** (`IPlugin`): one approach for all, not a separate program per runtime. Crashes are handled by a watchdog, leases and the rule of two crashes.
 - **The worker is thin:** it pulls quests, pulls model files by hash, runs, and reports.
 - **Everyone connects out;** the server never calls a worker or a client.
-- **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, a Durable Object for each tAIvern's board and one for the directory, R2 for files.
+- **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, a Durable Object for each tAIvern's board and one for the directory, and each tAIvern's files in an R2 bucket its owner connects (decision 36).
 - **A tAIvern's work stays in it:** only the peons that have joined a tAIvern take its quests, and only those in it see its quests, files and loot.
 - **Private first.** From the first version, every quest is recorded well enough to replay it, and every quest giver and worker has a key.
 - **The licence is MIT** (`LICENSE`), with the copyright held by "the tAIverns contributors".

@@ -233,15 +233,16 @@ Two commands of the general `taiverns` command line, each a call of `Taiverns.Cl
 - Files are still named by sha256, and each side checks what it receives.
 - Without R2, old pictures can't be viewed in the dashboard, and replaying a quest needs its quest giver to still have the inputs.
 
-**The file store**, for tAIverns that have it, for quest givers that can't stay online, and for model files of a tAIvern's own:
+**The file store**, for tAIverns whose owner connects one, for quest givers that can't stay online, and for model files of a tAIvern's own:
 
-- The file store is R2, Cloudflare's S3-compatible store. The server hands out presigned links, signed with an R2 API token's key, so bytes don't pass through it (CONTEXT.md, decision 31). Without the key, as under `wrangler dev`, the links point at the Cloudflare Worker, which streams the bytes into R2; the client does the same either way.
+- The store is an R2 bucket the tAIvern's owner connects: the account id, the bucket's name and an API token's key, kept with the board (CONTEXT.md, decision 36). A user may give each of their tAIverns a bucket from a different account, or none; the server has no bucket of its own, and the host's tAIverns connect theirs like anyone's.
+- The server hands out presigned links, signed with the connected bucket's key, so bytes don't pass through it (CONTEXT.md, decision 31). Without a key to sign with, as under `wrangler dev`, the links point at the Cloudflare Worker, which streams the bytes into the local bucket wrangler emulates; the client does the same either way.
 - R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine.
 - To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB, or parts for a bigger one; then, unless the one request went through the Cloudflare Worker, a call that completes it.
   - A file sent in one request is checked by R2 against its sha256 as it is stored.
   - R2 can't check the whole of a file sent in parts. The peon checks the sha256 of every file it downloads, and an upload in parts never replaces bytes R2 already holds under that hash.
 - To download, the client sends its key and, to resume, a Range. A peon asks for a redirect to a presigned link, and gets the bytes from R2 directly when the server can sign one.
-- **Files are stored once, but held per tAIvern.** Whether a tAIvern has a file is answered for that tAIvern only, so nobody can learn what another tAIvern holds by asking for hashes. A client uploads a file its tAIvern lacks even when another tAIvern holds it already: the upload proves it has the bytes. Reading a file needs the key of a tAIvern that holds it. A tAIvern's own model files are files like any other.
+- **Each tAIvern's files sit in its own bucket.** Whether a tAIvern has a hash is answered from its bucket alone, so nobody learns what another tAIvern holds; a file two tAIverns need is stored in both (CONTEXT.md, decision 36). Reading a file needs the key of a tAIvern that holds it. A tAIvern's own model files are files like any other.
 - How long files are kept:
   - loot, for a while (a TTL per quest giver);
   - inputs, while a quest that needs them is open;
@@ -328,15 +329,15 @@ The server runs on Cloudflare (CONTEXT.md, decisions 4 and 22):
   - A busy tAIvern doesn't slow the others down, since each board is an object of its own.
   - Its logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible if Cloudflare ever stops fitting.
 - **The directory** is one more Durable Object. It holds the accounts and keys, the list of tAIverns, and which peons and quest givers have joined which. Each tAIvern's models are on its board.
-- **Files** are in R2 (see "Files").
+- **Files** travel peer to peer, or sit in the R2 bucket a tAIvern's owner connected (see "Files").
 - **The dashboard** is static files served by the same Cloudflare Worker (`npm/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Users will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a user opens it with their account key, which the browser keeps.
-- **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`), with an R2 API token's key as secrets (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`) for presigned links. `wrangler dev` runs all of it on one machine, the Durable Objects and R2 included, for development and for the contract tests.
+- **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`), and needs no R2 of their own: each tAIvern's store is the bucket its owner connects (CONTEXT.md, decision 36). `wrangler dev` runs all of it on one machine, the Durable Objects and a local R2 stand-in included, for development and for the contract tests.
 
 The API, in outline. Everything a quest giver or a peon does with quests, models and files is under its tAIvern, `/pools/{pool}`; accounts are not.
 
 | For | Call |
 |---|---|
-| users | open a tAIvern: `/pools`; let peons and quest givers in, and offer their own peons to others' tAIverns (plan, step 3) |
+| users | open a tAIvern: `/pools`; let peons and quest givers in, and offer their own peons to others' tAIverns (plan, step 3); connect the tAIvern's bucket (step 4) |
 | | `GET /me`: who a key is, and its account's tAIverns |
 | | `GET /pools/{pool}/keys`: the tAIvern's quest givers and peons, by name |
 | | `GET /pools/{pool}/board`: the board at a glance: counts, every peon and what it is doing, the quests in progress, the queue in line order with why each quest waits, and the latest to end |
@@ -522,7 +523,7 @@ What is left for the maintainer to set up:
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned R2 links and uploads in parts, each tAIvern's models with their versions, adding models from a hub or from local disk, and the peon's cache and downloads.
 3. **Who is in a tAIvern** (CONTEXT.md, decision 33). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it.
-4. **Direct transfer** (CONTEXT.md, decision 34). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; R2 when no direct path can be made and the tAIvern has it; the peon keeping loot until it is collected.
+4. **Direct transfer** (CONTEXT.md, decisions 34 and 36). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; R2 when no direct path can be made and the tAIvern has it; the peon keeping loot until it is collected. With it, the store becomes the bucket a tAIvern's owner connects, and the deployment's one bucket goes.
 5. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
 6. **The first projects move over.**
    - A project that runs its own engine today posts quests instead.
