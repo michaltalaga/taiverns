@@ -29,6 +29,7 @@ One queue for every AI job of every project, run by thin workers on any machine 
 - **Everyone connects out;** the server never calls a worker or a client.
 - **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, one Durable Object for the board, R2 for files.
 - **Private first.** From the first version, every quest is recorded well enough to replay it, and every quest giver and worker has a key.
+- **The licence is MIT** (`LICENSE`), with the copyright held by "the tAIvern contributors".
 - **The name and its casing:**
   - tAIvern, the brand;
   - `Taivern` in .NET;

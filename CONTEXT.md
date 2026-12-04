@@ -154,6 +154,14 @@ Each was met in practice before tAIvern was thought of:
     - **Kept:**
       - Leases stay. A socket that drops stops the heartbeats, and the lease brings the job back.
       - A job's outcome (done, failed) goes over HTTP, and the peon repeats the request until it is accepted, so a dropped socket can't lose it.
+19. **The licence is MIT**, for all of tAIvern (`LICENSE`), with the copyright held by "the tAIvern contributors".
+    - **Why:** the maintainer is fine with anyone doing anything with it. MIT asks only that the notice is kept. It is what .NET, most npm packages and the runtimes the plugins call use, so nobody has to check anything before adopting tAIvern.
+    - **Weighed:**
+      - Apache 2.0: it adds a patent grant, which matters for projects with large company contributors, and asks more of everyone.
+      - AGPL, as AI Horde uses: it keeps forks of the server open, which the maintainer doesn't need.
+      - 0BSD or the Unlicense: they ask nothing at all, but the Unlicense is shaky where there is no public domain, and some companies avoid it.
+    - **"The tAIvern contributors"** hold the copyright rather than a named person, since committed files carry no personal details.
+    - The licence covers tAIvern's code only. Each model keeps its own licence, recorded in the catalog.
 
 ## Research: what exists (December 2026)
 
@@ -260,4 +268,5 @@ Agents on the maintainer's machine find where these are, and what each file hold
 - **2026-12-04, later still:** the names settled (decisions 12 and 17): patron for a person, peon for the worker, plain words in code, the API and packages, no theme word for a model, plugins named after their runtime, and `mesh.generate` for 3D.
 - **2026-12-04, last:** the design docs committed, as the repository's first commit. There is no remote yet.
 - **2026-12-04, after that:** the server moved to Cloudflare (decision 4, reopened), and claims and progress to WebSockets (decision 18).
+- **2026-12-04, then:** the licence chosen: MIT (decision 19).
 - **Next:** settle DESIGN.md's open questions with the maintainer, then do step 1 of its plan.

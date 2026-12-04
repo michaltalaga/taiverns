@@ -384,6 +384,5 @@ Two things exist from the first version and carry all of this: the record of eve
 
 ## Open questions
 
-- **The licence.** MIT or Apache 2.0, which are easier to adopt; or AGPL, as AI Horde uses, which keeps forks of the server open.
 - **The second plugin.** Which image-embedding model, and which runtime.
 - **How generic the kinds are.** How much of a project's pipeline stays with the quest giver, and how much a plugin does: checks on results, trying again with another seed, post-processing.
