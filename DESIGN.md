@@ -418,6 +418,8 @@ npm/
   client/         @taiverns/client, whose build bundles the shared types
   dashboard/      the dashboard (Preact, built with Vite), which the Cloudflare Worker serves; not published
 package.json      npm workspaces: server, npm/*
+scripts/ci/       what CI checks of a change (plan.mjs), and its tests
+.github/          CI's workflows, and the setup its jobs share
 ```
 
 - `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
@@ -425,6 +427,36 @@ package.json      npm workspaces: server, npm/*
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
 - `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with patrons, fake peons and quests to look at in the dashboard.
+
+## CI
+
+GitHub Actions checks every push to `main` and every pull request, and moves the branch `live` to what passed (CONTEXT.md, decision 26).
+
+- **The parts,** each a job of its own:
+  - the shared types (`npm/shared`), type-checked;
+  - the server, type-checked and tested;
+  - the dashboard, type-checked, tested and built;
+  - .NET: everything built, and the worker's tests run twice, as built and with the client built for .NET Standard 2.0 alone;
+  - the contract tests, both ways too, each run starting the server under `wrangler dev`.
+- **Only what a change could break.** `scripts/ci/plan.mjs` reads which files changed and says which parts to check:
+  - the shared types, or the npm lock file: every npm part, and the contract tests;
+  - the server's code: the server and the contract tests; its tests alone: the server;
+  - the dashboard: the dashboard;
+  - .NET's code: .NET and the contract tests; one set of tests: that set;
+  - the docs alone: nothing;
+  - CI itself (`scripts/ci/`, `ci.yml`, `.github/actions/`), or a file no rule knows: everything.
+
+  `node scripts/ci/plan.mjs main` says what CI would check of the work in progress, and the run's page says why.
+- **What a change is compared with.** A pull request, with the branch it goes into. A push to `main`, with the last push whose run passed, not the commit before it, which may have failed or been replaced; with none, everything runs. A newer push cancels the run of the one before it, and loses nothing by it.
+- **`live`.** When everything a push to `main` needed has passed, the last job moves `live` to that commit, forwards only and never by force. If `live` holds commits that `main` doesn't, it fails and says so: bring them into `main`, or move `live` back by hand. Nothing else should push to `live`.
+- **Every night,** if `main` brought anything new, and by hand (Actions → Full check), `full.yml` runs everything, with the packages installed anew, so that a lock file npm refuses or a package gone is found within a day. CI itself can run everything by hand too (Actions → CI → Run workflow).
+- **.NET 11.** CI builds with the .NET 11 SDK, so the client's net11.0 is built and checked; the .NET 10 runtime runs the rest.
+
+What is left for the maintainer to set up:
+
+- **Deploying.** Connect the Cloudflare Worker `taiverns` to the branch `live` (Cloudflare's Workers Builds, with `live` as its production branch), and give it its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key.
+- **Publishing.** `Taiverns.Client` and the kinds' packages aren't published by CI. A release is to be packed with a .NET 11 SDK, so that it carries net11.0.
+- **Protecting `live`,** optionally: a rule that only GitHub Actions may push to it, and never by force.
 
 ## Plan
 

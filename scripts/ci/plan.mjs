@@ -1,0 +1,87 @@
+// What CI checks of a push or a pull request (.github/workflows/ci.yml): what its changes could break, and nothing else.
+//
+//     node scripts/ci/plan.mjs <commit>
+//
+// from the repository's root, says what there is to check between that commit (one whose checks passed) and the checked-out one; with no
+// commit, or one that is not there, everything. Run by hand it says what CI would do: `node scripts/ci/plan.mjs main`.
+//
+// Each part is checked whole or not at all: each takes a minute or two. Whatever is not known to be harmless runs everything, and so does
+// anything unexpected while working it out. Everything runs every night all the same (.github/workflows/full.yml).
+import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+
+/** The parts CI checks, each a job of its own, with what a person reads about it. */
+export const PARTS = {
+    shared: "Shared types (npm/shared)",
+    server: "Server (Cloudflare Worker)",
+    dashboard: "Dashboard",
+    dotnet: ".NET: worker, client and plugins",
+    contract: "Contract tests (.NET against wrangler dev)",
+};
+
+const ALL = Object.keys(PARTS);
+
+/** What uses the shared types: the server and the dashboard, and the contract tests through the server. */
+const USES_SHARED = ["shared", "server", "dashboard", "contract"];
+
+/**
+ * What a changed file could break, the first rule that matches it deciding. A file no rule matches could break anything. `null` is read by
+ * the checks themselves: a change there runs everything.
+ */
+const RULES = [
+    [/^(\.github\/actions\/|\.github\/workflows\/ci\.yml$|scripts\/ci\/)/, null],
+    [/^package(-lock)?\.json$/, USES_SHARED],
+    [/^npm\/shared\//, USES_SHARED],
+    [/^server\/test\//, ["server"]],
+    [/^server\//, ["server", "contract"]],
+    [/^npm\/dashboard\//, ["dashboard"]],
+    [/^dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
+    [/^dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
+    [/^dotnet\//, ["dotnet", "contract"]],
+    // Read by people, or by the nightly check alone, which runs everything anyway.
+    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/full\.yml$/, []],
+];
+
+const everything = why => ({ ...Object.fromEntries(ALL.map(part => [part, true])), why });
+
+/** What to check, `changed` being the files changed, added and taken away, as paths from the repository's root. */
+export function planOf(changed) {
+    const plan = { ...Object.fromEntries(ALL.map(part => [part, false])), why: "" };
+    const counted = [];
+    for (const file of changed) {
+        const rule = RULES.find(([pattern]) => pattern.test(file));
+        if (rule === undefined) return everything(`${file} changed, and what depends on it is not known`);
+        const [, parts] = rule;
+        if (parts === null) return everything(`${file} changed, which any check could depend on`);
+        for (const part of parts) plan[part] = true;
+        if (parts.length > 0) counted.push(file);
+    }
+    plan.why = counted.length === 0 ? "nothing that is checked changed" : `${counted.length} checked file${counted.length === 1 ? "" : "s"} changed`;
+    return plan;
+}
+
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
+
+/** The plan for what changed since `base`, or everything, where that cannot be told. */
+export function planSince(base) {
+    if (!base) return everything("there is no commit whose checks passed to compare with");
+    try {
+        // With no renames: a file moved is one taken away and one added.
+        return planOf(git("diff", "--name-only", "--no-renames", "--no-relative", "-z", base, "HEAD").split("\0").filter(file => file !== ""));
+    } catch (error) {
+        return everything(String(error.stderr || error.message).trim().split("\n")[0]);
+    }
+}
+
+/** The plan, said in a few lines. */
+export function said(plan) {
+    return [`Why: ${plan.why}.`, ...ALL.map(part => `- ${PARTS[part]}: ${plan[part] ? "yes" : "no"}`)].join("\n");
+}
+
+if (import.meta.main) {
+    const plan = planSince(process.argv[2]);
+    console.log(said(plan));
+    const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
+    if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `### What is checked\n\n${said(plan)}\n`);
+    if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, ALL.map(part => `${part}=${plan[part]}\n`).join(""));
+}

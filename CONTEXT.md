@@ -234,6 +234,16 @@ Each was met in practice before tAIverns was thought of:
       - The contract tests run twice: as built, and with the client built for .NET Standard 2.0 alone.
       - net11.0 is built only by a .NET 11 SDK or newer, so a .NET 10 SDK still builds the rest. A package for release must be packed with a .NET 11 SDK to carry it.
     - **Unchanged:** the worker, its plugins and the tests stay on .NET 10.
+26. **CI on GitHub Actions checks only what a change could break, and what passes on `main` moves the branch `live`**, from which Cloudflare is to deploy. DESIGN.md, "CI", says how.
+    - **Why:** the contract tests start `wrangler dev` and take minutes, and most changes touch one part. A docs-only change should cost nothing. In the maintainer's words: "check only what the change could have broken, not everything".
+    - **How it chooses:** a script (`scripts/ci/plan.mjs`) maps the changed files to the parts that use them, each part checked whole or not at all. Whatever it doesn't know runs everything. A push is compared with the last push that passed, not with the commit before it, so a failed or cancelled run leaves nothing unchecked.
+    - **`live`:** moved forwards only, by CI alone, never by force. If it holds commits that `main` doesn't, CI fails and says so rather than overwrite them. Deploying from `live` is Cloudflare's job, not CI's: CI holds no Cloudflare key.
+    - **Every night,** everything runs with the packages installed anew, which catches what the choice of checks lets through, and a package or lock file gone bad.
+    - **Weighed:**
+      - GitHub's `paths:` filters: they read only the first files of a large push, and can't say "everything this uses".
+      - Following imports file by file, to pick single tests: each part's checks take a minute or two, so picking within a part saves little for more code to keep right.
+      - Deploying from `main` on every push, or from CI with a Cloudflare key: what is live should be what passed, and Cloudflare's own builds need no key in GitHub.
+    - **.NET 11 SDK in CI,** so that the client's net11.0 (decision 25) is built and checked there; the .NET 10 runtime runs the worker and the tests.
 
 ## Research: what exists (December 2026)
 
