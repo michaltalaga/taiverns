@@ -9,7 +9,7 @@ import type { Clock } from "../src/board";
 import type { PoolObject } from "../src/pool-object";
 
 export const adminKey = "test-admin-key";
-const origin = "http://taiverns.test";
+export const origin = "http://taiverns.test";
 
 export function call(method: string, path: string, key: string | null, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
     const allHeaders: Record<string, string> = { ...headers };

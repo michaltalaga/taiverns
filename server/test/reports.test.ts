@@ -8,14 +8,15 @@ describe("reports and cancels", () => {
     it("accepts the same done again, and keeps the first result", async () => {
         const patron = await newPatron();
         await useManualClock(patron.pool.id);
+        const output = "first";
         const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: "once" });
         const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);
         const offer = (await worker.ready())!;
 
-        const first = await done(patron.pool.id, patron.worker.secret, offer, "first");
-        const again = await done(patron.pool.id, patron.worker.secret, offer, "first");
+        const first = await done(patron.pool.id, patron.worker.secret, offer, output);
+        const again = await done(patron.pool.id, patron.worker.secret, offer, output);
         expect(again).toEqual(first);
-        expect((await getJob(patron.pool.id, patron.client.secret, posted.id)).result).toEqual({ output: "first", files: [] });
+        expect((await getJob(patron.pool.id, patron.client.secret, posted.id)).result).toEqual({ output, files: [] });
         worker.close();
     });
 
@@ -31,7 +32,7 @@ describe("reports and cancels", () => {
         const again = await expectJson<Job>(200, "POST", `/pools/${patron.pool.id}/jobs/${posted.id}/failed`, patron.worker.secret, report);
         expect(again).toEqual(first);
         expect(first.state).toBe("failed");
-        expect(first.error).toEqual({ code: "emptyPrompt", message: "The prompt is empty.", retryable: false });
+        expect(first.error).toEqual({ ...report.error, retryable: false });
         expect(first.attempts[0]!.record).toEqual(record);
         worker.close();
     });
@@ -50,7 +51,7 @@ describe("reports and cancels", () => {
         expect((await worker.ready())!.attempt).toBe(2);
         const failed = await expectJson<Job>(200, "POST", `/pools/${patron.pool.id}/jobs/${posted.id}/failed`, patron.worker.secret, { attempt: 2, error: retryable });
         expect(failed.state).toBe("failed");
-        expect(failed.error).toEqual({ code: "outOfMemory", message: "The GPU ran out of memory.", retryable: true });
+        expect(failed.error).toEqual(retryable);
         expect(failed.attempts.map((attempt) => attempt.outcome)).toEqual(["failed", "failed"]);
         worker.close();
     });

@@ -7,8 +7,6 @@ One queue for every AI job of every project, run by thin workers on any machine 
 - **Built so it can one day be public and open source:** an AI Horde for any AI task, with reputation and badges.
 - **No use case is assumed:** each kind of job is a plugin and a client call.
 
-**Status:** designed; steps 1a and 1b built (the server, the peon `Taiverns.Worker` with the `test` plugin, `Taiverns.Client`, and the contract tests), and the dashboard. The `stable-diffusion-cpp` plugin (step 1c) is next.
-
 ## Read first
 
 1. [CONTEXT.md](CONTEXT.md): the goals, the problems it solves, every decision with what was weighed and turned down, and what already exists (with sources). Read it whole before proposing anything.
@@ -57,11 +55,14 @@ Such things go in `CLAUDE.local.md`, which `.gitignore` keeps out. Examples in d
 
 ## Conventions
 
-The code conventions are in CONTEXT.md, "Conventions": long lines, identity by object reference, nullable rather than sentinel values, providers and typed extension points, and tests that assert on values they put in.
+The code conventions are in CONTEXT.md, "Conventions": long lines, identity by object reference, nullable rather than sentinel values, providers and typed extension points, and tests that test logic, not data: they check that what should happen happens, and never hard-code a string the code produces.
 
 ## Keep the docs honest
 
-When a step of DESIGN.md's plan lands, or a decision changes, update DESIGN.md and CONTEXT.md in the same change. A changed decision gets its reason in CONTEXT.md's decision list, beside what it replaced. CONTEXT.md's "Status" says where things stand.
+The docs hold the why and the design, not progress. What is built is what the code holds: check the code, and `git log`, before starting work.
+
+- When a decision or the design changes, update DESIGN.md and CONTEXT.md in the same change. A changed decision gets its reason in CONTEXT.md's decision list, beside what it replaced.
+- Don't record in the docs that something was built, or when (CONTEXT.md, decision 24).
 
 ## Git
 

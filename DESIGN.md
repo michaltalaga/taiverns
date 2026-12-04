@@ -12,7 +12,7 @@ No use case is built in: each kind of job is a plugin on the worker and a call i
 
 It starts with one private tAIvern, on our own machines and for our own projects. It is built so that it can one day be public and open source: something like AI Horde, for any AI task, with reputation and badges like Stack Overflow's, where anyone can open a tAIvern of their own.
 
-This document says how tAIverns is built; the plan, at its end, says which parts are built so far. What it is for, the problems it solves, each decision with what was weighed and turned down, and what already exists are in [CONTEXT.md](CONTEXT.md). Read that first.
+This document says how tAIverns is built, and the plan, at its end, the order of the work; the code says which parts exist. What it is for, the problems it solves, each decision with what was weighed and turned down, and what already exists are in [CONTEXT.md](CONTEXT.md). Read that first.
 
 The why, in short:
 
@@ -421,6 +421,7 @@ package.json      npm workspaces: server, npm/*
 - `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10); `npm install` at the top covers the server and the npm packages.
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
+- `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with patrons, fake peons and quests to look at in the dashboard.
 
 ## Plan
 
@@ -430,15 +431,9 @@ package.json      npm workspaces: server, npm/*
      - `Taiverns.Worker` with the `test` plugin, which echoes its input and reports a few progress steps;
      - `Taiverns.Client`;
      - contract tests, among them a peon killed mid-job whose job comes back, a peon serving two pools that takes one job at a time, and a key that can't reach another pool's jobs or files.
-     - **Built, the server's side** (2026-12-04): `server/`, with the wire types in `npm/shared`. Its tests run in the Workers runtime with the clock moved by hand, among them the three above with a fake peon, and a scripted walk-through runs one quest under `wrangler dev`. A peon serving several pools says `busy` to the others while it runs a quest, and declines an offer that crossed it.
-     - **Built, the .NET side** (2026-12-04): `Taiverns.Worker` (the peon and its command, with no plugin built in yet), the `test` plugin in `Taiverns.TestPlugin`, and `Taiverns.Client`'s untyped core: post with files, follow progress, collect the loot, cancel, files by hash. The contract tests run both, in the test's process, against the real server under `wrangler dev`: the three above (the killed peon's plug pulled in-process), and a quest's loot and record, a model loaded once for two quests, a final and a retryable failure, and a cancel.
-     - **Not yet:** the watchdog that restarts a crashed peon, finding the machine's GPUs (only its RAM is found), and models from the peon's local config file (the worker takes them in code). They come with 1c, which needs them.
    - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
-     - **Built, the server's side** (2026-12-04): upload links through the Cloudflare Worker, R2's check of the sha256, and files held per pool.
    - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
-     - **Built** (2026-12-04): `npm/dashboard`, served by the Cloudflare Worker, and the server's reads behind it (`/me`, the board, pages of quests, a tAIvern's keys and its patrons' names). `wrangler dev` and `wrangler deploy` build it first. `npm run demo -w server` fills a server under `wrangler dev` with patrons, fake peons and quests to look at.
-     - **Still to come:** signing in (an open question). Until then a patron opens it with their account key.
-   - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config. Done when an `image.edit` quest from a test program comes back with the edited image.
+   - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned R2 links, the catalog, and the peon's cache and downloads.
 3. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
 4. **The first projects move over.**
