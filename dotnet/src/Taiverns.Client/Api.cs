@@ -49,9 +49,9 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
         var sha256 = await Sha256Async(file, cancellation);
         var asked = await SendAsync<UploadResponse>(HttpMethod.Post, PoolPath("/files"), new UploadRequest(sha256, file.Length), cancellation);
         if (asked.Upload is not { } link) return sha256;
-        await using var stream = file.OpenRead();
+        using var stream = file.OpenRead();
         using var request = new HttpRequestMessage(new HttpMethod(link.Method), link.Url) { Content = new StreamContent(stream) };
-        foreach (var (name, value) in link.Headers) if (!request.Headers.TryAddWithoutValidation(name, value)) request.Content.Headers.TryAddWithoutValidation(name, value);
+        foreach (var header in link.Headers) if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value)) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
         request.Content.Headers.ContentLength = file.Length;
         using var response = await http.SendAsync(request, cancellation);
         await ThrowIfRefusedAsync(response, cancellation);
@@ -67,10 +67,15 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
         await ThrowIfRefusedAsync(response, cancellation);
         destination.Directory?.Create();
         var partial = new FileInfo(destination.FullName + ".partial");
-        await using (var target = partial.Create()) await response.Content.CopyToAsync(target, cancellation);
+        using (var source = await response.Content.ReadAsStreamAsync()) using (var target = partial.Create()) await source.CopyToAsync(target, 81920, cancellation);
         var actual = await Sha256Async(partial, cancellation);
         if (actual != sha256) { partial.Delete(); throw new InvalidDataException($"The file downloaded as {sha256} has the sha256 {actual}."); }
+#if NET
         partial.MoveTo(destination.FullName, overwrite: true);
+#else
+        if (destination.Exists) File.Replace(partial.FullName, destination.FullName, destinationBackupFileName: null);
+        else partial.MoveTo(destination.FullName);
+#endif
     }
 
     public async Task<ClientWebSocket> ConnectAsync(string path, CancellationToken cancellation)
@@ -81,7 +86,12 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
         var builder = new UriBuilder(new Uri(Server, path)) { Scheme = Server.Scheme == "https" ? "wss" : "ws" };
         try
         {
+#if NET
             await socket.ConnectAsync(builder.Uri, http, cancellation);
+#else
+            // netstandard2.0's socket can't go through the HttpClient's handler: it connects on its own.
+            await socket.ConnectAsync(builder.Uri, cancellation);
+#endif
             return socket;
         }
         catch
@@ -93,14 +103,22 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
 
     public static async Task<string> Sha256Async(FileInfo file, CancellationToken cancellation)
     {
-        await using var stream = file.OpenRead();
+        using var stream = file.OpenRead();
+#if NET
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellation));
+#else
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, cancellation)) > 0) hash.AppendData(buffer, 0, read);
+        return BitConverter.ToString(hash.GetHashAndReset()).Replace("-", "").ToLowerInvariant();
+#endif
     }
 
     private static async Task ThrowIfRefusedAsync(HttpResponseMessage response, CancellationToken cancellation)
     {
         if (response.IsSuccessStatusCode) return;
-        var text = await response.Content.ReadAsStringAsync(cancellation);
+        var text = await response.Content.ReadAsStringAsync();
         ErrorResponse? error = null;
         try { error = JsonSerializer.Deserialize<ErrorResponse>(text, Wire.Json); } catch (JsonException) { }
         throw new TaivernsException(response.StatusCode, error?.Error.Code ?? response.StatusCode.ToString(), error?.Error.Message ?? text);
@@ -117,12 +135,12 @@ internal static class WebSockets
         using var message = new MemoryStream();
         while (true)
         {
-            var received = await socket.ReceiveAsync(buffer, cancellation);
+            var received = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellation);
             if (received.MessageType == WebSocketMessageType.Close) return null;
             message.Write(buffer, 0, received.Count);
             if (received.EndOfMessage) return Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
         }
     }
 
-    public static Task SendTextAsync(this WebSocket socket, string text, CancellationToken cancellation) => socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, endOfMessage: true, cancellation);
+    public static Task SendTextAsync(this WebSocket socket, string text, CancellationToken cancellation) => socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(text)), WebSocketMessageType.Text, endOfMessage: true, cancellation);
 }
