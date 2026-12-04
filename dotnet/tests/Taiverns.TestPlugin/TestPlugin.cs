@@ -1,0 +1,86 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Taiverns.Client;
+using Taiverns.Worker;
+
+namespace Taiverns.Testing;
+
+/// <summary>
+/// The test plugin (DESIGN.md, plan, step 1a): it needs no GPU and no model. A <c>test.echo</c> job's output is its input,
+/// with the sha256 of each input file; each input file comes back as an output file. The input may ask for:
+/// <list type="bullet">
+/// <item><c>steps</c> (default 3), each reported as progress, <c>stepMs</c> apart (default 0);</item>
+/// <item><c>seed</c>, recorded as the run's seed;</item>
+/// <item><c>fail</c>: <c>{ "message", "code", "retryable" }</c>, to fail after the steps.</item>
+/// </list>
+/// It counts what it ran, so that tests can check one job at a time.
+/// </summary>
+public sealed class TestPlugin : IPlugin
+{
+    public const string Kind = "test.echo";
+
+    private readonly Lock counting = new();
+    private int running;
+
+    public IReadOnlyList<string> Kinds { get; } = [Kind];
+
+    /// <summary>The most jobs it ran at once.</summary>
+    public int MostAtOnce { get; private set; }
+
+    /// <summary>The jobs it started, by id, in order.</summary>
+    public List<string> Started { get; } = [];
+
+    /// <summary>The models it loaded, by id, in order, and how many times it unloaded one.</summary>
+    public List<string> Loaded { get; } = [];
+    public int Unloads { get; private set; }
+
+    public bool CanRunOn(Machine machine) => true;
+
+    public Task LoadAsync(ModelFiles model, CancellationToken cancellation)
+    {
+        lock (counting) Loaded.Add(model.Id);
+        return Task.CompletedTask;
+    }
+
+    public void Unload()
+    {
+        lock (counting) Unloads++;
+    }
+
+    public async Task<Worker.JobResult> RunAsync(Worker.Job job, IJobContext context)
+    {
+        lock (counting)
+        {
+            Started.Add(job.Id);
+            running++;
+            MostAtOnce = Math.Max(MostAtOnce, running);
+        }
+        try
+        {
+            var input = job.Input as JsonObject;
+            var steps = input?["steps"]?.Deserialize<int>() ?? 3;
+            var stepMs = input?["stepMs"]?.Deserialize<int>() ?? 0;
+            for (var step = 1; step <= steps; step++)
+            {
+                await Task.Delay(stepMs, context.Cancellation);
+                context.Report(new Progress("echo", step, steps, $"step {step} of {steps}"));
+            }
+            if (input?["fail"] is JsonObject fail) throw new PluginException(fail["message"]?.Deserialize<string>() ?? "asked to fail", fail["code"]?.Deserialize<string>(), fail["retryable"]?.Deserialize<bool>() ?? false);
+
+            var outputs = new List<FileInfo>();
+            var hashes = new JsonArray();
+            foreach (var file in job.Files)
+            {
+                var copy = file.CopyTo(Path.Combine(context.WorkDirectory.FullName, $"echo-{outputs.Count}"));
+                outputs.Add(copy);
+                hashes.Add(file.Name);
+            }
+            var output = new JsonObject { ["input"] = job.Input?.DeepClone(), ["files"] = hashes, ["model"] = job.Model?.Id };
+            return new Worker.JobResult(output, outputs, input?["seed"]?.Deserialize<long>(), new JsonObject { ["steps"] = steps, ["stepMs"] = stepMs });
+        }
+        finally
+        {
+            lock (counting) running--;
+        }
+    }
+}

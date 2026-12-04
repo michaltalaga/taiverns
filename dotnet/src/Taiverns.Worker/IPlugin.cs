@@ -1,0 +1,78 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Taiverns.Client;
+
+namespace Taiverns.Worker;
+
+/// <summary>
+/// A plugin runs the jobs of some kinds, in the worker's process (CONTEXT.md, decisions 7 and 21). Plugins are built into
+/// the worker; each machine turns on, in its config, the ones it wants. A plugin's name, which the worker reports and
+/// records, comes from its class (<see cref="PluginNames.Of"/>).
+/// </summary>
+public interface IPlugin
+{
+    IReadOnlyList<string> Kinds { get; }
+
+    /// <summary>Whether this machine can run the plugin at all. A plugin that can't is not reported to the server.</summary>
+    bool CanRunOn(Machine machine);
+
+    /// <summary>Loads a model before its first job. The worker unloads the model loaded before, whichever plugin holds it, first.</summary>
+    Task LoadAsync(ModelFiles model, CancellationToken cancellation);
+
+    /// <summary>
+    /// Runs a job. Throw <see cref="PluginException"/> for a failure, final unless it says another attempt may succeed;
+    /// any other exception fails the job for good. Throw <see cref="OperationCanceledException"/> once the context's
+    /// cancellation is requested.
+    /// </summary>
+    Task<JobResult> RunAsync(Job job, IJobContext context);
+
+    void Unload();
+}
+
+/// <summary>A job leased to the worker, with its input files already in the cache.</summary>
+public sealed record Job(string Id, string Kind, JsonNode? Input, IReadOnlyList<FileInfo> Files, ModelFiles? Model, int Attempt, DateTimeOffset? DeadlineAt);
+
+/// <summary>What a plugin hands back: the kind's own output, its output files, and what the record needs to replay the run.</summary>
+public sealed record JobResult(JsonNode? Output, IReadOnlyList<FileInfo> Files, long? Seed = null, JsonNode? Parameters = null);
+
+/// <summary>A job's surroundings while it runs.</summary>
+public interface IJobContext
+{
+    /// <summary>Requested when the job is cancelled, times out, or is no longer this worker's.</summary>
+    CancellationToken Cancellation { get; }
+
+    /// <summary>An empty folder of the attempt's own, for its output files.</summary>
+    DirectoryInfo WorkDirectory { get; }
+
+    /// <summary>Reports progress; the next heartbeat carries the latest.</summary>
+    void Report(Progress progress);
+}
+
+/// <summary>A model's files on this machine, by role ("diffusion", "vae", …).</summary>
+public sealed record ModelFiles(string Id, IReadOnlyList<ModelFile> Files);
+
+public sealed record ModelFile(string Role, FileInfo Path, string Sha256);
+
+/// <summary>A plugin's failure. Final unless <see cref="Retryable"/>: it would fail the same way on every machine, and GPU time is dear.</summary>
+public sealed class PluginException(string message, string? code = null, bool retryable = false) : Exception(message)
+{
+    public string? Code { get; } = code;
+    public bool Retryable { get; } = retryable;
+}
+
+public static class PluginNames
+{
+    /// <summary>A plugin's name, from its class: <c>StableDiffusionCppPlugin</c> is "stable-diffusion-cpp", <c>TestPlugin</c> is "test".</summary>
+    public static string Of(IPlugin plugin)
+    {
+        var type = plugin.GetType().Name;
+        if (type.EndsWith("Plugin", StringComparison.Ordinal) && type.Length > "Plugin".Length) type = type[..^"Plugin".Length];
+        var name = new StringBuilder();
+        foreach (var character in type)
+        {
+            if (char.IsUpper(character) && name.Length > 0) name.Append('-');
+            name.Append(char.ToLowerInvariant(character));
+        }
+        return name.ToString();
+    }
+}
