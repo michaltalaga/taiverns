@@ -1,0 +1,242 @@
+# tAIvern: why, what for, and how we got here
+
+Written on 2026-12-04, from the conversation in which the idea was worked out (a Claude Code session). [DESIGN.md](DESIGN.md) says how tAIvern is built. This document says what it is for, which problems it has to solve, what was decided and why, what was weighed and turned down, and what already exists. Read it first. Don't reopen a decision here without knowing what was weighed, and not without the maintainer.
+
+## In one sentence
+
+One queue for every AI job of every project, run by thin workers on any machine with a GPU: a project posts a quest, and any free peon takes it.
+
+## Goals, in order
+
+1. **Share one GPU between projects.** Several projects that use AI run at the same time on one machine without killing each other, through one queue and one worker that owns the GPU. This alone is worth building, even with one machine.
+2. **Stop rebuilding AI tooling in every project.** Model downloads, the engine, handling models bigger than the card, retries, progress, a queue page: all written once, in the worker. A new project is a plugin and a client call. In the maintainer's words: "I keep running random things … I keep building the tooling around AI in each".
+3. **Spread the work across machines.** Another PC, a friend's, a rented GPU: start a worker there and the queue drains faster.
+4. **Generic.** No use case is assumed. It takes any AI task (images generated or edited, embeddings, LLMs, speech, 3D), from any project, in .NET or Node. "It needs to be generic in nature so I can use it in any project for any AI task".
+5. **One day, public and open source.** An alternative to AI Horde for any AI task, with reputation and badges like Stack Overflow's: "like SETI@home but for AI, with incentives".
+
+### Not goals
+
+- Splitting one model across several GPUs (as Petals does): a quest runs on one machine.
+- Training. tAIvern runs inference.
+- Being the user interface for making things. That stays in the projects, which decide what to make.
+- Crypto tokens of any kind.
+- ComfyUI, as a runtime or in any other role (decision 5).
+
+## The problems it has to solve
+
+Each was met in practice before tAIvern was thought of:
+
+- **Projects fight over the GPU.** Each project that runs a model locks the GPU its own way, and no other project knows about the lock. A second model, or even a browser tab with a WebGL page holding a couple of GB of VRAM, makes the engine run out of GPU memory mid-pass. stable-diffusion.cpp aborts the whole process on that error. Two heavy jobs side by side, one on the GPU and one on the CPU, can also use up all the RAM. tAIvern ends the fights among the projects that use it; it can't stop other programs (decision 15).
+- **Models bigger than the card.** The design target is a consumer card (8 GB of VRAM, 32 GB of RAM) running image models of 11–27 GB.
+  - Depending on free memory, an engine keeps the weights in RAM or reads them from disk at every step, which is several times slower.
+  - When a pass fails, it tries again from disk, or with a fresh engine when the GPU's memory is fragmented.
+  - Loading a model takes about a minute; a pass takes from 2 minutes to over 15.
+- **Long jobs with big results.** Progress and cancelling matter. Results are files (images, 3D models), often megabytes.
+- **Different machines.** Engines come in CUDA or Vulkan builds, cards have different amounts of VRAM, and machines run Windows or Linux.
+- **Workers on other networks**, behind NAT, with no port open to them.
+- **Model licences.** Open-weight models come under many licences. Some forbid commercial use; some restrict where or by whom the model may be used. Once others run workers, the catalog must give each model's licence, and each worker must accept only the licences its owner chooses.
+- **The same tooling, built again in each project** (goal 2).
+
+## Decisions, and what was weighed
+
+1. **Build it rather than adopt something.** The survey (Research, below) found nothing that does it.
+   - The systems that already know AI handle images only, or are built on ComfyUI, or push work to workers they must reach, or answer synchronously with no queue.
+   - The general job queues have no model catalog, no model cache, no way to choose a worker by the model it holds, and no files by hash.
+   - The networks with incentives are crypto.
+
+   The core is small (about a dozen endpoints), and the parts that matter for AI are exactly the ones the general queues lack.
+2. **Everyone connects out (pull).** Workers claim work; the server never calls them, so any GPU behind any NAT can join. Turned down: anything where the server must reach the workers (SwarmUI, GPUStack, Xinference, ComfyUI-Distributed).
+3. **The server knows nothing about AI.** A quest is a kind, some JSON, file hashes and requirements. The server matches kinds and requirements to what the workers declared. A new kind of AI work never changes the server.
+4. **The server runs in Docker, in any language.** In the maintainer's words: "server can be anything, it's gonna be docker anyway". The first idea, Cloudflare (a Durable Object as the dispatcher, D1, R2), was dropped once Docker was allowed. ASP.NET Core is proposed (DESIGN.md, open questions).
+5. **No ComfyUI.** The maintainer ruled it out from experience: it is too heavy for a thin worker, and it broke too often to leave a worker running unattended.
+   - This took out:
+     - SwarmUI (a .NET server over ComfyUI backends);
+     - AI Horde's image worker (built on ComfyUI through hordelib);
+     - ComfyUI-Distributed;
+     - ComfyUI as a runtime behind a general queue.
+   - That last option had been the recommendation just before: Temporal, with one worker driving a local ComfyUI for the long tail of models.
+6. **The worker is thin.** "All it does is pull work, pull models and processing." It claims a quest, fetches any model files it lacks (by hash, into a cache), runs the quest and reports.
+7. **Every scenario runs in the worker's process, through plugins: one approach for all.** In the maintainer's words: "I want 1 worker to support many scenarios; it makes sense to have them all run in process than have a different approach for each".
+   - **Weighed:** each runtime as a program of its own beside a thin agent, driven over HTTP (stable-diffusion.cpp's `sd-server`, llama.cpp's `llama-server`).
+     - A runtime's crash or a full GPU would kill only that runtime.
+     - Ending a process frees all its memory.
+     - Runtimes couldn't clash.
+     - Tools that aren't .NET would fit in.
+
+     The maintainer preferred one in-process approach.
+   - **Costs accepted, and how each is met:**
+     - A native crash ends the whole worker. A watchdog restarts it, the lease brings the quest back, and a quest that crashed a worker twice is failed.
+     - Native libraries can clash: stable-diffusion.cpp and llama.cpp both ship `ggml`. Link each statically, or rename one.
+     - Some tools are only programs (COLMAP, OpenMVS). Each is started by its own plugin, which to the worker looks like any other.
+   - **Prior art:** the maintainer's existing image tooling already works both ways. It runs stable-diffusion.cpp in-process, and runs other runtimes (a 3D model server, an ONNX worker) as child processes, tied to the parent by a Windows job object.
+8. **The first plugin is stable-diffusion.cpp, in-process.** It starts from an engine the maintainer already wrote and tuned for an 8 GB card, which handles models bigger than the card. `sd-server` has none of that memory handling.
+9. **Private first; public later.** Own machines and projects first, then invited friends, then perhaps everyone. It is built now so that the public version needs no new model:
+   - every quest is recorded well enough to replay and check it;
+   - every quest giver and every worker has a key from the start.
+10. **Two scores, for the public version.**
+    - **XP** (reputation) is earned and never spent. It unlocks privileges, as Stack Overflow's reputation does.
+    - **Gold** is earned by doing others' quests and spent on one's own.
+
+    AI Horde merges both into kudos. They are kept apart here so that spending doesn't make anyone less trusted. Badges and guilds come on top. Details are in DESIGN.md, "Later: a public tavern".
+11. **The name: tAIvern.** How it was reached, since the reasons constrain any rename:
+    - **Gristmill** was turned down: "none of those names immediately tell me what it is; ai horde is so much more obvious". AI Farm and AI Pool were obvious but plain.
+    - **Game words.** The maintainer offered peon and grunt as a theme. Those are what the workers would be called, not the project. Themes that came from them:
+      - the camp they work for (Warcamp, Great Hall);
+      - the board where work is posted (Bounty Board, Quest Board);
+      - the band (War Party, Warhost).
+    - **The tavern.** "Tavern is where people come to get quests." Plain "Tavern" collides with SillyTavern and TavernAI (AI chat front-ends), and `tavern` is taken on npm.
+    - **An AI twist** was worked in: TAIvern, Token Tavern (sounds like crypto), Tensor Tavern, Innference (looks like a typo). One word is better than two, so TAIvern was chosen.
+    - **Also turned down, for clashes with well-known projects:** Grunt (a JavaScript task runner), Golem (the Golem Network, distributed computing), Kobold (KoboldAI).
+    - **Casing:**
+      - **tAIvern** for the brand. The lowercase t makes "AI" stand out; "TAIvern" reads as "TAI" + "vern".
+      - **Taivern** in .NET. .NET names are PascalCase, which `tAIvern` breaks.
+      - **taivern** for npm, the command, the repository and the Docker images. npm and Docker require lowercase, and a lowercase clone folder avoids case trouble on Linux.
+12. **The theme's words**, for what people see (decision 17):
+    - server: the tavern;
+    - job: quest;
+    - client (an app that posts jobs): quest giver;
+    - worker: peon;
+    - a person's account: patron;
+    - result: loot;
+    - scheduler: the innkeeper;
+    - credit: gold;
+    - reputation: XP.
+
+    They changed on 2026-12-04. Until then the worker was the adventurer, and the person had no word:
+    - **Why:** "adventurer" is long and easy to misspell. The person also needed a word of their own, since keys, gold and XP belong to a person, who may run several workers and post from several projects.
+    - **Peon**, which the maintainer first offered for the workers (decision 11), now names the worker. **Patron** names the person: someone who uses a tavern, short, with a regular plural.
+    - **Gear**, for a model, was dropped. The docs never used it, and it doesn't say at once what it is. A model is called a model, on the surface too.
+    - **Turned down for the person:**
+      - player: a game word rather than a tavern word (the runner-up);
+      - hero: its plural is often misspelled "heros", and a hero does quests in person, which here the peons do;
+      - guest: in software, someone who isn't signed in;
+      - member: no theme;
+      - regular: clashes with "regular expression";
+      - chief: easy to misspell;
+      - master: sounds bad beside "peon".
+13. **Previews are files, by hash.** The worker uploads a preview by its sha256, like any other file, and the heartbeat carries only the hash.
+    - **Weighed:** a small image inline in the heartbeat. It is simpler, but it breaks the rule that files never travel inside JSON, and the server would hold and pass on the bytes.
+14. **One quest at a time per worker, in the first version.** A worker runs one quest (or one batch for one model) at a time, on its GPU or its CPU, never one on each.
+    - **It replaces** a line in DESIGN.md that let a small model run on the CPU beside a GPU quest, where its plugin allowed.
+    - **Why:** two heavy jobs side by side, one on the GPU and one on the CPU, have already used up a machine's RAM (the problems, above).
+    - **Later:** a CPU slot beside the GPU quest, within a RAM budget the worker declares.
+15. **tAIvern owns the GPU only among the projects that use it.** A browser, a game or any other program can still take VRAM or RAM, and the worker can't stop them.
+    - The heartbeat reports free VRAM and RAM as well as the totals, so the dashboard can show them.
+    - Requirements are matched against the totals: free memory changes from second to second, and a loaded model takes most of it.
+    - A pass that runs out of memory anyway is its plugin's to handle. The `stable-diffusion-cpp` plugin tries again from disk, or with a fresh engine.
+16. **An `llm.chat` quest is the conversation so far in and one answer out**, with the tokens streamed as progress.
+    - **Not in the first version:** live chat, where someone waits on each reply, and an OpenAI-compatible endpoint.
+    - **Why:** a model takes about a minute to load and an image pass can hold the GPU for over 15 minutes, so a queue can't promise a quick reply. An OpenAI-compatible endpoint would also teach the server one kind of AI work (decision 3).
+17. **Plain words underneath, the theme on the surface.** The theme goes where people look: the dashboard, the README, the logo, levels and badges. Everything people type uses plain words: code, the API, packages, commands and configuration (`Job`, `Worker`, `Account`, `/jobs`, `Taivern.Worker`, `taivern worker`). DESIGN.md, "Words", gives each pair.
+    - **Why:** anyone reading the code or calling the API knows at once what a job or a worker is, without a glossary. The theme can also change or grow without renaming anything people depend on.
+    - **Weighed:** the theme's words in the API too, as the first samples had them (`/quests`, `Quest`, `Loot`, `TavernClient`). It had been left open.
+    - **At the same time:**
+      - the plugin interface became `IPlugin` (it was `IRuntime`), since the docs call them plugins everywhere;
+      - the published names were set: `Taivern.Client` and `@taivern/client`, `Taivern.Plugins`, a contracts package per kind (such as `Taivern.Kinds.Image`), and the images `taivern/server` and `taivern/worker`;
+      - plugins are named after their runtime (`stable-diffusion-cpp`, `llama-cpp`, `whisper-cpp`, `onnx`), since the kind already says the task. The first two plugins had been `stable-diffusion` and `embeddings`, one named after a runtime and one after a task;
+      - the 3D kind became `mesh.generate` (it was `model3d.generate`), since "model" means an AI model everywhere else.
+
+## Research: what exists (December 2026)
+
+These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIvern's needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
+
+### Systems that already run AI models
+
+| | What it is | Why it didn't fit tAIvern |
+|---|---|---|
+| **AI Horde** | volunteers' GPUs for images and text. Kudos are earned by working (scaled by the job's cost, plus a little for time online), spent on priority, and never bought or sold. A trust system, separate from kudos, flags workers that return bad results; there are limits for new users and per IP. Its image worker (horde-worker-reGen) is built on ComfyUI through hordelib. | images and text only; Python; ComfyUI; made for a public crowd rather than private deployment; no levels or badges |
+| **SwarmUI** | a .NET server that spreads generations across ComfyUI backends on many machines | ComfyUI; the server must reach every backend; images only |
+| **ComfyUI-Distributed** | a ComfyUI extension: one master spreads a workflow's batch over GPUs on other machines | ComfyUI; the master reaches the workers |
+| **LocalAI, distributed mode** | stateless frontends with a router that prefers a node with the model loaded, then disk space, then free VRAM, then the least busy; workers connect out; backends are installed on demand; PostgreSQL required; OpenAI-compatible API | a request is a long synchronous call, with no queue, progress or cancel suited to image jobs of several minutes; we found no documentation of image generation in distributed mode; without S3, staging models needs a port open on the worker |
+| **GPUStack** | a cluster that deploys models on workers behind an OpenAI-compatible API; image generation through stable-diffusion.cpp | serves deployed models rather than queuing jobs; nodes must reach each other; with 8 GB cards and models of 11–27 GB it would keep deploying and undeploying |
+| **Xinference** | a supervisor and workers serving models, image models among them | the same; Python |
+
+### Runtimes
+
+- **stable-diffusion.cpp's `sd-server`** (`examples/server`): the engine as an HTTP server.
+  - Its own async API, `/sdcpp/v1/`:
+    - `img_gen`, with an init image and strength, a mask and reference images;
+    - a queue of jobs run one at a time;
+    - `jobs/{id}` with progress (stage, steps, a preview), and `jobs/{id}/cancel`;
+    - a model chosen per request.
+  - It also has OpenAI-compatible image routes (synchronous, with no progress) and Automatic1111's `/sdapi/v1/`.
+  - It supports many model families: SD 1.x to 3.5, FLUX, Qwen Image, Chroma, Wan and LTX video, and more. Its README warns that the API may change.
+  - Not used, since everything runs in-process (decision 7), but it is the reference for what a stable-diffusion runtime offers.
+- **studio-worker** (a Rust crate): a pull-based image worker that runs stable-diffusion.cpp's CLI once per job. Prior art for a pull worker on the same engine.
+
+### General job queues
+
+| | What it is | Why it didn't fit tAIvern |
+|---|---|---|
+| **Temporal** | durable workflows; workers long-poll over gRPC; heartbeats with progress, cancelling, retries; official .NET and TypeScript SDKs | payloads are limited to a few MB, with large ones stored externally; no notion of which worker has a model loaded (a queue per model comes close); a workflow engine to learn and run. It was the strongest candidate while ComfyUI was the runtime |
+| **Hatchet** | a task queue on PostgreSQL, with worker labels, weighted affinity and worker slots | SDKs for Python, TypeScript, Go and Ruby; no .NET |
+| **NATS JetStream** | a broker with pull consumers, which can be used as a lease queue (ack wait as the lease, "in progress" acks as heartbeats, a maximum number of deliveries as attempts), plus an object store and a key-value store; first-class .NET and JavaScript clients | a building block: the job states, the catalog and the SDKs would still be ours to write |
+| **Windmill** | scripts in many languages, C# among them, with groups of workers by tag | remote workers that connect over HTTP are an Enterprise feature |
+| **Kelpie** (Salad) | an open-source queue for long jobs on interruptible GPUs; its worker runs a command and syncs files with S3 | built around SaladCloud; runs a command per job |
+| **ClearML** | agents pull from queues | Python, made for ML experiments |
+| RabbitMQ, BullMQ, Celery, Hangfire | queues | workers need the broker or the database directly; mostly one language each |
+
+### Networks with incentives, and without
+
+- **Crypto:** AI Power Grid (a fork of AI Horde with a token), Bittensor subnets (paid in TAO), Golem (a compute marketplace with its own token).
+- **No incentive:**
+  - Petals (BitTorrent-style LLM inference over volunteer machines).
+  - BOINC (the platform under SETI@home). Its credit has no value, and it checks results by sending the same work to several machines, which is worth copying.
+- **Small and recent:** Helios, mycellm, GPUShare, Parallax, GPqUeue, gpuq.
+- **Paid:** Salad, FAR Labs (companies that rent out idle consumer GPUs).
+
+### What none of them does
+
+None of them does all of this:
+
+- one queue for one's own projects first;
+- any AI task, through plugins;
+- models fetched and cached by hash, with work going to the worker that holds the model;
+- reputation that unlocks privileges, with no crypto;
+- .NET and npm clients.
+
+That is tAIvern's place.
+
+### Sources
+
+- AI Horde: [contributing workers](https://aihorde.net/contribute/workers), [the kudos economy](https://dbzer0.com/?p=20845), [worker docs](https://horde-sdk.readthedocs.io/en/latest/haidra-assets/docs/workers), [horde-worker-reGen](https://github.com/Haidra-Org/horde-worker-reGen)
+- [SwarmUI](https://github.com/mcmonkeyprojects/SwarmUI), [ComfyUI-Distributed](https://github.com/robertvoy/ComfyUI-Distributed)
+- LocalAI: [distributed mode](https://localai.io/docs/administration/distributed-mode/), [P2P](https://localai.io/features/distribute/), [image generation](https://localai.io/features/image-generation/)
+- [GPUStack](https://github.com/gpustack/gpustack), [Xinference internals](https://inference.readthedocs.io/en/latest/development/xinference_internals.html)
+- stable-diffusion.cpp: [repository](https://github.com/leejet/stable-diffusion.cpp), [sd-server README](https://github.com/leejet/stable-diffusion.cpp/blob/master/examples/server/README.md); [studio-worker](https://docs.rs/crate/studio-worker/latest)
+- Temporal: [external storage](https://docs.temporal.io/external-storage); [Hatchet](https://github.com/hatchet-dev/hatchet); Windmill: [agent workers](https://www.windmill.dev/docs/core_concepts/agent_workers); [Kelpie](https://docs.salad.com/container-engine/how-to-guides/job-processing/kelpie)
+- [AI Power Grid](https://github.com/AIPowerGrid/system-core), [Petals](https://github.com/bigscience-workshop/petals), [BOINC](https://boinc.berkeley.edu/), [GPUShare](https://github.com/Slaymish/GPUShare), [GPqUeue](https://github.com/bujol12/GPqUeue)
+
+## Lessons to carry into the public version
+
+- **Credit is a job's standard cost, not the time spent.** Otherwise slow GPUs earn the most (BOINC).
+- **Check results by redundancy**, with similarity rather than equality: the same seed on two GPUs doesn't give the same result bit for bit. Compare images by perceptual hash or embeddings, embeddings by cosine, text by similarity. Check new workers often and trusted ones seldom.
+- **Content safety decides whether a public image network survives.** AI Horde built its own filter against child sexual abuse material. Before opening, there must be prompt filters, output classifiers, a choice per worker of what it accepts, reports and bans.
+- **Workers see the inputs.** Private quests go only to trusted workers.
+- **Fake accounts farm reputation.** Give XP only for checked work, and limit new accounts.
+
+## Code to reuse
+
+The first plugin's engine already exists in another of the maintainer's projects and will be moved over. It is stable-diffusion.cpp through its C API, with the memory handling described above. The same project has:
+
+- model downloads that resume where they broke off;
+- a GPU lock, which tAIvern replaces;
+- a job runner, which becomes a quest giver.
+
+Agents on the maintainer's machine find where these are, and what each file holds, in `CLAUDE.local.md`, which isn't committed.
+
+## Conventions
+
+- **Long lines.** Don't break a statement across lines when the break shows no structure (constructor parameter lists, argument lists). The interesting part goes on the left.
+- **Identity by object reference** in code, not by string ids. No display-name fields on types: labels come from the class. On the wire, ids are needed, of course.
+- **No sentinel enum values** (`None`, `Empty`, `Default`) for absence: use a nullable field.
+- **Extend through providers and typed extension points**, with one entry point per pluggable part. The `IPlugin` plugins work this way.
+- **Tests** assert on values the test itself put in, never on copied content. Nothing is left to chance, the clock or test order.
+- **Generic examples.** Examples in docs and code are generic (`my-image-model`, "turn it into a watercolour"). They name no project and no model that anyone in particular runs.
+
+## Status
+
+- **2026-12-04:** the idea worked out, the name chosen, and CONTEXT.md, DESIGN.md and CLAUDE.md written. Nothing built yet. The repository has no commits and no remote.
+- **2026-12-04, later:** four points settled with the maintainer (decisions 13–16): previews by hash, one quest at a time per worker, other programs' use of the GPU, and what an `llm.chat` quest is.
+- **2026-12-04, later still:** the names settled (decisions 12 and 17): patron for a person, peon for the worker, plain words in code, the API and packages, no theme word for a model, plugins named after their runtime, and `mesh.generate` for 3D.
+- **Next:** settle DESIGN.md's open questions with the maintainer, then do step 1 of its plan.
