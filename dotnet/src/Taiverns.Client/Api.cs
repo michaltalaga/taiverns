@@ -97,8 +97,8 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
         return response.Headers.ETag?.Tag ?? (response.Headers.TryGetValues("ETag", out var values) ? values.First() : "");
     }
 
-    /// <summary>Downloads a file the pool holds to <paramref name="destination"/>, and checks its sha256 before it takes the name.</summary>
-    public Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation) => Downloads.FetchAsync(http, () => Request(HttpMethod.Get, PoolPath($"/files/{sha256}?redirect=1")), sha256, destination, cancellation);
+    /// <summary>Downloads a file the pool holds to <paramref name="destination"/>, and checks its sha256 before it takes the name. <paramref name="progress"/> hears the bytes on disk as they come.</summary>
+    public Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation, Action<long>? progress = null) => Downloads.FetchAsync(http, () => Request(HttpMethod.Get, PoolPath($"/files/{sha256}?redirect=1")), sha256, destination, cancellation, progress);
 
     public async Task<ClientWebSocket> ConnectAsync(string path, CancellationToken cancellation)
     {

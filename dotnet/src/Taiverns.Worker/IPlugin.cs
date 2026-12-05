@@ -55,7 +55,9 @@ public interface IJobContext
 public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFile> Files, JsonNode? Defaults = null)
 {
     /// <summary>"name@version", as the record has it.</summary>
-    public string Id => $"{Name}@{Version}";
+    public string Id => IdOf(Name, Version);
+
+    public static string IdOf(string name, int version) => $"{name}@{version}";
 
     /// <summary>Whether two hold the same files: a worker knows a model by its files, whichever pool named it.</summary>
     public bool SameFiles(ModelFiles other) => Files.Select(file => file.Sha256).Order(StringComparer.Ordinal).SequenceEqual(other.Files.Select(file => file.Sha256).Order(StringComparer.Ordinal));

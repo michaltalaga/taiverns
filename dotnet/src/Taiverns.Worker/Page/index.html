@@ -1,0 +1,500 @@
+<!doctype html>
+<!--
+    The peon's page (DESIGN.md, "The peon's page"): what this machine's peon is doing, served by its watchdog on localhost.
+    One file, no build: the worker embeds it. It listens to /events and draws the board; the theme's words are for here.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peon</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='8' width='17' height='20' rx='3' fill='%23b8701c'/%3E%3Cpath d='M22 12h3a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3' fill='none' stroke='%23b8701c' stroke-width='3'/%3E%3Crect x='5' y='4' width='17' height='6' rx='3' fill='%23f3ece2' stroke='%23b8701c' stroke-width='1.5'/%3E%3C/svg%3E">
+<style>
+:root {
+    --bg: #faf6f0;
+    --surface: #ffffff;
+    --surface-2: #f3ece2;
+    --border: #e4d8c8;
+    --text: #2a2018;
+    --muted: #7a6b5b;
+    --accent: #b8701c;
+    --waiting: #a86a0b;
+    --waiting-bg: #fbefd9;
+    --active: #1f6fb2;
+    --active-bg: #e3eef9;
+    --good: #237a3e;
+    --good-bg: #e2f3e6;
+    --bad: #b8382e;
+    --bad-bg: #fbe5e2;
+    --quiet: #7a6f63;
+    --quiet-bg: #eee8df;
+    --track: #ece3d6;
+    --shadow: 0 1px 2px rgb(60 40 20 / 0.06), 0 2px 8px rgb(60 40 20 / 0.05);
+    --radius: 12px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #15120f;
+        --surface: #1f1a15;
+        --surface-2: #2a231c;
+        --border: #3a3027;
+        --text: #f3ebe0;
+        --muted: #a89a8a;
+        --accent: #e7a34a;
+        --waiting: #e6b04f;
+        --waiting-bg: #3a2c14;
+        --active: #6cb4ee;
+        --active-bg: #182b3d;
+        --good: #6ccb88;
+        --good-bg: #183222;
+        --bad: #ef8a80;
+        --bad-bg: #3d1d1a;
+        --quiet: #a39788;
+        --quiet-bg: #2c261f;
+        --track: #332a21;
+        --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+    }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+h1, h2, h3 { line-height: 1.2; margin: 0; }
+h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 12px; }
+code, .mono { font-family: var(--mono); font-size: 13px; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+
+header.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+.mark { width: 40px; height: 40px; flex: none; }
+.who { flex: 1 1 260px; min-width: 0; }
+.who h1 { font-size: 22px; }
+.who p { margin: 2px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.big { font-size: 15px; padding: 6px 14px; }
+.tone-waiting { color: var(--waiting); background: var(--waiting-bg); }
+.tone-active { color: var(--active); background: var(--active-bg); }
+.tone-good { color: var(--good); background: var(--good-bg); }
+.tone-bad { color: var(--bad); background: var(--bad-bg); }
+.tone-quiet { color: var(--quiet); background: var(--quiet-bg); }
+.tone-active.pill::before { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .tone-active.pill::before { animation: none; } }
+
+.banner { display: none; margin-bottom: 16px; padding: 10px 14px; border-radius: var(--radius); background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+.banner.shown { display: block; }
+
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.card { grid-column: span 4; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+.card.wide { grid-column: span 8; }
+.card.full { grid-column: 1 / -1; }
+@media (max-width: 900px) { .card, .card.wide { grid-column: span 6; } }
+@media (max-width: 640px) { .card, .card.wide { grid-column: 1 / -1; } }
+
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.empty { color: var(--muted); margin: 0; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.row + .row { margin-top: 8px; }
+.stack > * + * { margin-top: 12px; }
+.label { font-weight: 600; overflow-wrap: anywhere; }
+
+.quest-title { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+.facts b { color: var(--text); font-weight: 600; }
+
+.phases { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 16px 0 4px; padding: 0; list-style: none; }
+.phases li { padding: 8px 6px 7px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; border-bottom: 3px solid transparent; }
+.phases li.past { color: var(--good); }
+.phases li.now { color: var(--active); background: var(--active-bg); border-bottom-color: var(--active); }
+@media (max-width: 480px) { .phases li { font-size: 11px; padding: 6px 2px; } }
+
+.bar { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; margin-top: 6px; }
+.bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.3s ease; }
+.bar.active > span { background: var(--active); }
+.bar.unknown > span { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .bar.unknown > span { animation: none; } }
+.meter + .meter { margin-top: 14px; }
+
+ul.plain { list-style: none; margin: 0; padding: 0; }
+ul.plain > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.kinds code { background: var(--surface-2); border-radius: 6px; padding: 1px 6px; font-size: 12px; }
+.error { color: var(--bad); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; margin: 0 -16px; padding: 0 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 10px 8px 0; white-space: nowrap; }
+td { padding: 8px 10px 8px 0; border-top: 1px solid var(--border); vertical-align: top; }
+td.why { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; min-width: 160px; }
+td.nowrap { white-space: nowrap; }
+
+.log-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.log-head h2 { margin: 0; flex: 1; }
+.log-head input { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); width: 200px; max-width: 100%; }
+#log { margin: 0; min-height: 80px; max-height: 420px; overflow: auto; background: var(--surface-2); border-radius: 8px; padding: 10px 12px; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+#log .at { color: var(--muted); margin-right: 8px; }
+#log .line.bad { color: var(--bad); }
+footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+    <header class="top">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="8" width="17" height="20" rx="3" fill="var(--accent)"/><path d="M22 12h3a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3" fill="none" stroke="var(--accent)" stroke-width="3"/><rect x="5" y="4" width="17" height="6" rx="3" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5"/></svg>
+        <div class="who">
+            <h1>This machine's peon</h1>
+            <p id="who">Waiting to hear from the peon…</p>
+        </div>
+        <span id="state" class="pill big tone-quiet" role="status">Starting</span>
+    </header>
+    <div id="lost" class="banner" role="alert">Lost touch with the peon's watchdog. Trying again…</div>
+    <main id="board" class="grid"></main>
+    <section class="card full" style="margin-top:16px">
+        <div class="log-head">
+            <h2>Log</h2>
+            <span id="log-count" class="muted small"></span>
+            <input id="log-filter" type="search" placeholder="Filter the log" aria-label="Filter the log">
+        </div>
+        <div id="log" tabindex="0" aria-label="The peon's log"></div>
+    </section>
+    <footer>Only this machine can open this page. It shows what the peon does and changes nothing.</footer>
+</div>
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The theme's words, for the API's plain values (DESIGN.md, "Words").
+
+const connections = {
+    connected: { label: "Connected", tone: "good" },
+    connecting: { label: "Connecting", tone: "waiting" },
+    disconnected: { label: "Disconnected", tone: "bad" },
+};
+const phases = [
+    ["downloading", "Fetch files"],
+    ["loading", "Load model"],
+    ["running", "Work"],
+    ["uploading", "Hand in loot"],
+    ["reporting", "Report"],
+];
+const outcomes = {
+    done: { label: "Done", tone: "good" },
+    failed: { label: "Failed", tone: "bad" },
+    stopped: { label: "Stopped", tone: "quiet" },
+    lost: { label: "Lost in a crash", tone: "bad" },
+};
+const stopReasons = {
+    cancelled: "Its quest giver called it off.",
+    timedOut: "It ran out of time.",
+    lost: "Its lease ran out, so the tAIvern took it back.",
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Drawing, with text always set as text, never as HTML: log lines and quests come from anywhere.
+
+function h(tag, props, ...children) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(props ?? {})) {
+        if (value === null || value === undefined || value === false) continue;
+        if (name === "class") element.className = value;
+        else if (name === "style") element.setAttribute("style", value);
+        else element.setAttribute(name, value === true ? "" : String(value));
+    }
+    for (const child of children.flat(Infinity)) {
+        if (child === null || child === undefined || child === false) continue;
+        element.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return element;
+}
+
+const pill = (label, tone, extra = "") => h("span", { class: `pill tone-${tone} ${extra}` }, label);
+const card = (title, size, ...body) => h("section", { class: `card ${size}` }, h("h2", {}, title), ...body);
+
+function meter(label, detail, fraction, style = "") {
+    const known = fraction !== null && Number.isFinite(fraction);
+    const width = known ? Math.max(0, Math.min(1, fraction)) * 100 : 0;
+    return h("div", { class: "meter" },
+        h("div", { class: "row" }, h("span", { class: "label" }, label), h("span", { class: "muted small" }, detail)),
+        h("div", { class: `bar ${style} ${known ? "" : "unknown"}`, role: "progressbar", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": known ? Math.round(width) : null }, h("span", { style: `width:${width}%` })));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Numbers and times, in words.
+
+let clockOffset = 0;
+const now = () => Date.now() + clockOffset;
+const ms = (iso) => Date.parse(iso);
+
+function bytes(count) {
+    if (count === null || count === undefined) return "?";
+    const units = ["bytes", "KB", "MB", "GB", "TB"];
+    let value = count, unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+    return `${unit === 0 ? value : value.toFixed(value < 10 ? 2 : value < 100 ? 1 : 0)} ${units[unit]}`;
+}
+
+const gb = (value) => value === null || value === undefined ? "?" : `${value.toFixed(value < 10 ? 1 : 0)} GB`;
+
+function duration(milliseconds) {
+    const seconds = Math.max(0, Math.round(milliseconds / 1000));
+    if (seconds < 60) return `${seconds} s`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return `${hours} h ${minutes % 60} min`;
+    return `${Math.floor(hours / 24)} days`;
+}
+
+const since = (iso) => duration(now() - ms(iso));
+const ago = (iso) => `${since(iso)} ago`;
+const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const shortId = (id) => id.length > 14 ? `${id.slice(0, 12)}…` : id;
+// A crash's exit code: Windows' are NTSTATUS values, which read best in hex.
+const exitCode = (code) => code < 0 || code > 0xffff ? `0x${(code >>> 0).toString(16).toUpperCase().padStart(8, "0")}` : String(code);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The board.
+
+let board = null;
+
+// How fast the file being downloaded comes, smoothed over the states that report it; null until known, or once it stalls.
+const speed = { sha256: null, bytes: 0, at: 0, perSecond: null };
+
+function measure(download) {
+    const at = Date.now();
+    if (download === null || download.sha256 !== speed.sha256 || download.bytes < speed.bytes) {
+        Object.assign(speed, { sha256: download?.sha256 ?? null, bytes: download?.bytes ?? 0, at, perSecond: null });
+        return;
+    }
+    const seconds = (at - speed.at) / 1000;
+    if (download.bytes > speed.bytes && seconds >= 1) {
+        const latest = (download.bytes - speed.bytes) / seconds;
+        speed.perSecond = speed.perSecond === null ? latest : speed.perSecond * 0.7 + latest * 0.3;
+        Object.assign(speed, { bytes: download.bytes, at });
+    } else if (seconds > 10) {
+        speed.perSecond = null;
+    }
+}
+
+function headline(state) {
+    const worker = state.worker;
+    if (state.runningSince === null) {
+        if (state.restartAt !== null) return { label: `Crashed; up again in ${duration(ms(state.restartAt) - now())}`, tone: "bad" };
+        return state.runs === 0 ? { label: "Starting", tone: "quiet" } : { label: "Not running", tone: "quiet" };
+    }
+    if (worker === null) return { label: "Starting", tone: "quiet" };
+    if (worker.job !== null) return { label: "On a quest", tone: "active" };
+    if (worker.pools.some((pool) => pool.state === "connected")) return { label: "Waiting for a quest", tone: "good" };
+    return { label: "Connecting", tone: "waiting" };
+}
+
+function questCard(state) {
+    const worker = state.worker;
+    const job = worker?.job ?? null;
+    if (job === null) {
+        const waiting = state.runningSince === null ? "The peon isn't running."
+            : worker === null ? "The peon is starting."
+            : `Waiting for one from ${worker.pools.map((pool) => pool.pool).join(", ")}.`;
+        return card("Quest", "wide", h("p", { class: "empty" }, "No quest in hand. ", waiting));
+    }
+    const current = phases.findIndex(([phase]) => phase === job.phase);
+    const steps = h("ol", { class: "phases", "aria-label": "Where the quest is" }, phases.map(([phase, label], index) =>
+        h("li", { class: index < current ? "past" : index === current ? "now" : "", "aria-current": index === current ? "step" : null }, label)));
+    const detail = [];
+    if (job.download !== null) {
+        const download = job.download;
+        const what = download.role === null ? "An input file" : `The model's ${download.role}`;
+        const size = download.size;
+        const rate = speed.sha256 === download.sha256 ? speed.perSecond : null;
+        const pace = rate === null ? "" : `, ${bytes(rate)}/s${size === null ? "" : `, ${duration((size - download.bytes) / rate * 1000)} left`}`;
+        detail.push(meter(what, `${bytes(download.bytes)}${size === null ? "" : ` of ${bytes(size)}`}${pace}`, size ? download.bytes / size : null, "active"));
+    }
+    if (job.phase === "running" && job.progress !== null) {
+        const progress = job.progress;
+        const fraction = progress.step !== null && progress.steps ? progress.step / progress.steps : null;
+        const count = progress.step === null ? "" : progress.steps === null ? `step ${progress.step}` : `step ${progress.step} of ${progress.steps}`;
+        detail.push(meter(progress.stage ?? "Working", count, fraction, "active"));
+        if (progress.message) detail.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, progress.message));
+    } else if (job.phase === "running") {
+        detail.push(meter("Working", "", null, "active"));
+    }
+    return card("Quest", "wide",
+        h("div", { class: "quest-title" }, h("code", { class: "mono", style: "font-size:inherit" }, job.kind)),
+        h("ul", { class: "facts" },
+            h("li", {}, "tAIvern ", h("b", {}, job.pool)),
+            job.model === null ? null : h("li", {}, "model ", h("b", {}, job.model)),
+            h("li", {}, "quest ", h("b", { title: job.id }, shortId(job.id))),
+            job.attempt > 1 ? h("li", {}, "attempt ", h("b", {}, job.attempt)) : null,
+            h("li", {}, "for ", h("b", {}, since(job.startedAt)))),
+        steps,
+        h("p", { class: "muted small", style: "margin:0 0 10px" }, `${phases[current]?.[1] ?? job.phase} for ${since(job.phaseStartedAt)}`),
+        detail);
+}
+
+function poolsCard(worker) {
+    if (worker === null) return card("tAIverns", "", h("p", { class: "empty" }, "Not known until the peon runs."));
+    return card("tAIverns", "", h("ul", { class: "plain" }, worker.pools.map((pool) => {
+        const look = connections[pool.state] ?? { label: pool.state, tone: "quiet" };
+        return h("li", {},
+            h("div", { class: "row" }, h("span", { class: "label" }, pool.pool), pill(look.label, look.tone)),
+            h("div", { class: "muted small" }, `for ${since(pool.since)}`),
+            pool.error ? h("div", { class: "error" }, pool.state === "connected" ? `Last dropped: ${pool.error}` : pool.error) : null);
+    })), h("p", { class: "muted small", style: "margin:12px 0 0" }, "Server: ", h("span", { class: "mono" }, worker.server)));
+}
+
+function machineCard(worker) {
+    if (worker === null) return card("Machine", "", h("p", { class: "empty" }, "Not known until the peon runs."));
+    const machine = worker.machine;
+    const used = (total, free) => free === null ? null : (total - free) / total;
+    return card("Machine", "",
+        machine.gpus.length === 0 ? h("p", { class: "empty", style: "margin-bottom:14px" }, "No GPU found.") : null,
+        machine.gpus.map((gpu) => meter(gpu.name, gpu.vramFreeGb === null ? `${gb(gpu.vramTotalGb)} of VRAM` : `${gb(gpu.vramFreeGb)} free of ${gb(gpu.vramTotalGb)}`, used(gpu.vramTotalGb, gpu.vramFreeGb))),
+        meter("RAM", `${gb(machine.ramFreeGb)} free of ${gb(machine.ramTotalGb)}`, used(machine.ramTotalGb, machine.ramFreeGb)),
+        machine.gpus.length === 0 ? null : h("div", { class: "kinds" }, [...new Set(machine.gpus.flatMap((gpu) => gpu.backends))].map((backend) => h("code", {}, backend))));
+}
+
+function modelCard(worker) {
+    if (worker === null) return card("Model", "", h("p", { class: "empty" }, "Not known until the peon runs."));
+    return card("Model and cache", "",
+        worker.loaded === null
+            ? h("p", { class: "empty" }, "No model loaded.")
+            : h("div", {}, h("div", { class: "label" }, worker.loaded.id), h("div", { class: "muted small" }, `loaded by ${worker.loaded.plugin}`)),
+        h("div", { style: "margin-top:14px" }, meter("Cache", `${bytes(worker.cache.usedBytes)} of ${bytes(worker.cache.budgetBytes)}`, worker.cache.usedBytes / worker.cache.budgetBytes)),
+        h("p", { class: "muted small", style: "margin:6px 0 0" }, worker.cachedFiles === 1 ? "1 model file" : `${worker.cachedFiles} model files`));
+}
+
+function pluginsCard(worker) {
+    if (worker === null) return card("Plugins", "", h("p", { class: "empty" }, "Not known until the peon runs."));
+    if (worker.plugins.length === 0) return card("Plugins", "", h("p", { class: "empty" }, "None turned on: this peon takes no quests. Turn one on with --plugin."));
+    return card("Plugins", "", h("ul", { class: "plain" }, worker.plugins.map((plugin) =>
+        h("li", {}, h("div", { class: "row" }, h("span", { class: "label" }, plugin.name), h("span", { class: "muted small" }, `v${plugin.version}`)),
+            h("div", { class: "kinds" }, plugin.kinds.map((kind) => h("code", {}, kind)))))));
+}
+
+function watchdogCard(state) {
+    if (!state.watched) return card("Watchdog", "", h("p", { class: "empty" }, "None: started with --no-watchdog, so the system starts the peon again after a crash."));
+    const runs = state.runs === 1 ? "Started once" : `Started ${state.runs} times`;
+    return card("Watchdog", "",
+        h("div", { class: "row" }, h("span", { class: "label" }, runs), h("span", { class: "muted small" }, `watching for ${since(state.startedAt)}`)),
+        state.runningSince === null ? null : h("div", { class: "muted small" }, `This run: ${since(state.runningSince)}`),
+        state.crashes.length === 0
+            ? h("p", { class: "empty", style: "margin-top:12px" }, "No crashes.")
+            : h("ul", { class: "plain", style: "margin-top:12px" }, state.crashes.slice(0, 5).map((crash) =>
+                h("li", {}, h("div", { class: "row" }, h("span", { class: "label" }, `Crashed ${ago(crash.at)}`), pill(exitCode(crash.exitCode), "bad")),
+                    h("div", { class: "muted small" }, `after running ${duration(ms(crash.at) - ms(crash.startedAt))}`, crash.jobId === null ? "" : `, on quest ${shortId(crash.jobId)}`)))),
+        state.crashes.length > 5 ? h("p", { class: "muted small", style: "margin:8px 0 0" }, `and ${state.crashes.length - 5} more`) : null);
+}
+
+function questsCard(state) {
+    if (state.jobs.length === 0) return card("Recent quests", "full", h("p", { class: "empty" }, "None yet."));
+    return card("Recent quests", "full", h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Ended", "Quest", "tAIvern", "Model", "Outcome", "Took", ""].map((title) => h("th", {}, title)))),
+        h("tbody", {}, state.jobs.map((job) => {
+            const look = outcomes[job.outcome] ?? { label: job.outcome, tone: "quiet" };
+            const why = job.outcome === "stopped" ? (stopReasons[job.reason] ?? job.reason) : job.reason;
+            return h("tr", {},
+                h("td", { class: "nowrap", title: clock(job.endedAt) }, ago(job.endedAt)),
+                h("td", {}, h("code", {}, job.kind), h("div", { class: "muted small", title: job.id }, shortId(job.id), job.attempt > 1 ? `, attempt ${job.attempt}` : "")),
+                h("td", {}, job.pool),
+                h("td", {}, job.model ?? h("span", { class: "muted" }, "none")),
+                h("td", {}, pill(look.label, look.tone)),
+                h("td", { class: "nowrap" }, duration(ms(job.endedAt) - ms(job.startedAt))),
+                h("td", { class: "why" }, why ?? ""));
+        })))));
+}
+
+function draw() {
+    if (board === null) return;
+    const state = board;
+    const worker = state.worker;
+    const look = headline(state);
+    const pillElement = document.getElementById("state");
+    pillElement.textContent = look.label;
+    pillElement.className = `pill big tone-${look.tone}`;
+    document.title = `Peon: ${look.label}`;
+    document.getElementById("who").textContent = worker === null
+        ? "Waiting to hear from the peon…"
+        : `taiverns worker ${worker.workerVersion}, serving ${worker.pools.map((pool) => pool.pool).join(", ")}`;
+    document.getElementById("board").replaceChildren(
+        questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(worker), watchdogCard(state), questsCard(state));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The log: lines are added, never redrawn, and it follows the newest unless scrolled up.
+
+const logElement = document.getElementById("log");
+const filterElement = document.getElementById("log-filter");
+const lines = [];
+const MostLines = 1000;
+
+function lineElement(line) {
+    const bad = /fail|crash|refused|error|didn't/i.test(line.text);
+    return h("div", { class: bad ? "line bad" : "line" }, h("span", { class: "at" }, clock(line.at)), line.text);
+}
+
+function matches(line) {
+    const filter = filterElement.value.trim().toLowerCase();
+    return filter === "" || line.text.toLowerCase().includes(filter);
+}
+
+function addLines(added) {
+    const following = logElement.scrollHeight - logElement.scrollTop - logElement.clientHeight < 24;
+    for (const line of added) {
+        lines.push(line);
+        if (matches(line)) logElement.append(lineElement(line));
+    }
+    while (lines.length > MostLines) lines.shift();
+    while (logElement.childElementCount > MostLines) logElement.firstElementChild.remove();
+    countLines();
+    if (following) logElement.scrollTop = logElement.scrollHeight;
+}
+
+function redrawLog() {
+    logElement.replaceChildren(...lines.filter(matches).map(lineElement));
+    countLines();
+    logElement.scrollTop = logElement.scrollHeight;
+}
+
+function countLines() {
+    const shown = logElement.childElementCount;
+    document.getElementById("log-count").textContent = shown === lines.length ? `${lines.length} lines` : `${shown} of ${lines.length} lines`;
+}
+
+filterElement.addEventListener("input", redrawLog);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Listening: the server sends the state and the new log lines at once, then at each change. A stream that drops comes
+// back by itself, and starts the log over.
+
+function listen() {
+    const events = new EventSource("events");
+    events.addEventListener("open", () => {
+        document.getElementById("lost").classList.remove("shown");
+        lines.length = 0;
+        redrawLog();
+    });
+    events.addEventListener("state", (event) => {
+        board = JSON.parse(event.data);
+        clockOffset = ms(board.now) - Date.now();
+        measure(board.worker?.job?.download ?? null);
+        draw();
+    });
+    events.addEventListener("log", (event) => addLines(JSON.parse(event.data)));
+    events.addEventListener("error", () => document.getElementById("lost").classList.add("shown"));
+}
+
+listen();
+// Times on the page count on between changes.
+setInterval(draw, 1000);
+</script>
+</body>
+</html>

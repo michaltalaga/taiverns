@@ -80,6 +80,65 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_worker_shows_the_job_in_hand_and_its_progress_then_how_it_ended()
+    {
+        var (patron, pool, client) = await NewPoolAsync("status");
+        var heard = new RecordingSink();
+        var worker = await patron.StartWorkerWithStatusAsync(heard, pool);
+        workers.Add(worker);
+        var model = await AddTestModelAsync(client);
+
+        var steps = 4;
+        var job = await client.PostAsync(TestPlugin.Kind, new { steps, stepMs = 400 }, [], new JobOptions(Model: model.Name), Cancellation);
+        var running = worker.Worker.Status().Job;
+        while (running is not { Phase: JobPhase.Running, Progress: not null })
+        {
+            await Task.Delay(50, Cancellation);
+            running = worker.Worker.Status().Job;
+        }
+        await job.ResultAsync(Cancellation);
+        EndedJob? ended;
+        while ((ended = heard.Ended.FirstOrDefault(each => each.Id == job.Id)) is null) await Task.Delay(50, Cancellation);
+
+        Assert.Equal((pool, job.Id, ModelId(model)), (running.Pool, running.Id, running.Model));
+        Assert.Equal(steps, running.Progress.Steps);
+        Assert.Equal(JobOutcome.Done, ended.Outcome);
+        var after = worker.Worker.Status();
+        Assert.Null(after.Job);
+        Assert.Equal(ModelId(model), after.Loaded!.Id);
+        Assert.Equal([ConnectionState.Connected], after.Pools.Select(status => status.State));
+        Assert.Contains(heard.Statuses, status => status.Job?.Id == job.Id);
+    }
+
+    [Fact]
+    public async Task A_job_its_quest_giver_cancels_ends_as_stopped_on_the_worker()
+    {
+        var (patron, pool, client) = await NewPoolAsync("stopped");
+        var heard = new RecordingSink();
+        var worker = await patron.StartWorkerWithStatusAsync(heard, pool);
+        workers.Add(worker);
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 50, stepMs = 200 }, [], cancellation: Cancellation);
+        while (worker.Worker.Status().Job is not { Phase: JobPhase.Running }) await Task.Delay(50, Cancellation);
+        await job.CancelAsync(Cancellation);
+        EndedJob? ended;
+        while ((ended = heard.Ended.FirstOrDefault(each => each.Id == job.Id)) is null) await Task.Delay(50, Cancellation);
+
+        Assert.Equal(JobOutcome.Stopped, ended.Outcome);
+        Assert.NotNull(ended.Reason);
+    }
+
+    private sealed class RecordingSink : IStatusSink
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<WorkerStatus> Statuses { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<EndedJob> Ended { get; } = new();
+
+        public void Log(LogLine line) { }
+        public void Status(WorkerStatus status) => Statuses.Enqueue(status);
+        public void JobEnded(EndedJob job) => Ended.Enqueue(job);
+    }
+
+    [Fact]
     public async Task A_model_already_loaded_is_not_loaded_again()
     {
         var (patron, pool, client) = await NewPoolAsync("one model");

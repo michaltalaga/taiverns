@@ -1,5 +1,5 @@
 // The command, taiverns:
-//   taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache <folder>] [--cache-gb <n>] [--no-watchdog]
+//   taiverns worker --server https://… --key … --pool … [--pool …] [--plugin …] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 //   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 // The worker runs with a worker key. Models are added with the tAIvern's owner's account key or one of the owner's quest giver keys: a
@@ -8,27 +8,33 @@
 // from HF_TOKEN.
 // By default taiverns worker is the peon's watchdog: it runs the peon as a child process, started with --watched, and starts
 // it again whenever it crashes. --no-watchdog runs the peon in this process, for a machine where the system restarts it.
+// The peon's page, at http://localhost:8790 unless --ui-port gives another port and off with --no-ui, is served by the
+// watchdog, so that it outlives the peon's crashes; the peon tells it what it does over a pipe the watchdog names to it
+// with --status-pipe. Under --no-watchdog the peon serves its page itself.
 
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Taiverns.Client;
 using Taiverns.Worker;
+using Taiverns.Worker.Page;
 using Taiverns.Worker.Plugins;
 
 const string usage = """
     Usage:
-      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>] [--cache-gb <n>] [--no-watchdog]
+      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
     The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN.
+    The peon's page is at http://localhost:<ui port>, 8790 unless --ui-port gives another; --no-ui turns it off.
     """;
 
 if (args.Length == 0) return Fail();
-// The watchdog's flags take no value; the other options all take one.
+// The flags take no value; the other options all take one.
 var watchdog = !args.Contains("--no-watchdog") && !args.Contains("--watched");
 var watched = args.Contains("--watched");
-var line = args.Where(argument => argument is not ("--no-watchdog" or "--watched")).ToArray();
+var noUi = args.Contains("--no-ui");
+var line = args.Where(argument => argument is not ("--no-watchdog" or "--watched" or "--no-ui")).ToArray();
 if (line.Length == 0) return Fail();
 var command = line[0] == "model" && line.Length > 1 ? $"model {line[1]}" : line[0];
 var options = new Dictionary<string, List<string>>();
@@ -58,8 +64,10 @@ async Task<int> WorkerAsync()
 {
     var pools = All("--pool");
     if (pools.Count == 0) return Fail();
-    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--cache", "--cache-gb"]).ToList();
+    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--cache", "--cache-gb", "--ui-port", StatusPipe.Option]).ToList();
     if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
+    var uiPort = StatusPage.DefaultPort;
+    if (One("--ui-port") is { } port && (!int.TryParse(port, out uiPort) || uiPort is < 1 or > 65535)) return Fail($"--ui-port takes a port, 1 to 65535, not {port}.");
     var cache = One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "taiverns", "worker"));
     var available = BuiltInPlugins.All.Select(create => create()).ToDictionary(PluginNames.Of);
     var unknown = All("--plugin").Where(name => !available.ContainsKey(name)).ToList();
@@ -70,10 +78,33 @@ async Task<int> WorkerAsync()
         UrlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null,
     };
     if (One("--cache-gb") is { } gb) workerOptions = workerOptions with { CacheBudgetBytes = (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) };
-    void Log(string text) => Console.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {text}");
+    // Log lines go to the console and, once there is one, to the page's board or the watchdog's pipe.
+    IStatusSink? status = null;
+    void Log(string text)
+    {
+        var at = DateTimeOffset.Now;
+        Console.WriteLine($"{at:HH:mm:ss} {text}");
+        status?.Log(new LogLine(at, text));
+    }
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
+
+    // A page that doesn't open, as when another peon on the machine has the port, leaves the peon running without one.
+    async Task<StatusPage?> OpenPageAsync(StatusBoard board)
+    {
+        try
+        {
+            var page = await StatusPage.StartAsync(board, uiPort, stop.Token);
+            Log($"The peon's page: {page.Url}");
+            return page;
+        }
+        catch (IOException error)
+        {
+            Log($"The peon's page didn't open: {error.Message} Give it another port with --ui-port, or none with --no-ui.");
+            return null;
+        }
+    }
 
     if (watchdog)
     {
@@ -82,12 +113,33 @@ async Task<int> WorkerAsync()
         var self = Path.GetFileNameWithoutExtension(host) == "dotnet" ? [typeof(TaivernsWorker).Assembly.Location] : Array.Empty<string>();
         var childArguments = self.Concat(args).Append("--watched").ToList();
         Console.WriteLine($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.");
-        return await new Watchdog(token => Watchdog.RunProcessAsync(host, childArguments, TimeSpan.FromSeconds(10), token), Log).RunAsync(stop.Token);
+        var board = noUi ? null : new StatusBoard(watched: true);
+        status = board;
+        await using var watchdogPage = board is null ? null : await OpenPageAsync(board);
+        var peon = new Watchdog(async token =>
+        {
+            board?.PeonStarted();
+            var exitCode = await Watchdog.RunProcessAsync(host, childArguments, TimeSpan.FromSeconds(10), token, board);
+            board?.PeonExited(exitCode);
+            return exitCode;
+        }, Log, wait: (delay, token) =>
+        {
+            board?.Restarting(delay);
+            return Task.Delay(delay, token);
+        });
+        return await peon.RunAsync(stop.Token);
     }
     if (watched) Watchdog.StopWhenInputCloses(stop);
 
+    // Watched, the peon tells its watchdog over the pipe it names; on its own, it serves its page itself.
+    await using var pipe = One(StatusPipe.Option) is { } pipeName ? await ConnectPipeAsync(pipeName, stop.Token) : null;
+    var ownBoard = pipe is null && !watched && !noUi ? new StatusBoard(watched: false) : null;
+    ownBoard?.PeonStarted();
+    status = (IStatusSink?)pipe ?? ownBoard;
+    await using var ownPage = ownBoard is null ? null : await OpenPageAsync(ownBoard);
+
     using var probe = new SystemMachineProbe(Log);
-    var worker = new TaivernsWorker(workerOptions, All("--plugin").Select(name => available[name]), probe, log: Log);
+    var worker = new TaivernsWorker(workerOptions, All("--plugin").Select(name => available[name]), probe, log: Log, status: status);
     var machine = probe.Describe();
     Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM.")));
     if (worker.Plugins.Count == 0) Console.WriteLine("No plugins are turned on: this worker will take no jobs.");
@@ -127,6 +179,19 @@ async Task<int> AddModelAsync(bool local)
     }
     Console.WriteLine(JsonSerializer.Serialize(added, new JsonSerializerOptions(Wire.Json) { WriteIndented = true }));
     return 0;
+}
+
+static async Task<StatusPipeWriter?> ConnectPipeAsync(string name, CancellationToken stop)
+{
+    try
+    {
+        return await StatusPipe.ConnectAsync(name, stop);
+    }
+    catch (Exception error) when (error is TimeoutException or IOException)
+    {
+        Console.Error.WriteLine($"The peon couldn't reach its watchdog's page ({error.Message}); it runs without telling it.");
+        return null;
+    }
 }
 
 int Fail(string? message = null)

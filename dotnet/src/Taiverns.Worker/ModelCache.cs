@@ -46,8 +46,9 @@ public sealed class ModelCache
     /// <summary>
     /// The file, downloaded first if the cache lacks it: from <paramref name="request"/>, tried again from where it broke
     /// off. Files in <paramref name="keep"/> are not evicted to make room. Returns the file and whether it was downloaded.
+    /// <paramref name="progress"/> hears how many of the file's bytes are on disk as they come.
     /// </summary>
-    public async Task<(FileInfo File, bool Downloaded)> EnsureAsync(string sha256, long size, Func<HttpRequestMessage> request, HttpClient http, IReadOnlySet<string> keep, CancellationToken cancellation, int tries = 3)
+    public async Task<(FileInfo File, bool Downloaded)> EnsureAsync(string sha256, long size, Func<HttpRequestMessage> request, HttpClient http, IReadOnlySet<string> keep, CancellationToken cancellation, int tries = 3, Action<long>? progress = null)
     {
         var path = PathOf(sha256);
         if (path.Exists)
@@ -60,7 +61,7 @@ public sealed class ModelCache
         {
             try
             {
-                await Downloads.FetchAsync(http, request, sha256, path, cancellation);
+                await Downloads.FetchAsync(http, request, sha256, path, cancellation, progress);
                 break;
             }
             catch (Exception error) when (attempt < tries && error is HttpRequestException or IOException && !cancellation.IsCancellationRequested) { }
