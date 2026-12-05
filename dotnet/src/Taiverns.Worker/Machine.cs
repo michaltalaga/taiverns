@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Taiverns.Worker.Gpus;
 
 namespace Taiverns.Worker;
@@ -21,10 +22,11 @@ public interface IMachineProbe
 }
 
 /// <summary>
-/// The machine as found: RAM from the runtime and, on Linux, /proc/meminfo; GPUs from each <see cref="IGpuSource"/>, NVIDIA's
-/// through NVML first and the others through Vulkan. A source whose library is missing, or fails, finds nothing.
+/// The machine as found: RAM from GlobalMemoryStatusEx on Windows, from /proc/meminfo on Linux, and from the runtime elsewhere;
+/// GPUs from each <see cref="IGpuSource"/>, NVIDIA's through NVML first and the others through Vulkan. A source whose library
+/// is missing, or fails, finds nothing.
 /// </summary>
-public sealed class SystemMachineProbe : IMachineProbe, IDisposable
+public sealed unsafe partial class SystemMachineProbe : IMachineProbe, IDisposable
 {
     internal const double Gb = 1024d * 1024 * 1024;
 
@@ -41,25 +43,52 @@ public sealed class SystemMachineProbe : IMachineProbe, IDisposable
     public Machine Describe()
     {
         var free = Free();
-        return new(gpus.Select((found, index) => found.Gpu with { VramFreeGb = free.VramGb[index] }).ToList(), Math.Round(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / Gb, 1), free.RamGb);
+        return new(gpus.Select((found, index) => found.Gpu with { VramFreeGb = free.VramGb[index] }).ToList(), Math.Round(Ram().Total / Gb, 1), free.RamGb);
     }
 
-    public FreeMemory Free() => new(Math.Round(FreeRamBytes() / Gb, 1), sources.SelectMany(source => source.FreeVramGb()).ToList());
+    public FreeMemory Free() => new(Math.Round(Ram().Free / Gb, 1), sources.SelectMany(source => source.FreeVramGb()).ToList());
 
     public void Dispose()
     {
         foreach (var source in sources) source.Dispose();
     }
 
-    private static double FreeRamBytes()
+    /// <summary>
+    /// The machine's RAM in bytes, and how much of it is free now. Windows gives both in one call. The runtime's figures, the last
+    /// resort for what is free, describe the last garbage collection: before the first one, nothing is in use.
+    /// </summary>
+    private static (double Total, double Free) Ram()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            var status = new MemoryStatus { Length = (uint)sizeof(MemoryStatus) };
+            if (GlobalMemoryStatusEx(&status) != 0) return (status.TotalPhys, status.AvailPhys);
+        }
+        var runtime = GC.GetGCMemoryInfo();
         if (OperatingSystem.IsLinux())
         {
             var line = File.ReadLines("/proc/meminfo").FirstOrDefault(line => line.StartsWith("MemAvailable:", StringComparison.Ordinal));
-            if (line is not null) return double.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], CultureInfo.InvariantCulture) * 1024;
+            if (line is not null) return (runtime.TotalAvailableMemoryBytes, double.Parse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], CultureInfo.InvariantCulture) * 1024);
         }
-        var memory = GC.GetGCMemoryInfo();
-        return memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes;
+        return (runtime.TotalAvailableMemoryBytes, runtime.TotalAvailableMemoryBytes - runtime.MemoryLoadBytes);
+    }
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int GlobalMemoryStatusEx(MemoryStatus* status);
+
+    /// <summary>Windows' MEMORYSTATUSEX: physical memory, the page file and virtual address space, in bytes.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhys;
+        public ulong AvailPhys;
+        public ulong TotalPageFile;
+        public ulong AvailPageFile;
+        public ulong TotalVirtual;
+        public ulong AvailVirtual;
+        public ulong AvailExtendedVirtual;
     }
 }
 
