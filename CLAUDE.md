@@ -66,9 +66,13 @@ The docs hold the why and the design, not progress. What is built is what the co
 
 ## Git
 
-Commit when the maintainer or a hook asks for it.
+By default, work goes on a new branch in a worktree of its own, and is merged into `main` locally when it is done, with no pull request. A small fix may still go straight on `main`.
 
-Where the work goes is decided case by case, and each of these is allowed:
-
-- most work, on a new branch in a worktree of its own, which then reaches `main` through a pull request or a merge;
-- small fixes, straight on `main`.
+- **When the work is done and its checks pass,** commit it on its branch and merge it into `main`, without asking first.
+- **Stop and ask the maintainer only when something really needs them:**
+  - a check that fails, or can't be run;
+  - a conflict with `main` that takes judgement;
+  - a question the docs leave open, or a settled decision to reopen;
+  - anything hard to undo.
+- **The merge stays local.** Push, or open a pull request, only when the maintainer asks.
+- **Once merged,** remove the worktree and its branch.
