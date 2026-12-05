@@ -284,7 +284,7 @@ public interface IPlugin
   - A tool that is only a program (COLMAP, OpenMVS) is started by its plugin. To the peon, that plugin looks like any other.
 - **Native libraries can clash** where two plugins bring the same library at different versions: stable-diffusion.cpp and llama.cpp both ship `ggml`. Each plugin links its own copy statically, or the DLLs are renamed.
 - **A crash ends the whole peon**, since its plugins share its process: a native access violation can't be caught in .NET.
-  - The watchdog starts it again. `taiverns worker` is the watchdog: it runs the peon as a child process (the same program, with `--watched`) and starts it again whenever it ends with any exit code but 0, after 1 second, then twice as long after each crash in a row, up to a minute, and back to 1 second after a run of 5 minutes. It tells the peon to stop by closing the peon's standard input, so the peon also stops when the watchdog is killed. `--no-watchdog` runs the peon in the command's own process, for a machine where the system restarts it (a Windows service, systemd, Docker's restart policy).
+  - The watchdog starts it again. `taiverns worker` is the watchdog: it runs the peon as a child process (the same program, with `--watched`) and starts it again whenever it ends with any exit code but 0, after 1 second, then twice as long after each crash in a row, up to a minute, and back to 1 second after a run of 5 minutes. It tells the peon to stop by closing the peon's standard input, so the peon also stops when the watchdog is killed. It also serves the peon's page (below). `--no-watchdog` runs the peon in the command's own process, for a machine where the system restarts it (a Windows service, systemd, Docker's restart policy).
   - The lease brings the quest back.
   - The rule of two crashes stops a bad quest from going round.
 - **What it reports** with each heartbeat:
@@ -297,8 +297,32 @@ public interface IPlugin
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
-- **The command:** `taiverns worker --server https://… --key … --pool … --plugin … [--no-watchdog]` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
+- **The command:** `taiverns worker --server https://… --key … --pool … --plugin … [--no-watchdog]` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. `--ui-port` gives the peon's page another port than 8790, and `--no-ui` turns it off. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
 - **Stopping it is pulling the plug.** Its connections drop and its quest is not reported: the lease brings the quest back for another peon. A graceful stop, which finishes the quest first, can come later.
+
+### The peon's page
+
+Each peon has a page of its own, for whoever sits at its machine, which shows what the peon is doing as it happens (CONTEXT.md, decision 37). The tAIvern's dashboard shows every peon from anywhere; this page shows one peon from its own machine, in more detail, and through its crashes.
+
+- **What it shows:**
+  - the quest in hand: its kind, tAIvern, model and attempt; where it is (fetching files, loading the model, working, handing in the loot, reporting) and for how long; the file it is downloading, how fast and how long is left; and the plugin's latest progress;
+  - its connection to each tAIvern, and why it last dropped;
+  - the machine: each GPU's VRAM and the RAM, free and total;
+  - the model loaded, and how full the cache is;
+  - its plugins, with their versions and kinds;
+  - the watchdog: how many times it started the peon, and each crash, with its exit code and the quest it was on;
+  - the quests it ended, newest first: done, failed, stopped (and why), or lost in a crash;
+  - its log.
+- **The watchdog serves it,** so it outlives the peon's crashes.
+  - The peon tells its watchdog what it is doing over a named pipe that only the same user can open. The watchdog opens the pipe before it starts the peon, and names it to the peon (`--status-pipe`).
+  - Each line on the pipe is JSON: a log line, the peon's status (every half second), or a quest that ended.
+  - A quest the peon was on when it crashed is recorded as lost. The peon's last status stays through the restart, for its machine and plugins.
+  - The peon's console stays its own, since native engines write to it too.
+  - Under `--no-watchdog`, the peon serves its page itself.
+- **This machine only.** Kestrel listens on localhost, at port 8790 unless `--ui-port` gives another. It answers only requests addressed to localhost, so a web page elsewhere can't read it through a name of its own pointed at 127.0.0.1. `--no-ui` turns it off. If the port is taken (by another peon on the machine), the peon runs without a page. The server still never calls a peon, and a peon still needs no open port.
+- **It only shows.** Nothing on it changes what the peon does.
+- **One file,** `Page/index.html`, with its script and styles, is embedded in the worker, so the worker builds with .NET alone. The page listens to `GET /events`, server-sent events that carry the state and the new log lines at each change. `GET /state` and `GET /log?after=n` give the same as JSON.
+- The worker needs the ASP.NET Core runtime, for Kestrel; the .NET SDK has it.
 
 ### The first plugins
 
@@ -462,7 +486,7 @@ One folder per toolchain:
 ```
 server/           the Cloudflare Worker, and the Durable Objects for the boards and the directory (TypeScript)
 dotnet/
-  src/            Taiverns.Client, Taiverns.Worker (its plugins in Plugins/), Taiverns.Kinds.Image
+  src/            Taiverns.Client, Taiverns.Worker (its plugins in Plugins/, its page in Page/), Taiverns.Kinds.Image
   tests/          Taiverns.Worker.Tests, Taiverns.ContractTests, and Taiverns.TestPlugin, the test plugin they hand to the worker
   Taiverns.slnx
 npm/
@@ -542,4 +566,5 @@ What is left for the maintainer to set up:
 - **Signing in.** How users sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a user's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
 - **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. To settle with step 3, and again before public tAIverns open.
 - **A tAIvern's own model files without R2.** A model whose files are only on one machine goes up to the tAIvern's store today. Without R2, whether a peon fetches them from another peon, or from the machine that has them, peer to peer like quest files, is to be settled with direct transfer.
+- **The peon's page in a container.** In Docker, localhost is the container's own, so the page can't be reached from the host. To settle when the image `taiverns/worker` is built: whether the page can be given another address there, behind a key since it shows quests' inputs, or stays off in the image.
 - **Removing models and files.** Model versions are never removed, so that old quests can be replayed, and nothing deletes files yet. Whether an owner can remove a version, and when files that nothing names any more are deleted (loot after its TTL, inputs once their quests end, model files once no version names them), is to be settled before storage grows.

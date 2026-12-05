@@ -137,6 +137,9 @@ public sealed class Patron(Server server, string accountId, string accountKey)
     /// <summary>A peon serving the pools with the test plugin, started; stopping it is pulling its plug.</summary>
     public async Task<RunningWorker> StartWorkerAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools);
 
+    /// <summary>A peon that tells a sink what it is doing.</summary>
+    public async Task<RunningWorker> StartWorkerWithStatusAsync(IStatusSink status, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, status: status);
+
     /// <summary>A peon whose test plugin is at a given version.</summary>
     public async Task<RunningWorker> StartWorkerWithPluginAsync(string pluginVersion, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, pluginVersion);
 }
@@ -152,12 +155,12 @@ public sealed class RunningWorker : IAsyncDisposable
     public string Key { get; private init; } = null!;
     public TaivernsWorker Worker { get; private set; } = null!;
 
-    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30)
+    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null)
     {
         var worker = new RunningWorker { Key = key, Plugin = new TestPlugin { Version = pluginVersion } };
-        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes };
+        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100) };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));
-        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, server.Http);
+        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, server.Http, status: status);
         worker.running = Task.Run(() => worker.Worker.RunAsync(worker.stop.Token));
         return worker;
     }

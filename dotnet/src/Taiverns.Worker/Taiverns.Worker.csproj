@@ -7,6 +7,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Kestrel, for the peon's page (DESIGN.md, "The peon's page"). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Taiverns.Client/Taiverns.Client.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Page/index.html" LogicalName="Taiverns.Worker.Page.index.html" />
   </ItemGroup>
 </Project>

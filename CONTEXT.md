@@ -303,6 +303,7 @@ Each was met in practice before tAIverns was thought of:
     - **The watchdog:** `taiverns worker` runs the peon as a child process of its own and starts it again after a crash, waiting longer after each crash in a row.
       - **Why:** it works the same on Windows, Linux and in Docker, with nothing to set up on the machine.
       - **Weighed:** leaving it to the system (Windows service recovery, systemd, Docker's restart policy). `--no-watchdog` keeps that possible.
+      - **Since decision 37,** it also serves the peon's page, so that the page outlives the peon's crashes.
     - **Finding the GPUs:** NVML for NVIDIA's cards, the Vulkan loader for the others, both called in-process.
       - **Why:** both come with the driver, need no other program, and are cheap enough to ask for free VRAM at every heartbeat.
       - **Weighed:** reading `nvidia-smi`'s output (NVIDIA only, and a process started at every heartbeat); GPUs described by hand in the config (no free VRAM).
@@ -315,6 +316,30 @@ Each was met in practice before tAIverns was thought of:
       - storage follows ownership: a tAIvern's files sit in its owner's account, under their billing and their limits.
     - **Costs accepted:** a file that two tAIverns need is stored twice, and the server keeps the owners' R2 keys.
     - Built with direct transfer (DESIGN.md's plan, step 4). Until then the code keeps the deployment's one bucket, as step 2 built it.
+
+37. **Each peon has a page of its own, served by its watchdog on localhost** (DESIGN.md, "The peon's page"). It shows what the peon on that machine is doing:
+    - the quest in hand and how far it is, with the file it is downloading and how fast;
+    - its connections to its tAIverns;
+    - the machine's memory, the model loaded and the cache;
+    - its plugins;
+    - its crashes;
+    - the quests it ended;
+    - its log.
+
+    In the maintainer's words: "i want peon to have a built in web ui so i can see what it's doing".
+    - **In the watchdog, not the peon.** The page outlives the peon's crashes, keeps its log and history across them, and shows the quest a crash lost. The maintainer chose it ("web ui should be hosted in parent") once it was clear why there are two processes: a native crash ends the peon's process, and .NET can't catch it (decision 35).
+    - **How the peon tells it:** over a named pipe that only the same user can open, which the watchdog names to the peon. The peon's console stays its own, since native engines write to it too. Under `--no-watchdog`, the peon serves the page itself.
+    - **This machine only.** It listens on localhost, at port 8790 unless `--ui-port` gives another, and `--no-ui` turns it off. It answers only requests addressed to localhost, so a web page elsewhere can't read it through a name of its own pointed at 127.0.0.1.
+    - **It only shows.** Controls, such as stopping the quest in hand or pausing, can come later.
+    - **Not against decision 2:** the server still never calls a peon, and a peon still needs no open port. Only a browser on the same machine reaches the page.
+    - **Weighed:**
+      - the page in the peon: simpler, with no pipe, but it goes dark at each crash and loses what came before;
+      - the peon's state over its standard output: native engines write there too, and would break the lines;
+      - `HttpListener` rather than Kestrel: no new dependency, but Microsoft no longer recommends it for new code, and on Windows it goes through http.sys;
+      - the page open to the local network: with no key asked, anyone on the network would see the quests' inputs.
+    - **Costs accepted:**
+      - the worker needs the ASP.NET Core runtime, for Kestrel. The .NET SDK has it, and the Docker image `taiverns/worker` is to start from the `aspnet` image;
+      - in a container, localhost is the container's own, so the page can't be reached from the host until it can be given another address (DESIGN.md, open questions).
 
 ## Research: what exists (December 2026)
 

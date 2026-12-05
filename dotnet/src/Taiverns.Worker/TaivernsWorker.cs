@@ -20,13 +20,17 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 
     /// <summary>How long to wait before connecting again after a connection fails or drops.</summary>
     public TimeSpan ReconnectDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How often the worker's status goes to its <see cref="IStatusSink"/>, when it has one.</summary>
+    public TimeSpan StatusInterval { get; init; } = TimeSpan.FromMilliseconds(500);
 }
 
 /// <summary>
 /// A worker (a peon): it keeps a WebSocket open to each pool it serves, takes one job at a time across all of them, runs it
 /// through the plugin for its kind, and reports the outcome over HTTP until it is accepted (DESIGN.md, "The peon").
 /// Stopping it (cancelling <see cref="RunAsync"/>) is like pulling the plug: its connections drop, its job is not
-/// reported, and the job's lease brings it back for another worker.
+/// reported, and the job's lease brings it back for another worker. Given an <see cref="IStatusSink"/>, it tells it what
+/// it is doing, for its page.
 /// </summary>
 public sealed class TaivernsWorker
 {
@@ -38,13 +42,14 @@ public sealed class TaivernsWorker
     private readonly IReadOnlyList<IPlugin> plugins;
     private readonly HttpClient http;
     private readonly Action<string> log;
+    private readonly IStatusSink? status;
     private readonly List<PoolConnection> connections;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly ModelCache cache;
     private RunningJob? current;
-    private (IPlugin Plugin, ModelFiles Model)? loaded;
+    private Holding? loaded;
 
-    public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Action<string>? log = null)
+    public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Action<string>? log = null, IStatusSink? status = null)
     {
         if (options.Pools.Count == 0) throw new ArgumentException("A worker serves at least one pool.", nameof(options));
         this.options = options;
@@ -53,6 +58,7 @@ public sealed class TaivernsWorker
         this.plugins = plugins.Where(plugin => plugin.CanRunOn(machine)).ToList();
         this.http = http ?? new HttpClient();
         this.log = log ?? (_ => { });
+        this.status = status;
         connections = options.Pools.Distinct().Select(pool => new PoolConnection(this, new Api(options.Server, pool, options.Key, this.http))).ToList();
         cache = new ModelCache(new DirectoryInfo(Path.Combine(options.Cache.FullName, "models")), options.CacheBudgetBytes);
     }
@@ -68,12 +74,38 @@ public sealed class TaivernsWorker
     {
         try
         {
-            await Task.WhenAll(connections.Select(connection => connection.RunAsync(stop)));
+            var running = connections.Select(connection => connection.RunAsync(stop)).ToList();
+            if (status is not null) running.Add(SendStatusAsync(status, stop));
+            await Task.WhenAll(running);
         }
         finally
         {
             current?.Cancellation.Cancel();
         }
+    }
+
+    /// <summary>What the worker is doing now: its connections, its job and how far it is, the model it holds, and its machine's free memory.</summary>
+    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count);
+
+    private async Task SendStatusAsync(IStatusSink sink, CancellationToken stop)
+    {
+        try
+        {
+            while (true)
+            {
+                try { sink.Status(Status()); }
+                catch (IOException) { }
+                await Task.Delay(options.StatusInterval, stop);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>The machine as described, with the memory free now.</summary>
+    private Machine MachineNow()
+    {
+        var free = probe.Free();
+        return machine with { RamFreeGb = free.RamGb, Gpus = machine.Gpus.Select((gpu, index) => index < free.VramGb.Count ? gpu with { VramFreeGb = free.VramGb[index] } : gpu).ToList() };
     }
 
     // ---------------------------------------------------------------------------------------------------------------------
@@ -118,6 +150,7 @@ public sealed class TaivernsWorker
             if (current is { } running && running.Connection == connection && running.Offer.Id == cancel.JobId && running.Offer.Attempt == cancel.Attempt)
             {
                 log($"{connection.Api.Pool}: job {cancel.JobId} stopped: {cancel.Reason}.");
+                running.StopReason = cancel.Reason;
                 running.Cancellation.Cancel();
             }
         }
@@ -143,7 +176,9 @@ public sealed class TaivernsWorker
     }
 
     /// <summary>What the worker declares: its plugins, its machine, and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
-    private RegisterMessage Registration() => new(Version, plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds)).ToList(), machine, LoadedFiles(), cache.Files(), new CacheUse(cache.UsedBytes, cache.BudgetBytes));
+    private RegisterMessage Registration() => new(Version, Declarations(), machine, LoadedFiles(), cache.Files(), new CacheUse(cache.UsedBytes, cache.BudgetBytes));
+
+    private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds)).ToList();
 
     private List<string> LoadedFiles() => loaded?.Model.Files.Select(file => file.Sha256).ToList() ?? [];
 
@@ -151,7 +186,7 @@ public sealed class TaivernsWorker
     private IPlugin? PluginFor(JobOffer offer) => plugins.FirstOrDefault(plugin => plugin.Kinds.Contains(offer.Kind) && (offer.Model is not { } model || (PluginNames.Of(plugin) == model.Plugin && (model.PluginVersion is null || Versions.Compare(plugin.Version, model.PluginVersion) >= 0))));
 
     /// <summary>The model's files, from the cache, downloading those it lacks: from their url, or from the pool's file store. The pools hear of the cache's new files.</summary>
-    private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, CancellationToken cancellation)
+    private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, RunningJob running, CancellationToken cancellation)
     {
         // The job's files stay, and so do the loaded model's, which a plugin may hold open.
         var keep = model.Files.Select(file => file.Sha256).Concat(LoadedFiles()).ToHashSet();
@@ -163,7 +198,7 @@ public sealed class TaivernsWorker
             if (!cache.Has(file.Sha256)) log($"{api.Pool}: downloading {model.Name}'s {file.Role} ({file.Size} bytes).");
             try
             {
-                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation);
+                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation, progress: bytes => running.Downloading(file.Sha256, file.Role, bytes, file.Size));
                 downloaded |= fetched;
                 files.Add(new ModelFile(file.Role, path, file.Sha256));
             }
@@ -201,51 +236,60 @@ public sealed class TaivernsWorker
         var clock = Stopwatch.StartNew();
         IPlugin? plugin = null;
         ModelFiles? model = null;
+        EndedJob? ended = null;
         var work = new DirectoryInfo(Path.Combine(options.Cache.FullName, "work", $"{offer.Id}-{offer.Attempt}"));
         try
         {
             plugin = PluginFor(offer) ?? throw new PluginException(offer.Model is { } wanted ? $"This worker has no plugin {wanted.Plugin} at {wanted.PluginVersion ?? "any version"} for {offer.Kind}." : $"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
-            if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, cancellation);
+            if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, running, cancellation);
 
             var files = new List<FileInfo>();
             foreach (var sha256 in offer.Files)
             {
                 var file = new FileInfo(Path.Combine(options.Cache.FullName, "files", sha256));
-                if (!file.Exists) await api.DownloadAsync(sha256, file, cancellation);
+                if (!file.Exists) await api.DownloadAsync(sha256, file, cancellation, bytes => running.Downloading(sha256, null, bytes, null));
                 files.Add(file);
             }
             timings["download"] = Lap(clock);
 
+            running.Enter(JobPhase.Loading);
             await LoadAsync(plugin, model, cancellation);
             timings["load"] = Lap(clock);
 
             if (work.Exists) work.Delete(recursive: true);
             work.Create();
+            running.Enter(JobPhase.Running);
             var result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, offer.Input, files, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work));
             timings["run"] = Lap(clock);
 
+            running.Enter(JobPhase.Uploading);
             var outputs = new List<string>();
             foreach (var file in result.Files) outputs.Add(await api.UploadAsync(file, cancellation));
             timings["upload"] = Lap(clock);
 
+            running.Enter(JobPhase.Reporting);
             var record = Record(plugin, model, result.Seed, result.Parameters, timings);
-            await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(result.Output, outputs), record), cancellation);
-            log($"{api.Pool}: job {offer.Id} done.");
+            var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(result.Output, outputs), record), cancellation);
+            if (refused is null) log($"{api.Pool}: job {offer.Id} done.");
+            ended = refused is null ? running.Ended(JobOutcome.Done, null, timings) : running.Ended(JobOutcome.Stopped, refused, timings);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             // Stopped by the server (it already ended the attempt), or the worker is stopping: nothing to report.
+            if (!stop.IsCancellationRequested) ended = running.Ended(JobOutcome.Stopped, running.StopReason, timings);
         }
         catch (Exception error)
         {
             var failure = error as PluginException;
             log($"{api.Pool}: job {offer.Id} failed: {error.Message}");
             var record = plugin is null ? null : Record(plugin, model, null, null, timings);
+            running.Enter(JobPhase.Reporting);
             try
             {
                 await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/failed", new FailedRequest(offer.Attempt, new JobError(failure?.Code, error.Message, failure?.Retryable ?? false), record), cancellation);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            ended = running.Ended(JobOutcome.Failed, error.Message, timings);
         }
         finally
         {
@@ -259,6 +303,7 @@ public sealed class TaivernsWorker
             foreach (var connection in connections) await connection.SendAsync(new ReadyMessage(), stop);
         }
         finally { gate.Release(); }
+        if (ended is not null) status?.JobEnded(ended);
     }
 
     /// <summary>Loads the job's model, first unloading the one loaded before. A job with no model of another plugin's also unloads it: one model loaded at a time (DESIGN.md, principle 4).</summary>
@@ -272,14 +317,17 @@ public sealed class TaivernsWorker
         }
         if (model is null || loaded is not null) return;
         await plugin.LoadAsync(model, cancellation);
-        loaded = (plugin, model);
+        loaded = new Holding(plugin, model);
     }
 
     private static RunRecord Record(IPlugin plugin, ModelFiles? model, long? seed, System.Text.Json.Nodes.JsonNode? parameters, IReadOnlyDictionary<string, long> timings) =>
         new(PluginNames.Of(plugin), plugin.Version, Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), seed, parameters, timings);
 
-    /// <summary>Reports an outcome, again and again until the server accepts it, or says the attempt isn't this worker's any more.</summary>
-    private async Task ReportAsync(Api api, string path, object report, CancellationToken cancellation)
+    /// <summary>
+    /// Reports an outcome, again and again until the server accepts it, or says the attempt isn't this worker's any more.
+    /// Returns null once accepted, or what the server said when it refused.
+    /// </summary>
+    private async Task<string?> ReportAsync(Api api, string path, object report, CancellationToken cancellation)
     {
         var delay = TimeSpan.FromSeconds(1);
         while (true)
@@ -287,12 +335,12 @@ public sealed class TaivernsWorker
             try
             {
                 await api.SendAsync<JsonElement>(HttpMethod.Post, api.PoolPath(path), report, cancellation);
-                return;
+                return null;
             }
             catch (TaivernsException refused) when (refused.Code is "notLeased" or "conflict" or "notFound" or "forbidden" or "unauthorized")
             {
                 log($"{api.Pool}: the report was refused: {refused.Message}");
-                return;
+                return refused.Message;
             }
             catch (Exception error) when (error is HttpRequestException or TaivernsException or TaskCanceledException && !cancellation.IsCancellationRequested)
             {
@@ -312,18 +360,31 @@ public sealed class TaivernsWorker
 
     // ---------------------------------------------------------------------------------------------------------------------
 
+    /// <summary>The model loaded, and the plugin that holds it.</summary>
+    private sealed record Holding(IPlugin Plugin, ModelFiles Model);
+
     private sealed class RunningJob(PoolConnection connection, JobOffer offer, CancellationTokenSource cancellation)
     {
         private readonly Lock progressLock = new();
         private Progress? unsent;
+        private Progress? latest;
+        private JobPhase phase = JobPhase.Downloading;
+        private DateTimeOffset phaseStartedAt = DateTimeOffset.UtcNow;
+        private DownloadStatus? download;
 
         public PoolConnection Connection { get; } = connection;
         public JobOffer Offer { get; } = offer;
         public CancellationTokenSource Cancellation { get; } = cancellation;
+        public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+
+        /// <summary>Why the server stopped the job, once it has.</summary>
+        public string? StopReason { get; set; }
+
+        private string? ModelId => Offer.Model is { } model ? ModelFiles.IdOf(model.Name, model.Version) : null;
 
         public void Report(Progress progress)
         {
-            lock (progressLock) unsent = progress;
+            lock (progressLock) unsent = latest = progress;
         }
 
         /// <summary>The progress reported since the last heartbeat, or null.</summary>
@@ -336,6 +397,28 @@ public sealed class TaivernsWorker
                 return progress;
             }
         }
+
+        public void Enter(JobPhase next)
+        {
+            lock (progressLock)
+            {
+                phase = next;
+                phaseStartedAt = DateTimeOffset.UtcNow;
+                download = null;
+            }
+        }
+
+        public void Downloading(string sha256, string? role, long bytes, long? size)
+        {
+            lock (progressLock) download = new DownloadStatus(sha256, role, bytes, size);
+        }
+
+        public JobStatus Status()
+        {
+            lock (progressLock) return new(Connection.Api.Pool, Offer.Id, Offer.Kind, Offer.Attempt, ModelId, StartedAt, phase, phaseStartedAt, latest, download);
+        }
+
+        public EndedJob Ended(JobOutcome outcome, string? reason, IReadOnlyDictionary<string, long> timings) => new(Connection.Api.Pool, Offer.Id, Offer.Kind, Offer.Attempt, ModelId, StartedAt, DateTimeOffset.UtcNow, outcome, reason, timings);
     }
 
     private sealed class JobContext(RunningJob running, DirectoryInfo work) : IJobContext
@@ -354,10 +437,14 @@ public sealed class TaivernsWorker
 
         public Api Api { get; } = api;
 
+        /// <summary>The connection's state, for the worker's status.</summary>
+        public PoolStatus Status { get; private set; } = new(api.Pool, ConnectionState.Connecting, DateTimeOffset.UtcNow);
+
         public async Task RunAsync(CancellationToken stop)
         {
             while (!stop.IsCancellationRequested)
             {
+                if (Status.State != ConnectionState.Connecting) Status = Status with { State = ConnectionState.Connecting, Since = DateTimeOffset.UtcNow, WorkerId = null };
                 try
                 {
                     using var opened = await Api.ConnectAsync(Api.PoolPath("/workers/connect"), stop);
@@ -374,6 +461,7 @@ public sealed class TaivernsWorker
                                 case RegisteredMessage registered:
                                     heartbeatInterval = worker.options.HeartbeatInterval ?? TimeSpan.FromSeconds(Math.Min(5, registered.LeaseSeconds / 4));
                                     if (heartbeats.IsCompleted) heartbeats = HeartbeatsAsync(connected.Token);
+                                    Status = new PoolStatus(Api.Pool, ConnectionState.Connected, DateTimeOffset.UtcNow, registered.WorkerId);
                                     await worker.RegisteredAsync(this, stop);
                                     break;
                                 case OfferMessage offered:
@@ -388,6 +476,7 @@ public sealed class TaivernsWorker
                             }
                         }
                         worker.log($"{Api.Pool}: the connection closed: {opened.CloseStatusDescription}");
+                        Status = new PoolStatus(Api.Pool, ConnectionState.Disconnected, DateTimeOffset.UtcNow, Error: opened.CloseStatusDescription);
                     }
                     finally
                     {
@@ -401,6 +490,7 @@ public sealed class TaivernsWorker
                 catch (Exception error) when (error is WebSocketException or HttpRequestException or IOException)
                 {
                     worker.log($"{Api.Pool}: the connection failed: {error.Message}");
+                    Status = new PoolStatus(Api.Pool, ConnectionState.Disconnected, DateTimeOffset.UtcNow, Error: error.Message);
                 }
                 try { await Task.Delay(worker.options.ReconnectDelay, stop); }
                 catch (OperationCanceledException) { return; }
