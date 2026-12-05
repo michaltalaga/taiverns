@@ -7,9 +7,10 @@
 import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { queuedShown, recentShown } from "@taiverns/shared";
 import { accountOf, type Principal } from "./auth";
-import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel } from "./models";
+import type { S3Credentials } from "./presign";
 import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
 import type { Failure, NewJob } from "./validate";
@@ -315,13 +316,33 @@ export class Board {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // Files the pool holds, and upload links, which the Cloudflare Worker checks before it streams bytes into R2
+    // The pool's store, files the pool holds, and upload links, which the Cloudflare Worker checks before it takes bytes
+
+    /** The bucket the pool's owner connected; null while it has none, and its files are in the server's own. */
+    async storeConfig(): Promise<StoreConfigRow | null> {
+        return this.store.getStoreConfig();
+    }
+
+    /** Connects the bucket as the pool's store, in place of any before, and returns it with whether the pool had none. The caller checked it works. */
+    async connectStore(credentials: S3Credentials): Promise<{ store: StoreConfigRow; created: boolean }> {
+        const created = (await this.store.getStoreConfig()) === null;
+        const store: StoreConfigRow = { ...credentials, connectedAt: this.clock.now() };
+        await this.store.putStoreConfig(store);
+        return { store, created };
+    }
+
+    /** Disconnects the pool's bucket, and returns what it was; null when none was connected. */
+    async disconnectStore(): Promise<StoreConfigRow | null> {
+        const store = await this.store.getStoreConfig();
+        if (store !== null) await this.store.deleteStoreConfig();
+        return store;
+    }
 
     async holdsFile(sha256: Sha256): Promise<boolean> {
         return (await this.store.missingFiles([sha256])).length === 0;
     }
 
-    /** The bytes were uploaded to this pool, and R2 checked their sha256. */
+    /** The bytes were uploaded to this pool, and the store checked them. */
     async addFile(sha256: Sha256, size: number): Promise<void> {
         await this.store.putFile({ sha256, size, addedAt: this.clock.now() });
     }
