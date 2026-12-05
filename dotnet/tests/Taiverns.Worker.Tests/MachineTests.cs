@@ -14,6 +14,16 @@ public sealed class MachineTests
     }
 
     [Fact]
+    public void The_system_probe_finds_some_ram_free_and_no_more_than_the_machine_has()
+    {
+        using var probe = new SystemMachineProbe();
+
+        var machine = probe.Describe();
+
+        Assert.InRange(probe.Free().RamGb, double.Epsilon, machine.RamTotalGb);
+    }
+
+    [Fact]
     public void A_gpu_whose_driver_doesnt_say_whats_free_reports_no_free_vram()
     {
         var probe = new FixedMachineProbe(new Machine([new Gpu("a GPU that doesn't say", ["vulkan"], 8, null)], 32, 20));
