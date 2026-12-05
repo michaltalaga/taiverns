@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Taiverns.Worker.Page;
 
 namespace Taiverns.Worker;
 
@@ -42,12 +43,17 @@ public sealed class Watchdog(Func<CancellationToken, Task<int>> run, Action<stri
     /// <summary>
     /// Runs a peon as a child process. The child is told to stop by closing its standard input (it is started with
     /// <c>--watched</c>, which makes it stop when its input closes), so it also stops if the watchdog itself is killed; a
-    /// child that hasn't stopped after <paramref name="grace"/> is killed.
+    /// child that hasn't stopped after <paramref name="grace"/> is killed. Given a <paramref name="status"/> sink, the
+    /// watchdog opens a <see cref="StatusPipe"/>, names it to the child, and hands the sink what the child says on it.
     /// </summary>
-    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop)
+    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null)
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardInput = true, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var pipe = status is null ? null : new StatusPipeListener();
+        if (pipe is not null) foreach (var argument in new[] { StatusPipe.Option, pipe.Name }) start.ArgumentList.Add(argument);
+        using var listening = new CancellationTokenSource();
+        var reading = pipe?.ReadAsync(status!, listening.Token) ?? Task.CompletedTask;
         using var child = Process.Start(start) ?? throw new InvalidOperationException($"{fileName} didn't start.");
         try
         {
@@ -60,6 +66,10 @@ public sealed class Watchdog(Func<CancellationToken, Task<int>> run, Action<stri
             try { await child.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException) { child.Kill(entireProcessTree: true); await child.WaitForExitAsync(CancellationToken.None); }
         }
+        // What the child said before it ended is in the pipe already; a child that never connected leaves nothing to wait for.
+        listening.CancelAfter(TimeSpan.FromSeconds(1));
+        try { await reading; }
+        catch (Exception error) when (error is OperationCanceledException or IOException) { }
         return child.ExitCode;
     }
 
