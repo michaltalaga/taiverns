@@ -19,6 +19,7 @@ const statuses: Record<ErrorCode, number> = {
     hashMismatch: 400,
     tooLarge: 413,
     lengthRequired: 411,
+    storeUnreachable: 400,
 };
 
 export function json(body: unknown, status = 200): Response {

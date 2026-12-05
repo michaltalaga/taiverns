@@ -6,6 +6,7 @@
 // Instants are milliseconds since the epoch.
 
 import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, WorkerStats } from "@taiverns/shared";
+import type { S3Credentials } from "./presign";
 
 export interface JobRow {
     id: string;
@@ -103,14 +104,19 @@ export interface UploadRow {
     size: number;
     accountId: string | null;
     expiresAt: number;
-    /** How the bytes go: in one request through the Cloudflare Worker, which adds the file as it stores it; in one request to R2, presigned; or in parts. The last two end with a call to complete. */
+    /** How the bytes go: in one request through the Cloudflare Worker, which adds the file as it stores it; in one request straight to the store, presigned; or in parts. The last two end with a call to complete. */
     method: "single" | "presigned" | "multipart";
-    /** Where the bytes go in R2. */
+    /** Where the bytes go in the pool's store. */
     objectKey: string;
-    /** R2's id for a multipart upload. */
+    /** The store's id for a multipart upload. */
     multipartId: string | null;
     /** The size of each part but the last, for a multipart upload. */
     partBytes: number | null;
+}
+
+/** The bucket the pool's owner connected as its store (CONTEXT.md, decision 36); a pool has at most one. */
+export interface StoreConfigRow extends S3Credentials {
+    connectedAt: number;
 }
 
 /** A model of the pool: its name, and the version the name points at. */
@@ -183,6 +189,11 @@ export interface BoardStore {
     getUpload(tokenHash: string): Promise<UploadRow | null>;
     deleteUpload(tokenHash: string): Promise<void>;
     deleteUploadsExpiredBy(now: number): Promise<void>;
+
+    getStoreConfig(): Promise<StoreConfigRow | null>;
+    /** Connects the bucket, in place of any connected before. */
+    putStoreConfig(config: StoreConfigRow): Promise<void>;
+    deleteStoreConfig(): Promise<void>;
 
     putModel(model: ModelRow): Promise<void>;
     getModel(name: string): Promise<ModelRow | null>;

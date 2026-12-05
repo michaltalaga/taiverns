@@ -1,4 +1,5 @@
-// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history and its patrons.
+// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its patrons and, for its
+// owner, where its files are stored.
 
 import type { BoardView, JobPage, JobState, Pool } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
@@ -7,20 +8,23 @@ import { JobRow } from "../components/jobs";
 import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section, Tile } from "../components/ui";
 import { WorkerCard } from "../components/workers";
 import { ModelsTab } from "./models";
+import { StorageTab } from "./storage";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago, when } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { href, type PoolTab } from "../router";
 
-const tabs: { tab: PoolTab; label: string }[] = [
+const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
     { tab: "board", label: "Board" },
     { tab: "workers", label: "Peons" },
     { tab: "models", label: "Models" },
     { tab: "jobs", label: "History" },
     { tab: "members", label: "Patrons" },
+    { tab: "storage", label: "Storage", ownerOnly: true },
 ];
 
 export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
+    const me = useMe();
     const pool = useLoad(() => api.pool(poolId), [poolId], 60_000);
     const board = useLoad(() => api.board(poolId), [poolId], 3_000);
     const names = usePoolNames(poolId);
@@ -29,6 +33,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
     if (pool.data === null) {
         return <main class="page">{pool.error === null ? <Loading /> : <Empty title="This tAIvern can't be shown.">{pool.error.message}</Empty>}</main>;
     }
+    const owns = me.role === "admin" || pool.data.ownerAccountId === me.account?.id;
     const view = board.data;
     return (
         <main class="page">
@@ -39,7 +44,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                 </div>
             </PageHeader>
             <nav class="tabs" aria-label="This tAIvern">
-                {tabs.map((entry) => (
+                {tabs.filter((entry) => owns || entry.ownerOnly !== true).map((entry) => (
                     <a key={entry.tab} href={href({ page: "pool", poolId, tab: entry.tab })} class={entry.tab === tab ? "tab tab-current" : "tab"} aria-current={entry.tab === tab ? "page" : undefined}>
                         {entry.label}
                         {entry.tab === "workers" && view !== null && <span class="count">{view.workers.filter((worker) => worker.activity !== "offline").length}</span>}
@@ -47,7 +52,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     </a>
                 ))}
             </nav>
-            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" ? (
+            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" ? (
                 board.error === null ? <Loading /> : <ErrorNote error={board.error} />
             ) : (
                 <>
@@ -56,6 +61,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     {tab === "models" && <ModelsTab poolId={poolId} names={names} now={now} />}
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
                     {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} />}
+                    {tab === "storage" && (owns ? <StorageTab pool={pool.data} /> : <Empty title="Only this tAIvern's owner sees where its files are stored." />)}
                 </>
             )}
         </main>

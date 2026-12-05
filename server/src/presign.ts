@@ -1,21 +1,23 @@
-// Presigned links to R2, through its S3 API (DESIGN.md, "Files"): a link carries its own signature (AWS Signature
-// Version 4, in the query), so that the bytes of a big file go between the client and R2 without passing through the
-// Cloudflare Worker. Signing needs an R2 API token's access key, which the Cloudflare Worker has as secrets; without one,
-// the server hands out links to itself instead (files.ts).
+// Presigned links to an S3-compatible bucket (DESIGN.md, "Files"): a link carries its own signature (AWS Signature
+// Version 4, in the query), so that the bytes of a big file go between the client and the bucket without passing through
+// the Cloudflare Worker. Signing needs the access key of the bucket a pool's owner connected (s3-store.ts); a pool with
+// none has its bytes streamed through the Cloudflare Worker instead (file-store.ts).
 
 const encoder = new TextEncoder();
 
-/** An R2 API token's S3 credentials, and the bucket they reach. */
-export interface R2Credentials {
-    accountId: string;
+/** An S3-compatible bucket and the credentials that sign for it. R2 is one: its endpoint is https://{account id}.r2.cloudflarestorage.com, and its region "auto". */
+export interface S3Credentials {
+    /** The endpoint's origin, without a path or a trailing slash: https://host[:port]. The bucket is addressed in the path. */
+    endpoint: string;
+    bucket: string;
     accessKeyId: string;
     secretAccessKey: string;
-    bucket: string;
+    region: string;
 }
 
 /** What a presigned link is for. Headers listed here are signed: the request must send them as they are. */
 export interface PresignRequest {
-    method: "GET" | "PUT" | "HEAD";
+    method: "GET" | "PUT" | "HEAD" | "POST" | "DELETE";
     /** The object's URL, without a query: https://<host>/<path>. */
     url: string;
     /** Query parameters the request carries besides the signature's, such as an upload's partNumber and uploadId. */
@@ -30,10 +32,10 @@ export interface PresignRequest {
     now: Date;
 }
 
-/** A link to an object of the R2 bucket, signed for one request. */
-export function r2Presign(credentials: R2Credentials, method: PresignRequest["method"], key: string, options: { query?: Record<string, string>; headers?: Record<string, string>; expiresSeconds: number; now: Date }): Promise<string> {
-    const url = `https://${credentials.accountId}.r2.cloudflarestorage.com/${encodePath(credentials.bucket)}/${encodePath(key)}`;
-    return presign({ method, url, region: "auto", service: "s3", accessKeyId: credentials.accessKeyId, secretAccessKey: credentials.secretAccessKey, ...options });
+/** A link to an object of the bucket, signed for one request. */
+export function s3Presign(credentials: S3Credentials, method: PresignRequest["method"], key: string, options: { query?: Record<string, string>; headers?: Record<string, string>; expiresSeconds: number; now: Date }): Promise<string> {
+    const url = `${credentials.endpoint}/${encodePath(credentials.bucket)}/${encodePath(key)}`;
+    return presign({ method, url, region: credentials.region, service: "s3", accessKeyId: credentials.accessKeyId, secretAccessKey: credentials.secretAccessKey, ...options });
 }
 
 export async function presign(request: PresignRequest): Promise<string> {
@@ -66,6 +68,11 @@ export async function presign(request: PresignRequest): Promise<string> {
 export function base64Sha256(sha256: string): string {
     const bytes = sha256.match(/../g)!.map((pair) => parseInt(pair, 16));
     return btoa(String.fromCharCode(...bytes));
+}
+
+/** The base64 that x-amz-checksum-sha256 carries, as a sha256 in hex. */
+export function hexSha256(base64: string): string {
+    return [...atob(base64)].map((character) => character.charCodeAt(0).toString(16).padStart(2, "0")).join("");
 }
 
 async function hmac(key: ArrayBuffer, text: string): Promise<ArrayBuffer> {

@@ -3,6 +3,7 @@
 
 import type { Requirements, WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
+import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
 import { pictureType } from "../src/pictures";
 import { href, parseRoute, type Route } from "../src/router";
@@ -17,6 +18,7 @@ describe("addresses", () => {
             { page: "pool", poolId: "pool-1", tab: "models" },
             { page: "pool", poolId: "pool-1", tab: "jobs" },
             { page: "pool", poolId: "pool-1", tab: "members" },
+            { page: "pool", poolId: "pool-1", tab: "storage" },
             { page: "pool", poolId: "a pool", tab: "board" },
             { page: "job", poolId: "pool-1", jobId: "job-7" },
             { page: "keys" },
@@ -31,6 +33,26 @@ describe("addresses", () => {
         expect(parseRoute("#/pools/pool-1/cellar")).toEqual({ page: "notFound" });
         expect(parseRoute("#/pools/a%20pool")).toEqual({ page: "pool", poolId: "a pool", tab: "board" });
         expect(parseRoute("#/pools/pool-1/jobs/job-7")).toEqual({ page: "job", poolId: "pool-1", jobId: "job-7" });
+    });
+});
+
+describe("connecting a bucket", () => {
+    const filled: BucketForm = { kind: "r2", accountId: "my-account", endpoint: "", bucket: "my-bucket", accessKeyId: "my-key-id", secretAccessKey: "my-secret", region: "" };
+
+    it("finds R2's endpoint from the account, and sends nothing that isn't filled in", () => {
+        const r2 = connectRequest(filled)!;
+        expect(new URL(r2.endpoint).origin).toBe(r2.endpoint);
+        expect(new URL(r2.endpoint).hostname.startsWith(`${filled.accountId}.`)).toBe(true);
+        expect([r2.bucket, r2.accessKeyId, r2.secretAccessKey, r2.region]).toEqual([filled.bucket, filled.accessKeyId, filled.secretAccessKey, undefined]);
+        for (const field of ["accountId", "bucket", "accessKeyId", "secretAccessKey"] as const) expect([field, connectRequest({ ...filled, [field]: " " })]).toEqual([field, null]);
+    });
+
+    it("takes another store's endpoint as typed, without a trailing slash, and its region when one is given", () => {
+        const s3 = { ...filled, kind: "s3" as const, endpoint: "http://192.0.2.10:9000/", region: "my-region" };
+        expect(connectRequest(s3)).toMatchObject({ endpoint: "http://192.0.2.10:9000", region: s3.region });
+        expect(connectRequest({ ...s3, region: "" })!.region).toBeUndefined();
+        expect(connectRequest({ ...s3, endpoint: "" })).toBeNull();
+        expect(r2Endpoint(filled.accountId)).not.toBe(r2Endpoint("another-account"));
     });
 });
 
