@@ -1,16 +1,18 @@
-// The user's own keys: their peons', their quest givers' and their own, made and revoked here.
+// The user's own keys: their peons', their quest givers' and their own, made and revoked here. A tAIvern's page makes
+// its quest givers' keys with the same form, and shows the new key the same way.
 
-import type { CreatedKey, Key, Pool, Role } from "@taiverns/shared";
+import type { CreatedKey, Key, Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
+import { keyRequest, type OwnRole } from "../key-form";
 import { href } from "../router";
 import { roles } from "../words";
 
-const kinds: Exclude<Role, "admin">[] = ["worker", "client", "account"];
+const kinds: OwnRole[] = ["worker", "client", "account"];
 
 export function KeysPage() {
     const me = useMe();
@@ -106,27 +108,32 @@ function KeyRow({ keyRow, poolName, own, now, onRevoked }: { keyRow: Key; poolNa
     );
 }
 
-function NewKey({ accountId, pools, onCreated }: { accountId: string; pools: Pool[]; onCreated: (key: CreatedKey) => Promise<void> }) {
+/**
+ * The form for a new key of the user's own. The keys page offers every kind, and a quest giver key's tAIvern to choose;
+ * a tAIvern's page offers only a quest giver key, with that tAIvern already chosen.
+ */
+export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [], pool: chosen }: { accountId: string; onCreated: (key: CreatedKey) => Promise<void>; kinds?: OwnRole[]; pools?: Pool[]; pool?: Pool }) {
     const [open, setOpen] = useState(false);
-    const [role, setRole] = useState<Exclude<Role, "admin">>("worker");
+    const [role, setRole] = useState<OwnRole>(offered[0]!);
     const [name, setName] = useState("");
     const [pool, setPool] = useState("");
+    const request = keyRequest({ role, name, pool: chosen?.id ?? pool });
     const create = useAction(async () => {
-        const key = await api.createKey(accountId, { role, name: name.trim(), pool: role === "client" ? pool : undefined });
+        const key = await api.createKey(accountId, request!);
         setName("");
         setOpen(false);
         await onCreated(key);
     });
+    const title = offered.length === 1 ? `Make a ${roles[offered[0]!].label.toLowerCase()}` : "Make a key";
     if (!open) {
         return (
             <div class="toolbar">
                 <button type="button" class="button button-primary" onClick={() => setOpen(true)}>
-                    Make a key
+                    {title}
                 </button>
             </div>
         );
     }
-    const ready = name.trim() !== "" && (role !== "client" || pool !== "");
     return (
         <form
             class="card form"
@@ -135,20 +142,27 @@ function NewKey({ accountId, pools, onCreated }: { accountId: string; pools: Poo
                 void create.run();
             }}
         >
-            <h2>Make a key</h2>
-            <fieldset class="choices">
-                <legend>For</legend>
-                {kinds.map((kind) => (
-                    <label key={kind} class={kind === role ? "choice choice-current" : "choice"}>
-                        <input type="radio" name="role" value={kind} checked={kind === role} onChange={() => setRole(kind)} />
-                        <span class="choice-label">{roles[kind].label}</span>
-                        <span class="muted small">{roles[kind].meaning}</span>
-                    </label>
-                ))}
-            </fieldset>
+            <h2>{title}</h2>
+            {offered.length > 1 ? (
+                <fieldset class="choices">
+                    <legend>For</legend>
+                    {offered.map((kind) => (
+                        <label key={kind} class={kind === role ? "choice choice-current" : "choice"}>
+                            <input type="radio" name="role" value={kind} checked={kind === role} onChange={() => setRole(kind)} />
+                            <span class="choice-label">{roles[kind].label}</span>
+                            <span class="muted small">{roles[kind].meaning}</span>
+                        </label>
+                    ))}
+                </fieldset>
+            ) : (
+                <p class="muted small">
+                    {roles[role].meaning}
+                    {chosen !== undefined && role === "client" && <> It posts to {chosen.name}.</>}
+                </p>
+            )}
             <label for="key-name">Name</label>
             <input id="key-name" value={name} maxLength={200} placeholder={role === "worker" ? "The desktop's GPU" : role === "client" ? "My image app" : "My laptop's browser"} onInput={(event) => setName((event.target as HTMLInputElement).value)} />
-            {role === "client" && (
+            {role === "client" && chosen === undefined && (
                 <>
                     <label for="key-pool">The tAIvern it posts to</label>
                     <select id="key-pool" value={pool} onChange={(event) => setPool((event.target as HTMLSelectElement).value)}>
@@ -163,7 +177,7 @@ function NewKey({ accountId, pools, onCreated }: { accountId: string; pools: Poo
             )}
             <ErrorNote error={create.error} />
             <div class="form-actions">
-                <button type="submit" class="button button-primary" disabled={create.busy || !ready}>
+                <button type="submit" class="button button-primary" disabled={create.busy || request === null}>
                     Make it
                 </button>
                 <button type="button" class="button" onClick={() => setOpen(false)}>
@@ -193,7 +207,7 @@ export function CreatedNotice({ created, poolName, onDone }: { created: CreatedK
             )}
             {created.role === "client" && (
                 <p class="muted small">
-                    The project posts quests to {poolName} with it, sent as <code>Authorization: Bearer &lt;this key&gt;</code>, or through <code>Taiverns.Client</code>.
+                    The project posts quests to {poolName} with it: through <code>Taiverns.Client</code>, given this server, <code>{window.location.origin}</code>, and the tAIvern's id, <code>{created.pool}</code>; or over HTTP, sending it as <code>Authorization: Bearer &lt;this key&gt;</code>.
                 </p>
             )}
             {created.role === "account" && <p class="muted small">It opens this dashboard as you, and manages your keys and tAIverns.</p>}
