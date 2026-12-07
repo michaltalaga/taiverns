@@ -12,6 +12,8 @@ export type Route =
     | { page: "job"; poolId: string; jobId: string }
     | { page: "keys" }
     | { page: "accounts" }
+    | { page: "pair" }
+    | { page: "join"; code: string }
     | { page: "notFound" };
 
 const tabs: readonly PoolTab[] = ["board", "workers", "models", "jobs", "members", "storage"];
@@ -22,6 +24,8 @@ export function parseRoute(hash: string): Route {
     if (first === undefined) return { page: "home" };
     if (first === "keys" && id === undefined) return { page: "keys" };
     if (first === "accounts" && id === undefined) return { page: "accounts" };
+    if (first === "pair" && id === undefined) return { page: "pair" };
+    if (first === "join" && id !== undefined && second === undefined) return { page: "join", code: id };
     if (first === "pools" && id !== undefined && rest.length === 0) {
         if (second === undefined) return { page: "pool", poolId: id, tab: "board" };
         if (second === "jobs" && third !== undefined) return { page: "job", poolId: id, jobId: third };
@@ -43,6 +47,10 @@ export function href(route: Route): string {
             return "#/keys";
         case "accounts":
             return "#/accounts";
+        case "pair":
+            return "#/pair";
+        case "join":
+            return `#/join/${encodeURIComponent(route.code)}`;
     }
 }
 

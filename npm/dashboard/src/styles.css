@@ -1243,6 +1243,75 @@ a:focus-visible,
     overflow-wrap: anywhere;
 }
 
+/* Inviting a peon, and pairing one */
+
+.invite-ways {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.invite-way {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: flex-start;
+}
+
+.invite-way h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.invite-way p,
+.invite-way .command,
+.invite-way .callout {
+    margin: 0;
+}
+
+.invite-way .command,
+.invite-way .callout {
+    align-self: stretch;
+}
+
+.invite-way .callout {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.invite-way .form-actions {
+    margin-top: 0;
+}
+
+.code-input {
+    font-family: var(--mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.code-input::placeholder {
+    text-transform: none;
+}
+
+.pairing h2 {
+    margin-top: 0;
+}
+
+.pairing .choices {
+    margin: 0.75rem 0;
+}
+
+.join-card h1 {
+    font-size: 1.25rem;
+    margin: 1rem 0 0.5rem;
+}
+
+.join-card .command {
+    margin: 0.75rem 0 0.5rem;
+}
+
 /* Empty, loading and errors */
 
 .empty {

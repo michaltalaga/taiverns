@@ -151,6 +151,12 @@ public sealed class User(Server server, string accountId, string accountKey)
     /// <summary>A quest giver: a client key of the pool, in a client.</summary>
     public async Task<TaivernsClient> NewClientAsync(string pool) => new(server.Url, pool, await NewKeyAsync("client", "a quest giver", pool), server.Http);
 
+    /// <summary>A join link to the user's pool, as the dashboard shows it: the server, with the code after the #.</summary>
+    public async Task<string> NewJoinLinkAsync(string pool) => new Uri(server.Url, $"/#/join/{(await server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/join-links", AccountKey, null)).GetProperty("code").GetString()}").ToString();
+
+    /// <summary>Approves the pairing that shows a code, for pools of this user's own.</summary>
+    public Task ApprovePairingAsync(string code, params string[] pools) => server.CallAsync<JsonElement>(HttpMethod.Post, "/pairings/approve", AccountKey, new { code, pools });
+
     /// <summary>A peon serving the pools with the test plugin, started; stopping it is pulling its plug.</summary>
     public async Task<RunningWorker> StartWorkerAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools);
 

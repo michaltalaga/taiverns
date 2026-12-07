@@ -29,7 +29,8 @@ export type ErrorCode =
     | "hashMismatch" // 400: an upload's bytes don't have the sha256 it was named by
     | "tooLarge" // 413: a request or a file too big
     | "lengthRequired" // 411: an upload without a Content-Length
-    | "storeUnreachable"; // 400: a bucket being connected to a pool couldn't be written to and cleaned up; the message says what it answered
+    | "storeUnreachable" // 400: a bucket being connected to a pool couldn't be written to and cleaned up; the message says what it answered
+    | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Accounts, keys and pools. Every key belongs to an account and has one role; the admin key from the Cloudflare
@@ -122,6 +123,97 @@ export interface Me {
 
 export interface AddMemberRequest {
     accountId: string;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// How a worker's machine gets a key of its own, without a key being copied to it (CONTEXT.md, decision 38): a one-time
+// join link, or pairing. Either way the worker gets a WorkerKey, and keeps it.
+
+/** How long a join link works, unused. */
+export const joinLinkSeconds = 60 * 60;
+
+/** How long a pairing waits to be approved. */
+export const pairingSeconds = 15 * 60;
+
+/**
+ * `POST /pools/{pool}/join-links`, by the pool's owner (account key) or an admin, makes one; `GET` lists those unused
+ * and those used in the last day; `DELETE /pools/{pool}/join-links/{id}` revokes one. A link is the server's address
+ * with `#/join/{code}` after it: a worker trades the code once for a worker key in the account of the link's maker.
+ */
+export interface JoinLink {
+    id: string;
+    pool: string;
+    /** The account the worker's key goes into: the link's maker's, or the pool owner's when an admin made it. */
+    accountId: string;
+    createdAt: Instant;
+    expiresAt: Instant;
+    /** When a machine used it; null while unused. */
+    usedAt: Instant | null;
+    /** The name of the machine that used it. */
+    machine: string | null;
+    /** The worker key it got. */
+    keyId: string | null;
+}
+
+/** The code is shown once: the server keeps only its hash. */
+export interface CreatedJoinLink extends JoinLink {
+    code: string;
+}
+
+/** `POST /join-links/use`, with no key: a machine trades a join link's code for a worker key of its own. */
+export interface UseJoinLinkRequest {
+    code: string;
+    /** The machine's name, which names its key. */
+    machine: string;
+}
+
+/** A worker's new key, shown this once, and the pools it is to serve. */
+export interface WorkerKey {
+    key: CreatedKey;
+    pools: string[];
+}
+
+/** `POST /pairings`, with no key: a machine asks to be paired. */
+export interface PairingRequest {
+    machine: string;
+}
+
+/**
+ * What the machine gets: the code a user enters in the dashboard, and a secret to ask with, as
+ * `GET /pairings/{id}` with `Authorization: Bearer <secret>`, until the pairing is approved or expires.
+ */
+export interface NewPairing {
+    id: string;
+    code: string;
+    secret: string;
+    expiresAt: Instant;
+}
+
+/** `GET /pairings/{id}`: approved, the worker's key, given once; after that the pairing is gone. */
+export type PairingStatus = { state: "waiting"; expiresAt: Instant } | ({ state: "approved" } & WorkerKey) | { state: "expired" };
+
+/**
+ * What a user sees of a pairing before approving it: `POST /pairings/find` ({ code }) with an account key. The code
+ * goes in the body, never in an address, so that it reaches no log.
+ */
+export interface Pairing {
+    machine: string;
+    /** Where the machine asked from, as far as the server can tell: its address, and a place. */
+    from: string | null;
+    createdAt: Instant;
+    expiresAt: Instant;
+    /** The pools it was approved for; null while it waits. */
+    pools: string[] | null;
+}
+
+export interface FindPairingRequest {
+    code: string;
+}
+
+/** `POST /pairings/approve`, with an account key: the worker's key goes into the key's account, to serve these pools, which the account belongs to. */
+export interface ApprovePairingRequest {
+    code: string;
+    pools: string[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

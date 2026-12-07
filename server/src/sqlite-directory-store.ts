@@ -1,8 +1,8 @@
 // The directory's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the DirectoryStore interface.
 
-import type { AccountRow, DirectoryStore, KeyRow, MemberRow, PoolRow } from "./directory-store";
-import { integer, nullableInteger, nullableText, type Row, SqliteTable, text } from "./sqlite";
+import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow } from "./directory-store";
+import { fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists accounts (
@@ -35,6 +35,32 @@ create table if not exists members (
     primary key (pool_id, account_id)
 );
 create index if not exists members_by_account on members(account_id);
+create table if not exists join_links (
+    id text primary key,
+    pool_id text not null references pools(id),
+    account_id text not null references accounts(id),
+    hash text not null unique,
+    created_at integer not null,
+    expires_at integer not null,
+    used_at integer,
+    machine text,
+    key_id text
+);
+create index if not exists join_links_by_pool on join_links(pool_id);
+create table if not exists pairings (
+    id text primary key,
+    code_hash text not null unique,
+    secret_hash text not null,
+    machine text not null,
+    address text,
+    seen_from text,
+    created_at integer not null,
+    expires_at integer not null,
+    approved_at integer,
+    account_id text references accounts(id),
+    pool_ids text
+);
+create index if not exists pairings_by_address on pairings(address);
 `;
 
 export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore {
@@ -107,6 +133,97 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
     async listMemberships(accountId: string): Promise<MemberRow[]> {
         return this.all("select * from members where account_id = ? order by joined_at, pool_id", [accountId], toMember);
     }
+
+    async insertJoinLink(link: JoinLinkRow): Promise<void> {
+        this.sql.exec("insert into join_links (id, pool_id, account_id, hash, created_at, expires_at, used_at, machine, key_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", link.id, link.poolId, link.accountId, link.hash, link.createdAt, link.expiresAt, link.usedAt, link.machine, link.keyId);
+    }
+
+    async getJoinLink(id: string): Promise<JoinLinkRow | null> {
+        return this.first("select * from join_links where id = ?", [id], toJoinLink);
+    }
+
+    async getJoinLinkByHash(hash: string): Promise<JoinLinkRow | null> {
+        return this.first("select * from join_links where hash = ?", [hash], toJoinLink);
+    }
+
+    async listJoinLinks(poolId: string): Promise<JoinLinkRow[]> {
+        return this.all("select * from join_links where pool_id = ? order by created_at desc, id", [poolId], toJoinLink);
+    }
+
+    async useJoinLink(id: string, usedAt: number, machine: string, keyId: string): Promise<boolean> {
+        return this.sql.exec("update join_links set used_at = ?, machine = ?, key_id = ? where id = ? and used_at is null", usedAt, machine, keyId, id).rowsWritten > 0;
+    }
+
+    async deleteJoinLink(id: string): Promise<void> {
+        this.sql.exec("delete from join_links where id = ?", id);
+    }
+
+    async deleteOldJoinLinks(expiredBefore: number, usedBefore: number): Promise<void> {
+        this.sql.exec("delete from join_links where (used_at is null and expires_at <= ?) or used_at <= ?", expiredBefore, usedBefore);
+    }
+
+    async insertPairing(pairing: PairingRow): Promise<void> {
+        this.sql.exec(
+            "insert into pairings (id, code_hash, secret_hash, machine, address, seen_from, created_at, expires_at, approved_at, account_id, pool_ids) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            pairing.id,
+            pairing.codeHash,
+            pairing.secretHash,
+            pairing.machine,
+            pairing.address,
+            pairing.from,
+            pairing.createdAt,
+            pairing.expiresAt,
+            pairing.approvedAt,
+            pairing.accountId,
+            toJson(pairing.poolIds),
+        );
+    }
+
+    async getPairing(id: string): Promise<PairingRow | null> {
+        return this.first("select * from pairings where id = ?", [id], toPairing);
+    }
+
+    async getPairingByCode(codeHash: string): Promise<PairingRow | null> {
+        return this.first("select * from pairings where code_hash = ?", [codeHash], toPairing);
+    }
+
+    async approvePairing(id: string, approvedAt: number, accountId: string, poolIds: string[]): Promise<boolean> {
+        return this.sql.exec("update pairings set approved_at = ?, account_id = ?, pool_ids = ? where id = ? and approved_at is null", approvedAt, accountId, toJson(poolIds), id).rowsWritten > 0;
+    }
+
+    async deletePairing(id: string): Promise<boolean> {
+        return this.sql.exec("delete from pairings where id = ?", id).rowsWritten > 0;
+    }
+
+    async deleteExpiredPairings(before: number): Promise<void> {
+        this.sql.exec("delete from pairings where expires_at <= ?", before);
+    }
+
+    async countPairings(address: string | null): Promise<{ fromAddress: number; all: number }> {
+        const fromAddress = this.first("select count(*) as count from pairings where address is ?", [address], (row) => integer(row.count)) ?? 0;
+        const all = this.first("select count(*) as count from pairings", [], (row) => integer(row.count)) ?? 0;
+        return { fromAddress, all };
+    }
+}
+
+function toJoinLink(row: Row): JoinLinkRow {
+    return { id: text(row.id), poolId: text(row.pool_id), accountId: text(row.account_id), hash: text(row.hash), createdAt: integer(row.created_at), expiresAt: integer(row.expires_at), usedAt: nullableInteger(row.used_at), machine: nullableText(row.machine), keyId: nullableText(row.key_id) };
+}
+
+function toPairing(row: Row): PairingRow {
+    return {
+        id: text(row.id),
+        codeHash: text(row.code_hash),
+        secretHash: text(row.secret_hash),
+        machine: text(row.machine),
+        address: nullableText(row.address),
+        from: nullableText(row.seen_from),
+        createdAt: integer(row.created_at),
+        expiresAt: integer(row.expires_at),
+        approvedAt: nullableInteger(row.approved_at),
+        accountId: nullableText(row.account_id),
+        poolIds: fromNullableJson<string[]>(row.pool_ids),
+    };
 }
 
 function toAccount(row: Row): AccountRow {

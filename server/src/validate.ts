@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AddMemberRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, WorkerMessage } from "@taiverns/shared";
+import type { AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -101,6 +101,26 @@ export function parseAddMember(body: unknown): AddMemberRequest {
 
 /** The most a file may weigh: R2's limit for one object. */
 export const maxFileBytes = 5 * 1024 ** 4;
+
+export function parseUseJoinLink(body: unknown): UseJoinLinkRequest {
+    const fields = object(body, "the join link");
+    return { code: string(fields.code, "code"), machine: string(fields.machine, "machine") };
+}
+
+export function parsePairingRequest(body: unknown): PairingRequest {
+    return { machine: string(object(body, "the pairing").machine, "machine") };
+}
+
+export function parseFindPairing(body: unknown): FindPairingRequest {
+    return { code: string(object(body, "the pairing").code, "code", 50) };
+}
+
+export function parseApprovePairing(body: unknown): ApprovePairingRequest {
+    const fields = object(body, "the approval");
+    const pools = array(fields.pools, "pools", (value, path) => string(value, path), 100);
+    if (pools.length === 0) throw new BoardError("invalid", "pools must name at least one pool for the peon to serve.");
+    return { code: string(fields.code, "code", 50), pools: [...new Set(pools)] };
+}
 
 export function parseUpload(body: unknown): UploadRequest {
     const fields = object(body, "the upload");

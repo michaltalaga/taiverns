@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -51,6 +51,13 @@ export const api = {
     addMember: (id: string, accountId: string) => call<Member[]>("POST", `${pool(id)}/members`, { accountId }),
     removeMember: (id: string, accountId: string) => call<Member[]>("DELETE", `${pool(id)}/members/${encodeURIComponent(accountId)}`),
     poolKeys: (id: string) => call<Key[]>("GET", `${pool(id)}/keys`),
+
+    joinLinks: (id: string) => call<JoinLink[]>("GET", `${pool(id)}/join-links`),
+    createJoinLink: (id: string) => call<CreatedJoinLink>("POST", `${pool(id)}/join-links`),
+    revokeJoinLink: (id: string, linkId: string) => call<JoinLink>("DELETE", `${pool(id)}/join-links/${encodeURIComponent(linkId)}`),
+    /** The code goes in the body, never in an address, which a server or proxy might log. */
+    findPairing: (code: string) => call<Pairing>("POST", "/pairings/find", { code }),
+    approvePairing: (code: string, pools: string[]) => call<Pairing>("POST", "/pairings/approve", { code, pools }),
 
     board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
     jobs: (id: string, states: readonly JobState[], before: string | null, limit = 30) => {

@@ -15,6 +15,14 @@
 //   POST   /pools/{pool}/members                  the owner's account key, admin
 //   DELETE /pools/{pool}/members/{accountId}      the owner's account key, admin
 //   POST   /pools/{pool}/join                     account key, for a public pool
+//   POST   /pools/{pool}/join-links               the owner's account key, admin: a one-time link that gives a machine a worker key
+//   GET    /pools/{pool}/join-links               the owner's account key, admin
+//   DELETE /pools/{pool}/join-links/{id}          the owner's account key, admin
+//   POST   /join-links/use                        no key: the code trades, once, for a worker key
+//   POST   /pairings                              no key: a machine asks to be paired, and gets a code to show
+//   GET    /pairings/{id}                         the pairing's secret, not a key: waiting, approved with the worker key (once), or expired
+//   POST   /pairings/find                         account key: the machine that shows a code
+//   POST   /pairings/approve                      account key: its worker key goes into the account, for pools it belongs to
 
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
@@ -24,7 +32,7 @@ import { type Authorization, Directory, type PoolBoards } from "./directory";
 import type { Env } from "./env";
 import { errorResponse, json, refusal } from "./errors";
 import { SqliteDirectoryStore } from "./sqlite-directory-store";
-import { parseAddMember, parseCreateAccount, parseCreateKey, parseCreatePool, readJson } from "./validate";
+import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseUseJoinLink, readJson } from "./validate";
 
 export class DirectoryObject extends DurableObject<Env> {
     /** The directory's clock. Tests swap it for one they move by hand. */
@@ -39,6 +47,8 @@ export class DirectoryObject extends DurableObject<Env> {
 
     override async fetch(request: Request): Promise<Response> {
         try {
+            const withoutKey = await this.routeWithoutKey(request);
+            if (withoutKey !== null) return withoutKey;
             const principal = await this.directory.authenticate(bearer(request));
             if (principal === null) return errorResponse("unauthorized", "Send a key the server knows as Authorization: Bearer <key>.");
             return await this.route(request, principal);
@@ -55,6 +65,18 @@ export class DirectoryObject extends DurableObject<Env> {
     /** Whether a pool exists; the Cloudflare Worker asks before it lets an upload link, which carries no key, reach the pool's board. */
     async poolExists(poolId: string): Promise<boolean> {
         return this.directory.poolExists(poolId);
+    }
+
+    /** The calls a machine makes before it has a key: using a join link, and asking to be paired. Null for any other. */
+    private async routeWithoutKey(request: Request): Promise<Response | null> {
+        const method = request.method;
+        const [collection, id, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
+        if (rest.length > 0) return null;
+        if (collection === "join-links" && id === "use" && method === "POST") return json(await this.directory.useJoinLink(parseUseJoinLink(await readJson(request))), 201);
+        if (collection !== "pairings") return null;
+        if (id === undefined && method === "POST") return json(await this.directory.startPairing(parsePairingRequest(await readJson(request)), seenFrom(request)), 201);
+        if (id !== undefined && method === "GET") return json(await this.directory.pairingStatus(id, bearer(request)));
+        return null;
     }
 
     private async route(request: Request, principal: Principal): Promise<Response> {
@@ -89,10 +111,32 @@ export class DirectoryObject extends DurableObject<Env> {
             }
             if (id !== undefined && part === "keys" && partId === undefined && method === "GET") return json(await this.directory.listPoolKeys(principal, id));
             if (id !== undefined && part === "join" && partId === undefined && method === "POST") return json(await this.directory.join(principal, id));
+            if (id !== undefined && part === "join-links") {
+                if (partId === undefined && method === "POST") return json(await this.directory.createJoinLink(principal, id), 201);
+                if (partId === undefined && method === "GET") return json(await this.directory.listJoinLinks(principal, id));
+                if (partId !== undefined && method === "DELETE") return json(await this.directory.revokeJoinLink(principal, id, partId));
+            }
+        }
+
+        if (collection === "pairings" && part === undefined && method === "POST") {
+            if (id === "find") return json(await this.directory.findPairing(principal, parseFindPairing(await readJson(request))));
+            if (id === "approve") return json(await this.directory.approvePairing(principal, parseApprovePairing(await readJson(request))));
         }
 
         return notFound(request);
     }
+}
+
+/**
+ * Where a machine asks from, as Cloudflare tells it: its address, which limits how many pairings wait from one place,
+ * and that address with the city and country, for whoever approves it. Under `wrangler dev` there may be neither.
+ */
+function seenFrom(request: Request): { address: string | null; from: string | null } {
+    const address = request.headers.get("CF-Connecting-IP");
+    const cf = request.cf as { city?: unknown; country?: unknown } | undefined;
+    const place = [cf?.city, cf?.country].filter((part): part is string => typeof part === "string" && part !== "").join(", ");
+    const from = [address, place].filter((part) => part !== null && part !== "").join(" · ");
+    return { address, from: from === "" ? null : from };
 }
 
 function notFound(request: Request): Response {

@@ -1,10 +1,11 @@
 // The directory: accounts and their keys, the pools (tAIverns) and who belongs to which (CONTEXT.md, decision 22).
 // Every call that reaches a pool is first authorized here. Like the board, it knows nothing of Cloudflare.
 
-import type { Account, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, Key, Me, Member, Pool } from "@taiverns/shared";
+import type { Account, ApprovePairingRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
+import { joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
 import { accountOf, allow, type Principal } from "./auth";
 import type { Clock } from "./board";
-import type { AccountRow, DirectoryStore, KeyRow, PoolRow } from "./directory-store";
+import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolRow } from "./directory-store";
 import { BoardError } from "./errors";
 import { newSecret, sameSecret, sha256Hex } from "./secrets";
 
@@ -179,6 +180,104 @@ export class Directory {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
+    // A worker's machine gets a key of its own, so that no key is copied to it (CONTEXT.md, decision 38): from a
+    // one-time join link its maker gives it, or by pairing, which a signed-in user approves. Either way the key is a
+    // worker key like any other, revoked like any other.
+
+    /** The pool's owner, or an admin, makes a join link. The worker's key goes into the owner's account. */
+    async createJoinLink(principal: Principal, poolId: string): Promise<CreatedJoinLink> {
+        const pool = await this.ownedPool(principal, poolId, "invites peons");
+        const code = newSecret("");
+        const now = this.clock.now();
+        const link: JoinLinkRow = { id: crypto.randomUUID(), poolId: pool.id, accountId: pool.ownerAccountId, hash: await sha256Hex(code), createdAt: now, expiresAt: now + joinLinkSeconds * 1000, usedAt: null, machine: null, keyId: null };
+        await this.store.insertJoinLink(link);
+        return { ...joinLinkView(link), code };
+    }
+
+    /** The pool's join links that can still be used, and those used in the last day, newest first. */
+    async listJoinLinks(principal: Principal, poolId: string): Promise<JoinLink[]> {
+        const pool = await this.ownedPool(principal, poolId, "invites peons");
+        const now = this.clock.now();
+        await this.store.deleteOldJoinLinks(now, now - usedJoinLinksKeptMs);
+        return (await this.store.listJoinLinks(pool.id)).map(joinLinkView);
+    }
+
+    /** Revokes a join link: unused, it can't be used any more. A used one only leaves the list; its key stays, revoked on its own. */
+    async revokeJoinLink(principal: Principal, poolId: string, linkId: string): Promise<JoinLink> {
+        const pool = await this.ownedPool(principal, poolId, "invites peons");
+        const link = await this.store.getJoinLink(linkId);
+        if (link === null || link.poolId !== pool.id) throw new BoardError("notFound", `Pool ${poolId} has no join link ${linkId}.`);
+        await this.store.deleteJoinLink(link.id);
+        return joinLinkView(link);
+    }
+
+    /** A machine trades a join link's code, once, for a worker key in the account of the link's maker. It needs no key. */
+    async useJoinLink(request: UseJoinLinkRequest): Promise<WorkerKey> {
+        const link = await this.store.getJoinLinkByHash(await sha256Hex(request.code));
+        const gone = new BoardError("notFound", "This join link isn't known, or was used, revoked or expired: ask the tAIvern's owner for another.");
+        if (link === null || link.usedAt !== null || link.expiresAt <= this.clock.now()) throw gone;
+        const { row, secret } = await this.newWorkerKey(link.accountId, request.machine);
+        if (!(await this.store.useJoinLink(link.id, row.createdAt, request.machine, row.id))) throw gone;
+        await this.store.insertKey(row);
+        return { key: { ...keyView(row), secret }, pools: [link.poolId] };
+    }
+
+    /**
+     * A machine asks to be paired, with no key: it gets a code to show its user and a secret to ask with. Only so many
+     * wait at once, from one address and in all, since anyone can ask.
+     */
+    async startPairing(request: PairingRequest, seen: { address: string | null; from: string | null }): Promise<NewPairing> {
+        const now = this.clock.now();
+        await this.store.deleteExpiredPairings(now);
+        const waiting = await this.store.countPairings(seen.address);
+        if (waiting.fromAddress >= pairingsPerAddress || waiting.all >= pairingsInAll) throw new BoardError("tooMany", "Too many machines wait to be paired just now. Try again in a few minutes.");
+        let code: string;
+        let codeHash: string;
+        do {
+            code = newPairingCode();
+            codeHash = await sha256Hex(code);
+        } while ((await this.store.getPairingByCode(codeHash)) !== null);
+        const secret = newSecret("pairing_");
+        const pairing: PairingRow = { id: crypto.randomUUID(), codeHash, secretHash: await sha256Hex(secret), machine: request.machine, address: seen.address, from: seen.from, createdAt: now, expiresAt: now + pairingSeconds * 1000, approvedAt: null, accountId: null, poolIds: null };
+        await this.store.insertPairing(pairing);
+        return { id: pairing.id, code: shownCode(code), secret, expiresAt: instant(pairing.expiresAt) };
+    }
+
+    /** The machine asks, with its secret, whether it was approved. Approved, it gets its key, made now and given once, and the pairing is gone. */
+    async pairingStatus(pairingId: string, secret: string | null): Promise<PairingStatus> {
+        const pairing = await this.store.getPairing(pairingId);
+        const unknown = new BoardError("notFound", "There is no such pairing: it was never asked for, or its key was given already.");
+        if (pairing === null || secret === null || (await sha256Hex(secret)) !== pairing.secretHash) throw unknown;
+        if (pairing.approvedAt === null) {
+            if (pairing.expiresAt > this.clock.now()) return { state: "waiting", expiresAt: instant(pairing.expiresAt) };
+            await this.store.deletePairing(pairing.id);
+            return { state: "expired" };
+        }
+        const { row, secret: keySecret } = await this.newWorkerKey(pairing.accountId!, pairing.machine);
+        if (!(await this.store.deletePairing(pairing.id))) throw unknown;
+        await this.store.insertKey(row);
+        return { state: "approved", key: { ...keyView(row), secret: keySecret }, pools: pairing.poolIds! };
+    }
+
+    /** What a user sees of the machine that shows a code, before approving it. */
+    async findPairing(principal: Principal, request: FindPairingRequest): Promise<Pairing> {
+        accountOf(allow(principal, "account"));
+        return pairingView(await this.pairingByCode(request.code));
+    }
+
+    /** A user approves the machine that shows a code: its key goes into their account, to serve pools the account belongs to. */
+    async approvePairing(principal: Principal, request: ApprovePairingRequest): Promise<Pairing> {
+        const { accountId } = accountOf(allow(principal, "account"));
+        for (const poolId of request.pools) {
+            if ((await this.store.getMember(poolId, accountId)) === null) throw new BoardError("notFound", `You belong to no pool ${poolId}: a peon is paired to serve your tAIverns.`);
+        }
+        const pairing = await this.pairingByCode(request.code);
+        const approved = { ...pairing, approvedAt: this.clock.now(), accountId, poolIds: request.pools };
+        if (!(await this.store.approvePairing(pairing.id, approved.approvedAt, accountId, request.pools))) throw new BoardError("conflict", "That machine was approved already.");
+        return pairingView(approved);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
 
     private async members(poolId: string): Promise<Member[]> {
         const members: Member[] = [];
@@ -207,11 +306,24 @@ export class Directory {
         return pool;
     }
 
-    private async ownedPool(principal: Principal, poolId: string): Promise<PoolRow> {
+    private async ownedPool(principal: Principal, poolId: string, what = "manages its members"): Promise<PoolRow> {
         allow(principal, "account", "admin");
         const pool = await this.memberPool(principal, poolId);
-        if (principal.role !== "admin" && principal.accountId !== pool.ownerAccountId) throw new BoardError("forbidden", "Only the pool's owner manages its members.");
+        if (principal.role !== "admin" && principal.accountId !== pool.ownerAccountId) throw new BoardError("forbidden", `Only the pool's owner ${what}.`);
         return pool;
+    }
+
+    /** A worker key, and its secret, for the account: a machine's own, named after it. */
+    private async newWorkerKey(accountId: string, machine: string): Promise<{ row: KeyRow; secret: string }> {
+        const secret = newSecret("taiverns_");
+        return { row: { id: crypto.randomUUID(), accountId, role: "worker", name: machine, poolId: null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null }, secret };
+    }
+
+    /** A pairing that waits, by the code a user entered; an expired one is no pairing. */
+    private async pairingByCode(code: string): Promise<PairingRow> {
+        const pairing = await this.store.getPairingByCode(await sha256Hex(normalCode(code)));
+        if (pairing === null || pairing.expiresAt <= this.clock.now()) throw new BoardError("notFound", "No machine waits with that code: check it, or start the peon again for a new one.");
+        return pairing;
     }
 }
 
@@ -229,6 +341,45 @@ function accountView(account: AccountRow): Account {
 
 function keyView(key: KeyRow): Key {
     return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt) };
+}
+
+function joinLinkView(link: JoinLinkRow): JoinLink {
+    return { id: link.id, pool: link.poolId, accountId: link.accountId, createdAt: instant(link.createdAt), expiresAt: instant(link.expiresAt), usedAt: link.usedAt === null ? null : instant(link.usedAt), machine: link.machine, keyId: link.keyId };
+}
+
+function pairingView(pairing: PairingRow): Pairing {
+    return { machine: pairing.machine, from: pairing.from, createdAt: instant(pairing.createdAt), expiresAt: instant(pairing.expiresAt), pools: pairing.poolIds };
+}
+
+/** How long a used join link stays on its pool's list, to say which machine used it. */
+const usedJoinLinksKeptMs = 24 * 60 * 60 * 1000;
+
+/** How many pairings may wait at once from one address, and in all. */
+export const pairingsPerAddress = 5;
+export const pairingsInAll = 1000;
+
+/** The letters of a pairing code: no vowels, so that it spells no words, and nothing that reads as another (0 and O, 1 and I). */
+const codeLetters = "BCDFGHJKLMNPQRSTVWXZ23456789";
+const codeLength = 8;
+
+/** A pairing code, as stored and compared: 8 letters, about 38 bits, for a code that lives 15 minutes and that only a signed-in user can use. */
+export function newPairingCode(): string {
+    let code = "";
+    while (code.length < codeLength) {
+        // Bytes past the last whole run of the alphabet are dropped, so that every letter is as likely.
+        for (const byte of crypto.getRandomValues(new Uint8Array(codeLength))) if (byte < 256 - (256 % codeLetters.length) && code.length < codeLength) code += codeLetters[byte % codeLetters.length];
+    }
+    return code;
+}
+
+/** The code as shown, in two halves: ABCD-EFGH. */
+function shownCode(code: string): string {
+    return `${code.slice(0, codeLength / 2)}-${code.slice(codeLength / 2)}`;
+}
+
+/** A code as a user typed it, in any case, with or without its dash and spaces. */
+export function normalCode(typed: string): string {
+    return typed.toUpperCase().replace(/[\s-]/g, "");
 }
 
 function poolView(pool: PoolRow): Pool {
