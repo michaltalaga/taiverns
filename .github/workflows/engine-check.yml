@@ -1,0 +1,97 @@
+name: Engine check
+
+# Once a week, and by hand (Actions → Engine check → Run workflow): does the newest release of stable-diffusion.cpp still work
+# with the stable-diffusion-cpp plugin? The plugin names one release, with the sha256 of each of its builds (CONTEXT.md,
+# decision 41). This takes the newest one's Windows CPU build, which runs on any runner, and loads it as the plugin would
+# (taiverns engine check): that proves the library loads and has every function the plugin calls. The summary shows how the
+# engine's C API changed between the release the plugin names and the newest, for whoever moves the plugin to it. It fails
+# only when the newest release doesn't load.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to try instead of the newest, as its tag.
+        required: false
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ENGINE: leejet/stable-diffusion.cpp
+      PLUGIN_SOURCE: dotnet/src/Taiverns.Worker/Plugins/StableDiffusionCpp/StableDiffusionCppPlugin.cs
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: The release the plugin names, and the one to try
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.tag }}
+        run: |
+          named=$(grep -oE 'releases/download/[^/"]+/' "$PLUGIN_SOURCE" | head -1 | cut -d/ -f3)
+          newest=${ASKED:-$(gh api "repos/$ENGINE/releases/latest" --jq .tag_name)}
+          [ -n "$named" ] && [ -n "$newest" ] || { echo "::error::Couldn't tell the release the plugin names ($named) or the newest ($newest)."; exit 1; }
+          echo "named=$named" >> "$GITHUB_OUTPUT"
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
+          {
+            echo "## stable-diffusion.cpp"
+            echo
+            if [ "$named" = "$newest" ]; then echo "The plugin names \`$named\`, the newest release."; else echo "The plugin names \`$named\`; the newest release is \`$newest\`."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Its Windows CPU build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWEST: ${{ steps.releases.outputs.newest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/engine"
+          gh release download "$NEWEST" --repo "$ENGINE" --pattern '*-bin-win-cpu-x64.zip' --dir "$RUNNER_TEMP/engine"
+          pwsh -NoProfile -Command "Expand-Archive -Path (Get-ChildItem '$RUNNER_TEMP/engine/*.zip').FullName -DestinationPath '$RUNNER_TEMP/engine/unpacked'"
+      - name: Loaded as the plugin would
+        working-directory: dotnet
+        run: |
+          set -o pipefail
+          dotnet run --project src/Taiverns.Worker -c Release -- engine check "$RUNNER_TEMP/engine/unpacked" --plugin stable-diffusion-cpp 2>&1 | tee "$RUNNER_TEMP/check.txt"
+      - name: What it said
+        if: ${{ !cancelled() && steps.releases.outcome == 'success' }}
+        run: |
+          {
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/check.txt" 2>/dev/null || echo "The check didn't run."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: How the C API changed
+        if: ${{ !cancelled() && steps.releases.outcome == 'success' && steps.releases.outputs.named != steps.releases.outputs.newest }}
+        env:
+          NAMED: ${{ steps.releases.outputs.named }}
+          NEWEST: ${{ steps.releases.outputs.newest }}
+        run: |
+          header() { curl -fsSL "https://raw.githubusercontent.com/$ENGINE/$1/include/stable-diffusion.h"; }
+          header "$NAMED" > "$RUNNER_TEMP/named.h"
+          header "$NEWEST" > "$RUNNER_TEMP/newest.h"
+          {
+            echo
+            echo "### \`include/stable-diffusion.h\`, from \`$NAMED\` to \`$NEWEST\`"
+            echo
+            if diff -q "$RUNNER_TEMP/named.h" "$RUNNER_TEMP/newest.h" > /dev/null; then
+              echo "Unchanged."
+            else
+              echo '```diff'
+              diff -u --label "$NAMED" --label "$NEWEST" "$RUNNER_TEMP/named.h" "$RUNNER_TEMP/newest.h" || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

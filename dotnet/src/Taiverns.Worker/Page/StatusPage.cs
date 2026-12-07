@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -16,18 +17,28 @@ namespace Taiverns.Worker.Page;
 /// <summary>
 /// The peon's page (DESIGN.md, "The peon's page"), on Kestrel, for this machine only: it listens on localhost and answers
 /// only requests addressed to localhost, so that a web page elsewhere can't read it through a name that points here. It
-/// only shows: nothing on it changes what the peon does.
+/// shows, and can start the download of a plugin's engine, the one thing on it that changes what the peon does.
 /// <list type="bullet">
 /// <item><c>GET /</c>: the page, one file with its script and styles;</item>
 /// <item><c>GET /state</c>: the board at a glance, as JSON;</item>
 /// <item><c>GET /log?after=n</c>: the log lines kept after line n;</item>
-/// <item><c>GET /events</c>: server-sent events, a <c>state</c> and the new <c>log</c> lines at once, then again at each change.</item>
+/// <item><c>GET /events</c>: server-sent events, a <c>state</c> and the new <c>log</c> lines at once, then again at each change;</item>
+/// <item><c>POST /engines/{plugin}/download</c>, with <c>{"build": name}</c>: starts the download of one of the builds offered
+/// for the plugin's engine. Any web page can send a request to localhost, so it is taken only from the page itself: with an
+/// <c>Origin</c> that is the page's own, no <c>Sec-Fetch-Site</c> but <c>same-origin</c>, and the token the page was served
+/// with in <see cref="TokenHeader"/>, which no other site can read.</item>
 /// </list>
 /// </summary>
 public sealed class StatusPage : IAsyncDisposable
 {
     /// <summary>The port it listens on unless told another.</summary>
     public const int DefaultPort = 8790;
+
+    /// <summary>The header that carries the page's token on a request that changes something.</summary>
+    public const string TokenHeader = "X-Taiverns-Page";
+
+    /// <summary>Where the page carries its token, which the page is served with.</summary>
+    private const string TokenMeta = "<meta name=\"taiverns-page\" content=\"\">";
 
     /// <summary>How long changes are gathered before they go out, and how long a quiet stream waits before it sends the state again.</summary>
     private static readonly TimeSpan Gather = TimeSpan.FromMilliseconds(200), Quiet = TimeSpan.FromSeconds(5);
@@ -36,13 +47,17 @@ public sealed class StatusPage : IAsyncDisposable
 
     private readonly WebApplication app;
 
-    private StatusPage(WebApplication app, Uri url)
+    private StatusPage(WebApplication app, Uri url, string token)
     {
         this.app = app;
         Url = url;
+        Token = token;
     }
 
     public Uri Url { get; }
+
+    /// <summary>The token the page was served with, new each time the page starts.</summary>
+    public string Token { get; }
 
     /// <summary>Starts serving the board. Port 0 takes any free port, on 127.0.0.1. Throws <see cref="IOException"/> if the port is taken.</summary>
     public static async Task<StatusPage> StartAsync(StatusBoard board, int port, CancellationToken cancellation)
@@ -55,7 +70,10 @@ public sealed class StatusPage : IAsyncDisposable
             else kestrel.ListenLocalhost(port);
         });
         var app = builder.Build();
+        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var html = Html();
+        if (!html.Contains(TokenMeta, StringComparison.Ordinal)) throw new InvalidOperationException("The page has no place for its token.");
+        html = html.Replace(TokenMeta, $"<meta name=\"taiverns-page\" content=\"{token}\">", StringComparison.Ordinal);
         var stopping = app.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
 
         app.Use(async (context, next) =>
@@ -74,10 +92,35 @@ public sealed class StatusPage : IAsyncDisposable
         app.MapGet("/state", () => Results.Json(board.Snapshot(), Wire.Json));
         app.MapGet("/log", (long? after) => Results.Json(board.LogAfter(after ?? 0), Wire.Json));
         app.MapGet("/events", (HttpContext context) => StreamAsync(board, context, stopping));
+        app.MapPost("/engines/{plugin}/download", async (string plugin, HttpContext context) =>
+        {
+            if (Refusal(context.Request, token) is { } refusal) return Results.Text(refusal, statusCode: StatusCodes.Status403Forbidden);
+            DownloadRequest? asked;
+            try { asked = await context.Request.ReadFromJsonAsync<DownloadRequest>(Wire.Json, context.RequestAborted); }
+            catch (Exception error) when (error is JsonException or InvalidOperationException) { asked = null; }
+            if (asked?.Build is not { } build) return Results.Text("Say which build: {\"build\": name}, as JSON.", statusCode: StatusCodes.Status400BadRequest);
+            return board.RequestEngine(plugin, build) switch
+            {
+                EngineRequest.Taken => Results.Accepted(),
+                EngineRequest.NoSuchEngine => Results.Text($"No plugin turned on has an engine named {plugin}.", statusCode: StatusCodes.Status404NotFound),
+                _ => Results.Text($"The {build} build of {plugin}'s engine isn't waiting to be downloaded.", statusCode: StatusCodes.Status409Conflict),
+            };
+        });
 
         await app.StartAsync(cancellation);
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        return new StatusPage(app, new Uri(address.EndsWith('/') ? address : address + "/"));
+        return new StatusPage(app, new Uri(address.EndsWith('/') ? address : address + "/"), token);
+    }
+
+    /// <summary>Why a request that changes something isn't the page's own, or null when it is.</summary>
+    private static string? Refusal(HttpRequest request, string token)
+    {
+        var origin = request.Headers.Origin.ToString();
+        if (!string.Equals(origin, $"{request.Scheme}://{request.Host.Value}", StringComparison.OrdinalIgnoreCase)) return "Only the peon's own page can ask for that: this request comes from another origin, or says none.";
+        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site.ToString() != "same-origin") return "Only the peon's own page can ask for that: the browser says this request comes from another site.";
+        var given = Encoding.UTF8.GetBytes(request.Headers[TokenHeader].ToString());
+        if (!CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(token))) return "Only the peon's own page can ask for that: this request lacks the page's token. Reload the page.";
+        return null;
     }
 
     public async ValueTask DisposeAsync()
@@ -123,6 +166,8 @@ public sealed class StatusPage : IAsyncDisposable
     }
 
     private static Task SendAsync(HttpResponse response, string type, string json, CancellationToken cancellation) => response.WriteAsync($"event: {type}\ndata: {json}\n\n", Encoding.UTF8, cancellation);
+
+    private sealed record DownloadRequest(string? Build);
 
     private static string Html()
     {

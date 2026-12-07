@@ -10,6 +10,9 @@ internal sealed class FakeServer(Func<HttpRequestMessage, HttpResponseMessage> a
 {
     public List<HttpRequestMessage> Requests { get; } = [];
 
+    /// <summary>What it answers a request with, without counting it.</summary>
+    public HttpResponseMessage Answer(HttpRequestMessage request) => answer(request);
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
