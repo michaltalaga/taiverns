@@ -1,44 +1,104 @@
-// A tAIvern's models: each name, the version it points at, and the versions before it. Models are added through the
-// API, by users or their agents with a key (DESIGN.md, "Adding a model"); here they are seen, and a name can be pointed
-// back at an older version.
+// A tAIvern's models: each name, the version it points at, and the versions before it, with what runs each, its files and
+// which peons hold it. Its owner (and admins) add models and versions here, from files on this computer or on the hub,
+// and point a name back at an older version; agents add them through the API (DESIGN.md, "Adding a model").
 
-import type { Model, ModelFile, ModelVersion } from "@taiverns/shared";
+import type { Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
-import { Empty, ErrorNote, Loading, Section, Time } from "../components/ui";
+import { Chip, Empty, ErrorNote, Fact, Facts, JsonView, Loading, Section, Time } from "../components/ui";
+import { VersionForm } from "../components/version-form";
 import type { PoolNames } from "../context";
 import { bytes, shortId } from "../format";
 import { useAction, useLoad } from "../hooks";
-import { requirements } from "../words";
+import { sourcePage } from "../hub";
+import { holders } from "../model-versions";
+import { requirements, versionLabel } from "../words";
 
-export function ModelsTab({ poolId, names, now }: { poolId: string; names: PoolNames; now: number }) {
+/** The form open on the tab: for a new model, or for a new version of one. */
+type Adding = { base: ModelVersion | null };
+
+export function ModelsTab({ poolId, owns, workers, names, now }: { poolId: string; owns: boolean; workers: WorkerStatus[] | null; names: PoolNames; now: number }) {
     const models = useLoad(() => api.models(poolId), [poolId], 30_000);
+    const [adding, setAdding] = useState<Adding | null>(null);
+    const [added, setAdded] = useState<{ version: ModelVersion; created: boolean } | null>(null);
     if (models.data === null) return models.error === null ? <Loading /> : <ErrorNote error={models.error} />;
+    const open = (base: ModelVersion | null) => {
+        setAdded(null);
+        setAdding({ base });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    };
     return (
         <>
             <p class="lead small">
-                This tAIvern's own models, which no other tAIvern sees. Its owner adds them, or the owner's own quest givers. A model's name points at one of its versions, and each version is a set of files, known by their hashes. Adding a version moves the name; older versions stay, so that old quests can be run again.
+                This tAIvern's own models, which no other tAIvern sees. A model's name points at one of its versions; each version is a set of files, known by their hashes, and the plugin that runs them. Adding a version moves the name, and older versions stay, so that old quests can be run again.
             </p>
-            {models.data.length === 0 && (
-                <Empty title="No models yet.">
-                    <p>Its owner adds models through the API, with their own key or one of their quest givers' keys (an agent on one of their projects). From a model hub, by its files' hashes:</p>
-                    <pre class="command">
-                        taiverns model add-hf --server {window.location.origin} --key &lt;the owner's key&gt; --pool {poolId} --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin &lt;plugin&gt; --kind image.generate
-                    </pre>
-                    <p>Or from files on a machine, which go up to this tAIvern's store:</p>
-                    <pre class="command">
-                        taiverns model add-local --server {window.location.origin} --key &lt;the owner's key&gt; --pool {poolId} --name my-image-model --file diffusion=./model.safetensors --plugin &lt;plugin&gt; --kind image.generate
-                    </pre>
-                </Empty>
+            {owns && adding === null && (
+                <div class="toolbar">
+                    <button type="button" class="button button-primary" onClick={() => open(null)}>
+                        Add a model
+                    </button>
+                </div>
             )}
+            {added !== null && (
+                <div class="card callout callout-good" role="status">
+                    {added.created ? (
+                        <p>
+                            <strong>{versionLabel(added.version)}</strong> is added, and {added.version.name} points at it: new quests for {added.version.name} run with it.
+                        </p>
+                    ) : (
+                        <p>
+                            Nothing changed: <strong>{versionLabel(added.version)}</strong>, the current version, is just like it.
+                        </p>
+                    )}
+                    <button type="button" class="button button-small" onClick={() => setAdded(null)}>
+                        Done
+                    </button>
+                </div>
+            )}
+            {adding !== null && (
+                <VersionForm
+                    key={adding.base === null ? "new" : versionLabel(adding.base)}
+                    poolId={poolId}
+                    base={adding.base}
+                    models={models.data}
+                    workers={workers ?? []}
+                    onCancel={() => setAdding(null)}
+                    onAdded={async (result) => {
+                        setAdding(null);
+                        setAdded(result);
+                        await models.refresh();
+                    }}
+                />
+            )}
+            {models.data.length === 0 && adding === null && (owns ? <NoModelsYet poolId={poolId} /> : <Empty title="No models yet." />)}
             {models.data.map((model) => (
-                <ModelCard key={model.name} poolId={poolId} model={model} names={names} now={now} changed={models.refresh} />
+                <ModelCard key={model.name} poolId={poolId} model={model} owns={owns} workers={workers} names={names} now={now} changed={models.refresh} onAddVersion={() => open(model.current)} />
             ))}
         </>
     );
 }
 
-function ModelCard({ poolId, model, names, now, changed }: { poolId: string; model: Model; names: PoolNames; now: number; changed: () => Promise<void> }) {
+function NoModelsYet({ poolId }: { poolId: string }) {
+    return (
+        <Empty title="No models yet.">
+            <p>Add one here, from files on this computer, which go up to this tAIvern's store, or from Hugging Face, where peons download them.</p>
+            <details class="help">
+                <summary>Adding models from a script or an agent</summary>
+                <p>With your account key, or one of your quest givers' keys (an agent on one of your projects). From a model hub, by its files' hashes:</p>
+                <pre class="command">
+                    taiverns model add-hf --server {window.location.origin} --key &lt;your key&gt; --pool {poolId} --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin &lt;plugin&gt; --kind image.generate
+                </pre>
+                <p>Or from files on a machine:</p>
+                <pre class="command">
+                    taiverns model add-local --server {window.location.origin} --key &lt;your key&gt; --pool {poolId} --name my-image-model --file diffusion=./model.safetensors --plugin &lt;plugin&gt; --kind image.generate
+                </pre>
+            </details>
+        </Empty>
+    );
+}
+
+function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers: WorkerStatus[] | null; names: PoolNames; now: number; changed: () => Promise<void>; onAddVersion: () => void }) {
+    const { poolId, model, owns, workers, names, now, changed } = props;
     const [open, setOpen] = useState(false);
     const versions = useLoad(() => (open ? api.modelVersions(poolId, model.name) : Promise.resolve(null)), [poolId, model.name, open, model.versions, model.current.version]);
     const point = useAction(async (version: number) => {
@@ -52,29 +112,42 @@ function ModelCard({ poolId, model, names, now, changed }: { poolId: string; mod
                     <span class="model">{model.name}</span> <span class="muted small">version {model.current.version}</span>
                 </>
             }
-            actions={model.versions > 1 && <button type="button" class="button button-small" onClick={() => setOpen(!open)}>{open ? "Hide older versions" : `All ${model.versions} versions`}</button>}
+            actions={
+                <>
+                    {owns && (
+                        <button type="button" class="button button-small" onClick={props.onAddVersion}>
+                            Add a version
+                        </button>
+                    )}
+                    {model.versions > 1 && (
+                        <button type="button" class="button button-small" onClick={() => setOpen(!open)}>
+                            {open ? "Hide older versions" : `All ${model.versions} versions`}
+                        </button>
+                    )}
+                </>
+            }
         >
-            <VersionView version={model.current} names={names} now={now} />
+            <VersionView version={model.current} workers={workers} names={names} now={now} />
             {open && (
                 <>
                     <ErrorNote error={point.error} />
                     {versions.data === null ? (
-                        <Loading />
+                        versions.error === null ? <Loading /> : <ErrorNote error={versions.error} />
                     ) : (
-                        <div class="list">
+                        <div class="older-versions">
                             {versions.data
                                 .filter((version) => version.version !== model.current.version)
                                 .map((version) => (
-                                    <div key={version.version} class="row">
-                                        <div class="row-main">
-                                            <div class="row-title">Version {version.version}</div>
-                                            <VersionView version={version} names={names} now={now} />
-                                        </div>
-                                        <div class="row-side">
-                                            <button type="button" class="button button-small" disabled={point.busy} onClick={() => void point.run(version.version)} title={`Point ${model.name} at version ${version.version}: new quests run with it.`}>
-                                                Use this version
-                                            </button>
-                                        </div>
+                                    <div key={version.version} class="older-version">
+                                        <header class="older-version-header">
+                                            <h3>Version {version.version}</h3>
+                                            {owns && (
+                                                <button type="button" class="button button-small" disabled={point.busy} onClick={() => void point.run(version.version)} title={`Point ${model.name} at version ${version.version}: new quests run with it.`}>
+                                                    Use this version
+                                                </button>
+                                            )}
+                                        </header>
+                                        <VersionView version={version} workers={workers} names={names} now={now} />
                                     </div>
                                 ))}
                         </div>
@@ -85,39 +158,107 @@ function ModelCard({ poolId, model, names, now, changed }: { poolId: string; mod
     );
 }
 
-function VersionView({ version, names, now }: { version: ModelVersion; names: PoolNames; now: number }) {
+function VersionView({ version, workers, names, now }: { version: ModelVersion; workers: WorkerStatus[] | null; names: PoolNames; now: number }) {
     const needs = requirements(version.requirements);
     const size = version.files.reduce((sum, file) => sum + file.size, 0);
+    const hub = version.source === null ? null : sourcePage(version.source);
+    const by = addedBy(version, names);
     return (
         <div class="model-version">
-            <div class="row-meta">
-                For {version.kinds.map((kind) => <span key={kind} class="tag">{kind}</span>)} via {version.plugin}
-                {version.pluginVersion !== null && ` ${version.pluginVersion} or newer`}
-                {needs !== null && ` · needs ${needs}`}
-                {version.licence !== null && ` · licence: ${version.licence}`}
-            </div>
+            <Facts>
+                <Fact label="Runs on">
+                    the plugin <strong>{version.plugin}</strong>
+                    {version.pluginVersion !== null && <>, version {version.pluginVersion} or newer</>}
+                </Fact>
+                <Fact label="For quests">
+                    {version.kinds.map((kind) => (
+                        <span key={kind} class="tag">
+                            {kind}
+                        </span>
+                    ))}
+                </Fact>
+                <Fact label="Needs">{needs === null ? <span class="muted">nothing in particular</span> : needs}</Fact>
+                <Fact label="Licence">{version.licence === null ? <span class="muted">not given</span> : version.licence}</Fact>
+                <Fact label="Peons">{workers === null ? <span class="muted">…</span> : <Holders version={version} workers={workers} names={names} size={size} />}</Fact>
+                {version.source !== null && (
+                    <Fact label="Source">
+                        {hub === null ? (
+                            version.source
+                        ) : (
+                            <a href={hub} target="_blank" rel="noreferrer">
+                                {version.source}
+                            </a>
+                        )}
+                    </Fact>
+                )}
+                <Fact label="Added">
+                    <Time instant={version.createdAt} now={now} />
+                    {by !== null && ` by ${by}`}
+                </Fact>
+            </Facts>
+            <h4 class="model-files-title">
+                {version.files.length === 1 ? "1 file" : `${version.files.length} files`}, {bytes(size)}
+            </h4>
             <ul class="model-files">
                 {version.files.map((file) => (
                     <li key={`${file.role}-${file.sha256}`}>
-                        <span class="tag">{file.role}</span> {bytes(file.size)} <span class="muted small" title={file.sha256}>{shortId(file.sha256)}</span> <span class="muted small">{where(file)}</span>
+                        <span class="tag">{file.role}</span>
+                        <span>{bytes(file.size)}</span>
+                        <code class="muted small" title={file.sha256}>
+                            {shortId(file.sha256)}
+                        </code>
+                        <FileWhere file={file} />
                     </li>
                 ))}
             </ul>
-            <div class="muted small">
-                {bytes(size)} in all · added <Time instant={version.createdAt} now={now} />
-                {version.keyId !== null && ` by ${names.key(version.keyId)}`}
-                {version.source !== null && ` · from ${version.source}`}
-            </div>
+            {version.defaults !== null && (
+                <details class="model-defaults">
+                    <summary>The plugin's defaults</summary>
+                    <JsonView value={version.defaults} label={`The defaults of ${versionLabel(version)}`} />
+                </details>
+            )}
         </div>
     );
 }
 
-/** Where a peon fetches a file from: its own url's host, or the tAIvern's store. */
-function where(file: ModelFile): string {
-    if (file.url === null) return "in this tAIvern's store";
+/** Which peons hold a version, as each last said: loaded, or in its cache; offline ones as they were. */
+function Holders({ version, workers, names, size }: { version: ModelVersion; workers: WorkerStatus[]; names: PoolNames; size: number }) {
+    const held = holders(workers, version);
+    if (held.loaded.length === 0 && held.onDisk.length === 0) return <span class="muted">none has it yet: the first to take one of its quests downloads {bytes(size)}.</span>;
+    const peon = (worker: WorkerStatus) => (
+        <span key={worker.id} class={worker.activity === "offline" ? "holder holder-offline" : "holder"} title={worker.activity === "offline" ? "Offline: as it last said" : undefined}>
+            {names.key(worker.id)}
+            {worker.activity === "offline" && <Chip tone="quiet">offline</Chip>}
+        </span>
+    );
+    return (
+        <div class="holders">
+            {held.loaded.length > 0 && <div>loaded on {held.loaded.map(peon)}</div>}
+            {held.onDisk.length > 0 && <div>in the cache of {held.onDisk.map(peon)}</div>}
+        </div>
+    );
+}
+
+/** Where a peon fetches a file from: its own URL's host, or the tAIvern's store. */
+/** Who added a version: the peon or quest giver whose key it was, or else the member, who adds from this dashboard with a key of their own. */
+function addedBy(version: ModelVersion, names: PoolNames): string | null {
+    const key = version.keyId !== null ? names.keyById(version.keyId) : null;
+    if (key !== null) return key.name;
+    if (version.accountId !== null) return names.account(version.accountId);
+    return version.keyId !== null ? names.key(version.keyId) : null;
+}
+
+function FileWhere({ file }: { file: ModelFile }) {
+    if (file.url === null) return <span class="muted small">in this tAIvern's store</span>;
+    let host: string;
     try {
-        return `from ${new URL(file.url).host}`;
+        host = new URL(file.url).host;
     } catch {
-        return "from its url";
+        return <span class="muted small">from its URL</span>;
     }
+    return (
+        <a class="small" href={file.url} target="_blank" rel="noreferrer" title={file.url}>
+            from {host}
+        </a>
+    );
 }

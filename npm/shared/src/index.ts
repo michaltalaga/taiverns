@@ -637,6 +637,9 @@ export interface ModelFile {
     url: string | null;
 }
 
+/** A model's name: letters, digits, dots, dashes and underscores, starting with a letter or a digit. It goes in paths, and "name@3" names a version. */
+export const modelNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
 /** A model's name and one of its versions. */
 export interface ModelRef {
     name: string;
