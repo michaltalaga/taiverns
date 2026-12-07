@@ -15,14 +15,15 @@ export const PARTS = {
     shared: "Shared types (npm/shared)",
     server: "Server (Cloudflare Worker)",
     dashboard: "Dashboard",
+    client: "npm client (@taiverns/client), its package, and its contract tests against wrangler dev",
     dotnet: ".NET: worker, client and plugins",
     contract: "Contract tests (.NET against wrangler dev)",
 };
 
 const ALL = Object.keys(PARTS);
 
-/** What uses the shared types: the server and the dashboard, and the contract tests through the server. */
-const USES_SHARED = ["shared", "server", "dashboard", "contract"];
+/** What uses the shared types: the server, the dashboard and the npm client, and the contract tests through the server. */
+const USES_SHARED = ["shared", "server", "dashboard", "client", "contract"];
 
 /**
  * What a changed file could break, the first rule that matches it deciding. A file no rule matches could break anything. `null` is read by
@@ -33,8 +34,10 @@ const RULES = [
     [/^package(-lock)?\.json$/, USES_SHARED],
     [/^npm\/shared\//, USES_SHARED],
     [/^server\/test\//, ["server"]],
-    [/^server\//, ["server", "contract"]],
+    // Both sets of contract tests run against the server: .NET's, and the npm client's.
+    [/^server\//, ["server", "client", "contract"]],
     [/^npm\/dashboard\//, ["dashboard"]],
+    [/^npm\/client\//, ["client"]],
     [/^dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
     [/^dotnet\//, ["dotnet", "contract"]],

@@ -425,7 +425,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 - **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
   - Both client packages are written by hand (the protocol is small).
   - The server and `@taiverns/client` share their TypeScript types through `npm/shared`, a workspace package that isn't published.
-  - One set of contract tests, run against the real server under `wrangler dev`, holds the .NET side to it.
+  - Contract tests, run against the real server under `wrangler dev`, hold each client to it: the .NET client's, with the .NET worker, and the npm client's, with a peon of their own in TypeScript.
 
 ## The clients
 
@@ -449,6 +449,8 @@ const result = await job.result<ImageEditResult>();
 What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taiverns.Kinds.Image`, and an npm twin once a Node project needs one), and nothing in the server.
 
 `Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
+
+`@taiverns/client` mirrors `Taiverns.Client`, in TypeScript's ways: promises and async iterators, an `AbortSignal` where .NET takes a `CancellationToken`, and a file given as a path, a `Blob` or bytes. It runs on Node 22 and newer, with nothing but Node's own `fetch`, `WebSocket` and streams, and no dependencies (CONTEXT.md, decision 40). A file on disk is hashed and sent a slice at a time, so that a model of tens of GB is never held in memory. It is a package for Node, not for browsers: a browser's `WebSocket` can't send the key as a header, and files on disk are read through Node's modules. It is ESM and CommonJS, each with its types; its build bundles the wire types from `npm/shared` into them.
 
 ## How a project moves over
 
@@ -531,6 +533,7 @@ scripts/ci/       what CI checks of a change (plan.mjs), and its tests
 - `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
 - `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for .NET Standard 2.0 alone, so the worker and the contract tests run on that build. Run it as well as the plain `dotnet test`.
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
+- `npm run test:contract -w @taiverns/client` runs the npm client's contract tests the same way. `npm run check:package -w @taiverns/client` packs the package as it would be published, installs it in a scratch project outside the repository, and uses it there as ESM, as CommonJS and through its types.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
 - `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with users, fake peons and quests to look at in the dashboard.
 
@@ -542,12 +545,14 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   - the shared types (`npm/shared`), type-checked;
   - the server, type-checked and tested;
   - the dashboard, type-checked, tested and built;
+  - the npm client, type-checked and tested, packed and tried as installed, and its contract tests run;
   - .NET: everything built, and the worker's tests run twice, as built and with the client built for .NET Standard 2.0 alone;
   - the contract tests, both ways too, each run starting the server under `wrangler dev`.
 - **Only what a change could break.** `scripts/ci/plan.mjs` reads which files changed and says which parts to check:
   - the shared types, or the npm lock file: every npm part, and the contract tests;
-  - the server's code: the server and the contract tests; its tests alone: the server;
+  - the server's code: the server, and both sets of contract tests (the npm client's and .NET's); its tests alone: the server;
   - the dashboard: the dashboard;
+  - the npm client: the npm client;
   - .NET's code: .NET and the contract tests; one set of tests: that set;
   - the docs alone: nothing;
   - CI itself (`scripts/ci/`, `ci.yml`, `.github/actions/`), or a file no rule knows: everything.

@@ -172,7 +172,7 @@ Each was met in practice before tAIverns was thought of:
 20. **No separate protocol spec.** The server's code is the reference for the protocol.
     - **It replaces** an OpenAPI document with the WebSocket messages beside it, which DESIGN.md had planned.
     - **Why:** we own all the code, no third party needs the spec, and anyone who does has the source. A spec written by hand drifts from the code, and generating one (from zod schemas, say) is tooling to keep running for no reader.
-    - **What keeps the sides in step:** the server and `@taiverns/client` share their TypeScript types through `npm/shared`, which isn't published. The contract tests run the .NET client and worker against the real server under `wrangler dev`.
+    - **What keeps the sides in step:** the server and `@taiverns/client` share their TypeScript types through `npm/shared`, which isn't published; the client's build bundles them into its own types. The contract tests run the .NET client and worker against the real server under `wrangler dev`, and the npm client's run it against the same, with a peon of their own in TypeScript, so that the npm part of CI needs no .NET.
     - **Kinds work the same way.** A kind's .NET package (`Taiverns.Kinds.Image`) is the reference, since plugins run in the .NET worker. An npm twin is written by hand when a Node project first needs one, with a contract test that a job posted from npm runs on the .NET plugin. Generating one language's types from the other was turned down: tooling for a handful of records that rarely change.
 21. **Plugins are built into the worker**, not loaded at run time.
     - **It replaces** plugins as separate assemblies loaded at run time and written against a published `Taiverns.Plugins` package, which peons on our own machines could pull, signed, from the server.
@@ -390,6 +390,8 @@ Each was met in practice before tAIverns was thought of:
       - the .NET tool `Taiverns.Worker` on NuGet, for people who have .NET (`dotnet tool install -g Taiverns.Worker`, or `dnx` to run it without installing);
       - the Docker image `taiverns/worker`, as before, once it is built.
     - **`@taiverns/client` moves up from step 8,** so that a Node project, or an agent working in one, can post quests now.
+      - **It runs on Node 22 and newer, with no dependencies.** Why: Node 20 reached its end of life in April 2026, and it has no `WebSocket` of its own, which following a job needs; Node 22's sends the key as a header. Weighed: Node 20 too, with the `ws` package as a dependency of every install, for a version no longer kept up.
+      - **ESM and CommonJS,** each with its types, since the build makes both for nothing; CommonJS projects on Node 22 before 22.12 can't `require` an ESM package.
     - **Releasing:** a version tag starts a workflow that checks everything, packs the NuGet packages with a .NET 11 SDK (decision 25), publishes them and `@taiverns/client`, and attaches the worker's executables to the tag's release. It publishes through trusted publishing: GitHub Actions proves to nuget.org and to npm which workflow it is, so CI holds no lasting key to either, as it holds none to Cloudflare (decision 26).
     - **Why:** a .NET tool needs the .NET SDK, which a developer has and a friend lending a GPU usually doesn't. A file to download and run asks nothing of the machine.
     - **Weighed:**

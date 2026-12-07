@@ -1,0 +1,77 @@
+# @taiverns/client
+
+Post AI quests to a tAIvern from Node; any free peon takes them, and you get the loot back.
+
+tAIverns is one queue for every AI job of every project. A tAIvern is a queue of its own, which peons (workers on machines with a GPU) and quest givers (your projects) join. This package is a quest giver: it posts a quest, follows its progress, and collects its loot. No kind of work is built in: a quest is a kind (`image.edit`, `llm.chat`, …), some JSON, and files, and a plugin on the peon does the work.
+
+In code everything has its plain name: a tAIvern is a pool, a quest is a job, a peon is a worker, and the loot is the job's result.
+
+## Install
+
+```sh
+npm install @taiverns/client
+```
+
+It needs Node 22 or newer, and nothing else: no dependencies. It is ESM with types, and CommonJS too.
+
+You need the address of the server, the id of a pool, and a key of that pool for a quest giver (a client key). The owner of the pool makes one on the pool's page in the dashboard.
+
+## Post a quest
+
+```ts
+import { TaivernsClient } from "@taiverns/client";
+
+const taiverns = new TaivernsClient("https://taiverns.example", "my-pool", process.env.TAIVERNS_KEY!);
+
+const job = await taiverns.post("image.edit", { prompt: "turn it into a watercolour", seed: 42 }, { model: "my-image-model", files: ["./photo.webp"] });
+
+for await (const progress of job.progress()) console.log(progress.stage, progress.step, "/", progress.steps);
+
+const { output, files } = await job.result<{ width: number; height: number }>();
+await taiverns.download(files[0]!, "./watercolour.webp");
+```
+
+- `post(kind, input, options)` uploads the files the pool lacks, then posts the job. The input is the kind's own JSON. The options say how to run it, each left to the server's default when left out: `model` (a model of the pool, by name, or `"my-image-model@2"` for one version), `requirements` (`{ gpu: ["cuda"], vramGb: 8 }`), `priority` (`{ class: "interactive", value: 0 }` goes before batch jobs), `timeoutSeconds`, `maxAttempts`, and `idempotencyKey` (posting again with the same key returns the job already posted).
+- `job.progress()` yields the peon's progress until the job ends. `taiverns.events(id)` yields every event: the job's `state` at each change, `progress`, and its `end`. Both follow the job again if the connection drops.
+- `job.result<T>()` waits for the end. It gives the loot, `output` (the kind's JSON, typed as you say) and `files` (by sha256), or throws a `JobFailedError` whose `job` says how it ended.
+- `job.cancel()`, `job.refresh()`, and `taiverns.get(id)`, `taiverns.find(id)` (a job posted before, to follow), `taiverns.cancel(id)`.
+
+## Files
+
+Files never travel inside JSON: each is named by its sha256. A file can be a path, a `file:` URL, a `Blob`, or a `Uint8Array`. Files on disk are hashed and sent a slice at a time, so a file of tens of GB is never held in memory; a big one goes up in parts.
+
+```ts
+const sha256 = await taiverns.upload("./photo.webp"); // unless the pool has it already
+const job = await taiverns.postUploaded("image.edit", { prompt: "…" }, [sha256]);
+
+await taiverns.download(sha256, "./copy.webp"); // resumes an earlier try, and checks the hash
+const bytes = await taiverns.readFile(sha256); // a small file, into memory, checked too
+```
+
+## Models
+
+Each tAIvern has its own models. A model's name points at one of its versions, and a version is a set of files by hash with the plugin that runs it. Any key of the pool reads them; the pool's owner adds them, with their account key or one of their own quest givers' keys, so that an agent that finds it needs a model can add it itself.
+
+```ts
+import { HuggingFace } from "@taiverns/client";
+
+// From the Hugging Face hub: hashes from the hub's metadata, nothing downloaded; peons fetch the files from the hub.
+await taiverns.addHuggingFaceModel("my-image-model", "my-org/my-image-model", { diffusion: "model.safetensors" }, { plugin: "stable-diffusion-cpp", kinds: ["image.generate"] }, { hub: new HuggingFace({ token: process.env.HF_TOKEN }) });
+
+// From files on this machine: hashed, and uploaded to the pool's store unless it has them.
+await taiverns.addLocalModel("my-own-model", { diffusion: "./model.safetensors" }, { plugin: "stable-diffusion-cpp", kinds: ["image.generate"] });
+
+const models = await taiverns.listModels();
+const versions = await taiverns.listModelVersions("my-image-model"); // newest first
+await taiverns.setCurrentModelVersion("my-image-model", 1); // point the name back
+```
+
+Adding a version just like the current one changes nothing, so an agent can repeat itself. `addModelVersion` adds one whose files are given by hash.
+
+## Errors and stopping
+
+The server's refusals throw a `TaivernsError`, with the HTTP `status`, the server's `code` (`"notFound"`, `"forbidden"`, …) and its message. Every call takes `{ signal }`, an `AbortSignal` that stops it.
+
+## Licence
+
+MIT, © the tAIverns contributors.

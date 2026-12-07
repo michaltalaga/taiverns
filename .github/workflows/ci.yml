@@ -33,6 +33,7 @@ jobs:
       shared: ${{ steps.plan.outputs.shared }}
       server: ${{ steps.plan.outputs.server }}
       dashboard: ${{ steps.plan.outputs.dashboard }}
+      client: ${{ steps.plan.outputs.client }}
       dotnet: ${{ steps.plan.outputs.dotnet }}
       contract: ${{ steps.plan.outputs.contract }}
     steps:
@@ -111,6 +112,32 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run build -w @taiverns/dashboard
 
+  client:
+    name: npm client
+    needs: plan
+    if: needs.plan.outputs.client == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # The npm packages, wrangler's among them, which the contract tests start themselves.
+      - uses: ./.github/actions/setup
+      - name: Type-check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck -w @taiverns/client
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: npm test -w @taiverns/client
+      # What publishing would send, built as it would be; then that tarball, installed where nothing else is, as ESM, CommonJS and types.
+      - name: The package
+        if: ${{ !cancelled() }}
+        run: |
+          npm publish --dry-run -w @taiverns/client
+          npm run check:package -w @taiverns/client
+      - name: Contract tests
+        if: ${{ !cancelled() }}
+        run: npm run test:contract -w @taiverns/client
+
   dotnet:
     name: .NET
     needs: plan
@@ -159,13 +186,14 @@ jobs:
   # that should hold a deploy back is added here twice: to `needs`, and to the condition.
   live:
     name: Move live
-    needs: [plan, shared, server, dashboard, dotnet, contract]
+    needs: [plan, shared, server, dashboard, client, dotnet, contract]
     # A check either passed, or the plan said it was not needed. Any other way of not running (cancelled, out of time) does not count.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
       && (needs.shared.result == 'success' || needs.plan.outputs.shared == 'false')
       && (needs.server.result == 'success' || needs.plan.outputs.server == 'false')
       && (needs.dashboard.result == 'success' || needs.plan.outputs.dashboard == 'false')
+      && (needs.client.result == 'success' || needs.plan.outputs.client == 'false')
       && (needs.dotnet.result == 'success' || needs.plan.outputs.dotnet == 'false')
       && (needs.contract.result == 'success' || needs.plan.outputs.contract == 'false') }}
     runs-on: ubuntu-latest

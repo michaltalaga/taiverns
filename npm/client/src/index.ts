@@ -1,0 +1,7 @@
+// @taiverns/client: post AI jobs to a tAIvern, follow them and collect their results (DESIGN.md, "The clients").
+
+export { type CallOptions, JobFailedError, TaivernsError, type WebSocketConstructor, type WebSocketLike } from "./api";
+export { hasEnded, type JobOptions, type NewModelVersion, type PostOptions, PostedJob, TaivernsClient, type TaivernsClientOptions } from "./client";
+export { type FileInput, sha256Of } from "./files";
+export { type HubFile, type HubModel, HuggingFace, type HuggingFaceOptions } from "./hugging-face";
+export type * from "./wire";
