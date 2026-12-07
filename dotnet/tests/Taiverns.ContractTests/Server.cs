@@ -41,9 +41,10 @@ public sealed class Server : IAsyncLifetime
         Url = new Uri($"http://127.0.0.1:{port}");
         AdminKey = $"admin_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))}";
         state = Directory.CreateTempSubdirectory("taiverns-contract-");
-        var start = new ProcessStartInfo("npx", ["wrangler", "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"ADMIN_KEY:{AdminKey}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--var", $"UPLOAD_SINGLE_MAX_BYTES:{SingleUploadMaxBytes}", "--var", $"UPLOAD_PART_BYTES:{UploadPartBytes}", "--persist-to", state.FullName, "--log-level", "warn"])
+        var server = new DirectoryInfo(Path.Combine(RepositoryRoot().FullName, "server"));
+        var start = new ProcessStartInfo("node", [WranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"ADMIN_KEY:{AdminKey}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--var", $"UPLOAD_SINGLE_MAX_BYTES:{SingleUploadMaxBytes}", "--var", $"UPLOAD_PART_BYTES:{UploadPartBytes}", "--persist-to", state.FullName, "--log-level", "warn"])
         {
-            WorkingDirectory = Path.Combine(RepositoryRoot().FullName, "server"),
+            WorkingDirectory = server.FullName,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
@@ -70,13 +71,17 @@ public sealed class Server : IAsyncLifetime
         throw new InvalidOperationException($"wrangler dev didn't start:\n{said}");
     }
 
-    public Task DisposeAsync()
+    public async Task DisposeAsync()
     {
         if (wrangler is { HasExited: false }) wrangler.Kill(entireProcessTree: true);
         wrangler?.WaitForExit(10_000);
-        try { state?.Delete(recursive: true); } catch (IOException) { }
+        // The kill returns before workerd is gone, and on Windows its files can't be deleted while it holds them.
+        for (var tries = 0; state is not null && Directory.Exists(state.FullName) && tries < 20; tries++)
+        {
+            try { state.Delete(recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(250); }
+        }
         Http.Dispose();
-        return Task.CompletedTask;
     }
 
     // What an admin and a user do before any job: accounts, pools, keys.
@@ -112,6 +117,18 @@ public sealed class Server : IAsyncLifetime
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
             if (File.Exists(Path.Combine(folder.FullName, "server", "wrangler.jsonc"))) return folder;
         throw new InvalidOperationException("The repository's root, with server/wrangler.jsonc, is not above the tests.");
+    }
+
+    /// <summary>
+    /// wrangler's own script, found as Node finds a package, to start with node: no shell on any system, so killing the tree stops
+    /// workerd too. Not npx: on Windows it is a batch file, which only a shell starts, and npm may run wrangler through its script-shell,
+    /// a pwsh say, where a tree kill was seen to stop and leave workerd running, holding the port and files in node_modules.
+    /// </summary>
+    private static string WranglerScript(DirectoryInfo from)
+    {
+        for (var folder = from; folder is not null; folder = folder.Parent)
+            if (Path.Combine(folder.FullName, "node_modules", "wrangler", "bin", "wrangler.js") is var script && File.Exists(script)) return script;
+        throw new InvalidOperationException("wrangler is not installed: run `npm ci` at the top of the repository.");
     }
 }
 
