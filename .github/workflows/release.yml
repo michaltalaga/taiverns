@@ -1,62 +1,132 @@
 name: Release
 
-# A version tag releases tAIverns (CONTEXT.md, decision 40; DESIGN.md, "CI"): v1.2.3, or v1.2.3-beta.1 for a prerelease. Everything is
-# checked first (full.yml). Then the NuGet packages go to nuget.org and @taiverns/client to npm, and the worker's executables, one per OS
-# and CPU, are attached to the tag's release on GitHub, which is made last, once everything is out.
+# Every move of the branch live releases what changed of what tAIverns publishes (CONTEXT.md, decision 40; DESIGN.md, "CI"). CI's last job
+# moves live to what passed on main, then starts this on live; by hand, Actions → Release → Run workflow, on live. It releases live's commit
+# and nothing else, npm and .NET apart: each side whose own files changed since its last release, as the next patch of the two numbers in
+# its version.txt (scripts/ci/versions.mjs). Everything is checked first (full.yml), and then each side's tag is made, npm-v1.2.3 or
+# dotnet-v1.2.3. Then @taiverns/client goes to npm; the NuGet packages go to nuget.org, and the worker's executables, one per OS and CPU, to
+# the tag's release on GitHub, which is made last, once everything is out. Only .NET makes a release on GitHub, so that the latest release
+# always holds the executables, which the dashboard and the README link to.
 #
 # Publishing is trusted: nuget.org and npm take GitHub's word for which repository and workflow this is, and hand it a key that lasts
 # minutes. No key to either is kept here. What the maintainer sets up once, on nuget.org and npm, is in DESIGN.md, "CI".
 #
-# A job that failed can be run again on its own: a package version nuget.org or npm has already is skipped, and the release takes the
-# executables again.
+# A job that failed can be run again on its own (Re-run failed jobs): a package version nuget.org or npm has already is skipped, and the
+# release takes the executables again. A run started anew finds the commit tagged, and releases nothing.
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A tag is released once at a time, and never cancelled halfway through publishing.
+# One release at a time, never cancelled halfway through publishing. A move of live while one runs waits for it: the newest alone.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  version:
-    name: The version
+  versions:
+    name: What is released
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
+      npm: ${{ steps.versions.outputs.npm }}
+      dotnet: ${{ steps.versions.outputs.dotnet }}
     steps:
-      # The tag without its v, as SemVer 2, which NuGet and npm both take. One with a hyphen is a prerelease.
-      - name: The version, from the tag
-        id: version
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: From live alone
+        if: github.ref != 'refs/heads/live'
         run: |
-          version="${TAG#v}"
-          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-            echo "::error::The tag $TAG is not v and a version, such as v1.2.3 or v1.2.3-beta.1."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
-          echo "Releasing $version." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::error::A release is of the branch live alone: run it on live."
+          exit 1
+      # The whole history and every tag: each side's last release, and what changed since.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Each side's version, or nothing
+        id: versions
+        run: node scripts/ci/versions.mjs "$GITHUB_SHA"
 
   check:
     name: Everything checked
-    needs: version
+    needs: versions
+    if: needs.versions.outputs.npm != '' || needs.versions.outputs.dotnet != ''
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/full.yml
 
+  # A side's tag says which commit its version is. It is made once the checks pass and before anything is published, so that a version is
+  # never two commits: a run that fails after it is run again, and the next move of live takes the next version.
+  tags:
+    name: The tags
+    needs: [versions, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag live's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NPM: ${{ needs.versions.outputs.npm }}
+          DOTNET: ${{ needs.versions.outputs.dotnet }}
+        run: |
+          for tag in ${NPM:+npm-v$NPM} ${DOTNET:+dotnet-v$DOTNET}; do
+            if at=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha 2> /dev/null); then
+              if [ "$at" != "$GITHUB_SHA" ]; then
+                echo "::error::$tag is at $at already, not at $GITHUB_SHA."
+                exit 1
+              fi
+            else
+              gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+            fi
+            echo "$tag is $GITHUB_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  npm:
+    name: npm package
+    needs: [versions, tags]
+    if: needs.versions.outputs.npm != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.versions.outputs.npm }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: npm, new enough
+        run: |
+          version=$(npm --version)
+          echo "npm $version"
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then npm install --global npm@11; fi
+      - name: Build
+        run: |
+          npm pkg set version="$VERSION" --workspace @taiverns/client
+          npm run build --workspace @taiverns/client
+      # Provenance comes with trusted publishing: npm records which commit and workflow built the package. A version npm has already, as
+      # when the job runs again, is skipped.
+      - name: Publish to npm
+        run: |
+          if [ "$(npm view "@taiverns/client@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "@taiverns/client $VERSION is on npm already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npm publish --workspace @taiverns/client --access public --provenance
+          echo "Published @taiverns/client $VERSION." | tee -a "$GITHUB_STEP_SUMMARY"
+
   nuget:
     name: NuGet packages
-    needs: [version, check]
+    needs: [versions, tags]
+    if: needs.versions.outputs.dotnet != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -66,7 +136,7 @@ jobs:
       run:
         working-directory: dotnet
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.versions.outputs.dotnet }}
     steps:
       - uses: actions/checkout@v7
       # The .NET 11 SDK, which the setup makes sure of: the client's net11.0 is built only by it (CONTEXT.md, decision 25).
@@ -97,44 +167,10 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push "$RUNNER_TEMP/packages/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
 
-  npm:
-    name: npm package
-    needs: [version, check]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      # Trusted publishing needs npm 11.5.1 or newer.
-      - name: npm, new enough
-        run: |
-          version=$(npm --version)
-          echo "npm $version"
-          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then npm install --global npm@11; fi
-      - name: Build
-        run: |
-          npm pkg set version="$VERSION" --workspace @taiverns/client
-          npm run build --workspace @taiverns/client
-      # Provenance comes with trusted publishing: npm records which commit and workflow built the package. A prerelease goes under the
-      # tag next, so that a plain install keeps the latest release. A version npm has already, as when the job runs again, is skipped.
-      - name: Publish to npm
-        env:
-          DIST_TAG: ${{ needs.version.outputs.prerelease == 'true' && 'next' || 'latest' }}
-        run: |
-          if [ "$(npm view "@taiverns/client@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
-            echo "@taiverns/client $VERSION is on npm already." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          npm publish --workspace @taiverns/client --access public --provenance --tag "$DIST_TAG"
-
   executables:
     name: Worker for ${{ matrix.rid }}
-    needs: [version, check]
+    needs: [versions, tags]
+    if: needs.versions.outputs.dotnet != ''
     strategy:
       matrix:
         include:
@@ -151,7 +187,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.versions.outputs.dotnet }}
     defaults:
       run:
         shell: bash
@@ -192,7 +228,8 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [version, nuget, npm, executables]
+    needs: [versions, nuget, executables]
+    if: needs.versions.outputs.dotnet != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -207,19 +244,16 @@ jobs:
         working-directory: release
         run: sha256sum taiverns-* | tee SHA256SUMS
       # The files keep their names from one release to the next, so that …/releases/latest/download/taiverns-<os> always gives the newest:
-      # the dashboard and the README link there. A prerelease is never the latest.
+      # the dashboard and the README link there.
       - name: The release, with the executables
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          TAG: dotnet-v${{ needs.versions.outputs.dotnet }}
         run: |
           if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
             gh release upload "$TAG" release/* --repo "$REPO" --clobber
           else
-            kind=()
-            if [ "$PRERELEASE" = true ]; then kind=(--prerelease); fi
-            gh release create "$TAG" release/* --repo "$REPO" --verify-tag --title "$TAG" --generate-notes "${kind[@]}"
+            gh release create "$TAG" release/* --repo "$REPO" --verify-tag --title "$TAG" --generate-notes --latest
           fi
           echo "Released $TAG: https://github.com/$REPO/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
