@@ -80,6 +80,8 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
         var board = await server.CallAsync<JsonElement>(HttpMethod.Get, $"/pools/{pool}/board", user.AccountKey, null);
         var onDisk = board.GetProperty("workers")[0].GetProperty("modelsOnDisk").EnumerateArray().Select(model => (model.GetProperty("name").GetString(), model.GetProperty("version").GetInt32()));
         Assert.Equal([(added.Name, added.Version)], onDisk);
+        var declared = board.GetProperty("workers")[0].GetProperty("plugins")[0].GetProperty("roles").Deserialize<List<Worker.FileRole>>(Wire.Json)!;
+        Assert.Equivalent(worker.Plugin.Roles, declared, strict: true);
     }
 
     [Fact]

@@ -1,15 +1,16 @@
 // Adding models from the dashboard: hashing files a piece at a time, following an upload plan, a file picked from disk
-// from hashing to upload, reading the hub's metadata, and the form's checks. The tests compare with what they put in,
-// or with Node's own SHA-256, never with words the code writes.
+// from hashing to upload, reading the hub's metadata, the form's checks, and what it guesses of a model from where it is.
+// The tests compare with what they put in, or with Node's own SHA-256, never with words the code writes.
 
 import { createHash } from "node:crypto";
-import type { Model, ModelVersion, Plugin, UploadPart, UploadResponse, WorkerStatus } from "@taiverns/shared";
+import type { Model, ModelVersion, Plugin, PluginRole, UploadPart, UploadResponse, WorkerStatus } from "@taiverns/shared";
 import { modelNamePattern } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { serially } from "../src/hashing";
-import { fileSha256, fileUrl, type HubModel, hubSource, maxHashedBytes, metadataUrl, parseMetadata, parseRepo, readModel, sourcePage } from "../src/hub";
+import { fileSha256, fileUrl, type HubModel, hubSource, kindsOfTask, maxHashedBytes, metadataUrl, parseMetadata, parseRepo, readModel, sourcePage, taskKinds } from "../src/hub";
+import { choosePlugin, fillDraft, fit, guessRoles, kindsFor, mainPath, matches, modelName, nameFromFile, nameFromRepo, proposal, roleFor } from "../src/model-guesses";
 import { LocalFile, type LocalFileWork } from "../src/local-file";
-import { draftFrom, emptyDraft, type FileRow, holders, pluginChoices, splitList, type VersionDraft, versionRequest } from "../src/model-versions";
+import { draftFrom, emptyDraft, type FileRow, holders, missingRoles, type PluginChoice, pluginChoices, splitList, type VersionDraft, versionRequest } from "../src/model-versions";
 import { hashBlob, Sha256 } from "../src/sha256";
 import { corsRule, partAttempts, TransferError, type UploadTransport, uploadFile } from "../src/uploads";
 
@@ -261,7 +262,7 @@ describe("a file picked from disk", () => {
 });
 
 describe("the hub", () => {
-    const model: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false };
+    const model: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false, task: null };
 
     it("reads a repository from its name or its page's address, with the revision the address names", () => {
         const repo = model.repo;
@@ -292,6 +293,24 @@ describe("the hub", () => {
         expect(read).toEqual({ ...model, licence: "my-licence", gated: true, files: [{ path: "model.safetensors", size: lfs.size, sha256: lfs.sha256 }, { path: "config.json", size: 665, sha256: null }] });
         expect(parseMetadata(model.repo, "main", { sha: model.commit, gated: false, siblings: [] })).toMatchObject({ licence: null, gated: false });
         expect(() => parseMetadata(model.repo, "main", { error: "not a model" })).toThrow();
+    });
+
+    it("takes what the model card says the model does, and the name of a licence the hub has no id for", () => {
+        const task = "text-to-image";
+        const read = (fields: object) => parseMetadata(model.repo, "main", { sha: model.commit, siblings: [], ...fields });
+        expect(read({ pipeline_tag: task }).task).toBe(task);
+        expect(read({ cardData: { pipeline_tag: task } }).task).toBe(task);
+        expect(read({}).task).toBeNull();
+        expect(read({ cardData: { license: "other", license_name: "my-licence" } }).licence).toBe("my-licence");
+        expect(read({ cardData: { license: "other" } }).licence).toBe("other");
+        expect(read({ cardData: {}, tags: ["diffusers", "license:my-licence"] }).licence).toBe("my-licence");
+        expect(read({ cardData: { license: "my-licence" }, tags: ["license:another-licence"] }).licence).toBe("my-licence");
+    });
+
+    it("hints at kinds from what a model card says the model does, and at none for what no kind does", () => {
+        for (const [task, kinds] of Object.entries(taskKinds)) expect(kindsOfTask(task)).toEqual(kinds);
+        expect(kindsOfTask("a-task-of-its-own")).toEqual([]);
+        expect(kindsOfTask(null)).toEqual([]);
     });
 
     it("sends a token only when one is given, and says which repository it couldn't read", async () => {
@@ -424,13 +443,119 @@ describe("what the peons hold", () => {
         expect(holders([loaded, onDisk, older, other], ref)).toEqual({ loaded: [loaded], onDisk: [onDisk] });
     });
 
-    it("offers the plugins the peons run and the models name, newest versions first", () => {
+    it("offers the plugins the peons run and the models name, newest versions first, with the peons that run each", () => {
         const plugin = (version: string, kinds: string[]): Plugin => ({ name: "my-plugin", version, kinds });
         const workers = [worker("a", { plugins: [plugin("1.9", ["image.generate"])] }), worker("b", { plugins: [plugin("1.10", ["image.edit"])] })];
         const models: Model[] = [{ name: "my-image-model", current: version({ plugin: "my-other-plugin", kinds: ["image.embed"] }), versions: 1, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() }];
         expect(pluginChoices(workers, models)).toEqual([
-            { name: "my-other-plugin", versions: [], kinds: ["image.embed"] },
-            { name: "my-plugin", versions: ["1.10", "1.9"], kinds: ["image.generate", "image.edit"] },
+            { name: "my-other-plugin", versions: [], kinds: ["image.embed"], roles: null, peons: [] },
+            { name: "my-plugin", versions: ["1.10", "1.9"], kinds: ["image.generate", "image.edit"], roles: null, peons: workers },
         ]);
+    });
+
+    it("takes what a plugin says of its files from its newest version that says, whichever peon runs it", () => {
+        const said = (about: string): PluginRole[] => [{ role: "weights", about, required: true, patterns: ["*"] }];
+        const plugin = (version: string, roles?: PluginRole[]): Plugin => ({ name: "my-plugin", version, kinds: ["image.generate"], ...(roles === undefined ? {} : { roles }) });
+        const workers = [worker("a", { plugins: [plugin("1.2", said("older"))] }), worker("b", { plugins: [plugin("1.10", said("newer"))] }), worker("c", { plugins: [plugin("2.0")] })];
+        expect(pluginChoices(workers, []).map((choice) => choice.roles)).toEqual([said("newer")]);
+        expect(pluginChoices([workers[2]!], []).map((choice) => choice.roles)).toEqual([null]);
+    });
+});
+
+const hubModel: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false, task: null };
+const role = (name: string, patterns: string[], required = true): PluginRole => ({ role: name, about: `the ${name}`, required, patterns });
+const hubRow = (path: string, rowRole = "", size = 1): FileRow => ({ role: rowRole, origin: { from: "hub", model: hubModel, path, file: { role: rowRole, sha256: sha(size), size, url: fileUrl(hubModel, path) } } });
+const choiceOf = (name: string, changes: Partial<PluginChoice> = {}): PluginChoice => ({ name, versions: ["1.0"], kinds: [], roles: null, peons: [worker(`a peon with ${name}`)], ...changes });
+
+describe("what the form guesses", () => {
+    // Narrow roles before the wide one, as a plugin lists them.
+    const roles = [role("vae", ["*vae*"], false), role("encoder", ["*encoder*", "encoders/*"], false), role("weights", ["*.safetensors", "*.gguf"])];
+
+    it("names a model after its repository or its file, as a name the server takes", () => {
+        expect(nameFromRepo("my-org/My-Image-Model")).toBe("My-Image-Model".toLowerCase());
+        expect(nameFromRepo("my-org/my-model-v1.5")).toBe("my-model-v1.5");
+        expect(nameFromFile("weights/my-model.safetensors")).toBe("my-model");
+        for (const typed of ["My Image Model.gguf", "__weird (name)!!.bin", "a".repeat(150), "-.-start.bin"]) {
+            const name = nameFromFile(typed);
+            expect([typed, modelNamePattern.test(name), name === name.toLowerCase()]).toEqual([typed, true, true]);
+        }
+        expect(modelName("!!!")).toBe("");
+    });
+
+    it("matches a pattern against a file's name, or against its path when the pattern holds a slash, whatever the case", () => {
+        expect(matches("*vae*", "folder/My_VAE.safetensors")).toBe(true);
+        expect(matches("vae/*", "vae/model.safetensors")).toBe(true);
+        expect(matches("vae/*", "model.safetensors")).toBe(false);
+        expect(matches("*.gguf", "folder.gguf/model.bin")).toBe(false);
+        expect([matches("model-?.gguf", "model-1.gguf"), matches("model-?.gguf", "model-12.gguf")]).toEqual([true, false]);
+        expect([matches("a+b(1).bin", "a+b(1).bin"), matches("a.bin", "axbin")]).toEqual([true, false]);
+    });
+
+    it("takes a file to play the first role, in the plugin's order, that recognises it", () => {
+        expect(roleFor("my_vae.safetensors", roles)).toBe(roles[0]);
+        expect(roleFor("encoders/model.safetensors", roles)).toBe(roles[1]);
+        expect(roleFor("model.gguf", roles)).toBe(roles[2]);
+        expect(roleFor("README.md", roles)).toBeNull();
+    });
+
+    it("guesses the role of each file whose role the plugin doesn't know, and leaves the others", () => {
+        const kept = { role: "anything", origin: { from: "version", version: 1, file: { role: "anything", sha256: sha(1), size: 1, url: null } } } satisfies FileRow;
+        const rows = [hubRow("my_vae.safetensors"), hubRow("model.gguf", "encoder"), hubRow("README.md"), hubRow("other.gguf", "a role of its own"), kept];
+        expect(guessRoles(rows, roles).map((row) => row.role)).toEqual(["vae", "encoder", "", "weights", "anything"]);
+    });
+
+    it("proposes the one file a role recognises, offers a pick where it recognises several, and leaves the rest", () => {
+        const files = ["README.md", "model-q4.gguf", "model-q8.gguf", "vae.safetensors", "text_encoder.safetensors"].map((path) => ({ path }));
+        const [readme, small, big, vae, encoder] = files;
+        expect(proposal(files, roles, new Set())).toEqual({ chosen: [{ role: roles[0], file: vae }, { role: roles[1], file: encoder }], choices: [{ role: roles[2], files: [small, big] }], others: [readme] });
+        expect(proposal(files, roles, new Set(["vae", "weights"]))).toEqual({ chosen: [{ role: roles[1], file: encoder }], choices: [], others: [readme, small, big, vae] });
+    });
+
+    it("says how well a plugin fits files: whether they hold all it needs, and how many of its roles they fill", () => {
+        expect(fit(roles, ["model.gguf", "vae.safetensors"])).toEqual({ complete: true, filled: 2 });
+        expect(fit(roles, ["vae.safetensors"])).toEqual({ complete: false, filled: 1 });
+        expect(fit(null, ["model.gguf"])).toBeNull();
+    });
+
+    it("chooses the plugin only when one fits better than the others, and otherwise leaves the choice to the person", () => {
+        const images = choiceOf("my-image-plugin", { kinds: ["image.generate"], roles: [role("weights", ["*.safetensors"])] });
+        const text = choiceOf("my-text-plugin", { kinds: ["llm.chat"], roles: [role("model", ["*.gguf"])] });
+        const named = choiceOf("a-plugin-no-peon-runs", { peons: [] });
+        expect(choosePlugin([images], { kinds: [], paths: [] })).toBe(images);
+        expect(choosePlugin([named, images], { kinds: [], paths: [] })).toBe(images);
+        expect(choosePlugin([images, text], { kinds: ["llm.chat"], paths: [] })).toBe(text);
+        expect(choosePlugin([images, text], { kinds: [], paths: ["README.md", "model.gguf"] })).toBe(text);
+        expect(choosePlugin([images, text], { kinds: [], paths: ["model.bin"] })).toBeNull();
+        expect(choosePlugin([], { kinds: ["llm.chat"], paths: ["model.gguf"] })).toBeNull();
+    });
+
+    it("gives a model the kinds of its plugin's that the hints name, or else all of them", () => {
+        const plugin = choiceOf("my-image-plugin", { kinds: ["image.generate", "image.edit"] });
+        expect(kindsFor(plugin, ["image.edit", "llm.chat"])).toEqual(["image.edit"]);
+        expect(kindsFor(plugin, ["llm.chat"])).toEqual(plugin.kinds);
+    });
+
+    it("fills in what was guessed, and never what the person typed", () => {
+        const typed = { ...emptyDraft("my-own-name"), licence: "an old guess" };
+        const filled = fillDraft(typed, new Set(["name"]), { name: "a guessed name", licence: "a new guess", plugin: null, source: "a source" });
+        expect([filled.name, filled.licence, filled.plugin, filled.source]).toEqual([typed.name, "a new guess", typed.plugin, "a source"]);
+    });
+
+    it("names a model of files from this computer after the file the plugin needs first, or else the biggest", () => {
+        const rows = [hubRow("big.bin", "", 300), hubRow("my_vae.safetensors", "vae", 20), hubRow("weights.safetensors", "weights", 100)];
+        expect(mainPath(rows, roles)).toBe("weights.safetensors");
+        expect(mainPath(rows, null)).toBe("big.bin");
+        expect(mainPath([], roles)).toBeNull();
+    });
+
+    it("keeps a version back while it lacks a file its plugin needs, and says which", () => {
+        const optional = role("vae", ["*vae*"], false);
+        const needed = [role("weights", ["*.gguf"]), role("encoder", ["*encoder*"])];
+        const draft = { ...draftFrom(version()), files: [hubRow("model.gguf", "weights")] };
+        const { request, problems } = versionRequest(draft, [optional, ...needed]);
+        expect([request, problems.map((problem) => problem.missing)]).toEqual([null, [needed[1]]]);
+        expect(missingRoles(draft.files, [optional, ...needed])).toEqual([needed[1]]);
+        expect(versionRequest(draft, [optional, needed[0]!]).problems).toEqual([]);
+        expect(versionRequest(draft).problems).toEqual([]);
     });
 });

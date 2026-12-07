@@ -29,6 +29,9 @@ public sealed class TestPlugin : IPlugin
 
     public IReadOnlyList<string> Kinds { get; } = [Kind];
 
+    /// <summary>Any file will do for a model of its own, which it only reads back.</summary>
+    public IReadOnlyList<FileRole> Roles { get; init; } = [new("weights", "Any file: the test plugin only reads it back.", Required: false, Patterns: ["*"])];
+
     /// <summary>The most jobs it ran at once.</summary>
     public int MostAtOnce { get; private set; }
 

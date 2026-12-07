@@ -178,7 +178,7 @@ public sealed class TaivernsWorker
     /// <summary>What the worker declares: its plugins, its machine, and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
     private RegisterMessage Registration() => new(Version, Declarations(), machine, LoadedFiles(), cache.Files(), new CacheUse(cache.UsedBytes, cache.BudgetBytes));
 
-    private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds)).ToList();
+    private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();
 
     private List<string> LoadedFiles() => loaded?.Model.Files.Select(file => file.Sha256).ToList() ?? [];
 

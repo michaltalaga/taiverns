@@ -15,7 +15,7 @@ namespace Taiverns.Worker;
 [JsonDerivedType(typeof(DeclineMessage), "decline")]
 internal abstract record WorkerMessage;
 
-public sealed record PluginDeclaration(string Name, string Version, IReadOnlyList<string> Kinds);
+public sealed record PluginDeclaration(string Name, string Version, IReadOnlyList<string> Kinds, IReadOnlyList<FileRole> Roles);
 
 public sealed record CacheUse(long UsedBytes, long BudgetBytes);
 

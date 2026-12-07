@@ -2,7 +2,7 @@
 // checks it (server/src/validate.ts, parseAddModelVersion), and turned into the request; a version to start from; and
 // what the tAIvern's peons hold of each version, as its board says.
 
-import type { AddModelVersionRequest, Model, ModelFile, ModelRef, ModelVersion, Requirements, Sha256, WorkerStatus } from "@taiverns/shared";
+import type { AddModelVersionRequest, Model, ModelFile, ModelRef, ModelVersion, Plugin, PluginRole, Requirements, Sha256, WorkerStatus } from "@taiverns/shared";
 import { modelNamePattern } from "@taiverns/shared";
 import type { HubModel } from "./hub";
 import type { LocalFile } from "./local-file";
@@ -34,10 +34,14 @@ export interface VersionDraft {
 
 export type DraftField = Exclude<keyof VersionDraft, "files"> | "files";
 
-/** What keeps the version from being added: the field, or the file, it is about. `pending` when it goes away by waiting, as while a file is hashed. */
+/**
+ * What keeps the version from being added, in plain words with how to fix it: the field, or the file, it is about, or the
+ * role of a file the plugin needs that no file plays. `pending` when it goes away by waiting, as while a file is hashed.
+ */
 export interface Problem {
     field: DraftField;
     row: FileRow | null;
+    missing: PluginRole | null;
     message: string;
     pending: boolean;
 }
@@ -79,32 +83,35 @@ export function rowFile(row: FileRow): { sha256: Sha256 | null; size: number; ur
     return { sha256: origin.file.sha256, size: origin.file.size, url: origin.file.url };
 }
 
-/** The request the draft makes, or what keeps it from being sent. */
-export function versionRequest(draft: VersionDraft): { request: AddModelVersionRequest | null; problems: Problem[] } {
+/**
+ * The request the draft makes, or what keeps it from being sent. `roles` are what the plugin says of its models' files,
+ * when it says: a file it needs that no file plays keeps the version back, since its quests would fail.
+ */
+export function versionRequest(draft: VersionDraft, roles: readonly PluginRole[] | null = null): { request: AddModelVersionRequest | null; problems: Problem[] } {
     const problems: Problem[] = [];
-    const problem = (field: DraftField, message: string, row: FileRow | null = null, pending = false) => problems.push({ field, row, message, pending });
+    const problem = (field: DraftField, message: string, row: FileRow | null = null, pending = false, missing: PluginRole | null = null) => problems.push({ field, row, missing, message, pending });
     const text = (field: "plugin" | "pluginVersion" | "licence" | "source", max: number, missing: string | null = null): string | null => {
         const value = draft[field].trim();
         if (value === "") {
             if (missing !== null) problem(field, missing);
             return null;
         }
-        if (value.length > max) problem(field, `At most ${max} characters.`);
+        if (value.length > max) problem(field, `This is ${value.length} characters long; it may be at most ${max}. Shorten it.`);
         return value;
     };
 
     const name = draft.name.trim();
-    if (name === "") problem("name", "Give the model a name.");
-    else if (!modelNamePattern.test(name)) problem("name", "Letters, digits, dots, dashes and underscores, starting with a letter or a digit, at most 100 of them.");
+    if (name === "") problem("name", "Give it a name: quests ask for the model by its name, such as my-image-model.");
+    else if (!modelNamePattern.test(name)) problem("name", "A name holds only letters, digits, dots, dashes and underscores, starts with a letter or a digit, and is at most 100 long: write my-image-model rather than My Image Model.");
 
-    const plugin = text("plugin", limits.text, "Name the plugin that runs it.");
+    const plugin = text("plugin", limits.text, "Choose what runs it, so that the right peons take its quests.");
     const pluginVersion = text("pluginVersion", limits.pluginVersion);
     const licence = text("licence", limits.text);
     const source = text("source", limits.source);
 
     const kinds = splitList(draft.kinds);
-    if (kinds.length === 0) problem("kinds", "Name at least one kind of quest, such as image.generate.");
-    if (kinds.some((kind) => kind.length > limits.text)) problem("kinds", `A kind may be at most ${limits.text} characters.`);
+    if (kinds.length === 0) problem("kinds", "Choose at least one kind of quest it takes.");
+    if (kinds.some((kind) => kind.length > limits.text)) problem("kinds", `A kind may be at most ${limits.text} characters. Shorten it.`);
 
     const requirements: Requirements = {};
     const gpu = splitList(draft.gpu);
@@ -113,7 +120,7 @@ export function versionRequest(draft: VersionDraft): { request: AddModelVersionR
         const typed = draft[field].trim();
         if (typed === "") continue;
         const value = Number(typed);
-        if (!Number.isFinite(value) || value < 0) problem(field, "A number of GB, 0 or more.");
+        if (!Number.isFinite(value) || value < 0) problem(field, "Write a number of GB, 0 or more, such as 8; or leave it empty.");
         else requirements[field] = value;
     }
 
@@ -121,34 +128,49 @@ export function versionRequest(draft: VersionDraft): { request: AddModelVersionR
     if (draft.defaults.trim() !== "") {
         try {
             defaults = JSON.parse(draft.defaults);
-            if (JSON.stringify(defaults).length > limits.defaults) problem("defaults", `At most ${limits.defaults} characters of JSON.`);
+            if (JSON.stringify(defaults).length > limits.defaults) problem("defaults", `At most ${limits.defaults} characters of JSON. Shorten it.`);
         } catch (error) {
-            problem("defaults", `This isn't JSON: ${error instanceof Error ? error.message : String(error)}`);
+            problem("defaults", `This isn't JSON (${error instanceof Error ? error.message : String(error)}): write it as { "steps": 30 }, or leave it empty.`);
         }
     }
 
-    if (draft.files.length === 0) problem("files", "Add the model's files.");
-    if (draft.files.length > limits.files) problem("files", `At most ${limits.files} files.`);
-    const roles = new Map<string, number>();
-    for (const row of draft.files) roles.set(row.role.trim(), (roles.get(row.role.trim()) ?? 0) + 1);
+    if (draft.files.length === 0) problem("files", "Add its files: from Hugging Face, or from this computer.");
+    if (draft.files.length > limits.files) problem("files", `At most ${limits.files} files: remove some.`);
+    const playing = new Map<string, number>();
+    for (const row of draft.files) playing.set(row.role.trim(), (playing.get(row.role.trim()) ?? 0) + 1);
     const files: AddModelVersionRequest["files"] = [];
     for (const row of draft.files) {
         const role = row.role.trim();
-        if (role === "") problem("files", "Say what this file is to the plugin, such as diffusion or vae.", row);
-        else if (role.length > limits.role) problem("files", `A role may be at most ${limits.role} characters.`, row);
-        else if (roles.get(role)! > 1) problem("files", `Another file has the role ${role} too: each file plays its own.`, row);
+        if (role === "") problem("files", "Say what this file is, or remove it if the model doesn't need it.", row);
+        else if (role.length > limits.role) problem("files", `A role may be at most ${limits.role} characters. Shorten it.`, row);
+        else if (playing.get(role)! > 1) problem("files", `Another file is marked as this too: ${roleLabel(role, roles)}. Say what this one is, or remove one of them.`, row);
         const file = rowFile(row);
         if (file.sha256 === null) {
             const error = row.origin.from === "disk" ? row.origin.local.error : null;
-            if (error !== null) problem("files", `It couldn't be hashed: ${error.message}`, row);
-            else problem("files", "It is still being hashed.", row, true);
+            if (error !== null) problem("files", `It couldn't be read (${error.message}). Try again, or choose the file again.`, row);
+            else problem("files", "It is still being read.", row, true);
         } else {
             files.push({ role, sha256: file.sha256, size: file.size, url: file.url });
         }
     }
+    if (draft.files.length > 0) {
+        for (const needed of missingRoles(draft.files, roles ?? [])) problem("files", `It also needs this file, which none of these is: ${roleLabel(needed.role, roles)}. Add it from Hugging Face or from this computer.`, null, false, needed);
+    }
 
     if (problems.length > 0) return { request: null, problems };
     return { request: { plugin: plugin!, pluginVersion, kinds, files, requirements, licence, defaults, source }, problems };
+}
+
+/** The roles a plugin needs that no file on the form plays, in the plugin's order. */
+export function missingRoles(rows: readonly FileRow[], roles: readonly PluginRole[]): PluginRole[] {
+    const played = new Set(rows.map((row) => row.role.trim()));
+    return roles.filter((role) => role.required && !played.has(role.role));
+}
+
+/** A role as people read it: what the plugin says of it, or the role itself where it says nothing. */
+export function roleLabel(role: string, roles: readonly PluginRole[] | null): string {
+    const described = roles?.find((known) => known.role === role);
+    return described === undefined ? role : `${described.about.replace(/\.$/, "")} (${role})`;
 }
 
 /** The files a draft needs sent to the tAIvern's store first: those from this computer. */
@@ -169,19 +191,29 @@ export interface PluginChoice {
     /** The versions peons run, newest first. */
     versions: string[];
     kinds: string[];
+    /** What the plugin says of its models' files, as its newest version on a peon says it; null when no peon's says. */
+    roles: PluginRole[] | null;
+    /** The peons that run it, as each last said, online or not; none for a plugin only the tAIvern's models name. */
+    peons: WorkerStatus[];
 }
 
-/** The plugins peons have turned on and the tAIvern's models name, each with the versions and kinds seen of it. */
+/** The plugins peons have turned on and the tAIvern's models name, each with the versions and kinds seen of it, and what its newest version says of its files. */
 export function pluginChoices(workers: readonly WorkerStatus[], models: readonly Model[]): PluginChoice[] {
-    const choices = new Map<string, { versions: Set<string>; kinds: Set<string> }>();
-    const choice = (name: string) => choices.get(name) ?? choices.set(name, { versions: new Set(), kinds: new Set() }).get(name)!;
-    for (const plugin of workers.flatMap((worker) => worker.plugins ?? [])) {
-        const seen = choice(plugin.name);
-        seen.versions.add(plugin.version);
-        for (const kind of plugin.kinds) seen.kinds.add(kind);
+    const choices = new Map<string, { versions: Set<string>; kinds: Set<string>; described: Plugin | null; peons: WorkerStatus[] }>();
+    const choice = (name: string) => choices.get(name) ?? choices.set(name, { versions: new Set(), kinds: new Set(), described: null, peons: [] }).get(name)!;
+    for (const worker of workers) {
+        for (const plugin of worker.plugins ?? []) {
+            const seen = choice(plugin.name);
+            seen.versions.add(plugin.version);
+            for (const kind of plugin.kinds) seen.kinds.add(kind);
+            if (!seen.peons.includes(worker)) seen.peons.push(worker);
+            if (plugin.roles !== undefined && (seen.described === null || newestFirst(plugin.version, seen.described.version) < 0)) seen.described = plugin;
+        }
     }
     for (const model of models) for (const kind of model.current.kinds) choice(model.current.plugin).kinds.add(kind);
-    return [...choices].map(([name, seen]) => ({ name, versions: [...seen.versions].sort(newestFirst), kinds: [...seen.kinds] })).sort((a, b) => a.name.localeCompare(b.name));
+    return [...choices]
+        .map(([name, seen]) => ({ name, versions: [...seen.versions].sort(newestFirst), kinds: [...seen.kinds], roles: seen.described?.roles ?? null, peons: seen.peons }))
+        .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Dotted versions, newest first, numbers compared as numbers: "1.10" before "1.9". */

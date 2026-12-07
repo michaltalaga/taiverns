@@ -217,6 +217,14 @@ Two commands of the general `taiverns` command line, each a call of `Taiverns.Cl
 
 The dashboard does the same for a person, on the tAIvern's Models page: the owner and admins add a model there, or a new version of one, which starts from the version before it. Each file is kept from that version, or comes from local disk or the Hugging Face hub (CONTEXT.md, decision 30). The others who open the page only read it.
 
+The form is for someone who knows only where a model is. It starts from what they have, the model's address on Hugging Face or its files on their computer, and fills in the rest, which they check before adding it (CONTEXT.md, decision 39):
+
+- **The name,** from the repository's name or the file's, lowercase and as a name may be written; **the licence,** from the model card; **the source,** the repository at its commit.
+- **What runs it,** among the plugins the tAIvern's peons report, and those its models name. When one fits better than the others, the form chooses it: one a peon runs, before one only a model names; one that runs a kind the model card's task suggests (`text-to-image` suggests `image.generate`); one whose description of its files finds all the files it needs, then most of its roles. Otherwise it asks what quests will do with the model, each plugin said by the kinds it runs, in plain words. With no plugin known at all, it says to invite a peon first. **The kinds** are the plugin's, or those of them the task suggests, as boxes to tick.
+- **Its files and their roles,** from the roles the plugin describes. Of a repository, the form adds the one file each role recognises, and asks the person to pick where a role recognises several (the same weights at different sizes); the other files can be added by hand. A file the plugin needs that no file plays keeps the version back, with a way to add it from another repository or from the computer. A plugin that describes nothing leaves the roles to be typed.
+- **What most people never touch** waits under More options: each file's role as typed, and its hash; the plugin by name and its minimum version; the kinds as typed; the licence; GPU backends, VRAM and RAM; the plugin's defaults; the source.
+- What is wrong shows as it is typed, in plain words with how to fix it. The form never writes over what the person typed or chose.
+
 - **A local file** is hashed in the browser as soon as it is picked, in a Web Worker and a few MB at a time, so that a file of tens of GB is never held in memory. The page asks whether the tAIvern holds the hash; the files it lacks go up to its store when the version is added, as the upload plan says, with their progress shown.
 - **From the hub,** the browser reads the metadata itself, which the hub serves to any page, and pins the files to the commit as `add-hf` does. A token for a gated or private repository stays in the page and goes only to the hub; peons need their own, in `HF_TOKEN`.
 - **A connected bucket** takes a browser's uploads only if it allows the dashboard's origin: a CORS rule allowing PUT with the `content-type` and `x-amz-checksum-sha256` headers, and exposing `ETag`. The form gives the rule when it has files to send to one. Through the Cloudflare Worker, nothing is needed.
@@ -268,6 +276,7 @@ public interface IPlugin
 {
     string Version { get; }
     IReadOnlyList<string> Kinds { get; }
+    IReadOnlyList<FileRole> Roles { get; }                     // the files a model of it is made of: role, a few plain words, needed or not, name patterns
     bool CanRunOn(Machine machine);
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
     Task<JobResult> RunAsync(Job job, IJobContext context);   // the job's input and files; the context carries progress, cancellation and a folder for outputs
@@ -276,6 +285,7 @@ public interface IPlugin
 ```
 
 - **A plugin's name** (`stable-diffusion-cpp`, `test`) comes from its class (`StableDiffusionCppPlugin`, `TestPlugin`); the worker reports it and records it. Its **version** is its own, such as "1.2.0": a model version may need a plugin at least that new (CONTEXT.md, decision 29).
+- **What a model of it is made of,** `Roles`: each file's role (`diffusion`, `vae`), a few plain words on what it is for people adding a model ("The model itself"), whether the plugin needs it, and patterns of file names that recognise it (`*vae*`, `*.safetensors`; `*` for any run of characters, `?` for one, case ignored; a pattern with a `/` is matched against the file's path, one without against its name). A file is taken to play the first role, in the plugin's order, with a pattern that matches it, so narrow patterns come before wide ones. The peon reports them with its plugins, and the dashboard's form guesses each file's role from them (CONTEXT.md, decision 39). The server only checks their shape and passes them on.
 - **What it hands back,** `JobResult`, is the kind's output JSON, its output files, and the seed and parameters it used, for the record. The worker uploads the files by hash and adds the plugin, the worker's version, the model's file hashes and the timings.
 - **A failure** is a `PluginException`, final unless it says another try may succeed; any other exception fails the quest for good. When the quest is cancelled, the plugin stops at its next check of the context's cancellation.
 
@@ -297,7 +307,7 @@ public interface IPlugin
   - The lease brings the quest back.
   - The rule of two crashes stops a bad quest from going round.
 - **What it reports** with each heartbeat:
-  - the worker's version, and the plugins it has turned on, with their versions and kinds;
+  - the worker's version, and the plugins it has turned on, with their versions, kinds and the roles of their models' files (a worker built before plugins described their files leaves the roles out);
   - the machine: GPU and disk, and VRAM and RAM, each total and free;
   - the files of the model loaded, the model files in its cache, and how full the cache is. It knows models only by their files: each tAIvern says which of its models those make.
 - **Finding the GPUs.** The peon finds NVIDIA's GPUs through NVML, the library that comes with NVIDIA's driver, and reports them with the backends `cuda` and `vulkan`. It finds the others (AMD's, Intel's) through the Vulkan loader, with the backend `vulkan`, leaving out software renderers. Both are asked for free VRAM at every heartbeat; through Vulkan it comes from `VK_EXT_memory_budget`, and where a driver doesn't have that, free VRAM is reported as unknown (null). A machine without either library finds no GPUs, and its plugins that need one aren't turned on.
@@ -387,7 +397,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect) |
 | the owner, and the owner's quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
 | a peon's machine, with no key yet | `POST /join-links/use`: trade a join link's code for a key; `POST /pairings`: ask for a pairing, then `GET /pairings/{id}` with the pairing's secret until it is approved or expires. These are the only calls that need no key |
-| peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
+| peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
 | admins | accounts and keys; and everything an owner can, in every tAIvern |
 

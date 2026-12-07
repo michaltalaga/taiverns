@@ -211,7 +211,14 @@ class Peon {
 }
 
 const gpu = (name, vram, free) => ({ name, backends: ["cuda", "vulkan"], vramTotalGb: vram, vramFreeGb: free });
-const imagePlugin = { name: "stable-diffusion-cpp", version: "1.0.0", kinds: ["image.generate", "image.edit"] };
+// What each fake plugin says of its models' files, as a plugin does (IPlugin.Roles): narrow patterns before wide ones.
+const imageRoles = [
+    { role: "vae", about: "Turns what the model makes into a picture (the VAE).", required: false, patterns: ["*vae*.safetensors", "*vae*.gguf", "vae/*.safetensors", "ae.safetensors"] },
+    { role: "text-encoder", about: "Reads the description (the text encoder).", required: false, patterns: ["*text_encoder*.safetensors", "*text-encoder*.safetensors", "text_encoder*/*.safetensors", "*t5*.safetensors", "*t5*.gguf", "*clip*.safetensors"] },
+    { role: "diffusion", about: "The model itself.", required: true, patterns: ["*.safetensors", "*.gguf", "*.ckpt"] },
+];
+const imagePlugin = { name: "stable-diffusion-cpp", version: "1.0.0", kinds: ["image.generate", "image.edit"], roles: imageRoles };
+const embedPlugin = { name: "onnx", version: "1.0.0", kinds: ["image.embed"], roles: [{ role: "model", about: "The model itself.", required: true, patterns: ["*.onnx"] }] };
 
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -249,7 +256,7 @@ const filesOf = (...versions) => [...new Set(versions.flatMap((version) => versi
 const cache = (budgetGb, ...versions) => ({ usedBytes: versions.flatMap((version) => version.files).reduce((sum, file) => sum + file.size, 0), budgetBytes: budgetGb * 1_000_000_000 });
 
 const desktop = new Peon("desktop-gpu", lab.id, desktopKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin, { name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [gpu("a 12 GB GPU", 12, 3.4)], ramTotalGb: 32, ramFreeGb: 11.5 }, loadedFiles: [], filesOnDisk: filesOf(imageV2, editModel), cache: cache(100, imageV2, editModel) }, "work");
-const laptop = new Peon("laptop", lab.id, laptopKey.secret, { workerVersion: "0.1.0", plugins: [{ name: "onnx", version: "1.0.0", kinds: ["image.embed"] }], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedFiles: filesOf(embedding), filesOnDisk: filesOf(embedding), cache: cache(20, embedding) }, "idle");
+const laptop = new Peon("laptop", lab.id, laptopKey.secret, { workerVersion: "0.1.0", plugins: [embedPlugin], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedFiles: filesOf(embedding), filesOnDisk: filesOf(embedding), cache: cache(20, embedding) }, "idle");
 const rig = new Peon("bram-rig", lab.id, rigKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin], machine: { gpus: [gpu("a 16 GB GPU", 16, 9.1)], ramTotalGb: 64, ramFreeGb: 40 }, loadedFiles: filesOf(imageV2), filesOnDisk: filesOf(imageV1, imageV2), cache: cache(50, imageV1, imageV2) }, "busy");
 
 const input = await upload(lab.id, photoApp.secret, photo());

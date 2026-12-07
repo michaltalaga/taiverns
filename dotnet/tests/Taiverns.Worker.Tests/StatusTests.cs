@@ -14,7 +14,7 @@ internal static class Made
 
     public static JobStatus Job(string id, int attempt = 1) => new("my-pool", id, "test.echo", attempt, "my-test-model@1", At, JobPhase.Running, At, new Progress("echo", 1, 3), null);
 
-    public static WorkerStatus Status(JobStatus? job = null, string pool = "my-pool") => new("1.0.0", new Uri("http://localhost:8787"), [new PluginDeclaration("test", "1.2.0", ["test.echo"])], new Machine([new Gpu("a GPU", ["vulkan"], 8, 6)], 16, 8), [new PoolStatus(pool, ConnectionState.Connected, At, "worker-1")], job, new LoadedModel("my-test-model@1", "test"), new CacheUse(10, 1000), 1);
+    public static WorkerStatus Status(JobStatus? job = null, string pool = "my-pool") => new("1.0.0", new Uri("http://localhost:8787"), [new PluginDeclaration("test", "1.2.0", ["test.echo"], [])], new Machine([new Gpu("a GPU", ["vulkan"], 8, 6)], 16, 8), [new PoolStatus(pool, ConnectionState.Connected, At, "worker-1")], job, new LoadedModel("my-test-model@1", "test"), new CacheUse(10, 1000), 1);
 
     public static EndedJob Ended(JobStatus job, JobOutcome outcome) => new(job.Pool, job.Id, job.Kind, job.Attempt, job.Model, job.StartedAt, At.AddMinutes(1), outcome, null, new Dictionary<string, long> { ["run"] = 60_000 });
 

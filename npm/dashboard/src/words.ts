@@ -63,6 +63,16 @@ export function waitingReason(reason: WaitingReason, kind: string, needs: Requir
     }
 }
 
+/** What the kinds of quest people know of do, in plain words. Any other kind is shown as it is: kinds aren't the dashboard's to list. */
+export const kindWords: Readonly<Record<string, string>> = {
+    "image.generate": "Make pictures from a description",
+    "image.edit": "Change a picture as asked",
+    "image.embed": "Turn pictures into numbers, to find similar ones",
+    "llm.chat": "Answer in a conversation",
+    "mesh.generate": "Make 3D models",
+    "test.echo": "Echo what it is given, for testing",
+};
+
 /** A model's name and version, as one label. */
 export function versionLabel(model: ModelRef): string {
     return `${model.name} v${model.version}`;

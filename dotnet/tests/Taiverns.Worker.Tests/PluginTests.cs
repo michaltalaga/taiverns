@@ -82,6 +82,7 @@ public sealed class PluginTests
     {
         public string Version => "0.0.0";
         public IReadOnlyList<string> Kinds => [];
+        public IReadOnlyList<FileRole> Roles => [];
         public bool CanRunOn(Machine machine) => false;
         public Task LoadAsync(ModelFiles model, CancellationToken cancellation) => Task.CompletedTask;
         public Task<JobResult> RunAsync(Job job, IJobContext context) => throw new NotSupportedException();
