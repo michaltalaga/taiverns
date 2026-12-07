@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, BoardView, ConnectStoreRequest, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool, PoolStore } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -65,6 +65,37 @@ export const api = {
     models: (poolId: string) => call<Model[]>("GET", `${pool(poolId)}/models`),
     modelVersions: (poolId: string, name: string) => call<ModelVersion[]>("GET", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`),
     setCurrentVersion: (poolId: string, name: string, version: number) => call<Model>("PUT", `${pool(poolId)}/models/${encodeURIComponent(name)}/current`, { version }),
+    /** Adds a version and points the name at it; `created` is false when it was the current version already, which then stays. */
+    addModelVersion: async (poolId: string, name: string, version: AddModelVersionRequest) => {
+        const response = await request("POST", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`, version);
+        return { version: (await response.json()) as ModelVersion, created: response.status === 201 };
+    },
+
+    /** Whether the tAIvern holds a file, by its sha256. */
+    holdsFile: async (poolId: string, sha256: Sha256) => {
+        try {
+            await request("HEAD", `${pool(poolId)}/files/${sha256}`);
+            return true;
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404) return false;
+            throw error;
+        }
+    },
+    /** Asks to upload a file: the tAIvern holds it already, or the plan to send it by. */
+    askUpload: (poolId: string, sha256: Sha256, size: number) => call<UploadResponse>("POST", `${pool(poolId)}/files`, { sha256, size } satisfies UploadRequest),
+    /** Ends an upload plan; its link carries what it needs, and no key. */
+    completeUpload: async (complete: NonNullable<UploadPlan["complete"]>, body: CompleteUploadRequest) => {
+        let response: Response;
+        try {
+            response = await fetch(complete.url, { method: complete.method, headers: { "Content-Type": "application/json", ...complete.headers }, body: JSON.stringify(body) });
+        } catch {
+            throw new ApiError(0, null, "The server can't be reached.");
+        }
+        if (!response.ok) {
+            const refusal = ((await response.json().catch(() => null)) as ErrorResponse | null)?.error ?? null;
+            throw new ApiError(response.status, refusal?.code ?? null, refusal?.message ?? `The upload couldn't be completed: ${response.status}`);
+        }
+    },
 
     /** The bucket connected as the tAIvern's store; null while it has none. */
     store: async (id: string) => {

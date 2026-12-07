@@ -1,0 +1,436 @@
+// Adding models from the dashboard: hashing files a piece at a time, following an upload plan, a file picked from disk
+// from hashing to upload, reading the hub's metadata, and the form's checks. The tests compare with what they put in,
+// or with Node's own SHA-256, never with words the code writes.
+
+import { createHash } from "node:crypto";
+import type { Model, ModelVersion, Plugin, UploadPart, UploadResponse, WorkerStatus } from "@taiverns/shared";
+import { modelNamePattern } from "@taiverns/shared";
+import { describe, expect, it } from "vitest";
+import { serially } from "../src/hashing";
+import { fileSha256, fileUrl, type HubModel, hubSource, maxHashedBytes, metadataUrl, parseMetadata, parseRepo, readModel, sourcePage } from "../src/hub";
+import { LocalFile, type LocalFileWork } from "../src/local-file";
+import { draftFrom, emptyDraft, type FileRow, holders, pluginChoices, splitList, type VersionDraft, versionRequest } from "../src/model-versions";
+import { hashBlob, Sha256 } from "../src/sha256";
+import { corsRule, partAttempts, TransferError, type UploadTransport, uploadFile } from "../src/uploads";
+
+/** Bytes from a seeded generator, so that every run hashes the same. */
+function bytes(length: number, seed = 1): Uint8Array<ArrayBuffer> {
+    const data = new Uint8Array(length);
+    let state = seed;
+    for (let index = 0; index < length; index++) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        data[index] = state >>> 24;
+    }
+    return data;
+}
+
+const nodeSha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+const sha = (seed: number) => nodeSha256(bytes(16, seed));
+
+describe("hashing", () => {
+    it("gives the sha256 Node gives, for lengths around a block's edges", () => {
+        for (const length of [0, 1, 3, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 129, 1000, 4097]) {
+            const data = bytes(length, length + 7);
+            expect([length, new Sha256().update(data).digest()]).toEqual([length, nodeSha256(data)]);
+        }
+    });
+
+    it("gives the same hash however the bytes are cut into pieces", () => {
+        const data = bytes(777);
+        for (const piece of [1, 7, 63, 64, 65, 200]) {
+            const hash = new Sha256();
+            for (let offset = 0; offset < data.length; offset += piece) hash.update(data.subarray(offset, offset + piece));
+            expect([piece, hash.digest()]).toEqual([piece, nodeSha256(data)]);
+        }
+    });
+
+    it("refuses more bytes once digested", () => {
+        const hash = new Sha256();
+        hash.digest();
+        expect(() => hash.update(bytes(1))).toThrow();
+    });
+
+    it("hashes a file a chunk at a time, saying how far it got after each", async () => {
+        const data = bytes(10_000);
+        const heard: number[] = [];
+        expect(await hashBlob(new Blob([data]), (hashed) => heard.push(hashed), undefined, 4096)).toBe(nodeSha256(data));
+        expect(heard).toEqual([4096, 8192, data.length]);
+        expect(await hashBlob(new Blob([]))).toBe(nodeSha256(new Uint8Array(0)));
+    });
+
+    it("stops when told to", async () => {
+        const stop = new AbortController();
+        stop.abort();
+        await expect(hashBlob(new Blob([bytes(10_000)]), undefined, stop.signal, 4096)).rejects.toBe(stop.signal.reason);
+    });
+
+    it("hashes files one after another, going on after one fails", async () => {
+        const queue = serially();
+        const order: string[] = [];
+        let release!: () => void;
+        const first = queue(() => new Promise<void>((resolve) => (release = resolve)).then(() => order.push("first")));
+        const second = queue(async () => {
+            order.push("second");
+            throw new Error("the second fails");
+        });
+        const third = queue(async () => order.push("third"));
+        await Promise.resolve();
+        expect(order).toEqual([]);
+        release();
+        await first;
+        await expect(second).rejects.toThrow();
+        await third;
+        expect(order).toEqual(["first", "second", "third"]);
+    });
+});
+
+/** A transport that keeps what it was asked to send, and fails parts as told. */
+function transport(response: UploadResponse, failures: Map<number, TransferError[]> = new Map()) {
+    const sent: { part: UploadPart; bytes: Uint8Array }[] = [];
+    const completed: unknown[] = [];
+    const fake: UploadTransport = {
+        ask: async () => response,
+        send: async (part, blob, progress) => {
+            const failure = failures.get(part.offset)?.shift();
+            progress(Math.floor(part.length / 2));
+            if (failure !== undefined) throw failure;
+            sent.push({ part, bytes: new Uint8Array(await blob.arrayBuffer()) });
+            progress(part.length);
+            return `etag-${part.offset}`;
+        },
+        complete: async (complete, body) => {
+            completed.push({ complete, body });
+        },
+    };
+    return { fake, sent, completed };
+}
+
+function plan(size: number, partBytes: number, complete: boolean): UploadResponse {
+    const parts: UploadPart[] = [];
+    for (let offset = 0; offset < size; offset += partBytes) parts.push({ method: "PUT", url: `http://localhost/part/${offset}`, headers: { "Content-Type": "application/octet-stream" }, offset, length: Math.min(partBytes, size - offset) });
+    return { sha256: sha(1), exists: false, upload: { parts, complete: complete ? { method: "POST", url: "http://localhost/complete", headers: {} } : null, expiresAt: new Date(0).toISOString() } };
+}
+
+describe("uploading", () => {
+    const data = bytes(1000);
+    const file = new Blob([data]);
+
+    it("sends nothing for a file the tAIvern holds", async () => {
+        const { fake, sent, completed } = transport({ sha256: sha(1), exists: true, upload: null });
+        expect(await uploadFile(file, sha(1), fake, () => {})).toBe(false);
+        expect([sent.length, completed.length]).toEqual([0, 0]);
+    });
+
+    it("sends each part's own bytes, then completes with each part's ETag in order", async () => {
+        const response = plan(data.length, 300, true);
+        const { fake, sent, completed } = transport(response);
+        const heard: number[] = [];
+        expect(await uploadFile(file, sha(1), fake, (sentBytes) => heard.push(sentBytes))).toBe(true);
+        expect(sent.map((entry) => entry.part)).toEqual(response.upload!.parts);
+        for (const { part, bytes: got } of sent) expect(got).toEqual(data.subarray(part.offset, part.offset + part.length));
+        expect(completed).toEqual([{ complete: response.upload!.complete, body: { parts: response.upload!.parts.map((part, index) => ({ partNumber: index + 1, etag: `etag-${part.offset}` })) } }]);
+        expect(heard).toEqual([...heard].sort((a, b) => a - b));
+        expect(heard.at(-1)).toBe(data.length);
+    });
+
+    it("ends a plan of one request with that request, when it has nothing to complete", async () => {
+        const { fake, sent, completed } = transport(plan(data.length, data.length, false));
+        await uploadFile(file, sha(1), fake, () => {});
+        expect([sent.length, completed.length]).toEqual([1, 0]);
+    });
+
+    it("tries a part again when the network failed it, as often as it may", async () => {
+        const flaky = () => new TransferError("the network failed", true);
+        const recovers = transport(plan(data.length, 500, true), new Map([[500, Array.from({ length: partAttempts - 1 }, flaky)]]));
+        await uploadFile(file, sha(1), recovers.fake, () => {});
+        expect(recovers.sent.map((entry) => entry.part.offset)).toEqual([0, 500]);
+
+        const gone = flaky();
+        const fails = transport(plan(data.length, 500, true), new Map([[500, [...Array.from({ length: partAttempts - 1 }, flaky), gone]]]));
+        await expect(uploadFile(file, sha(1), fails.fake, () => {})).rejects.toBe(gone);
+        expect(fails.completed).toEqual([]);
+    });
+
+    it("doesn't try again a part that was refused", async () => {
+        const refused = new TransferError("refused", false);
+        const { fake, sent } = transport(plan(data.length, 500, true), new Map([[0, [refused]]]));
+        await expect(uploadFile(file, sha(1), fake, () => {})).rejects.toBe(refused);
+        expect(sent).toEqual([]);
+    });
+
+    it("stops when told to", async () => {
+        const stop = new AbortController();
+        stop.abort();
+        const { fake, sent } = transport(plan(data.length, 500, true));
+        await expect(uploadFile(file, sha(1), fake, () => {}, stop.signal)).rejects.toBe(stop.signal.reason);
+        expect(sent).toEqual([]);
+    });
+
+    it("lets this page's own site upload to a bucket, and no other", () => {
+        const origin = "https://dashboard.example";
+        expect(JSON.stringify(corsRule(origin))).toContain(origin);
+        expect(corsRule(origin)).not.toEqual(corsRule("https://elsewhere.example"));
+    });
+});
+
+/** Work that hashes and uploads as told, and remembers what it did. */
+function work(options: { held?: boolean; hashFailures?: number } = {}) {
+    const calls: string[] = [];
+    let hashFailures = options.hashFailures ?? 0;
+    const done: LocalFileWork = {
+        hash: async (file, progress) => {
+            calls.push("hash");
+            progress(file.size);
+            if (hashFailures-- > 0) throw new Error("the disk failed");
+            return nodeSha256(new Uint8Array(await file.arrayBuffer()));
+        },
+        holds: async () => {
+            calls.push("holds");
+            return options.held ?? false;
+        },
+        upload: async (file, _sha256, progress) => {
+            calls.push("upload");
+            progress(file.size);
+            return !(options.held ?? false);
+        },
+    };
+    return { done, calls };
+}
+
+const picked = (data: Uint8Array<ArrayBuffer>) => new File([data], "model.safetensors");
+
+describe("a file picked from disk", () => {
+    it("is hashed and checked as soon as it is picked, then sent when the version is added", async () => {
+        const data = bytes(100);
+        const { done, calls } = work();
+        const local = new LocalFile(picked(data), done);
+        const stages: string[] = [];
+        local.onChange(() => stages.push(local.stage));
+        await local.prepare();
+        expect([local.sha256, local.held, local.stage]).toEqual([nodeSha256(data), false, "toUpload"]);
+        expect(stages).toContain("hashing");
+        await local.upload();
+        expect([local.uploaded, local.sentBytes, local.stage]).toEqual([true, data.length, "uploaded"]);
+        expect(calls).toEqual(["hash", "holds", "upload"]);
+        await local.upload();
+        expect(calls).toEqual(["hash", "holds", "upload"]);
+    });
+
+    it("isn't sent when the tAIvern holds it", async () => {
+        const { done } = work({ held: true });
+        const local = new LocalFile(picked(bytes(100)), done);
+        await local.prepare();
+        expect(local.stage).toBe("held");
+        await local.upload();
+        expect([local.uploaded, local.stage]).toEqual([false, "held"]);
+    });
+
+    it("keeps what went wrong, and hashes again when asked", async () => {
+        const { done, calls } = work({ hashFailures: 1 });
+        const local = new LocalFile(picked(bytes(100)), done);
+        await local.prepare();
+        expect([local.stage, local.error === null]).toEqual(["failed", false]);
+        await local.prepare();
+        expect([local.stage, local.error]).toEqual(["toUpload", null]);
+        expect(calls).toEqual(["hash", "hash", "holds"]);
+    });
+
+    it("is sent again after an upload failed", async () => {
+        const { done, calls } = work();
+        const failure = new Error("the store refused it");
+        let failures = 1;
+        const local = new LocalFile(picked(bytes(100)), { ...done, upload: async (...args) => (failures-- > 0 ? Promise.reject(failure) : done.upload(...args)) });
+        await expect(local.upload()).rejects.toBe(failure);
+        expect([local.stage, local.error]).toEqual(["failed", failure]);
+        await local.upload();
+        expect([local.stage, local.error, local.uploaded]).toEqual(["uploaded", null, true]);
+        expect(calls).toEqual(["hash", "holds", "upload"]);
+    });
+
+    it("can't be sent while it is still being hashed, nor once taken off the form", async () => {
+        let finish!: (sha256: string) => void;
+        const local = new LocalFile(picked(bytes(100)), { ...work().done, hash: () => new Promise((resolve) => (finish = resolve)) });
+        const preparing = local.prepare();
+        await expect(local.upload()).rejects.toThrow();
+        finish(sha(2));
+        await preparing;
+        local.stop();
+        expect(local.stage).toBe("stopped");
+        await expect(local.upload()).rejects.toThrow();
+    });
+});
+
+describe("the hub", () => {
+    const model: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false };
+
+    it("reads a repository from its name or its page's address, with the revision the address names", () => {
+        const repo = model.repo;
+        expect(parseRepo(` ${repo} `)).toEqual({ repo, revision: null });
+        expect(parseRepo(`https://huggingface.co/${repo}`)).toEqual({ repo, revision: null });
+        expect(parseRepo(`https://huggingface.co/${repo}/tree/v2`)).toEqual({ repo, revision: "v2" });
+        expect(parseRepo(`https://huggingface.co/${repo}/blob/${model.commit}/model.safetensors`)).toEqual({ repo, revision: model.commit });
+        for (const typed of ["my-image-model", "https://example.com/my-org/my-image-model", "my-org/my image model", ""]) expect([typed, parseRepo(typed)]).toEqual([typed, null]);
+    });
+
+    it("pins each file's URL to the commit, escaping the path but not its folders", () => {
+        const url = new URL(fileUrl(model, "vae/my weights.safetensors"));
+        expect(url.pathname.includes(model.commit)).toBe(true);
+        expect(url.pathname.endsWith("/vae/my%20weights.safetensors")).toBe(true);
+        expect(url.pathname.startsWith(`/${model.repo}/`)).toBe(true);
+        expect(fileUrl({ ...model, commit: "another" }, "model.safetensors")).not.toBe(fileUrl(model, "model.safetensors"));
+        expect(new URL(metadataUrl(model.repo, "refs/pr/1")).pathname.endsWith(`/${encodeURIComponent("refs/pr/1")}`)).toBe(true);
+        expect(hubSource(model)).toContain(model.repo);
+        expect(hubSource(model)).toContain(model.commit);
+        const page = new URL(sourcePage(hubSource(model))!);
+        expect([page.pathname.startsWith(`/${model.repo}/`), page.pathname.endsWith(`/${model.commit}`)]).toEqual([true, true]);
+        expect(sourcePage("my-own-source")).toBeNull();
+    });
+
+    it("takes a big file's sha256 and size from its LFS pointer, and leaves a small file's to be hashed", () => {
+        const lfs = { sha256: sha(3), size: 12_000_000_000 };
+        const read = parseMetadata(model.repo, "main", { sha: model.commit, cardData: { license: "my-licence" }, gated: "manual", siblings: [{ rfilename: "model.safetensors", size: 135, lfs }, { rfilename: "config.json", size: 665 }] });
+        expect(read).toEqual({ ...model, licence: "my-licence", gated: true, files: [{ path: "model.safetensors", size: lfs.size, sha256: lfs.sha256 }, { path: "config.json", size: 665, sha256: null }] });
+        expect(parseMetadata(model.repo, "main", { sha: model.commit, gated: false, siblings: [] })).toMatchObject({ licence: null, gated: false });
+        expect(() => parseMetadata(model.repo, "main", { error: "not a model" })).toThrow();
+    });
+
+    it("sends a token only when one is given, and says which repository it couldn't read", async () => {
+        const asked: RequestInit[] = [];
+        const answers = (status: number) => async (_url: string, init: RequestInit) => {
+            asked.push(init);
+            return new Response(JSON.stringify({ sha: model.commit, siblings: [] }), { status });
+        };
+        await readModel(answers(200), model.repo, "main", null);
+        await readModel(answers(200), model.repo, "main", "my-token");
+        expect(asked.map((init) => new Headers(init.headers).get("Authorization"))).toEqual([null, "Bearer my-token"]);
+        await expect(readModel(answers(404), model.repo, "main", null)).rejects.toThrow(model.repo);
+    });
+
+    it("downloads and hashes a small file kept in Git, and only that", async () => {
+        const data = bytes(2000);
+        const fetched: string[] = [];
+        const fetcher = async (url: string) => {
+            fetched.push(url);
+            return new Response(data);
+        };
+        expect(await fileSha256(fetcher, model, { path: "config.json", size: data.length, sha256: null }, null)).toBe(nodeSha256(data));
+        expect(fetched).toEqual([fileUrl(model, "config.json")]);
+        expect(await fileSha256(fetcher, model, { path: "model.safetensors", size: 1, sha256: sha(4) }, null)).toBe(sha(4));
+        await expect(fileSha256(fetcher, model, { path: "big.bin", size: maxHashedBytes + 1, sha256: null }, null)).rejects.toThrow();
+        expect(fetched.length).toBe(1);
+    });
+});
+
+function version(changes: Partial<ModelVersion> = {}): ModelVersion {
+    return {
+        name: "my-image-model",
+        version: 2,
+        plugin: "my-plugin",
+        pluginVersion: "1.2",
+        kinds: ["image.generate", "image.edit"],
+        files: [
+            { role: "diffusion", sha256: sha(5), size: 1200, url: "https://hub.example/model.safetensors" },
+            { role: "vae", sha256: sha(6), size: 250, url: null },
+        ],
+        requirements: { gpu: ["cuda", "vulkan"], vramGb: 8, ramGb: 16 },
+        licence: "my-licence",
+        defaults: { steps: 30, cfg: 4.5 },
+        source: "my-source",
+        accountId: null,
+        keyId: null,
+        createdAt: new Date(0).toISOString(),
+        ...changes,
+    };
+}
+
+const fields = (problems: { field: string }[]) => [...new Set(problems.map((problem) => problem.field))].sort();
+
+describe("the form", () => {
+    it("starts from a version and, left as it is, asks for that version again, so that the server changes nothing", () => {
+        const base = version();
+        const { request, problems } = versionRequest(draftFrom(base));
+        expect(problems).toEqual([]);
+        expect(request).toEqual({ plugin: base.plugin, pluginVersion: base.pluginVersion, kinds: base.kinds, files: base.files, requirements: base.requirements, licence: base.licence, defaults: base.defaults, source: base.source });
+        const bare = version({ pluginVersion: null, requirements: {}, licence: null, defaults: null, source: null });
+        expect(versionRequest(draftFrom(bare)).request).toMatchObject({ pluginVersion: null, requirements: {}, licence: null, defaults: null, source: null });
+    });
+
+    it("trims what was typed, and splits lists at commas and spaces", () => {
+        const draft: VersionDraft = { ...draftFrom(version()), plugin: "  my-plugin ", kinds: "image.generate,  image.edit image.generate", gpu: " cuda ", vramGb: " 12 ", ramGb: "", pluginVersion: " ", defaults: " " };
+        expect(versionRequest(draft).request).toMatchObject({ plugin: "my-plugin", kinds: ["image.generate", "image.edit"], requirements: { gpu: ["cuda"], vramGb: 12 }, pluginVersion: null, defaults: null });
+        expect(splitList(" a, b ,,c a ")).toEqual(["a", "b", "c"]);
+    });
+
+    it("says which field keeps the version from being added", () => {
+        const good = draftFrom(version());
+        const cases: [Partial<VersionDraft>, string][] = [
+            [{ name: " " }, "name"],
+            [{ name: "my image model" }, "name"],
+            [{ plugin: "" }, "plugin"],
+            [{ kinds: " , " }, "kinds"],
+            [{ vramGb: "lots" }, "vramGb"],
+            [{ ramGb: "-1" }, "ramGb"],
+            [{ defaults: "{ steps: 30 }" }, "defaults"],
+            [{ pluginVersion: "1".repeat(51) }, "pluginVersion"],
+            [{ files: [] }, "files"],
+        ];
+        for (const [change, field] of cases) {
+            const { request, problems } = versionRequest({ ...good, ...change });
+            expect([field, request, fields(problems)]).toEqual([field, null, [field]]);
+        }
+        expect(modelNamePattern.test(good.name)).toBe(true);
+    });
+
+    it("names each file that lacks a role, shares one, or isn't hashed yet", () => {
+        const kept = draftFrom(version()).files;
+        const unnamed: FileRow = { ...kept[0]!, role: " " };
+        const twin: FileRow = { ...kept[1]!, role: kept[0]!.role };
+        const { problems } = versionRequest({ ...draftFrom(version()), files: [kept[0]!, unnamed, twin, kept[1]!] });
+        expect(problems.map((problem) => problem.row)).toEqual([kept[0], unnamed, twin]);
+        expect(fields(problems)).toEqual(["files"]);
+    });
+
+    it("waits for a file being hashed, and stops at one that couldn't be", async () => {
+        const hashing = new LocalFile(picked(bytes(10)), { ...work().done, hash: () => new Promise(() => {}) });
+        void hashing.prepare();
+        const failed = new LocalFile(picked(bytes(10)), work({ hashFailures: 1 }).done);
+        await failed.prepare();
+        const rows: FileRow[] = [{ role: "diffusion", origin: { from: "disk", local: hashing } }, { role: "vae", origin: { from: "disk", local: failed } }];
+        const { problems } = versionRequest({ ...draftFrom(version()), files: rows });
+        expect(problems.map((problem) => [problem.row, problem.pending])).toEqual([[rows[0], true], [rows[1], false]]);
+    });
+
+    it("sends a file from disk by its hash and size, with no URL: the peons fetch it from the tAIvern's store", async () => {
+        const data = bytes(321);
+        const local = new LocalFile(picked(data), work().done);
+        await local.prepare();
+        const { request } = versionRequest({ ...emptyDraft("my-own-model"), plugin: "my-plugin", kinds: "image.generate", files: [{ role: "diffusion", origin: { from: "disk", local } }] });
+        expect(request?.files).toEqual([{ role: "diffusion", sha256: nodeSha256(data), size: data.length, url: null }]);
+    });
+});
+
+function worker(id: string, changes: Partial<WorkerStatus> = {}): WorkerStatus {
+    return { id, accountId: "my-account", activity: "idle", version: null, plugins: null, machine: null, loadedModel: null, modelsOnDisk: [], filesOnDisk: 0, cache: null, job: null, readySince: null, lastSeenAt: new Date(0).toISOString(), stats: { succeeded: 0, failed: 0, lost: 0, averageMs: null }, ...changes };
+}
+
+describe("what the peons hold", () => {
+    const ref = { name: "my-image-model", version: 2 };
+
+    it("lists a peon that has a version loaded once, apart from those that have it on disk", () => {
+        const loaded = worker("a", { loadedModel: ref, modelsOnDisk: [ref] });
+        const onDisk = worker("b", { modelsOnDisk: [{ ...ref, version: 1 }, ref] });
+        const older = worker("c", { loadedModel: { ...ref, version: 1 }, modelsOnDisk: [{ ...ref, version: 1 }] });
+        const other = worker("d", { modelsOnDisk: [{ name: "my-other-model", version: 2 }] });
+        expect(holders([loaded, onDisk, older, other], ref)).toEqual({ loaded: [loaded], onDisk: [onDisk] });
+    });
+
+    it("offers the plugins the peons run and the models name, newest versions first", () => {
+        const plugin = (version: string, kinds: string[]): Plugin => ({ name: "my-plugin", version, kinds });
+        const workers = [worker("a", { plugins: [plugin("1.9", ["image.generate"])] }), worker("b", { plugins: [plugin("1.10", ["image.edit"])] })];
+        const models: Model[] = [{ name: "my-image-model", current: version({ plugin: "my-other-plugin", kinds: ["image.embed"] }), versions: 1, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() }];
+        expect(pluginChoices(workers, models)).toEqual([
+            { name: "my-other-plugin", versions: [], kinds: ["image.embed"] },
+            { name: "my-plugin", versions: ["1.10", "1.9"], kinds: ["image.generate", "image.edit"] },
+        ]);
+    });
+});

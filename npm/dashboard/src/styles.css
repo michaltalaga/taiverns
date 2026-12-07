@@ -1369,3 +1369,343 @@ a:focus-visible,
 .model-files li {
     margin: 0.15rem 0;
 }
+
+.model-files li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+}
+
+.model-files li .tag {
+    margin: 0;
+}
+
+.model-files-title {
+    margin: 0.9rem 0 0.2rem;
+    font-size: 0.9rem;
+}
+
+.model-defaults {
+    margin-top: 0.5rem;
+    font-size: 0.88rem;
+}
+
+.model-defaults summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 500;
+}
+
+.holders .holder {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-right: 0.5rem;
+    font-weight: 600;
+}
+
+.holder-offline {
+    color: var(--muted);
+}
+
+.older-versions {
+    display: grid;
+    gap: 1rem;
+    margin-top: 1rem;
+}
+
+.older-version {
+    padding-top: 1rem;
+    border-top: 1px dashed var(--border);
+}
+
+.older-version-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+}
+
+/* Adding a model, or a version of one */
+
+.version-form {
+    max-width: 48rem;
+}
+
+textarea {
+    font: inherit;
+    font-family: var(--mono);
+    font-size: 14px;
+    padding: 0.55rem 0.7rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    width: 100%;
+    resize: vertical;
+}
+
+textarea:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.field-note {
+    margin: 0;
+}
+
+.field-problem {
+    margin: 0.15rem 0 0;
+    color: var(--bad);
+}
+
+.field-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.field-pair > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.suggestion {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 0.1rem 0.55rem;
+    border-radius: 999px;
+    border: 1px dashed var(--border);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.suggestion:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.model-files-field {
+    margin: 0.6rem 0 0;
+    padding: 0.75rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    min-width: 0;
+}
+
+.model-files-field legend {
+    font-weight: 600;
+    font-size: 0.9rem;
+    padding: 0 0.3rem;
+}
+
+.model-files-field.dropping {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.file-rows {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.file-row {
+    display: grid;
+    grid-template-columns: minmax(8rem, 12rem) 1fr auto;
+    gap: 0.5rem 0.75rem;
+    align-items: start;
+    padding: 0.6rem 0.7rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+}
+
+.file-row:first-child {
+    border-top: none;
+}
+
+.file-row-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.file-row-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.6rem;
+}
+
+.file-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.file-row-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.file-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    justify-content: flex-end;
+}
+
+@media (max-width: 560px) {
+    .file-row {
+        grid-template-columns: 1fr;
+    }
+
+    .file-row-actions {
+        justify-content: flex-start;
+    }
+
+    .field-pair {
+        grid-template-columns: 1fr;
+    }
+}
+
+.file-adders {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.form details.more {
+    margin-top: 0.6rem;
+}
+
+.details-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-top: 0.3rem;
+}
+
+.form details.more > summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 500;
+    font-size: 0.9rem;
+}
+
+.upload-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    margin-top: 0.6rem;
+}
+
+.cors-note {
+    margin-top: 0;
+}
+
+.cors-note pre {
+    margin: 0.4rem 0;
+}
+
+.hub-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    box-shadow: none;
+    background: var(--bg);
+}
+
+.hub-picker-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.hub-fields {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 0.75rem;
+}
+
+.hub-fields > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+@media (max-width: 560px) {
+    .hub-fields {
+        grid-template-columns: 1fr;
+    }
+}
+
+.hub-token {
+    font-size: 0.88rem;
+}
+
+.hub-token > summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 500;
+}
+
+.hub-model {
+    margin: 0.4rem 0 0;
+}
+
+.hub-filter {
+    margin: 0.2rem 0;
+}
+
+.hub-files {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 22rem;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+}
+
+.hub-files li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    padding: 0.45rem 0.7rem;
+    border-top: 1px solid var(--border);
+}
+
+.hub-files li:first-child {
+    border-top: none;
+}
+
+.hub-files li > :last-child {
+    margin-left: auto;
+}
+
+.hub-file-path {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
