@@ -532,9 +532,13 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
 - **Every night,** if `main` brought anything new, and by hand (Actions → Full check), `full.yml` runs everything, with the packages installed anew, so that a lock file npm refuses or a package gone is found within a day. CI itself can run everything by hand too (Actions → CI → Run workflow).
 - **.NET 11.** CI builds with the .NET 11 SDK, so the client's net11.0 is built and checked; the .NET 10 runtime runs the rest.
 
-What is left for the maintainer to set up:
+What the maintainer sets up, outside the repository:
 
-- **Deploying.** Connect the Cloudflare Worker `taiverns` to the branch `live` (Cloudflare's Workers Builds, with `live` as its production branch), and give it its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key.
+- **Deploying.** Connect the Cloudflare Worker `taiverns` to the repository through Cloudflare's Workers Builds, make the R2 bucket `taiverns-files` that `FILES` names, and give the Cloudflare Worker its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key. Workers Builds' settings:
+  - **production branch** `live`;
+  - **path** `/`, the top of the repository, where the lock file is, so that Workers Builds' own install covers every npm workspace; no build command;
+  - **deploy command** `npm run deploy -w server`, which runs wrangler in `server/`. At the top, `npx wrangler deploy` finds no config; with `-c server/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`..`) from the folder it was started in;
+  - **preview builds** off: a preview of another branch runs on the live Cloudflare Worker's Durable Objects and bucket, so code that hasn't passed CI would run on live data.
 - **Publishing.** `Taiverns.Client` and the kinds' packages aren't published by CI. A release is to be packed with a .NET 11 SDK, so that it carries net11.0.
 - **Protecting `live`,** optionally: a rule that only GitHub Actions may push to it, and never by force.
 

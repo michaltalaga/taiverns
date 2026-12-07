@@ -244,6 +244,7 @@ Each was met in practice before tAIverns was thought of:
       - GitHub's `paths:` filters: they read only the first files of a large push, and can't say "everything this uses".
       - Following imports file by file, to pick single tests: each part's checks take a minute or two, so picking within a part saves little for more code to keep right.
       - Deploying from `main` on every push, or from CI with a Cloudflare key: what is live should be what passed, and Cloudflare's own builds need no key in GitHub.
+      - Cloudflare's preview builds of the other branches: a preview gets no Durable Objects or bucket of its own, so code that hasn't passed would run on live data.
     - **.NET 11 SDK in CI,** so that the client's net11.0 (decision 25) is built and checked there; the .NET 10 runtime runs the worker and the tests.
 
 27. **Each tAIvern has its own models, and there is no shared catalog, now or later.** A tAIvern's models are data on the server, kept with its board, and no other tAIvern sees them. Its owner adds to the list, or agents with one of the owner's quest giver keys; admins can too (decision 30).
