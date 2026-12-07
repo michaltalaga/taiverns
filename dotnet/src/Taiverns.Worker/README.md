@@ -27,6 +27,10 @@ While it runs, the peon's page at http://localhost:8790 shows what it is doing. 
 
 `--plugin` turns a plugin on, such as `taiverns worker --plugin stable-diffusion-cpp`. A plugin with a native engine gets it the first time: the worker says which build of the engine suits the machine's GPU, and why, and how big it is, then asks before it downloads it. Answer at the command line or on the peon's page; `--yes` downloads without asking. The build is checked against its sha256 and kept in `engines` beside the worker. `--engine-build` picks another build of the same release, and `--engine <folder>` gives a build of your own, at your own risk. `taiverns engine check <folder>` tells whether a build loads.
 
+## Model files you already have
+
+A peon downloads a model's files by their sha256 into its cache. `--models <folder>`, once for each folder, points it at model files already on the machine: it uses a file there in place of downloading one with the same sha256. It hashes only the files of the size it needs, once, and never changes or deletes them.
+
 ## More
 
 `taiverns` with no arguments lists every option. The repository holds the design, the server and the client packages. The licence is MIT.

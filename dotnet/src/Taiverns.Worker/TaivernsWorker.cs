@@ -24,6 +24,9 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 
     /// <summary>How often the worker's status goes to its <see cref="IStatusSink"/>, when it has one.</summary>
     public TimeSpan StatusInterval { get; init; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>Folders of model files already on the machine, used in place of downloading a file of the same sha256 (<see cref="LocalModelFiles"/>).</summary>
+    public IReadOnlyList<DirectoryInfo> ModelFolders { get; init; } = [];
 }
 
 /// <summary>
@@ -64,7 +67,8 @@ public sealed class TaivernsWorker
         this.status = status;
         this.engines = engines ?? [];
         connections = options.Pools.Distinct().Select(pool => new PoolConnection(this, new Api(options.Server, pool, options.Key, this.http))).ToList();
-        cache = new ModelCache(new DirectoryInfo(Path.Combine(options.Cache.FullName, "models")), options.CacheBudgetBytes);
+        var local = options.ModelFolders.Count > 0 ? new LocalModelFiles(options.ModelFolders, new FileInfo(Path.Combine(options.Cache.FullName, "local-models.json")), this.log) : null;
+        cache = new ModelCache(new DirectoryInfo(Path.Combine(options.Cache.FullName, "models")), options.CacheBudgetBytes, local: local);
     }
 
     /// <summary>The cache of model files.</summary>
@@ -189,27 +193,28 @@ public sealed class TaivernsWorker
     /// <summary>The plugin for a job: one that runs its kind, and, for a model version, the plugin it names at that version or newer.</summary>
     private IPlugin? PluginFor(JobOffer offer) => plugins.FirstOrDefault(plugin => plugin.Kinds.Contains(offer.Kind) && (offer.Model is not { } model || (PluginNames.Of(plugin) == model.Plugin && (model.PluginVersion is null || Versions.Compare(plugin.Version, model.PluginVersion) >= 0))));
 
-    /// <summary>The model's files, from the cache, downloading those it lacks: from their url, or from the pool's file store. The pools hear of the cache's new files.</summary>
+    /// <summary>The model's files, from the cache or the machine's own, downloading those neither has: from their url, or from the pool's file store. The pools hear of the cache's new files.</summary>
     private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, RunningJob running, CancellationToken cancellation)
     {
         // The job's files stay, and so do the loaded model's, which a plugin may hold open.
         var keep = model.Files.Select(file => file.Sha256).Concat(LoadedFiles()).ToHashSet();
         var files = new List<ModelFile>();
+        var held = cache.Files();
         var downloaded = false;
         foreach (var file in model.Files)
         {
             Func<HttpRequestMessage> request = file.Url is { } url ? () => UrlRequest(new Uri(url)) : () => api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1"));
-            if (!cache.Has(file.Sha256)) log($"{api.Pool}: downloading {model.Name}'s {file.Role} ({file.Size} bytes).");
             try
             {
-                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation, progress: bytes => running.Downloading(file.Sha256, file.Role, bytes, file.Size));
+                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation, progress: bytes => running.Downloading(file.Sha256, file.Role, bytes, file.Size), downloading: () => log($"{api.Pool}: downloading {model.Name}'s {file.Role} ({file.Size} bytes)."));
                 downloaded |= fetched;
                 files.Add(new ModelFile(file.Role, path, file.Sha256));
             }
             catch (CacheFullException full) { throw new PluginException(full.Message, "cacheFull", retryable: true); }
             catch (Exception error) when (error is HttpRequestException or IOException or TaivernsException && !cancellation.IsCancellationRequested) { throw new PluginException($"The model's {file.Role} didn't download: {error.Message}", "download", retryable: true); }
         }
-        if (downloaded) await DeclareAsync(cancellation);
+        // A file downloaded, or one of the machine's own found by its hash.
+        if (downloaded || !cache.Files().SequenceEqual(held)) await DeclareAsync(cancellation);
         return new ModelFiles(model.Name, model.Version, files, model.Defaults);
     }
 

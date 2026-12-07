@@ -1,6 +1,6 @@
 // The command, taiverns:
-//   taiverns worker join https://…/#/join/<code> [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
-//   taiverns worker [--server https://…] [--key … --pool … [--pool …]] [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
+//   taiverns worker join https://…/#/join/<code> [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--no-ui] [--no-watchdog]
+//   taiverns worker [--server https://…] [--key … --pool … [--pool …]] [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--no-ui] [--no-watchdog]
 //     the engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
 //   taiverns engine check <folder> [--plugin <name>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
@@ -24,6 +24,8 @@
 // watchdog gets it ready, so that a crash never asks again, and names it to the peon with --engine-build; the peon loads it.
 // --engine-build asks for another build of the release; --engine, or TAIVERNS_ENGINE, gives a build of one's own, at one's
 // own risk. taiverns engine check loads a folder's engine as the plugin would, and says what it found.
+// --models names a folder of model files already on the machine, once for each: the peon uses a file there in place of
+// downloading one of the same sha256, hashing those of the size it needs once (CONTEXT.md, decision 42).
 
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
@@ -36,9 +38,9 @@ using Taiverns.Worker.Plugins;
 
 var usage = $"""
     Usage:
-      taiverns worker join <join link> [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
-      taiverns worker [--server <url>] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
-      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--ui-port <n>] [--no-ui] [--no-watchdog]
+      taiverns worker join <join link> [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--no-ui] [--no-watchdog]
+      taiverns worker [--server <url>] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--no-ui] [--no-watchdog]
+      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--no-ui] [--no-watchdog]
         engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
       taiverns engine check <folder> [--plugin <name>]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
@@ -51,6 +53,8 @@ var usage = $"""
     A plugin's engine is downloaded once someone says yes: here, on the peon's page, or with --yes. --engine-build asks
     for another build than the one chosen for this machine's GPU; --engine, or TAIVERNS_ENGINE, gives a build of your own,
     at your own risk. taiverns engine check loads a folder's engine, and says what it found.
+    --models names a folder of model files you already have, once for each: the peon uses a file there in place of
+    downloading one with the same sha256. It hashes the files of the size it needs once, and never changes or deletes them.
     """;
 
 if (args.Length == 0) return Fail();
@@ -98,7 +102,7 @@ switch (command)
 
 async Task<int> WorkerAsync(string? joinLink)
 {
-    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--engine", "--engine-build", "--cache", "--cache-gb", "--ui-port", StatusPipe.Option]).ToList();
+    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--engine", "--engine-build", "--cache", "--cache-gb", "--models", "--ui-port", StatusPipe.Option]).ToList();
     if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
     var uiPort = StatusPage.DefaultPort;
     if (One("--ui-port") is { } port && (!int.TryParse(port, out uiPort) || uiPort is < 1 or > 65535)) return Fail($"--ui-port takes a port, 1 to 65535, not {port}.");
@@ -116,6 +120,8 @@ async Task<int> WorkerAsync(string? joinLink)
     }
     catch (EngineException error) { return Fail(error.Message); }
     if (ownEngines.FirstOrDefault(own => !Directory.Exists(own.Value)) is { Key: not null } missing) return Fail($"No such folder: {missing.Value}, given as {missing.Key}'s engine.");
+    var modelFolders = All("--models").Select(path => new DirectoryInfo(path)).ToList();
+    if (modelFolders.FirstOrDefault(models => !models.Exists) is { } noModels) return Fail($"No such folder: {noModels.FullName}, given with --models.");
 
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
@@ -187,6 +193,7 @@ async Task<int> WorkerAsync(string? joinLink)
     var workerOptions = new WorkerOptions(identity.Server, identity.Key, identity.Pools, cache)
     {
         UrlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null,
+        ModelFolders = modelFolders,
     };
     if (One("--cache-gb") is { } gb) workerOptions = workerOptions with { CacheBudgetBytes = (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) };
     // Log lines go to the console and, once there is one, to the page's board or the watchdog's pipe.
