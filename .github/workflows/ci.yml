@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
       - name: The commit to compare with
         id: base
         env:
@@ -132,7 +132,7 @@ jobs:
       - name: The package
         if: ${{ !cancelled() }}
         run: |
-          npm publish --dry-run -w @taiverns/client
+          npm pack --dry-run -w @taiverns/client
           npm run check:package -w @taiverns/client
       - name: Contract tests
         if: ${{ !cancelled() }}
