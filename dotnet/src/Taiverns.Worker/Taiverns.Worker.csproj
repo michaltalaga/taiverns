@@ -34,6 +34,10 @@
     <!-- Kestrel, for the peon's page (DESIGN.md, "The peon's page"). -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Taiverns.Client/Taiverns.Client.csproj" />
+    <!-- Reads the images a job hands in (PNG, JPEG, BMP, TGA, GIF…), in managed code: stb_image, ported (CONTEXT.md, decision 42). -->
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <InternalsVisibleTo Include="Taiverns.Worker.Tests" />
+    <InternalsVisibleTo Include="Taiverns.ContractTests" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Page/index.html" LogicalName="Taiverns.Worker.Page.index.html" />
