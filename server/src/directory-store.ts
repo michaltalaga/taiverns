@@ -37,6 +37,41 @@ export interface MemberRow {
     joinedAt: number;
 }
 
+/** A one-time link that gives a machine a worker key (CONTEXT.md, decision 38). */
+export interface JoinLinkRow {
+    id: string;
+    poolId: string;
+    /** The account the worker's key goes into. */
+    accountId: string;
+    /** The sha256 of the code, in hex. The code itself is never stored. */
+    hash: string;
+    createdAt: number;
+    expiresAt: number;
+    usedAt: number | null;
+    machine: string | null;
+    keyId: string | null;
+}
+
+/** A machine waiting for a user to approve it, by the code it shows (CONTEXT.md, decision 38). */
+export interface PairingRow {
+    id: string;
+    /** The sha256 of the code, as entered without its dash, in hex. */
+    codeHash: string;
+    /** The sha256 of the secret the machine asks with, in hex. */
+    secretHash: string;
+    machine: string;
+    /** The address the machine asked from, which limits how many pairings wait from one place; null when unknown. */
+    address: string | null;
+    /** Its address and a place, as shown to whoever approves it. */
+    from: string | null;
+    createdAt: number;
+    expiresAt: number;
+    /** Set when approved: who approved it, and for which pools. The key is made when the machine next asks. */
+    approvedAt: number | null;
+    accountId: string | null;
+    poolIds: string[] | null;
+}
+
 export interface DirectoryStore {
     insertAccount(account: AccountRow): Promise<void>;
     getAccount(id: string): Promise<AccountRow | null>;
@@ -59,4 +94,25 @@ export interface DirectoryStore {
     listMembers(poolId: string): Promise<MemberRow[]>;
     /** The pools an account belongs to. */
     listMemberships(accountId: string): Promise<MemberRow[]>;
+
+    insertJoinLink(link: JoinLinkRow): Promise<void>;
+    getJoinLink(id: string): Promise<JoinLinkRow | null>;
+    getJoinLinkByHash(hash: string): Promise<JoinLinkRow | null>;
+    listJoinLinks(poolId: string): Promise<JoinLinkRow[]>;
+    /** Marks a link used, unless it already was; says whether it marked it. */
+    useJoinLink(id: string, usedAt: number, machine: string, keyId: string): Promise<boolean>;
+    deleteJoinLink(id: string): Promise<void>;
+    /** Deletes the links that expired unused before `expiredBefore`, and those used before `usedBefore`. */
+    deleteOldJoinLinks(expiredBefore: number, usedBefore: number): Promise<void>;
+
+    insertPairing(pairing: PairingRow): Promise<void>;
+    getPairing(id: string): Promise<PairingRow | null>;
+    getPairingByCode(codeHash: string): Promise<PairingRow | null>;
+    /** Records an approval, unless the pairing already has one; says whether it recorded it. */
+    approvePairing(id: string, approvedAt: number, accountId: string, poolIds: string[]): Promise<boolean>;
+    /** Deletes a pairing; says whether there was one to delete. */
+    deletePairing(id: string): Promise<boolean>;
+    deleteExpiredPairings(before: number): Promise<void>;
+    /** How many pairings wait: from one address (null: from no known address), and in all. */
+    countPairings(address: string | null): Promise<{ fromAddress: number; all: number }>;
 }

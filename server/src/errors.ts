@@ -20,6 +20,7 @@ const statuses: Record<ErrorCode, number> = {
     tooLarge: 413,
     lengthRequired: 411,
     storeUnreachable: 400,
+    tooMany: 429,
 };
 
 export function json(body: unknown, status = 200): Response {
