@@ -22,6 +22,8 @@ export interface HubModel {
     files: HubFile[];
     /** Whether the hub asks people to accept terms before they download, so that peons need a token for it too. */
     gated: boolean;
+    /** What the model card says the model does, in the hub's words ("text-to-image"); null when it doesn't say. */
+    task: string | null;
 }
 
 /** A file of a repository: its path and size, and its sha256 when the hub knows it (a file in LFS). */
@@ -79,16 +81,40 @@ export function sourcePage(source: string, hub = publicHub): string | null {
 
 /** The hub's metadata for a repository at a revision, as its API answers it. */
 export function parseMetadata(repo: string, revision: string, body: unknown): HubModel {
-    const root = body as { sha?: unknown; cardData?: { license?: unknown } | null; siblings?: unknown; gated?: unknown };
+    const root = body as { sha?: unknown; cardData?: { license?: unknown; license_name?: unknown; pipeline_tag?: unknown } | null; siblings?: unknown; gated?: unknown; pipeline_tag?: unknown; tags?: unknown };
     if (typeof root.sha !== "string" || !Array.isArray(root.siblings)) throw new Error(`The hub's answer for ${repo} isn't a model's metadata.`);
-    const licence = typeof root.cardData?.license === "string" ? root.cardData.license : null;
+    const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+    // The model card's licence, or else the hub's tag for it; a licence the hub has no id for is "other", with its name beside it in the card.
+    const tagged = (Array.isArray(root.tags) ? root.tags : []).flatMap((tag) => (typeof tag === "string" && tag.startsWith("license:") ? [text(tag.slice("license:".length))] : []))[0] ?? null;
+    const card = text(root.cardData?.license) ?? tagged;
+    const licence = card === "other" ? (text(root.cardData?.license_name) ?? card) : card;
     const files = (root.siblings as { rfilename?: unknown; size?: unknown; lfs?: { sha256?: unknown; size?: unknown } | null }[]).flatMap((sibling): HubFile[] => {
         if (typeof sibling.rfilename !== "string") return [];
         const lfs = sibling.lfs;
         if (lfs !== null && lfs !== undefined && typeof lfs.sha256 === "string" && typeof lfs.size === "number") return [{ path: sibling.rfilename, size: lfs.size, sha256: lfs.sha256 }];
         return [{ path: sibling.rfilename, size: typeof sibling.size === "number" ? sibling.size : 0, sha256: null }];
     });
-    return { repo, revision, commit: root.sha, licence, files, gated: root.gated !== false && root.gated !== undefined && root.gated !== null };
+    return { repo, revision, commit: root.sha, licence, files, gated: root.gated !== false && root.gated !== undefined && root.gated !== null, task: text(root.pipeline_tag) ?? text(root.cardData?.pipeline_tag) };
+}
+
+/**
+ * The kinds of quest a model card's task suggests: a hint for which of the tAIvern's plugins runs a model, and for which
+ * of its kinds, never more. Kinds are contracts that any plugin may run (DESIGN.md, "The clients"), so their hints live
+ * here, with the hub's words, rather than with a plugin.
+ */
+export const taskKinds: Readonly<Record<string, readonly string[]>> = {
+    "text-to-image": ["image.generate"],
+    "image-to-image": ["image.edit"],
+    "image-feature-extraction": ["image.embed"],
+    "text-generation": ["llm.chat"],
+    "image-text-to-text": ["llm.chat"],
+    "image-to-3d": ["mesh.generate"],
+    "text-to-3d": ["mesh.generate"],
+};
+
+/** The kinds a model card's task suggests; none for a task with no kind of its own. */
+export function kindsOfTask(task: string | null): readonly string[] {
+    return task === null ? [] : (taskKinds[task] ?? []);
 }
 
 /** Calls the hub: `fetch`, or the tests' own. */

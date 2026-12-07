@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import type { AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -296,7 +296,20 @@ function runRecord(value: unknown, path: string): RunRecord {
 
 function plugin(value: unknown, path: string): Plugin {
     const fields = object(value, path);
-    return { name: string(fields.name, `${path}.name`), version: string(fields.version, `${path}.version`, 50), kinds: array(fields.kinds, `${path}.kinds`, (item, itemPath) => string(item, itemPath)) };
+    const declared: Plugin = { name: string(fields.name, `${path}.name`), version: string(fields.version, `${path}.version`, 50), kinds: array(fields.kinds, `${path}.kinds`, (item, itemPath) => string(item, itemPath)) };
+    const roles = nullable(fields.roles, `${path}.roles`, (item, itemPath) => array(item, itemPath, pluginRole, 50));
+    return roles === null ? declared : { ...declared, roles };
+}
+
+/** A role of a plugin's model files, as the worker describes it: checked for its shape only, since the server knows nothing about AI. */
+function pluginRole(value: unknown, path: string): PluginRole {
+    const fields = object(value, path);
+    return {
+        role: string(fields.role, `${path}.role`, 100),
+        about: string(fields.about, `${path}.about`, 300),
+        required: boolean(fields.required, `${path}.required`),
+        patterns: array(fields.patterns, `${path}.patterns`, (item, itemPath) => string(item, itemPath, 200), 50),
+    };
 }
 
 function cacheUse(value: unknown, path: string): CacheUse {

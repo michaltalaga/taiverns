@@ -494,6 +494,22 @@ export interface Plugin {
     name: string;
     version: string;
     kinds: string[];
+    /** The files a model of the plugin is made of, each by its role; absent when the worker doesn't say (one built before plugins said). */
+    roles?: PluginRole[];
+}
+
+/**
+ * A file a model of a plugin is made of: its role, a few plain words on what it is, for people adding a model, whether
+ * the plugin needs it, and patterns of file names that recognise it. A pattern holds `*` for any run of characters and `?`
+ * for one, case ignored; one without a `/` is matched against the file's name, one with a `/` against its path. A file is
+ * guessed to play the first role, in the plugin's order, with a pattern that matches it, so narrow patterns ("*vae*") come
+ * before wide ones ("*.safetensors"). The server only checks their shape and passes them on: it knows nothing about AI.
+ */
+export interface PluginRole {
+    role: string;
+    about: string;
+    required: boolean;
+    patterns: string[];
 }
 
 /** How full a worker's cache of model files is, in bytes. */

@@ -1,9 +1,9 @@
 // Pools (tAIverns): who belongs to which, what a key can reach, and a peon serving several pools one job at a time.
 
-import type { CreatedKey, ErrorResponse, Member, Pool, UploadResponse } from "@taiverns/shared";
+import type { BoardView, CreatedKey, ErrorResponse, Member, PluginRole, Pool, UploadResponse } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { addMember, adminKey, call, callJson, done, expectJson, getJob, newKey, newUser, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
+import { addMember, adminKey, call, callJson, done, expectJson, getJob, machine, newKey, newUser, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
 
 const sorted = (ids: string[]) => [...ids].sort();
 
@@ -176,6 +176,24 @@ describe("pools", () => {
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         const stored = await runInDurableObject(poolObject(user.pool.id), (_, state) => state.storage.sql.exec("select id, version, plugins from workers").toArray());
         expect(stored).toEqual([{ id: user.worker.id, version: workerVersion, plugins: JSON.stringify([testPlugin]) }]);
+        worker.close();
+    });
+
+    it("passes on what a worker says of its plugins' model files, as said, and refuses a description of the wrong shape", async () => {
+        const user = await newUser();
+        const roles: PluginRole[] = [
+            { role: "vae", about: "a narrow role", required: false, patterns: ["*vae*", "vae/*"] },
+            { role: "weights", about: "a wide role", required: true, patterns: ["*.safetensors"] },
+        ];
+        const described = { ...testPlugin, roles };
+        const other = { ...testPlugin, name: "another-plugin" };
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret, { plugins: [described, other] });
+        const view = await expectJson<BoardView>(200, "GET", `/pools/${user.pool.id}/board`, user.key.secret);
+        expect(view.workers[0]?.plugins).toEqual([described, other]);
+
+        worker.send({ type: "register", workerVersion, plugins: [{ ...testPlugin, roles: [{ ...roles[0]!, required: "no" } as unknown as PluginRole] }], machine, loadedFiles: [], filesOnDisk: [], cache: null });
+        expect((await worker.expect("error")).code).toBe("invalid");
+        expect((await expectJson<BoardView>(200, "GET", `/pools/${user.pool.id}/board`, user.key.secret)).workers[0]?.plugins).toEqual([described, other]);
         worker.close();
     });
 });

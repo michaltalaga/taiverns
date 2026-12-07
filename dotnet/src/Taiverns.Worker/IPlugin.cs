@@ -16,6 +16,14 @@ public interface IPlugin
 
     IReadOnlyList<string> Kinds { get; }
 
+    /// <summary>
+    /// The files a model of this plugin is made of, each by its role, which the worker reports: what lets the dashboard tell
+    /// which of a model's files is which, so that whoever adds a model needn't know the roles. A file is guessed to play the
+    /// first role, in this order, with a pattern that matches it, so narrow patterns ("*vae*") come before wide ones
+    /// ("*.safetensors"). Empty for a plugin that runs no model.
+    /// </summary>
+    IReadOnlyList<FileRole> Roles { get; }
+
     /// <summary>Whether this machine can run the plugin at all. A plugin that can't is not reported to the server.</summary>
     bool CanRunOn(Machine machine);
 
@@ -64,6 +72,13 @@ public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFil
 }
 
 public sealed record ModelFile(string Role, FileInfo Path, string Sha256);
+
+/// <summary>
+/// A file a model of a plugin is made of: its role, a few plain words on what it is, for people adding a model, whether the
+/// plugin needs it, and patterns of file names that recognise it. A pattern holds * for any run of characters and ? for
+/// one, case ignored; one without a / is matched against the file's name, one with a / against its path in the repository.
+/// </summary>
+public sealed record FileRole(string Role, string About, bool Required, IReadOnlyList<string> Patterns);
 
 /// <summary>A plugin's failure. Final unless <see cref="Retryable"/>: it would fail the same way on every machine, and GPU time is dear.</summary>
 public sealed class PluginException(string message, string? code = null, bool retryable = false) : Exception(message)
