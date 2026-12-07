@@ -85,8 +85,8 @@ describe("hashing", () => {
     });
 });
 
-/** A transport that keeps what it was asked to send, and fails parts as told. */
-function transport(response: UploadResponse, failures: Map<number, TransferError[]> = new Map()) {
+/** A transport that keeps what it was asked to send, fails parts as told, and answers each with the ETag `etagOf` gives, if any. */
+function transport(response: UploadResponse, failures: Map<number, TransferError[]> = new Map(), etagOf: (part: UploadPart) => string | null = (part) => `etag-${part.offset}`) {
     const sent: { part: UploadPart; bytes: Uint8Array }[] = [];
     const completed: unknown[] = [];
     const fake: UploadTransport = {
@@ -97,7 +97,7 @@ function transport(response: UploadResponse, failures: Map<number, TransferError
             if (failure !== undefined) throw failure;
             sent.push({ part, bytes: new Uint8Array(await blob.arrayBuffer()) });
             progress(part.length);
-            return `etag-${part.offset}`;
+            return etagOf(part);
         },
         complete: async (complete, body) => {
             completed.push({ complete, body });
@@ -138,6 +138,22 @@ describe("uploading", () => {
         const { fake, sent, completed } = transport(plan(data.length, data.length, false));
         await uploadFile(file, sha(1), fake, () => {});
         expect([sent.length, completed.length]).toEqual([1, 0]);
+    });
+
+    it("needs no ETag of a request when there is nothing to complete", async () => {
+        const { fake, sent } = transport(plan(data.length, data.length, false), new Map(), () => null);
+        expect(await uploadFile(file, sha(1), fake, () => {})).toBe(true);
+        expect(sent.length).toBe(1);
+    });
+
+    it("doesn't complete, nor send more, when a part's response shows no ETag to complete it with", async () => {
+        const response = plan(data.length, 300, true);
+        const { fake, sent, completed } = transport(response, new Map(), (part) => (part.offset === 300 ? null : `etag-${part.offset}`));
+        const failure = await uploadFile(file, sha(1), fake, () => {}).then(() => null, (error: unknown) => error);
+        expect(failure).toBeInstanceOf(TransferError);
+        expect((failure as TransferError).retry).toBe(false);
+        expect(sent.map((entry) => entry.part.offset)).toEqual([0, 300]);
+        expect(completed).toEqual([]);
     });
 
     it("tries a part again when the network failed it, as often as it may", async () => {

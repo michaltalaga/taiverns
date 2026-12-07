@@ -16,8 +16,8 @@ export class TransferError extends Error {
 export interface UploadTransport {
     /** `POST /pools/{pool}/files`: whether the tAIvern holds the file, or how to send it. */
     ask(sha256: Sha256, size: number): Promise<UploadResponse>;
-    /** Sends one part's bytes, telling `progress` how many have gone; returns the ETag the response carried. */
-    send(part: UploadPart, bytes: Blob, progress: (sentBytes: number) => void, signal: AbortSignal | null): Promise<string>;
+    /** Sends one part's bytes, telling `progress` how many have gone; returns the ETag the response showed, or null when it showed none. */
+    send(part: UploadPart, bytes: Blob, progress: (sentBytes: number) => void, signal: AbortSignal | null): Promise<string | null>;
     /** Ends a plan that has a call to complete it. */
     complete(complete: NonNullable<UploadPlan["complete"]>, body: CompleteUploadRequest): Promise<void>;
 }
@@ -27,7 +27,8 @@ export const partAttempts = 3;
 
 /**
  * Uploads a file unless the tAIvern holds it already; returns whether its bytes went. Parts go one after another, each
- * tried again when the network or the server failed it; `progress` hears how many of the file's bytes have gone.
+ * tried again when the network or the server failed it; `progress` hears how many of the file's bytes have gone. Only a
+ * plan with a call to complete it needs each part's ETag, which that call names the parts by.
  */
 export async function uploadFile(file: Blob, sha256: Sha256, transport: UploadTransport, progress: (sentBytes: number) => void, signal: AbortSignal | null = null): Promise<boolean> {
     const asked = await transport.ask(sha256, file.size);
@@ -40,7 +41,11 @@ export async function uploadFile(file: Blob, sha256: Sha256, transport: UploadTr
         for (let attempt = 1; ; attempt++) {
             signal?.throwIfAborted();
             try {
-                sent.push({ partNumber: index + 1, etag: await transport.send(part, bytes, (partBytes) => progress(before + Math.min(partBytes, part.length)), signal) });
+                const etag = await transport.send(part, bytes, (partBytes) => progress(before + Math.min(partBytes, part.length)), signal);
+                if (plan.complete !== null) {
+                    if (etag === null) throw new TransferError(`${hostOf(part.url)} took the bytes but didn't show this page their ETag: ${corsAdvice}`, false);
+                    sent.push({ partNumber: index + 1, etag });
+                }
                 break;
             } catch (error) {
                 if (!(error instanceof TransferError && error.retry && attempt < partAttempts) || signal?.aborted === true) throw error;
@@ -58,7 +63,7 @@ export async function uploadFile(file: Blob, sha256: Sha256, transport: UploadTr
  * the server, or straight at the tAIvern's bucket: a bucket answers a page of another site only if its CORS rules let
  * it, which the browser reports as a failed request with no status.
  */
-export function sendWithXhr(part: UploadPart, bytes: Blob, progress: (sentBytes: number) => void, signal: AbortSignal | null): Promise<string> {
+export function sendWithXhr(part: UploadPart, bytes: Blob, progress: (sentBytes: number) => void, signal: AbortSignal | null): Promise<string | null> {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open(part.method, part.url);
@@ -69,11 +74,7 @@ export function sendWithXhr(part: UploadPart, bytes: Blob, progress: (sentBytes:
         const settle = () => signal?.removeEventListener("abort", abort);
         xhr.onload = () => {
             settle();
-            if (xhr.status >= 200 && xhr.status < 300) {
-                const etag = xhr.getResponseHeader("ETag") ?? etagOf(xhr.responseText);
-                if (etag !== null) return resolve(etag);
-                return reject(new TransferError(`${hostOf(part.url)} took the bytes but didn't show this page their ETag: ${corsAdvice}`, false));
-            }
+            if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.getResponseHeader("ETag") ?? etagOf(xhr.responseText));
             reject(new TransferError(`${hostOf(part.url)} refused the bytes (${xhr.status}): ${refusalOf(xhr.responseText)}`, xhr.status >= 500 || xhr.status === 429));
         };
         xhr.onerror = () => {
@@ -118,6 +119,7 @@ function refusalOf(text: string): string {
     return /<Message>([^<]*)<\/Message>/.exec(text)?.[1] ?? (text.slice(0, 200) || "no reason given");
 }
 
+/** A part's host; a link to the server itself may be relative, to this page. */
 function hostOf(url: string): string {
-    return new URL(url, window.location.href).host;
+    return new URL(url, globalThis.location?.href).host;
 }
