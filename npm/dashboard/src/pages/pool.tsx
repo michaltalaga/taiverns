@@ -58,7 +58,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                 <>
                     {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} />}
                     {tab === "workers" && view !== null && <WorkersTab poolId={poolId} view={view} names={names} now={now} />}
-                    {tab === "models" && <ModelsTab poolId={poolId} names={names} now={now} />}
+                    {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
                     {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} />}
                     {tab === "storage" && (owns ? <StorageTab pool={pool.data} /> : <Empty title="Only this tAIvern's owner sees where its files are stored." />)}

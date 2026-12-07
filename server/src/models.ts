@@ -4,14 +4,12 @@
 // removed, so that an old job can be replayed with exactly what it ran with.
 
 import type { Model, ModelFile, ModelRef, ModelVersion, OfferedModel, Plugin, Sha256 } from "@taiverns/shared";
+import { modelNamePattern } from "@taiverns/shared";
 import type { Principal } from "./auth";
 import type { Clock } from "./board";
 import type { BoardStore, ModelVersionRow } from "./board-store";
 import { BoardError } from "./errors";
 import type { NewModelVersion } from "./validate";
-
-/** A model's name: letters, digits, dots, dashes and underscores, starting with a letter or a digit. It goes in paths, and "name@3" names a version. */
-export const modelNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 export class ModelCatalog {
     constructor(private readonly store: BoardStore, private readonly clock: Clock) {}

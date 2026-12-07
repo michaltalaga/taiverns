@@ -215,6 +215,12 @@ Two commands of the general `taiverns` command line, each a call of `Taiverns.Cl
 - **From a model hub:** `taiverns model add-hf --pool … --name my-image-model --repo my-org/my-image-model --file diffusion=model.safetensors --plugin stable-diffusion-cpp --kind image.generate` reads the Hugging Face hub's metadata for the repository at a revision, pinned to its commit. The hub keeps big files in Git LFS, whose pointer carries the file's sha256 and size, so no weights are downloaded; a small file kept in Git is downloaded and hashed. The URLs name the commit, so they never move. The licence comes from the model card unless one is given. `HF_TOKEN` reaches gated or private models.
 - **From local disk:** `taiverns model add-local --pool … --name my-own-model --file diffusion=./model.safetensors --plugin … --kind …` hashes the files, uploads those the tAIvern lacks to its file store (in parts when big), and adds the version with no URLs.
 
+The dashboard does the same for a person, on the tAIvern's Models page: the owner and admins add a model there, or a new version of one, which starts from the version before it. Each file is kept from that version, or comes from local disk or the Hugging Face hub (CONTEXT.md, decision 30). The others who open the page only read it.
+
+- **A local file** is hashed in the browser as soon as it is picked, in a Web Worker and a few MB at a time, so that a file of tens of GB is never held in memory. The page asks whether the tAIvern holds the hash; the files it lacks go up to its store when the version is added, as the upload plan says, with their progress shown.
+- **From the hub,** the browser reads the metadata itself, which the hub serves to any page, and pins the files to the commit as `add-hf` does. A token for a gated or private repository stays in the page and goes only to the hub; peons need their own, in `HF_TOKEN`.
+- **A connected bucket** takes a browser's uploads only if it allows the dashboard's origin: a CORS rule allowing PUT with the `content-type` and `x-amz-checksum-sha256` headers, and exposing `ETag`. The form gives the rule when it has files to send to one. Through the Cloudflare Worker, nothing is needed.
+
 ### The peon's cache
 
 - **By hash.** A peon keeps model files in a cache, one file per sha256, so a file several models share (a VAE, a text encoder) is kept once, whichever tAIvern named it (CONTEXT.md, decision 32).
@@ -391,7 +397,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - the user's tAIverns, each with its counts;
   - a tAIvern's board: the quests in progress with their progress, the queue in line order with why each quest waits (no peon online, none that runs its kind, none that meets its needs, or all busy), and the latest to end;
   - its peons: what each is doing, its machine's memory, the model version it has loaded and those in its cache, how full the cache is, what it can run (with each plugin's version), and how its quests went and how long they took;
-  - its models: each name, the version it points at, its files and where they come from, and the older versions, which the owner can point the name back at;
+  - its models: each name and the version it points at, with its plugin, kinds, needs, licence and source, its files and where they come from, and which peons have it loaded or cached; the older versions, which the owner can point the name back at; and, for the owner, a form to add a model or a version ("Adding a model");
   - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
   - the user's keys, made and revoked there, with a new key's secret shown once;
