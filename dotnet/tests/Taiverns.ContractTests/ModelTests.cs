@@ -26,11 +26,11 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
         files.Delete(recursive: true);
     }
 
-    private async Task<(Patron Patron, string Pool, TaivernsClient Client)> NewPoolAsync(string name)
+    private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name)
     {
-        var patron = await server.NewPatronAsync($"{name}'s patron");
-        var pool = await patron.OpenPoolAsync(name);
-        return (patron, pool, await patron.NewClientAsync(pool));
+        var user = await server.NewUserAsync($"{name}'s owner");
+        var pool = await user.OpenPoolAsync(name);
+        return (user, pool, await user.NewClientAsync(pool));
     }
 
     private async Task<RunningWorker> StartAsync(Task<RunningWorker> starting)
@@ -58,15 +58,15 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_model_of_local_files_goes_up_in_parts_and_the_worker_fetches_it_by_hash()
     {
-        var (patron, pool, client) = await NewPoolAsync("a model of our own");
+        var (user, pool, client) = await NewPoolAsync("a model of our own");
         var big = FakeFile("diffusion weights", (int)Server.SingleUploadMaxBytes + 1024 * 1024);
         var small = FakeFile("vae weights", 4096);
-        using var peonKey = new TaivernsClient(server.Url, pool, await patron.NewKeyAsync("worker", "a peon that may not add models"), server.Http);
+        using var peonKey = new TaivernsClient(server.Url, pool, await user.NewKeyAsync("worker", "a peon that may not add models"), server.Http);
         var refused = await Assert.ThrowsAsync<TaivernsException>(() => peonKey.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["vae"] = small }, ForTestPlugin(), cancellation: Cancellation));
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
 
         var added = await client.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["diffusion"] = big, ["vae"] = small }, ForTestPlugin(), cancellation: Cancellation);
-        var worker = await StartAsync(patron.StartWorkerAsync(pool));
+        var worker = await StartAsync(user.StartWorkerAsync(pool));
         var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: added.Name), Cancellation);
         await job.ResultAsync(Cancellation);
 
@@ -77,7 +77,7 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
         Assert.Equal(expected.Select(file => file.Item2).Order(StringComparer.Ordinal), worker.Worker.ModelCache.Files());
         Assert.Equal(expected.Select(file => file.Item2), Assert.Single(job.Job.Attempts).Record!.Model!.Files);
 
-        var board = await server.CallAsync<JsonElement>(HttpMethod.Get, $"/pools/{pool}/board", patron.AccountKey, null);
+        var board = await server.CallAsync<JsonElement>(HttpMethod.Get, $"/pools/{pool}/board", user.AccountKey, null);
         var onDisk = board.GetProperty("workers")[0].GetProperty("modelsOnDisk").EnumerateArray().Select(model => (model.GetProperty("name").GetString(), model.GetProperty("version").GetInt32()));
         Assert.Equal([(added.Name, added.Version)], onDisk);
     }
@@ -85,10 +85,10 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_new_version_moves_the_name_and_an_old_one_still_runs()
     {
-        var (patron, pool, client) = await NewPoolAsync("versions");
+        var (user, pool, client) = await NewPoolAsync("versions");
         var first = await client.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["weights"] = FakeFile("first weights", 2048) }, ForTestPlugin(), cancellation: Cancellation);
         var second = await client.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["weights"] = FakeFile("second weights", 2048) }, ForTestPlugin(), cancellation: Cancellation);
-        var worker = await StartAsync(patron.StartWorkerAsync(pool));
+        var worker = await StartAsync(user.StartWorkerAsync(pool));
 
         var latest = await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: "my-image-model"), Cancellation);
         await latest.ResultAsync(Cancellation);
@@ -106,14 +106,14 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_model_that_needs_a_newer_plugin_waits_for_a_worker_that_has_it()
     {
-        var (patron, pool, client) = await NewPoolAsync("plugin versions");
+        var (user, pool, client) = await NewPoolAsync("plugin versions");
         var model = await client.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["weights"] = FakeFile("weights for a new plugin", 1024) }, ForTestPlugin("2.0"), cancellation: Cancellation);
-        await StartAsync(patron.StartWorkerWithPluginAsync("1.9.9", pool));
+        await StartAsync(user.StartWorkerWithPluginAsync("1.9.9", pool));
         var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: model.Name), Cancellation);
         await Task.Delay(TimeSpan.FromSeconds(1), Cancellation);
         Assert.Equal((JobState.Queued, WaitingReason.NoPlugin), ((await job.RefreshAsync(Cancellation)).State, job.Job.Waiting?.Reason));
 
-        var newer = await StartAsync(patron.StartWorkerWithPluginAsync("2.0.1", pool));
+        var newer = await StartAsync(user.StartWorkerWithPluginAsync("2.0.1", pool));
         await job.ResultAsync(Cancellation);
         Assert.Equal([$"{model.Name}@{model.Version}"], newer.Plugin.Loaded);
         Assert.Equal(newer.Plugin.Version, Assert.Single(job.Job.Attempts).Record!.PluginVersion);
@@ -122,7 +122,7 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_model_on_a_hub_is_added_from_its_metadata_and_the_worker_downloads_it_from_the_hub()
     {
-        var (patron, pool, client) = await NewPoolAsync("a hub's model");
+        var (user, pool, client) = await NewPoolAsync("a hub's model");
         var weights = File.ReadAllBytes(FakeFile("weights on the hub", 10_000).FullName);
         var config = "{ \"steps\": 4 }"u8.ToArray();
         var hub = FakeHub.Start("my-org/my-image-model", new string('c', 40), new Dictionary<string, (byte[] Bytes, bool Lfs)> { ["model.safetensors"] = (weights, true), ["config.json"] = (config, false) });
@@ -130,7 +130,7 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
 
         var added = await client.AddHuggingFaceModelAsync("my-image-model", "my-org/my-image-model", new Dictionary<string, string> { ["diffusion"] = "model.safetensors", ["config"] = "config.json" }, ForTestPlugin(), hub: new HuggingFace(server.Http, hub.Url), cancellation: Cancellation);
         Assert.Equal(0, hub.Downloads("model.safetensors"));
-        var worker = await StartAsync(patron.StartWorkerAsync(pool));
+        var worker = await StartAsync(user.StartWorkerAsync(pool));
         var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: added.Name), Cancellation);
         await job.ResultAsync(Cancellation);
 

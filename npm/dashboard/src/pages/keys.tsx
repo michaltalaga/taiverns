@@ -1,4 +1,4 @@
-// The patron's own keys: their peons', their quest givers' and their own, made and revoked here.
+// The user's own keys: their peons', their quest givers' and their own, made and revoked here.
 
 import type { CreatedKey, Key, Pool, Role } from "@taiverns/shared";
 import { useState } from "preact/hooks";
@@ -24,9 +24,9 @@ export function KeysPage() {
         return (
             <main class="page">
                 <PageHeader title="Keys" />
-                <Empty title="The admin key belongs to no patron.">
+                <Empty title="The admin key belongs to no user.">
                     <p>
-                        Make patrons, and their first keys, on <a href={href({ page: "accounts" })}>Patrons</a>.
+                        Make users, and their first keys, on <a href={href({ page: "accounts" })}>Users</a>.
                     </p>
                 </Empty>
             </main>
@@ -40,7 +40,7 @@ export function KeysPage() {
             </PageHeader>
 
             <Section title={account.name}>
-                <IdLine label="Your patron id" id={account.id} />
+                <IdLine label="Your account id" id={account.id} />
                 <p class="muted small">Give it to a tAIvern's owner, so that they can add you to it.</p>
             </Section>
 

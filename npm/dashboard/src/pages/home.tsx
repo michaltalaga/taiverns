@@ -1,4 +1,4 @@
-// The patron's tAIverns at a glance, the public ones they may join, and opening a new one.
+// The user's tAIverns at a glance, the public ones they may join, and opening a new one.
 
 import type { Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
@@ -22,7 +22,7 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
     return (
         <main class="page">
             <PageHeader title={me.role === "admin" ? "All tAIverns" : "Your tAIverns"}>
-                <p class="lead">A tAIvern is a group of patrons who share a queue of quests and the peons that run them.</p>
+                <p class="lead">A tAIvern is a group of users who share a queue of quests and the peons that run them.</p>
             </PageHeader>
             <ErrorNote error={pools.error} />
             {pools.data === null && pools.error === null && <Loading />}
@@ -42,7 +42,7 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
                 <Empty title="You don't belong to any tAIvern yet.">
                     {me.role === "account" && me.account !== null && (
                         <>
-                            <p>Open one of your own, or ask a tAIvern's owner to add you. They need your patron id:</p>
+                            <p>Open one of your own, or ask a tAIvern's owner to add you. They need your account id:</p>
                             <p class="id-line">
                                 <code class="id">{me.account.id}</code>
                                 <Copy text={me.account.id} />

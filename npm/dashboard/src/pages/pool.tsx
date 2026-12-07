@@ -1,4 +1,4 @@
-// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its patrons and, for its
+// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
 // owner, where its files are stored.
 
 import type { BoardView, JobPage, JobState, Pool } from "@taiverns/shared";
@@ -19,7 +19,7 @@ const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
     { tab: "workers", label: "Peons" },
     { tab: "models", label: "Models" },
     { tab: "jobs", label: "History" },
-    { tab: "members", label: "Patrons" },
+    { tab: "members", label: "Members" },
     { tab: "storage", label: "Storage", ownerOnly: true },
 ];
 
@@ -182,7 +182,7 @@ function WorkersTab({ poolId, view, names, now }: { poolId: string; view: BoardV
                                 <div class="row-main">
                                     <div class="row-title">{key.name}</div>
                                     <div class="row-meta">
-                                        {names.patron(key.accountId)}'s · made {ago(key.createdAt, now)}
+                                        {names.account(key.accountId)}'s · made {ago(key.createdAt, now)}
                                     </div>
                                 </div>
                             </div>
@@ -277,8 +277,8 @@ function MembersTab({ pool, names, now }: { pool: Pool; names: PoolNames; now: n
     const questGivers = names.keys.filter((key) => key.role === "client");
     return (
         <>
-            <Section title="Patrons" count={names.members.length}>
-                <p class="muted small section-note">Patrons share this tAIvern's quests and peons: each sees every quest on the board, and each patron's peons take them.</p>
+            <Section title="Members" count={names.members.length}>
+                <p class="muted small section-note">Members share this tAIvern's quests and peons: each sees every quest on the board, and each member's peons take them.</p>
                 <div class="list">
                     {names.members.map((member) => (
                         <div key={member.accountId} class="row">
@@ -307,9 +307,9 @@ function MembersTab({ pool, names, now }: { pool: Pool; names: PoolNames; now: n
                             void add.run();
                         }}
                     >
-                        <label for="member-id">Add a patron by their patron id</label>
+                        <label for="member-id">Add a user by their account id</label>
                         <div class="input-row">
-                            <input id="member-id" value={accountId} placeholder="Their patron id" onInput={(event) => setAccountId((event.target as HTMLInputElement).value)} />
+                            <input id="member-id" value={accountId} placeholder="Their account id" onInput={(event) => setAccountId((event.target as HTMLInputElement).value)} />
                             <button type="submit" class="button button-primary" disabled={add.busy || accountId.trim() === ""}>
                                 Add
                             </button>
@@ -331,7 +331,7 @@ function MembersTab({ pool, names, now }: { pool: Pool; names: PoolNames; now: n
                                     {key.revokedAt !== null && <Chip tone="bad">Revoked</Chip>}
                                 </div>
                                 <div class="row-meta">
-                                    {names.patron(key.accountId)}'s · made {ago(key.createdAt, now)}
+                                    {names.account(key.accountId)}'s · made {ago(key.createdAt, now)}
                                 </div>
                             </div>
                         </div>

@@ -1,4 +1,4 @@
-// For admins: the server's patrons, and making a new one with a first key to open the dashboard with.
+// For admins: the server's users, and making a new one with a first key to open the dashboard with.
 
 import type { CreatedKey } from "@taiverns/shared";
 import { useState } from "preact/hooks";
@@ -26,15 +26,15 @@ export function AccountsPage() {
     if (me.role !== "admin") {
         return (
             <main class="page">
-                <PageHeader title="Patrons" />
-                <Empty title="Only an admin makes patrons." />
+                <PageHeader title="Users" />
+                <Empty title="Only an admin makes users." />
             </main>
         );
     }
     return (
         <main class="page">
-            <PageHeader title="Patrons">
-                <p class="lead">Everyone who uses this server is a patron, with an account. Until signing in comes, a patron opens the dashboard with their patron key.</p>
+            <PageHeader title="Users">
+                <p class="lead">Everyone who uses this server is a user, with an account. Until signing in comes, a user opens the dashboard with their account key.</p>
             </PageHeader>
 
             {created !== null && <CreatedNotice created={created} poolName={null} onDone={() => setCreated(null)} />}
@@ -46,18 +46,18 @@ export function AccountsPage() {
                     void create.run();
                 }}
             >
-                <label for="account-name">A new patron's name</label>
+                <label for="account-name">A new user's name</label>
                 <div class="input-row">
                     <input id="account-name" value={name} maxLength={200} placeholder="Their name" onInput={(event) => setName((event.target as HTMLInputElement).value)} />
                     <button type="submit" class="button button-primary" disabled={create.busy || name.trim() === ""}>
-                        Make a patron
+                        Make a user
                     </button>
                 </div>
-                <p class="muted small">They get a patron key, shown once, to open the dashboard with.</p>
+                <p class="muted small">They get an account key, shown once, to open the dashboard with.</p>
                 <ErrorNote error={create.error} />
             </form>
 
-            <Section title="All patrons" count={accounts.data?.length}>
+            <Section title="All users" count={accounts.data?.length}>
                 <ErrorNote error={accounts.error} />
                 {accounts.data === null && accounts.error === null && <Loading />}
                 <div class="list">

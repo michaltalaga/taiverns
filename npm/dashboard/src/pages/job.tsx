@@ -85,7 +85,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
             <Section title="The quest">
                 <Facts>
                     <Fact label="Posted by">
-                        {names.key(quest.keyId)} <span class="muted">({names.patron(quest.accountId)})</span>
+                        {names.key(quest.keyId)} <span class="muted">({names.account(quest.accountId)})</span>
                     </Fact>
                     <Fact label="Posted">
                         <Time instant={quest.createdAt} now={now} /> <span class="muted">· {when(quest.createdAt)}</span>

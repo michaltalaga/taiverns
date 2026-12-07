@@ -1,4 +1,4 @@
-// What the tests share: calls to the server, a patron with an account, a pool and keys, a worker and a quest giver
+// What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
 import type { Account, AddModelVersionRequest, CreatedKey, Job, JobEvent, JobOffer, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, WorkerMessage } from "@taiverns/shared";
@@ -31,11 +31,11 @@ export async function expectJson<T>(status: number, method: string, path: string
     return response.body;
 }
 
-export interface Patron {
+export interface User {
     account: Account;
     /** The account's own key, which manages its keys and pools. */
     key: CreatedKey;
-    /** A private pool the patron opened. */
+    /** A private pool the user opened. */
     pool: Pool;
     /** A quest giver's key, which posts to the pool. */
     client: CreatedKey;
@@ -49,9 +49,9 @@ export async function newKey(accountId: string, role: Role, name: string, pool?:
 }
 
 /** An account, with its own key, a private pool it opened, and a client key for the pool and a worker key. */
-export async function newPatron(name = "a patron"): Promise<Patron> {
+export async function newUser(name = "a user"): Promise<User> {
     const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name });
-    const key = await newKey(account.id, "account", "the patron's own key");
+    const key = await newKey(account.id, "account", "the user's own key");
     const pool = await newPool(key.secret, "a pool");
     const client = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "client", name: "a quest giver", pool: pool.id });
     const worker = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "worker", name: "a peon" });
@@ -63,8 +63,8 @@ export async function newPool(accountKey: string, name: string, isPublic = false
     return expectJson<Pool>(201, "POST", "/pools", accountKey, { name, public: isPublic });
 }
 
-/** The pool's owner adds another patron's account to the pool. */
-export async function addMember(owner: Patron, poolId: string, member: Patron): Promise<Member[]> {
+/** The pool's owner adds another user's account to the pool. */
+export async function addMember(owner: User, poolId: string, member: User): Promise<Member[]> {
     return expectJson<Member[]>(200, "POST", `/pools/${poolId}/members`, owner.key.secret, { accountId: member.account.id });
 }
 

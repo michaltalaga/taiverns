@@ -1,4 +1,4 @@
-// Until patrons sign in with an account (DESIGN.md, open questions), the dashboard opens with a patron's key.
+// Until users sign in with an account (DESIGN.md, open questions), the dashboard opens with a user's account key.
 
 import { useState } from "preact/hooks";
 import { session } from "../session";
@@ -15,7 +15,7 @@ export function SignIn({ refusal }: { refusal: string | null }) {
                 <Logo large />
                 <p class="lead">One queue for every AI job: projects post quests, and peons on any machine with a GPU take them.</p>
                 <form onSubmit={submit}>
-                    <label for="key">Your patron key</label>
+                    <label for="key">Your account key</label>
                     <input id="key" type="password" autoComplete="current-password" placeholder="taiverns_…" value={key} onInput={(event) => setKey((event.target as HTMLInputElement).value)} />
                     {refusal !== null && (
                         <p class="error-note" role="alert">
@@ -29,7 +29,7 @@ export function SignIn({ refusal }: { refusal: string | null }) {
                 <details class="help">
                     <summary>Where do I get a key?</summary>
                     <p>
-                        Signing in with an account is coming. Until then, the dashboard opens with your <strong>patron key</strong>: the key of role <code>account</code> that your server's admin made for you. An admin can also open it with the admin key, to make patrons.
+                        Signing in with an account is coming. Until then, the dashboard opens with your <strong>account key</strong>: the key of role <code>account</code> that your server's admin made for you. An admin can also open it with the admin key, to make users.
                     </p>
                     <p>The key stays in this browser only. Sign out to forget it.</p>
                 </details>

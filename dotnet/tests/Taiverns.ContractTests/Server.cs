@@ -79,14 +79,14 @@ public sealed class Server : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    // What an admin and a patron do before any job: accounts, pools, keys.
+    // What an admin and a user do before any job: accounts, pools, keys.
 
-    public async Task<Patron> NewPatronAsync(string name)
+    public async Task<User> NewUserAsync(string name)
     {
         var account = await CallAsync<JsonElement>(HttpMethod.Post, "/accounts", AdminKey, new { name });
         var accountId = account.GetProperty("id").GetString()!;
         var own = await CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{accountId}/keys", AdminKey, new { role = "account", name = $"{name}'s own key" });
-        return new Patron(this, accountId, own.GetProperty("secret").GetString()!);
+        return new User(this, accountId, own.GetProperty("secret").GetString()!);
     }
 
     internal async Task<T> CallAsync<T>(HttpMethod method, string path, string key, object? body)
@@ -118,16 +118,16 @@ public sealed class Server : IAsyncLifetime
 [CollectionDefinition(nameof(Server))]
 public sealed class ServerCollection : ICollectionFixture<Server>;
 
-/// <summary>A patron, with their account key.</summary>
-public sealed class Patron(Server server, string accountId, string accountKey)
+/// <summary>A user, with their account key.</summary>
+public sealed class User(Server server, string accountId, string accountKey)
 {
     public string AccountId { get; } = accountId;
     public string AccountKey { get; } = accountKey;
 
-    /// <summary>Opens a private pool, owned by this patron.</summary>
+    /// <summary>Opens a private pool, owned by this user.</summary>
     public async Task<string> OpenPoolAsync(string name) => (await server.CallAsync<JsonElement>(HttpMethod.Post, "/pools", AccountKey, new { name })).GetProperty("id").GetString()!;
 
-    public Task AddMemberAsync(string pool, Patron member) => server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/members", AccountKey, new { accountId = member.AccountId });
+    public Task AddMemberAsync(string pool, User member) => server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/members", AccountKey, new { accountId = member.AccountId });
 
     public async Task<string> NewKeyAsync(string role, string name, string? pool = null) => (await server.CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{AccountId}/keys", AccountKey, new { role, name, pool })).GetProperty("secret").GetString()!;
 

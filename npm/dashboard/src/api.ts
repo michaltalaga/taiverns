@@ -1,4 +1,4 @@
-// The server's API, as the dashboard calls it: the same calls any patron's key can make (DESIGN.md, "The server").
+// The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
 import type { Account, BoardView, ConnectStoreRequest, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, Key, Me, Member, Model, ModelVersion, Pool, PoolStore } from "@taiverns/shared";

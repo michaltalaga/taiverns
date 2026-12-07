@@ -1,4 +1,4 @@
-// Fills a running server with a demo, to look at the dashboard with: two patrons, their tAIverns, quest givers and
+// Fills a running server with a demo, to look at the dashboard with: two users, their tAIverns, quest givers and
 // peons, finished quests with loot, a failed and a cancelled one, quests that wait for different reasons, and a peon
 // that keeps working through the queue while a quest giver keeps posting. Fake peons and fake loot: no GPU needed.
 //
@@ -6,7 +6,7 @@
 //   npm run demo -w server           (from the repository's root), then open the address it prints
 //
 // It runs until stopped (Ctrl+C). TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY (default: the one in
-// server/.dev.vars) say where and how. Each run adds new patrons: restart `wrangler dev` with a clean .wrangler/ to start over.
+// server/.dev.vars) say where and how. Each run adds new users: restart `wrangler dev` with a clean .wrangler/ to start over.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -285,10 +285,10 @@ await edit("print it as a poster", { requirements: { gpu: ["cuda"], vramGb: 24 }
 await generate("a lantern-lit street");
 
 console.log(`
-The demo is running. Open ${server}/ and paste a patron key:
+The demo is running. Open ${server}/ and paste an account key:
 
   Ada (owns "Home lab")   ${adaKey.secret}
-  Bram (a fellow patron)  ${bramKey.secret}
+  Bram (a member)         ${bramKey.secret}
 
 desktop-gpu works through the queue; photo-app posts a new quest now and then. Ctrl+C to stop.`);
 

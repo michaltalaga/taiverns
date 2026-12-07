@@ -1,5 +1,5 @@
 // A tAIvern's models: each name, the version it points at, and the versions before it. Models are added through the
-// API, by patrons or their agents with a key (DESIGN.md, "Adding a model"); here they are seen, and a name can be pointed
+// API, by users or their agents with a key (DESIGN.md, "Adding a model"); here they are seen, and a name can be pointed
 // back at an older version.
 
 import type { Model, ModelFile, ModelVersion } from "@taiverns/shared";

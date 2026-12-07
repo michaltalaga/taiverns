@@ -4,60 +4,60 @@ import { describe, expect, it } from "vitest";
 import { assign } from "../src/scheduler";
 import type { JobRow, ModelVersionRow, WorkerRow } from "../src/board-store";
 import { compareVersions } from "../src/models";
-import { addModel, done, filesOf, getJob, machine, newKey, newPatron, postJob, TestWorker, testPlugin, useManualClock } from "./helpers";
+import { addModel, done, filesOf, getJob, machine, newKey, newUser, postJob, TestWorker, testPlugin, useManualClock } from "./helpers";
 
 describe("matching, through the server", () => {
     it("offers jobs for the loaded model first, then one on disk, then one to download, with interactive ones before all", async () => {
-        const patron = await newPatron();
-        await useManualClock(patron.pool.id);
+        const user = await newUser();
+        await useManualClock(user.pool.id);
         const kinds = { kind: "test.echo" };
-        const [modelToDownload, modelOnDisk, modelLoaded] = await Promise.all(["model-to-download", "model-on-disk", "model-loaded"].map((name) => addModel(patron.pool.id, patron.key.secret, name)));
-        const toDownload = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelToDownload!.name });
-        const onDisk = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelOnDisk!.name });
-        const loaded = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelLoaded!.name });
-        const interactive = await postJob(patron.pool.id, patron.client.secret, { ...kinds, model: modelToDownload!.name, priority: { class: "interactive", value: 0 } });
+        const [modelToDownload, modelOnDisk, modelLoaded] = await Promise.all(["model-to-download", "model-on-disk", "model-loaded"].map((name) => addModel(user.pool.id, user.key.secret, name)));
+        const toDownload = await postJob(user.pool.id, user.client.secret, { ...kinds, model: modelToDownload!.name });
+        const onDisk = await postJob(user.pool.id, user.client.secret, { ...kinds, model: modelOnDisk!.name });
+        const loaded = await postJob(user.pool.id, user.client.secret, { ...kinds, model: modelLoaded!.name });
+        const interactive = await postJob(user.pool.id, user.client.secret, { ...kinds, model: modelToDownload!.name, priority: { class: "interactive", value: 0 } });
 
-        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret, { loadedFiles: filesOf(modelLoaded!), filesOnDisk: [...filesOf(modelLoaded!), ...filesOf(modelOnDisk!)] });
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret, { loadedFiles: filesOf(modelLoaded!), filesOnDisk: [...filesOf(modelLoaded!), ...filesOf(modelOnDisk!)] });
         const order: string[] = [];
         for (;;) {
             const offer = await worker.ready();
             if (offer === null) break;
             order.push(offer.id);
-            await done(patron.pool.id, patron.worker.secret, offer);
+            await done(user.pool.id, user.worker.secret, offer);
         }
         expect(order).toEqual([interactive.id, loaded.id, onDisk.id, toDownload.id]);
         worker.close();
     });
 
     it("offers a job only to a worker with a plugin for its kind and a machine that meets its requirements", async () => {
-        const patron = await newPatron();
-        await useManualClock(patron.pool.id);
-        const tooBig = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", requirements: { vramGb: 24 } });
-        const otherKind = await postJob(patron.pool.id, patron.client.secret, { kind: "image.edit" });
-        const otherBackend = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", requirements: { gpu: ["metal"] } });
-        const fits = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", requirements: { gpu: ["vulkan"], vramGb: 8, ramGb: 32 } });
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const tooBig = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", requirements: { vramGb: 24 } });
+        const otherKind = await postJob(user.pool.id, user.client.secret, { kind: "image.edit" });
+        const otherBackend = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", requirements: { gpu: ["metal"] } });
+        const fits = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", requirements: { gpu: ["vulkan"], vramGb: 8, ramGb: 32 } });
 
-        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         const offer = (await worker.ready())!;
         expect(offer.id).toBe(fits.id);
-        await done(patron.pool.id, patron.worker.secret, offer);
+        await done(user.pool.id, user.worker.secret, offer);
         expect(await worker.ready()).toBeNull();
-        const states = await Promise.all([tooBig, otherKind, otherBackend].map(async (job) => (await getJob(patron.pool.id, patron.client.secret, job.id)).state));
+        const states = await Promise.all([tooBig, otherKind, otherBackend].map(async (job) => (await getJob(user.pool.id, user.client.secret, job.id)).state));
         expect(states).toEqual(["queued", "queued", "queued"]);
         worker.close();
     });
 
     it("sends a new job to the free worker that has its model loaded", async () => {
-        const patron = await newPatron();
-        await useManualClock(patron.pool.id);
-        const second = await newKey(patron.account.id, "worker", "a second peon");
-        const withoutModel = await TestWorker.start(patron.pool.id, patron.worker.secret);
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const second = await newKey(user.account.id, "worker", "a second peon");
+        const withoutModel = await TestWorker.start(user.pool.id, user.worker.secret);
         expect(await withoutModel.ready()).toBeNull();
-        const model = await addModel(patron.pool.id, patron.client.secret, "my-image-model");
-        const withModel = await TestWorker.start(patron.pool.id, second.secret, { loadedFiles: filesOf(model) });
+        const model = await addModel(user.pool.id, user.client.secret, "my-image-model");
+        const withModel = await TestWorker.start(user.pool.id, second.secret, { loadedFiles: filesOf(model) });
         expect(await withModel.ready()).toBeNull();
 
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: model.name });
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: model.name });
         expect(posted.worker).toBe(second.id);
         expect((await withModel.expect("offer")).job.id).toBe(posted.id);
         expect(withoutModel.unread).toEqual([]);
@@ -66,17 +66,17 @@ describe("matching, through the server", () => {
     });
 
     it("offers a job only to a worker with the plugin its model version names, at that version or newer", async () => {
-        const patron = await newPatron();
-        await useManualClock(patron.pool.id);
-        const [older, newer] = await Promise.all([newKey(patron.account.id, "worker", "a peon with an older plugin"), newKey(patron.account.id, "worker", "a peon with a newer plugin")]);
-        const model = await addModel(patron.pool.id, patron.client.secret, "my-image-model", { pluginVersion: "1.10" });
-        const withOther = await TestWorker.start(patron.pool.id, patron.worker.secret, { plugins: [{ ...testPlugin, name: "another-plugin" }] });
-        const withOlder = await TestWorker.start(patron.pool.id, older.secret, { plugins: [{ ...testPlugin, version: "1.9.5" }] });
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const [older, newer] = await Promise.all([newKey(user.account.id, "worker", "a peon with an older plugin"), newKey(user.account.id, "worker", "a peon with a newer plugin")]);
+        const model = await addModel(user.pool.id, user.client.secret, "my-image-model", { pluginVersion: "1.10" });
+        const withOther = await TestWorker.start(user.pool.id, user.worker.secret, { plugins: [{ ...testPlugin, name: "another-plugin" }] });
+        const withOlder = await TestWorker.start(user.pool.id, older.secret, { plugins: [{ ...testPlugin, version: "1.9.5" }] });
         expect([await withOther.ready(), await withOlder.ready()]).toEqual([null, null]);
-        const posted = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", model: model.name });
-        expect((await getJob(patron.pool.id, patron.client.secret, posted.id)).waiting?.reason).toBe("noPlugin");
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: model.name });
+        expect((await getJob(user.pool.id, user.client.secret, posted.id)).waiting?.reason).toBe("noPlugin");
 
-        const withNewer = await TestWorker.start(patron.pool.id, newer.secret, { plugins: [{ ...testPlugin, version: "1.10.1" }] });
+        const withNewer = await TestWorker.start(user.pool.id, newer.secret, { plugins: [{ ...testPlugin, version: "1.10.1" }] });
         const offer = (await withNewer.ready())!;
         expect([offer.id, offer.model]).toEqual([posted.id, { name: model.name, version: model.version, plugin: model.plugin, pluginVersion: model.pluginVersion, files: model.files, defaults: model.defaults }]);
         for (const worker of [withOther, withOlder, withNewer]) worker.close();

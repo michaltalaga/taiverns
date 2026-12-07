@@ -3,23 +3,23 @@
 import type { CreatedKey, ErrorResponse, Member, Pool, UploadResponse } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { addMember, adminKey, call, callJson, done, expectJson, getJob, newKey, newPatron, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
+import { addMember, adminKey, call, callJson, done, expectJson, getJob, newKey, newUser, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
 
 const sorted = (ids: string[]) => [...ids].sort();
 
 describe("pools", () => {
     it("opens a pool private unless asked, with its owner as its first member", async () => {
-        const patron = await newPatron();
+        const user = await newUser();
         const name = "a pool of its own";
-        const pool = await newPool(patron.key.secret, name);
-        expect(pool).toMatchObject({ name, ownerAccountId: patron.account.id, public: false });
-        expect((await expectJson<Member[]>(200, "GET", `/pools/${pool.id}/members`, patron.key.secret)).map((member) => member.accountId)).toEqual([patron.account.id]);
-        expect(await expectJson<Pool>(200, "GET", `/pools/${pool.id}`, patron.worker.secret)).toEqual(pool);
+        const pool = await newPool(user.key.secret, name);
+        expect(pool).toMatchObject({ name, ownerAccountId: user.account.id, public: false });
+        expect((await expectJson<Member[]>(200, "GET", `/pools/${pool.id}/members`, user.key.secret)).map((member) => member.accountId)).toEqual([user.account.id]);
+        expect(await expectJson<Pool>(200, "GET", `/pools/${pool.id}`, user.worker.secret)).toEqual(pool);
     });
 
     it("lets the owner add an account, whose keys then reach the pool, and remove it again", async () => {
-        const owner = await newPatron("the owner");
-        const fellow = await newPatron("a fellow patron");
+        const owner = await newUser("the owner");
+        const fellow = await newUser("a fellow user");
         const pool = `/pools/${owner.pool.id}`;
         expect((await callJson<ErrorResponse>("GET", pool, fellow.key.secret)).status).toBe(404);
         expect((await callJson<ErrorResponse>("POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "x", pool: owner.pool.id })).status).toBe(404);
@@ -38,8 +38,8 @@ describe("pools", () => {
     });
 
     it("lets anyone join a public pool, and nobody join a private one", async () => {
-        const owner = await newPatron("the owner");
-        const stranger = await newPatron("a stranger");
+        const owner = await newUser("the owner");
+        const stranger = await newUser("a stranger");
         const open = await newPool(owner.key.secret, "an open pool", true);
         expect(sorted((await expectJson<Pool[]>(200, "GET", "/pools", stranger.worker.secret)).map((pool) => pool.id))).toEqual(sorted([open.id, stranger.pool.id]));
         expect(await expectJson<Pool>(200, "GET", `/pools/${open.id}`, stranger.key.secret)).toEqual(open);
@@ -56,8 +56,8 @@ describe("pools", () => {
     });
 
     it("keeps a key out of another pool's jobs, files and workers' connections", async () => {
-        const owner = await newPatron("the owner");
-        const stranger = await newPatron("a stranger");
+        const owner = await newUser("the owner");
+        const stranger = await newUser("a stranger");
         const pool = `/pools/${owner.pool.id}`;
         const job = await postJob(owner.pool.id, owner.client.secret, { kind: "test.echo" });
         const sha256 = "0".repeat(64);
@@ -84,8 +84,8 @@ describe("pools", () => {
     });
 
     it("offers a pool's jobs only to the workers serving it", async () => {
-        const owner = await newPatron("the owner");
-        const stranger = await newPatron("a stranger");
+        const owner = await newUser("the owner");
+        const stranger = await newUser("a stranger");
         const strangers = await TestWorker.start(stranger.pool.id, stranger.worker.secret);
         expect(await strangers.ready()).toBeNull();
 
@@ -99,15 +99,15 @@ describe("pools", () => {
     });
 
     it("lets a worker serving two pools take one job at a time: busy in one while it runs a job of the other", async () => {
-        const patron = await newPatron();
-        const second = await newPool(patron.key.secret, "a second pool");
-        const secondClient = await newKey(patron.account.id, "client", "a quest giver for the second pool", second.id);
-        const inFirst = await TestWorker.start(patron.pool.id, patron.worker.secret);
-        const inSecond = await TestWorker.start(second.id, patron.worker.secret);
+        const user = await newUser();
+        const second = await newPool(user.key.secret, "a second pool");
+        const secondClient = await newKey(user.account.id, "client", "a quest giver for the second pool", second.id);
+        const inFirst = await TestWorker.start(user.pool.id, user.worker.secret);
+        const inSecond = await TestWorker.start(second.id, user.worker.secret);
         expect(await inFirst.ready()).toBeNull();
         expect(await inSecond.ready()).toBeNull();
 
-        const first = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo", input: "first" });
+        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: "first" });
         const offer = (await inFirst.expect("offer")).job;
         expect(offer.id).toBe(first.id);
         await inSecond.busy();
@@ -115,7 +115,7 @@ describe("pools", () => {
         expect(waiting.state).toBe("queued");
         expect(inSecond.unread).toEqual([]);
 
-        await done(patron.pool.id, patron.worker.secret, offer);
+        await done(user.pool.id, user.worker.secret, offer);
         expect(await inFirst.ready()).toBeNull();
         const next = (await inSecond.ready())!;
         expect([next.id, next.attempt]).toEqual([waiting.id, 1]);
@@ -124,15 +124,15 @@ describe("pools", () => {
     });
 
     it("puts back, uncounted, an offer a worker declines because it took a job in another pool meanwhile", async () => {
-        const patron = await newPatron();
-        const second = await newPool(patron.key.secret, "a second pool");
-        const secondClient = await newKey(patron.account.id, "client", "a quest giver for the second pool", second.id);
-        const inFirst = await TestWorker.start(patron.pool.id, patron.worker.secret);
-        const inSecond = await TestWorker.start(second.id, patron.worker.secret);
+        const user = await newUser();
+        const second = await newPool(user.key.secret, "a second pool");
+        const secondClient = await newKey(user.account.id, "client", "a quest giver for the second pool", second.id);
+        const inFirst = await TestWorker.start(user.pool.id, user.worker.secret);
+        const inSecond = await TestWorker.start(second.id, user.worker.secret);
         expect(await inFirst.ready()).toBeNull();
         expect(await inSecond.ready()).toBeNull();
 
-        const taken = await postJob(patron.pool.id, patron.client.secret, { kind: "test.echo" });
+        const taken = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         const crossed = await postJob(second.id, secondClient.secret, { kind: "test.echo" });
         const offer = (await inFirst.expect("offer")).job;
         expect(offer.id).toBe(taken.id);
@@ -146,7 +146,7 @@ describe("pools", () => {
         expect(offers.map((ack) => ack.lease?.jobId ?? null)).toEqual([taken.id, null]);
         expect(inSecond.unread).toEqual([]);
 
-        await done(patron.pool.id, patron.worker.secret, offer);
+        await done(user.pool.id, user.worker.secret, offer);
         const again = (await inSecond.ready())!;
         expect([again.id, again.attempt]).toEqual([crossed.id, 1]);
         inFirst.close();
@@ -154,8 +154,8 @@ describe("pools", () => {
     });
 
     it("closes a worker's connection to a pool its account leaves, and to every pool when its key is revoked", async () => {
-        const owner = await newPatron("the owner");
-        const fellow = await newPatron("a fellow patron");
+        const owner = await newUser("the owner");
+        const fellow = await newUser("a fellow user");
         await addMember(owner, owner.pool.id, fellow);
         const fellowInOwners = await TestWorker.start(owner.pool.id, fellow.worker.secret);
         const fellowInOwn = await TestWorker.start(fellow.pool.id, fellow.worker.secret);
@@ -172,10 +172,10 @@ describe("pools", () => {
     });
 
     it("keeps the version a worker registered with", async () => {
-        const patron = await newPatron();
-        const worker = await TestWorker.start(patron.pool.id, patron.worker.secret);
-        const stored = await runInDurableObject(poolObject(patron.pool.id), (_, state) => state.storage.sql.exec("select id, version, plugins from workers").toArray());
-        expect(stored).toEqual([{ id: patron.worker.id, version: workerVersion, plugins: JSON.stringify([testPlugin]) }]);
+        const user = await newUser();
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
+        const stored = await runInDurableObject(poolObject(user.pool.id), (_, state) => state.storage.sql.exec("select id, version, plugins from workers").toArray());
+        expect(stored).toEqual([{ id: user.worker.id, version: workerVersion, plugins: JSON.stringify([testPlugin]) }]);
         worker.close();
     });
 });
