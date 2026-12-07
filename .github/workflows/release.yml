@@ -1,0 +1,225 @@
+name: Release
+
+# A version tag releases tAIverns (CONTEXT.md, decision 40; DESIGN.md, "CI"): v1.2.3, or v1.2.3-beta.1 for a prerelease. Everything is
+# checked first (full.yml). Then the NuGet packages go to nuget.org and @taiverns/client to npm, and the worker's executables, one per OS
+# and CPU, are attached to the tag's release on GitHub, which is made last, once everything is out.
+#
+# Publishing is trusted: nuget.org and npm take GitHub's word for which repository and workflow this is, and hand it a key that lasts
+# minutes. No key to either is kept here. What the maintainer sets up once, on nuget.org and npm, is in DESIGN.md, "CI".
+#
+# A job that failed can be run again on its own: a package version nuget.org or npm has already is skipped, and the release takes the
+# executables again.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# A tag is released once at a time, and never cancelled halfway through publishing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: The version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      # The tag without its v, as SemVer 2, which NuGet and npm both take. One with a hyphen is a prerelease.
+      - name: The version, from the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::The tag $TAG is not v and a version, such as v1.2.3 or v1.2.3-beta.1."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+          echo "Releasing $version." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  check:
+    name: Everything checked
+    needs: version
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/full.yml
+
+  nuget:
+    name: NuGet packages
+    needs: [version, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: dotnet
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      # The .NET 11 SDK, which the setup makes sure of: the client's net11.0 is built only by it (CONTEXT.md, decision 25).
+      - uses: ./.github/actions/setup
+        with:
+          dotnet: "true"
+      # Every project that is published: the client, the kinds' packages, and the worker as a .NET tool. Each with its symbols (.snupkg).
+      - name: Pack
+        run: dotnet pack Taiverns.slnx -c Release -p:Version="$VERSION" -o "$RUNNER_TEMP/packages"
+      - name: The client carries net11.0
+        run: |
+          ls -l "$RUNNER_TEMP/packages"
+          unzip -l "$RUNNER_TEMP/packages/Taiverns.Client.$VERSION.nupkg" | grep -q "lib/net11.0/Taiverns.Client.dll" || { echo "::error::Taiverns.Client has no net11.0."; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nuget-packages
+          path: ${{ runner.temp }}/packages
+      # A key for an hour, for this run alone, in exchange for GitHub's word on which workflow this is. NUGET_USER, a variable of the
+      # repository, is the nuget.org account whose trusted publishing policy names this workflow.
+      - name: A key from nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      # Each package's symbols go with it, from beside it.
+      - name: Publish to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "$RUNNER_TEMP/packages/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  npm:
+    name: npm package
+    needs: [version, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: npm, new enough
+        run: |
+          version=$(npm --version)
+          echo "npm $version"
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then npm install --global npm@11; fi
+      - name: Build
+        run: |
+          npm pkg set version="$VERSION" --workspace @taiverns/client
+          npm run build --workspace @taiverns/client
+      # Provenance comes with trusted publishing: npm records which commit and workflow built the package. A prerelease goes under the
+      # tag next, so that a plain install keeps the latest release. A version npm has already, as when the job runs again, is skipped.
+      - name: Publish to npm
+        env:
+          DIST_TAG: ${{ needs.version.outputs.prerelease == 'true' && 'next' || 'latest' }}
+        run: |
+          if [ "$(npm view "@taiverns/client@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "@taiverns/client $VERSION is on npm already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npm publish --workspace @taiverns/client --access public --provenance --tag "$DIST_TAG"
+
+  executables:
+    name: Worker for ${{ matrix.rid }}
+    needs: [version, check]
+    strategy:
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+          - rid: osx-arm64
+            os: macos-latest
+    # Each on its own system, so that it is run once there before it goes out. (The SDK signs the macOS one ad hoc wherever it builds it;
+    # Apple silicon runs nothing unsigned.)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # It carries its runtimes, so the SDK alone builds it, and nothing runs it but itself.
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      # One file, with the .NET and ASP.NET Core runtimes inside (the worker's project file says how), named for what it runs on. The
+      # other files beside it are the client's symbols and docs, and on Windows IIS's module, which the worker doesn't use. Paths are
+      # relative to the checkout, which bash reads the same way on every system.
+      - name: Publish
+        run: |
+          dotnet publish dotnet/src/Taiverns.Worker -c Release -r "${{ matrix.rid }}" -p:Version="$VERSION" -o publish
+          extension=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          mkdir release
+          mv "publish/Taiverns.Worker$extension" "release/taiverns-${{ matrix.rid }}$extension"
+          ls -l release
+          echo "EXECUTABLE=release/taiverns-${{ matrix.rid }}$extension" >> "$GITHUB_ENV"
+      # With nothing to do, it says how it is used and ends with 2: it starts, on a machine with no .NET.
+      - name: It starts
+        run: |
+          set +e
+          "./$EXECUTABLE" 2> usage.txt
+          code=$?
+          set -e
+          head -n 3 usage.txt
+          if [ "$code" != 2 ] || ! grep -q "taiverns worker join" usage.txt; then
+            echo "::error::The executable didn't start as it should (exit code $code)."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: worker-${{ matrix.rid }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: [version, nuget, npm, executables]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: worker-*
+          path: release
+          merge-multiple: true
+      - name: Checksums
+        working-directory: release
+        run: sha256sum taiverns-* | tee SHA256SUMS
+      # The files keep their names from one release to the next, so that …/releases/latest/download/taiverns-<os> always gives the newest:
+      # the dashboard and the README link there. A prerelease is never the latest.
+      - name: The release, with the executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release upload "$TAG" release/* --repo "$REPO" --clobber
+          else
+            kind=()
+            if [ "$PRERELEASE" = true ]; then kind=(--prerelease); fi
+            gh release create "$TAG" release/* --repo "$REPO" --verify-tag --title "$TAG" --generate-notes "${kind[@]}"
+          fi
+          echo "Released $TAG: https://github.com/$REPO/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"

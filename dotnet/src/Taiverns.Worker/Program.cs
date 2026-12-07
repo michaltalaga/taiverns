@@ -83,7 +83,7 @@ async Task<int> WorkerAsync(string? joinLink)
     if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
     var uiPort = StatusPage.DefaultPort;
     if (One("--ui-port") is { } port && (!int.TryParse(port, out uiPort) || uiPort is < 1 or > 65535)) return Fail($"--ui-port takes a port, 1 to 65535, not {port}.");
-    var cache = One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "taiverns", "worker"));
+    var cache = One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "taiverns", "worker"));
     var available = BuiltInPlugins.All.Select(create => create()).ToDictionary(PluginNames.Of);
     var unknown = All("--plugin").Where(name => !available.ContainsKey(name)).ToList();
     if (unknown.Count > 0) return Fail($"No such plugin: {string.Join(", ", unknown)}. Built in: {(available.Count == 0 ? "none yet" : string.Join(", ", available.Keys))}.");
@@ -188,7 +188,10 @@ async Task<int> WorkerAsync(string? joinLink)
     {
         // The child is this same program: the apphost (taiverns), or the dotnet host with this program's assembly first.
         var host = Environment.ProcessPath ?? throw new InvalidOperationException("The worker can't find its own program to start.");
+        // A single-file executable is its own host, so it never asks for the assembly's location, which it doesn't have.
+#pragma warning disable IL3000
         var self = Path.GetFileNameWithoutExtension(host) == "dotnet" ? [typeof(TaivernsWorker).Assembly.Location] : Array.Empty<string>();
+#pragma warning restore IL3000
         // The child gets the options, not the join link, which works once: it finds the key the watchdog saved.
         var childArguments = self.Append("worker").Concat(options.SelectMany(option => option.Value.SelectMany(value => new[] { option.Key, value }))).Concat(noUi ? ["--no-ui"] : []).Append("--watched").ToList();
         Console.WriteLine($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.");

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
 import { type KeyForm, keyRequest } from "../src/key-form";
-import { joinCommand, joinLink, joinLinkState } from "../src/peon-links";
+import { ALL_DOWNLOADS, DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
 import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
@@ -121,6 +121,46 @@ describe("join links", () => {
         expect([joinLinkState(made, expires - 1), joinLinkState(made, expires)]).toEqual(["unused", "expired"]);
         const used = { ...made, usedAt: "2026-12-07T12:30:00.000Z", machine: "the attic PC", keyId: "key-1" };
         expect([joinLinkState(used, expires - 1), joinLinkState(used, expires)]).toEqual(["used", "used"]);
+    });
+});
+
+describe("the peon's download", () => {
+    const agents = {
+        windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+        mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        linux: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        linuxArm: "Mozilla/5.0 (X11; Linux aarch64; rv:140.0) Gecko/20100101 Firefox/140.0",
+    } as const;
+
+    it("is the one for the browser's system", () => {
+        for (const [system, agent] of Object.entries(agents)) expect([system, downloadFor(undefined, agent)]).toEqual([system, DOWNLOADS[system as keyof typeof agents]]);
+    });
+
+    it("takes the browser's platform where it gives one", () => {
+        expect(downloadFor("Windows", "Mozilla/5.0")).toBe(DOWNLOADS.windows);
+        expect(downloadFor("macOS", "Mozilla/5.0")).toBe(DOWNLOADS.mac);
+    });
+
+    it("is none for a phone or a tablet, which runs no peon, nor for a system it can't tell", () => {
+        expect(downloadFor("Android", "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")).toBeNull();
+        expect(downloadFor(undefined, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")).toBeNull();
+        expect(downloadFor(undefined, "Mozilla/5.0")).toBeNull();
+    });
+
+    it("is the newest release's file, a file of its own for each system", () => {
+        for (const download of ALL_DOWNLOADS) expect(new URL(downloadUrl(download)).pathname.endsWith(`/releases/latest/download/${download.file}`)).toBe(true);
+        expect(new Set(ALL_DOWNLOADS.map((download) => download.file)).size).toBe(ALL_DOWNLOADS.length);
+    });
+
+    it("is what the commands run, with the join link or the server whole", () => {
+        const origin = "https://taiverns.example";
+        const link = joinLink(origin, "a code");
+        for (const download of ALL_DOWNLOADS) {
+            for (const [command, ending] of [[joinCommand(link, download), link], [pairCommand(origin, download), origin]] as const) {
+                expect(command).toContain(download.file);
+                expect(command.endsWith(` ${ending}`)).toBe(true);
+            }
+        }
     });
 });
 

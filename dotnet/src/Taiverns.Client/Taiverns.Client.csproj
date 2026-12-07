@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Post AI jobs to a tAIvern, follow them and collect their results.</Description>
+    <Description>Post AI jobs to a tAIvern, follow them and collect their results: the .NET client of tAIverns, one queue for every AI job of every project.</Description>
+    <PackageTags>$(PackageTags);client</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The comments there are go into the package, for IntelliSense; a member whose name says enough has none. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <!-- netstandard2.0 reaches .NET Framework 4.6.1+, every .NET Core and .NET, Unity and Mono; net10.0 keeps the modern runtime free of the packages below (CONTEXT.md, decision 25). -->
     <TargetFramework />
     <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
@@ -11,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Taiverns.Worker" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="System.Text.Json" Version="10.0.15" />

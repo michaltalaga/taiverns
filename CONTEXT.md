@@ -396,7 +396,8 @@ Each was met in practice before tAIverns was thought of:
     - **Why:** a .NET tool needs the .NET SDK, which a developer has and a friend lending a GPU usually doesn't. A file to download and run asks nothing of the machine.
     - **Weighed:**
       - the .NET tool alone: one way to keep working, but only for people with .NET;
-      - each plugin's native engine inside the worker: a CUDA build of stable-diffusion.cpp, with NVIDIA's runtime, comes to almost 1 GB on Windows, over nuget.org's limit of 250 MB a package, and tAIverns would ship NVIDIA's libraries itself. The engines stay outside the build (decision 41).
+      - each plugin's native engine inside the worker: a CUDA build of stable-diffusion.cpp, with NVIDIA's runtime, comes to almost 1 GB on Windows, over nuget.org's limit of 250 MB a package, and tAIverns would ship NVIDIA's libraries itself. The engines stay outside the build (decision 41);
+      - trimming the executable, which takes it from about 50 MB to 16 MB: the worker and the client read their JSON by reflection, which trimming can break without a word, and the build warns 36 times that it might. It can come once the JSON is source-generated.
     - **Costs accepted:**
       - until signing is paid for, an executable that isn't signed meets Windows SmartScreen's warning, and macOS's Gatekeeper;
       - three ways to ship the worker are three to keep working;

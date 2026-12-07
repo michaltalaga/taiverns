@@ -83,7 +83,10 @@ What is published:
 
 - `Taiverns.Client` (NuGet) and `@taiverns/client` (npm): what a project uses to post jobs.
 - A package of contracts per kind, such as `Taiverns.Kinds.Image`: a kind's input and result types, shared by the projects that post it and the plugin that runs it. The .NET package is the reference, since plugins run in the .NET worker. Its npm twin (`@taiverns/kinds-image`) is written by hand when a Node project first needs one.
-- The worker, the command `taiverns`, three ways (CONTEXT.md, decision 40): one executable per OS, attached to the repository's releases on GitHub, which needs nothing installed first; the .NET tool `Taiverns.Worker` on NuGet; and the Docker image `taiverns/worker`.
+- The worker, the command `taiverns`, three ways (CONTEXT.md, decision 40):
+  - one executable per OS and CPU, attached to each release of the repository on GitHub: `taiverns-win-x64.exe`, `taiverns-linux-x64`, `taiverns-linux-arm64` and `taiverns-osx-arm64`. It needs nothing installed first. It is one file of about 50 MB, compressed, with the .NET and ASP.NET Core runtimes inside, and its symbols, so that a crash's stack trace has its lines. It runs without ICU, which a Linux machine may lack, since nothing in it depends on a culture. It isn't trimmed: the JSON is read by reflection, which trimming can break. It isn't signed yet, beyond the ad hoc signature without which Apple silicon runs nothing;
+  - the .NET tool `Taiverns.Worker` on NuGet, for machines with the .NET SDK 10 or newer: `dotnet tool install -g Taiverns.Worker`, or `dnx Taiverns.Worker` to run it without installing. It runs on a newer .NET too;
+  - the Docker image `taiverns/worker`.
 - The server isn't a package: it is deployed from the repository to a Cloudflare account.
 
 Casing:
@@ -418,7 +421,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
   - the user's keys, made and revoked there, with a new key's secret shown once; a tAIvern's owner also makes its quest givers' keys on its page;
-  - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it;
+  - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it. Both say first which file to download, for the system the browser runs on where it can tell, and the others to choose instead; the command then runs that file from the Downloads folder;
   - for admins, the users, each made with a first key.
 
   What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.
@@ -562,6 +565,15 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
 - **`live`.** When everything a push to `main` needed has passed, the last job moves `live` to that commit, forwards only and never by force. If `live` holds commits that `main` doesn't, it fails and says so: bring them into `main`, or move `live` back by hand. Nothing else should push to `live`.
 - **Every night,** if `main` brought anything new, and by hand (Actions → Full check), `full.yml` runs everything, with the packages installed anew, so that a lock file npm refuses or a package gone is found within a day. CI itself can run everything by hand too (Actions → CI → Run workflow).
 - **.NET 11.** CI builds with the .NET 11 SDK, so the client's net11.0 is built and checked; the .NET 10 runtime runs the rest.
+- **Releasing** (CONTEXT.md, decision 40). A version tag, such as `v1.2.3` (or `v1.2.3-beta.1`, a prerelease), starts `release.yml`, which takes the version from the tag:
+  1. `full.yml` checks everything;
+  2. `Taiverns.Client`, the kinds' packages and the tool `Taiverns.Worker` are packed with the .NET 11 SDK, so that the client carries net11.0, each with its symbols, and pushed to nuget.org;
+  3. `@taiverns/client` is built and published to npm, with provenance: npm records which commit and workflow built it;
+  4. the worker is published as one executable per OS and CPU, each on a runner of its own system, where it is run once before it goes out;
+  5. last, once all of that is out, the tag's release on GitHub is made, with the executables and their `SHA256SUMS`.
+
+  The executables keep their names from one release to the next, so `…/releases/latest/download/<file>` always gives the newest: the dashboard's Peons tab and the README link there. A prerelease goes to npm under the tag `next`, and is never the latest release on GitHub. Publishing is trusted: nuget.org and npm take GitHub's word for the repository and the workflow, and hand the run a key that lasts minutes, so CI holds no key to either. A job that failed can be run again on its own: a version a registry has already is skipped. To release, from `main`: `git tag v1.2.3` and `git push origin v1.2.3`.
+  - `.NET`: `dotnet pack Taiverns.slnx -c Release -p:Version=1.2.3 -o <folder>` packs what a release publishes, and `dotnet publish src/Taiverns.Worker -c Release -r <rid>` makes one executable, as the workflow does.
 
 What the maintainer sets up, outside the repository:
 
@@ -570,7 +582,18 @@ What the maintainer sets up, outside the repository:
   - **path** `/`, the top of the repository, where the lock file is, so that Workers Builds' own install covers every npm workspace; no build command;
   - **deploy command** `npm run deploy -w server`, which runs wrangler in `server/`. At the top, `npx wrangler deploy` finds no config; with `-c server/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`..`) from the folder it was started in;
   - **preview builds** off: a preview of another branch runs on the live Cloudflare Worker's Durable Objects and bucket, so code that hasn't passed CI would run on live data.
-- **Publishing** (CONTEXT.md, decision 40). A version tag starts the release workflow. It checks everything, packs `Taiverns.Client`, the kinds' packages and the tool `Taiverns.Worker` with the .NET 11 SDK, so that the client carries net11.0, and publishes them to nuget.org. It publishes `@taiverns/client` to npm, and attaches the worker's executables, one per OS and CPU, to the tag's release on GitHub. It publishes through trusted publishing, so CI holds no key to nuget.org or npm. The maintainer, once: claims the scope `@taiverns` on npm and the prefix `Taiverns` on nuget.org, and tells each that the release workflow of this repository may publish.
+- **Publishing,** once, before the first release ("Releasing", above). On each registry, the maintainer claims the names, and tells it that this repository's `release.yml` may publish.
+  - **nuget.org:**
+    1. Sign in with the account that is to own the packages, with two-factor authentication on.
+    2. Ask nuget.org to reserve the prefix `Taiverns.*` for that account: by email to account@nuget.org, as its page on package ID prefix reservation says. Releases publish while the request waits; once it is granted, nobody else can publish under the prefix, and the packages show as verified.
+    3. The account's menu → Trusted Publishing → Add a new trusted publishing policy, owned by that account: Repository Owner, the GitHub account that owns this repository; Repository, `taiverns`; Workflow File, `release.yml`; Environment, empty. A policy that shows as temporarily active becomes permanent with the first release made within 7 days, and can be started again after them.
+    4. On GitHub, the repository's Settings → Secrets and variables → Actions → Variables: `NUGET_USER`, the nuget.org account's name (not its email). It is the account the run asks nuget.org for a key as.
+  - **npm:**
+    1. Sign in to npmjs.com, with two-factor authentication on, and claim the scope: Add Organization, named `taiverns`, free for public packages.
+    2. npm sets trusted publishing only on a package that exists, so publish it by hand once, from a checkout of `main`: `npm ci`, `npm run build -w @taiverns/client`, `npm login`, then `npm publish -w @taiverns/client --access public`. That publishes 0.0.0, the version the repository holds; the first tag publishes its own version. Afterwards, `npm deprecate @taiverns/client@0.0.0 "A placeholder: install a release."` hides it from installs.
+    3. The package's Settings → Trusted publishing → GitHub Actions: Organization or user, the GitHub account that owns this repository; Repository, `taiverns`; Workflow filename, `release.yml`; Environment name, empty; allowed, `npm publish`. A new trusted publisher expires unless it publishes within 2 days, so tag the first release soon after.
+    4. Once a release has gone through: Settings → Publishing access → Require two-factor authentication and disallow tokens.
+  - **GitHub:** nothing for the release itself, which the run makes with its own token. Optionally, a ruleset on tags `v*` so that only the maintainer may push one: whoever pushes a version tag publishes.
 - **Protecting `live`,** optionally: a rule that only GitHub Actions may push to it, and never by force.
 
 ## Plan

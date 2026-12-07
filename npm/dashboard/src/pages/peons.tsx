@@ -9,7 +9,7 @@ import { Chip, Copy, Empty, ErrorNote, Fact, Facts, Loading, PageHeader, Section
 import { type PoolNames, reaches, useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
-import { joinCommand, joinLink, joinLinkState, pairCommand } from "../peon-links";
+import { ALL_DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand, terminalOf, type WorkerDownload } from "../peon-links";
 import { href } from "../router";
 import { Logo } from "./sign-in";
 
@@ -28,9 +28,13 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
         await links.refresh();
     });
     const origin = window.location.origin;
+    const [download, choose] = useDownload();
     return (
         <Section title="Invite a peon" id="invite">
-            <p class="muted small section-note">A peon gets a key of its own, so that no key is copied to its machine. Start it on a machine with a GPU, in one of two ways.</p>
+            <p class="muted small section-note">A peon is a machine with a GPU that takes this tAIvern's quests. It gets a key of its own, so that no key is copied to it.</p>
+            <h3 class="invite-step">1. Download the peon, on that machine</h3>
+            <DownloadPeon download={download} onChoose={choose} />
+            <h3 class="invite-step">2. Start it, in one of two ways</h3>
             <div class="invite-ways">
                 <div class="card invite-way">
                     <h3>A join link, for your own machine</h3>
@@ -44,15 +48,17 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
                             </button>
                         </div>
                     ) : (
-                        <MadeLink made={made} onDone={() => setMade(null)} />
+                        <MadeLink made={made} download={download} onDone={() => setMade(null)} />
                     )}
                     <ErrorNote error={make.error} />
                 </div>
                 <div class="card invite-way">
                     <h3>Pairing, for any machine</h3>
-                    <p class="small">Run this on the machine. It shows a code: enter it on <a href={href({ page: "pair" })}>Pair a peon</a>, signed in as the peon's owner, and pick the tAIverns it serves.</p>
-                    <pre class="command">{pairCommand(origin)}</pre>
-                    <Copy text={pairCommand(origin)} label="Copy the command" />
+                    <p class="small">
+                        Open {terminalOf(download)} on the machine and run this. It shows a code: enter it on <a href={href({ page: "pair" })}>Pair a peon</a>, signed in as the peon's owner, and pick the tAIverns it serves.
+                    </p>
+                    <pre class="command">{pairCommand(origin, download)}</pre>
+                    <Copy text={pairCommand(origin, download)} label="Copy the command" />
                 </div>
             </div>
             <ErrorNote error={links.error} />
@@ -65,17 +71,20 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
             )}
             <ErrorNote error={revoke.error} />
             <p class="muted small">
+                Have .NET 10 or newer? <code>dotnet tool install -g Taiverns.Worker</code> installs the same peon as the command <code>taiverns</code>, to run in place of the download.
+            </p>
+            <p class="muted small">
                 For Docker and scripts, a peon still starts with a peon key from <a href={href({ page: "keys" })}>your keys</a>: <code>taiverns worker --server {origin} --key &lt;the peon key&gt; --pool {pool.id}</code>.
             </p>
         </Section>
     );
 }
 
-function MadeLink({ made, onDone }: { made: CreatedJoinLink; onDone: () => void }) {
-    const command = joinCommand(joinLink(window.location.origin, made.code));
+function MadeLink({ made, download, onDone }: { made: CreatedJoinLink; download: WorkerDownload | null; onDone: () => void }) {
+    const command = joinCommand(joinLink(window.location.origin, made.code), download);
     return (
         <div class="callout callout-good" role="status">
-            <p class="small">Run this on the machine. Copy it now: the link is shown only this once.</p>
+            <p class="small">Open {terminalOf(download)} on the machine and run this. Copy it now: the link is shown only this once.</p>
             <pre class="command">{command}</pre>
             <div class="form-actions">
                 <Copy text={command} label="Copy the command" />
@@ -243,13 +252,16 @@ export function PairPage() {
  * sends: opening the link used nothing up, and the page only says what to run on the machine.
  */
 export function JoinLinkPage({ code }: { code: string }) {
-    const command = joinCommand(joinLink(window.location.origin, code));
+    const [download, choose] = useDownload();
+    const command = joinCommand(joinLink(window.location.origin, code), download);
     return (
         <main class="sign-in">
             <div class="sign-in-card card join-card">
                 <Logo large />
                 <h1>A join link for a peon</h1>
-                <p>It makes a machine with a GPU a peon of a tAIvern. Run this on that machine:</p>
+                <p>It makes a machine with a GPU a peon of a tAIvern. On that machine, first download the peon:</p>
+                <DownloadPeon download={download} onChoose={choose} />
+                <p>Then open {terminalOf(download)} and run this:</p>
                 <pre class="command">{command}</pre>
                 <Copy text={command} label="Copy the command" />
                 <p class="muted small">It works once, within an hour of being made. Opening it here used nothing up.</p>
@@ -258,5 +270,37 @@ export function JoinLinkPage({ code }: { code: string }) {
                 </p>
             </div>
         </main>
+    );
+}
+
+/** The download for the machine that becomes the peon: the browser's own system to start with, which the person can change. */
+function useDownload(): [WorkerDownload | null, (download: WorkerDownload) => void] {
+    const [download, choose] = useState<WorkerDownload | null>(() => downloadFor((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform, navigator.userAgent));
+    return [download, choose];
+}
+
+/** The peon to download: one file for the system chosen, and the others to choose instead. */
+function DownloadPeon({ download, onChoose }: { download: WorkerDownload | null; onChoose: (download: WorkerDownload) => void }) {
+    const others = ALL_DOWNLOADS.filter((other) => other !== download);
+    return (
+        <div class="download-peon">
+            {download !== null && (
+                <a class="button button-primary" href={downloadUrl(download)}>
+                    Download the peon for {download.system}
+                </a>
+            )}
+            <p class="small muted">
+                {download === null ? "Pick the machine's system: " : "For another system: "}
+                {others.map((other, index) => (
+                    <span key={other.file}>
+                        {index > 0 && " · "}
+                        <button type="button" class="link-button" onClick={() => onChoose(other)}>
+                            {other.system}
+                        </button>
+                    </span>
+                ))}
+            </p>
+            {download !== null && <p class="small muted">One file, with nothing to install. Your browser may ask whether to keep it, since it isn't signed yet: keep it. The command below finds it in your Downloads folder.</p>}
+        </div>
     );
 }

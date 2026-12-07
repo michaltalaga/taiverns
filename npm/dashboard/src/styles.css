@@ -1245,6 +1245,28 @@ a:focus-visible,
 
 /* Inviting a peon, and pairing one */
 
+.invite-step {
+    margin: 0.75rem 0 0.5rem;
+    font-size: 1rem;
+}
+
+.download-peon {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    align-items: flex-start;
+    margin-bottom: 0.5rem;
+}
+
+.download-peon p {
+    margin: 0;
+}
+
+.join-card .download-peon {
+    align-items: center;
+    margin: 0.75rem 0;
+}
+
 .invite-ways {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
