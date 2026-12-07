@@ -1,6 +1,7 @@
 // The dashboard's pages, in the part of the address after #, so that the Cloudflare Worker serves one page for all of
 // them. Addresses use the API's plain words (CONTEXT.md, decision 17); the pages themselves use the theme's.
 
+import type { Me } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 
 export type PoolTab = "board" | "workers" | "models" | "jobs" | "members" | "storage";
@@ -43,6 +44,22 @@ export function href(route: Route): string {
         case "accounts":
             return "#/accounts";
     }
+}
+
+/** The pages only an admin opens. */
+const adminPages: readonly Route["page"][] = ["accounts"];
+
+/** Whether the signed-in key opens a page. The server refuses the rest anyway; the dashboard doesn't show them. */
+export function opens(me: Me, route: Route): boolean {
+    return me.role === "admin" || !adminPages.includes(route.page);
+}
+
+/**
+ * The page to show for an address. A page the key doesn't open is no page at all to it, as if the address were
+ * mistyped: what isn't someone's to see is hidden, not explained.
+ */
+export function shown(me: Me, route: Route): Route {
+    return opens(me, route) ? route : { page: "notFound" };
 }
 
 export function useRoute(): Route {

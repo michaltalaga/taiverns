@@ -106,6 +106,17 @@ export function Empty({ title, children }: { title: string; children?: Component
     );
 }
 
+/** The page for an address that names none, and for one the signed-in key doesn't open. */
+export function NotFound() {
+    return (
+        <main class="page">
+            <Empty title="There is no such page.">
+                <a href="#/">Back to your tAIverns</a>
+            </Empty>
+        </main>
+    );
+}
+
 export function ErrorNote({ error, children }: { error: Error | null; children?: ComponentChildren }) {
     if (error === null) return null;
     return (
