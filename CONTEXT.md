@@ -282,6 +282,7 @@ Each was met in practice before tAIverns was thought of:
 32. **The peon's cache is by file, within a disk budget, least recently used out first.** Downloads resume where they broke off and are checked by hash. When a file doesn't fit, the least recently used files go, never one the quest at hand needs or the model loaded.
     - **By file, not by model,** since the peon keeps no catalog (decision 28). A file several models share (a VAE, a text encoder) is kept once and goes last if any of them is used.
     - **A quest whose files can't fit** fails on that peon as worth another try, so another peon with more disk may take it.
+    - Since decision 42, a file the machine already has, in a folder given with `--models`, is used where it is, and isn't downloaded.
 
 33. **People own tAIverns; peons and quest givers join them.** People are called users, on the surface too. The user who opens a tAIvern is its owner. What joins a tAIvern is peons and quest givers, one key at a time, and joining takes both sides' consent: a peon joins another user's tAIvern only if its own owner accepts, and a quest giver only if the tAIvern's owner lets it in. A quest giver is a project. A peon may still serve several tAIverns.
     - **For example,** in generic words: one user has two projects and one PC. That is one tAIvern, two quest givers and one peon. A friend lends a GPU: their peon joins the tAIvern. A friend's project either joins that tAIvern as another quest giver, or the friend opens a tAIvern of their own and invites the first user's peon.
@@ -428,6 +429,20 @@ Each was met in practice before tAIverns was thought of:
       - downloading without asking, or asking only on the page: the maintainer wants it asked every time, with its size;
       - Vulkan by default, being 30 times smaller and running on every GPU: the maintainer chose CUDA, NVIDIA's own, and Vulkan is offered beside it.
     - **Open:** whether the API, since it was rewritten in November, mostly grows rather than breaks, so that the plugin could take "this release or newer". To check at step 1c.
+42. **A peon uses the model files its machine already has, found by their hash in folders it is given; and the `stable-diffusion-cpp` plugin reads images with StbImageSharp and writes its PNGs itself** (DESIGN.md, "The peon's cache" and "The first plugins"). Settled at step 1c, when the plugin first ran a model.
+    - **Files the machine has.** Step 1c of the plan first said the plugin would take "the model's path in the peon's local config". That was written before step 2 made a model a version of files by hash (decisions 28 and 32): a quest names its model version's files by sha256, and the peon fetches them into its cache. A path per model in the config would name models a second way, outside the tAIvern, which the server and the innkeeper couldn't see. So the config names folders instead (`--models`), and a file there stands in for a download of the same sha256. The model is added to the tAIvern like any other, by hash, with a URL or a copy in its store for the peons that lack it. This replaced the model's path in the peon's local config.
+      - **Hashed once, and only when needed:** only files of the size the peon needs are hashed, when it first needs one; an index of path, size, last write time and sha256, in the cache's folder, spares the next run. A file that changed is hashed again.
+      - **The person's files:** never moved, changed or deleted, and not counted against the cache's budget.
+      - **Weighed:**
+        - a path per model in the peon's config, as first planned: a second way of naming a model, which the tAIvern wouldn't know;
+        - uploading the files to the tAIvern's store (`taiverns model add-local`) and letting the peon download them into its cache: it works, but copies tens of GB onto the same disk, through the store;
+        - hard links from the cache to the files: only on the same volume, and editing the person's file would change the cache's too;
+        - hashing every file in the folders when the peon starts: minutes of reading for files no quest may need.
+    - **Images.** The plugin reads a quest's images with StbImageSharp, a C# port of stb_image in managed code (MIT, or public domain), and writes the loot as a PNG with a short encoder of its own, so that the pixels are exactly the engine's and the engine's record of how the image was made goes into the PNG's text.
+      - **Weighed:**
+        - SkiaSharp: a native library for each platform, beside the engine's, for two calls;
+        - ImageSharp: its licence asks bigger companies for a paid one, which tAIverns, MIT for anyone, shouldn't pass on to those who use it;
+        - StbImageWriteSharp, to write: its package carries no licence.
 
 ## Research: what exists (December 2026)
 

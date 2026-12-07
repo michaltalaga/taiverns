@@ -15,13 +15,13 @@ using Taiverns.Client;
 
 using var taiverns = new TaivernsClient(new Uri("https://my-taiverns.example"), pool: "my-pool", key: Environment.GetEnvironmentVariable("TAIVERNS_KEY")!);
 
-// A kind, its input as JSON, and any files it needs; the files go up by their sha256.
-var job = await taiverns.PostAsync("image.edit", new { model = "my-image-model", prompt = "turn it into a watercolour", seed = 42 }, files: [new FileInfo("photo.jpg")]);
+// A kind, its input as JSON, and any files it needs; the files go up by their sha256. The model is the quest's, beside its input.
+var job = await taiverns.PostAsync("image.edit", new { prompt = "turn it into a watercolour", seed = 42 }, files: [new FileInfo("photo.jpg")], options: new JobOptions(Model: "my-image-model"));
 
 await foreach (var progress in job.ProgressAsync()) Console.WriteLine($"{progress.Stage} {progress.Step}/{progress.Steps}");
 
 var result = await job.ResultAsync();                         // throws JobFailedException if the job failed or was cancelled
-foreach (var sha256 in result.Files) await taiverns.DownloadAsync(sha256, new FileInfo($"{sha256}.webp"));
+foreach (var sha256 in result.Files) await taiverns.DownloadAsync(sha256, new FileInfo($"{sha256}.png"));
 ```
 
 `ResultAsync<T>()` reads the output as a type of your own. A job can also be found again by its id (`FindAsync`), cancelled (`CancelAsync`), and a tAIvern's models listed and added (`ListModelsAsync`, `AddHuggingFaceModelAsync`, `AddLocalModelAsync`).
