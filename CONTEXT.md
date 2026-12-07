@@ -184,7 +184,7 @@ Each was met in practice before tAIverns was thought of:
       - the `test` plugin lives with the tests, which hand it to the worker.
     - **Unchanged:** everything still runs in the worker's process, with the watchdog, leases and the rule of two crashes (decision 7). Native engines are still separate libraries, so the `ggml` clash is the same, and each plugin downloads its engine build, pinned by hash.
     - **Costs accepted:** adding a plugin means a new worker release, and others add plugins by contributing them to the repository.
-22. **The server hosts many tAIverns.** Decision 32 changed who is in one: users own tAIverns, which peons and quest givers join. As first decided, a tAIvern is a group of patrons who share their quests and their peons: private, where its patrons invite whom they want, or public, where anyone can join. In code it is a pool (`Pool`, `/pools/{pool}`).
+22. **The server hosts many tAIverns.** Decision 33 changed who is in one: users own tAIverns, which peons and quest givers join. As first decided, a tAIvern is a group of patrons who share their quests and their peons: private, where its patrons invite whom they want, or public, where anyone can join. In code it is a pool (`Pool`, `/pools/{pool}`).
     - **Why:** the maintainer wants people to "setup their own private" groups "where they invite patrons so the work is not public or shared with outsiders", beside public ones: "just logical grouping".
     - **It replaces:**
       - one board for the whole server, in one Durable Object (decision 4);
@@ -338,7 +338,7 @@ Each was met in practice before tAIverns was thought of:
     - **In the watchdog, not the peon.** The page outlives the peon's crashes, keeps its log and history across them, and shows the quest a crash lost. The maintainer chose it ("web ui should be hosted in parent") once it was clear why there are two processes: a native crash ends the peon's process, and .NET can't catch it (decision 35).
     - **How the peon tells it:** over a named pipe that only the same user can open, which the watchdog names to the peon. The peon's console stays its own, since native engines write to it too. Under `--no-watchdog`, the peon serves the page itself.
     - **This machine only.** It listens on localhost, at port 8790 unless `--ui-port` gives another, and `--no-ui` turns it off. It answers only requests addressed to localhost, so a web page elsewhere can't read it through a name of its own pointed at 127.0.0.1.
-    - **It only shows.** Controls, such as stopping the quest in hand or pausing, can come later.
+    - **It only shows.** Controls, such as stopping the quest in hand or pausing, can come later. Since decision 41, it can start the download of a plugin's engine.
     - **Not against decision 2:** the server still never calls a peon, and a peon still needs no open port. Only a browser on the same machine reaches the page.
     - **Weighed:**
       - the page in the peon: simpler, with no pipe, but it goes dark at each crash and loses what came before;
@@ -383,6 +383,35 @@ Each was met in practice before tAIverns was thought of:
     - **Kinds get their plain words in the dashboard,** not from plugins: a kind is a contract any plugin may run (decision 20), so its words belong with it. A model card's task (`text-to-image`) hints at a kind, and so at a plugin, and is only ever a hint.
     - **A file the plugin needs keeps the version back** until one plays it: its quests would fail without it.
     - **A worker built before** leaves the roles out, and the form asks for them as typed, as the first one did. Everything the first form did, it still does, for people who know what they want, under More options.
+
+40. **tAIverns is published so that anyone can use it: `Taiverns.Client` on NuGet, `@taiverns/client` on npm, and the worker as one executable per OS as well as a .NET tool** (DESIGN.md, "What is published" and "CI"). The maintainer asked for "a proper nuget and npm so those can be used", before anything that builds on them, such as an MCP server for quest givers that are LLMs.
+    - **The worker** comes three ways, all the command `taiverns`:
+      - one self-contained executable per OS and CPU (Windows, Linux, macOS), with the .NET and ASP.NET Core runtimes inside, attached to a release of the repository on GitHub. It is the main way: it needs nothing installed first;
+      - the .NET tool `Taiverns.Worker` on NuGet, for people who have .NET (`dotnet tool install -g Taiverns.Worker`, or `dnx` to run it without installing);
+      - the Docker image `taiverns/worker`, as before, once it is built.
+    - **`@taiverns/client` moves up from step 8,** so that a Node project, or an agent working in one, can post quests now.
+    - **Releasing:** a version tag starts a workflow that checks everything, packs the NuGet packages with a .NET 11 SDK (decision 25), publishes them and `@taiverns/client`, and attaches the worker's executables to the tag's release. It publishes through trusted publishing: GitHub Actions proves to nuget.org and to npm which workflow it is, so CI holds no lasting key to either, as it holds none to Cloudflare (decision 26).
+    - **Why:** a .NET tool needs the .NET SDK, which a developer has and a friend lending a GPU usually doesn't. A file to download and run asks nothing of the machine.
+    - **Weighed:**
+      - the .NET tool alone: one way to keep working, but only for people with .NET;
+      - each plugin's native engine inside the worker: a CUDA build of stable-diffusion.cpp, with NVIDIA's runtime, comes to almost 1 GB on Windows, over nuget.org's limit of 250 MB a package, and tAIverns would ship NVIDIA's libraries itself. The engines stay outside the build (decision 41).
+    - **Costs accepted:**
+      - until signing is paid for, an executable that isn't signed meets Windows SmartScreen's warning, and macOS's Gatekeeper;
+      - three ways to ship the worker are three to keep working;
+      - the maintainer claims the `@taiverns` scope on npm and the `Taiverns` prefix on nuget.org, and tells both which workflow may publish (DESIGN.md, "CI").
+
+41. **The `stable-diffusion-cpp` plugin's engine is one release of stable-diffusion.cpp, fixed by the plugin, which the peon fetches for its GPU while the person watches** (DESIGN.md, "The peon"). The plugin names one release and the sha256 of each of its builds. The peon picks the build for the machine's GPUs (decision 35), fetches it into its cache, checks it and loads it. In the maintainer's words: "fine lets fix the version for now", and "just make the user experience nice".
+    - **Why one release:** stable-diffusion.cpp has no stable release. It publishes one for every commit to its main branch, several a day, none marked stable, and its C API changes often: its header changed three times in the week to 2026-12-07, and some of the changes rewrote it. The plugin calls that API directly, so it works with the release it was written for.
+    - **What it publishes fits:** each release has builds for Windows (CPU, Vulkan, CUDA 12 with its runtime apart, ROCm), Linux (CPU, Vulkan, ROCm) and macOS on Apple silicon, each with the library the plugin loads.
+    - **The person sees it happen.** The command line is the main way: it says which GPU it found, which build it chose and why, how big it is, and how the download goes. The peon's page shows the same, and lets the person start the download there: the first thing on the page that changes what the peon does (decision 37).
+    - **Moving to a newer release:** a scheduled check tries the newest release against the plugin, so that moving to it is a change known to work. The move is a new worker release, like any change to a plugin (decision 21).
+    - **A build of one's own** can be given instead, such as CUDA on Linux, which stable-diffusion.cpp doesn't publish, at the person's own risk.
+    - **Weighed:**
+      - the engine inside the worker (decision 40);
+      - the person downloading it by hand: nine builds to choose from by GPU, and a release that doesn't match the plugin crashes the peon;
+      - the newest release, as "the latest stable": there is no stable one, and the next could break the plugin with nothing changed on tAIverns' side;
+      - asking the person for a version: which one works is for the plugin's code to say, not for them.
+    - **Open:** whether the API, since it was rewritten in November, mostly grows rather than breaks, so that the plugin could take "this release or newer". To check at step 1c.
 
 ## Research: what exists (December 2026)
 

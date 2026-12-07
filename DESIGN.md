@@ -83,7 +83,7 @@ What is published:
 
 - `Taiverns.Client` (NuGet) and `@taiverns/client` (npm): what a project uses to post jobs.
 - A package of contracts per kind, such as `Taiverns.Kinds.Image`: a kind's input and result types, shared by the projects that post it and the plugin that runs it. The .NET package is the reference, since plugins run in the .NET worker. Its npm twin (`@taiverns/kinds-image`) is written by hand when a Node project first needs one.
-- The Docker image `taiverns/worker`. The worker is also the command `taiverns worker`.
+- The worker, the command `taiverns`, three ways (CONTEXT.md, decision 40): one executable per OS, attached to the repository's releases on GitHub, which needs nothing installed first; the .NET tool `Taiverns.Worker` on NuGet; and the Docker image `taiverns/worker`.
 - The server isn't a package: it is deployed from the repository to a Cloudflare account.
 
 Casing:
@@ -298,7 +298,7 @@ public interface IPlugin
   6. Upload the loot and report.
 - **A plugin** is a folder of the worker that implements `IPlugin`, such as `Taiverns.Worker/Plugins/StableDiffusionCpp/`. Plugins are built into the worker, not loaded at run time: there are only a handful, and adding one means a new worker release (CONTEXT.md, decision 21).
   - Each machine turns on, in its config, the plugins it wants. A machine with no GPU leaves `stable-diffusion-cpp` off.
-  - A plugin's native engine isn't part of the build. The plugin downloads the engine build for the machine's GPU, pinned by its hash.
+  - A plugin's native engine isn't part of the build. The plugin downloads the engine build for the machine's GPU, pinned by its hash. For `stable-diffusion-cpp` that is one release of stable-diffusion.cpp, which the plugin names, with the sha256 of its build for each GPU backend (CONTEXT.md, decision 41). The command line says which GPU it found, which build it chose and why, how big it is and how the download goes, and the peon's page shows the same and can start the download. A build of one's own can be given instead, at the person's own risk.
   - stable-diffusion.cpp, llama.cpp and whisper.cpp have C APIs, and ONNX Runtime has a .NET package. All of them load into the peon's process.
   - A tool that is only a program (COLMAP, OpenMVS) is started by its plugin. To the peon, that plugin looks like any other.
 - **Native libraries can clash** where two plugins bring the same library at different versions: stable-diffusion.cpp and llama.cpp both ship `ggml`. Each plugin links its own copy statically, or the DLLs are renamed.
@@ -316,7 +316,7 @@ public interface IPlugin
   - Free memory is reported so that the dashboard can show it.
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
-- **The command:** `taiverns worker join <link>` or `taiverns worker --server https://…` gets a machine its key ("Getting its key", below), and later `taiverns worker --plugin …` alone starts its peon. `taiverns worker --server https://… --key … --pool … --plugin … [--no-watchdog]` starts one with a key given, for Docker and scripts. The peon connects to each tAIvern it serves (`--pool` once for each, among those it has joined), turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. `--ui-port` gives the peon's page another port than 8790, and `--no-ui` turns it off. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
+- **The command:** `taiverns worker join <link>` or `taiverns worker --server https://…` gets a machine its key ("Getting its key", below), and later `taiverns worker --plugin …` alone starts its peon. `taiverns worker --server https://… --key … --pool … --plugin … [--no-watchdog]` starts one with a key given, for Docker and scripts. The peon connects to each tAIvern it serves (`--pool` once for each, among those it has joined), turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. `--ui-port` gives the peon's page another port than 8790, and `--no-ui` turns it off. The key may come from `TAIVERNS_KEY` instead. The worker is one executable, `taiverns`, downloaded for the machine's OS from the repository's releases, or the .NET tool `Taiverns.Worker`, whose command is `taiverns` too (CONTEXT.md, decision 40). The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
 - **Getting its key** (CONTEXT.md, decision 38). A peon's key needn't be copied to its machine; there are two ways for the machine to get one of its own. Either way the peon keeps the key, the server and its tAIverns in `taiverns/worker.json` in the user's local application data, readable by the user alone, so that later `taiverns worker` alone starts it, and `--pool` can still pick others among the tAIverns it has joined. Joining or pairing again replaces what is kept. The watchdog gets the key before it starts the peon, which then reads it from the file: a link works once, and a code is for a person to see.
   - **A join link,** for the user's own machine: the tAIvern's owner (or an admin, for the owner) makes one on its Peons tab and runs `taiverns worker join https://…/#/join/<code>`. The code works once and expires after an hour; the server keeps only its hash. The peon trades it for a key in the owner's account, named after the machine, and serves that tAIvern. The code sits after the `#`, so a browser or a link preview that opens the link never sends it to the server, and only the peon's POST uses it up: opened in a browser, the link shows what to run. The Peons tab lists the links not yet used, which the owner can revoke, and for a day those used, with the machine that used each.
   - **Pairing,** for any machine, another user's above all: `taiverns worker --server https://…` with no key shows a short code, `ABCD-EFGH`, which expires after 15 minutes, and the address of the dashboard's page that approves it, `#/pair`. The address never carries the code, so that nobody can send a user a link that fills it in. A signed-in user types it (in any case, with or without the dash), sees the machine's name and where it connects from, with a warning to approve only a peon they started themselves, and picks which of their tAIverns it serves, among those their account belongs to. The peon asks the server every few seconds with a secret of its own until the pairing is approved or expires. The server makes the key when the approved peon next asks, in the approver's account, and hands it over once: it never keeps the key's secret. Since anyone may ask for a pairing, at most 5 wait from one address, and 1000 in all.
@@ -332,7 +332,7 @@ Each peon has a page of its own, for whoever sits at its machine, which shows wh
   - its connection to each tAIvern, and why it last dropped;
   - the machine: each GPU's VRAM and the RAM, free and total;
   - the model loaded, and how full the cache is;
-  - its plugins, with their versions and kinds;
+  - its plugins, with their versions and kinds, and each one's engine: which build, and how its download goes;
   - the watchdog: how many times it started the peon, and each crash, with its exit code and the quest it was on;
   - the quests it ended, newest first: done, failed, stopped (and why), or lost in a crash;
   - its log.
@@ -343,9 +343,9 @@ Each peon has a page of its own, for whoever sits at its machine, which shows wh
   - The peon's console stays its own, since native engines write to it too.
   - Under `--no-watchdog`, the peon serves its page itself.
 - **This machine only.** Kestrel listens on localhost, at port 8790 unless `--ui-port` gives another. It answers only requests addressed to localhost, so a web page elsewhere can't read it through a name of its own pointed at 127.0.0.1. `--no-ui` turns it off. If the port is taken (by another peon on the machine), the peon runs without a page. The server still never calls a peon, and a peon still needs no open port.
-- **It only shows.** Nothing on it changes what the peon does.
+- **It shows, and starts an engine's download.** The download of a plugin's engine is the one thing on it that changes what the peon does (CONTEXT.md, decision 41). Any web page can send a request to localhost, so that control has to tell the page's own requests from those of other sites.
 - **One file,** `Page/index.html`, with its script and styles, is embedded in the worker, so the worker builds with .NET alone. The page listens to `GET /events`, server-sent events that carry the state and the new log lines at each change. `GET /state` and `GET /log?after=n` give the same as JSON.
-- The worker needs the ASP.NET Core runtime, for Kestrel; the .NET SDK has it.
+- The worker needs the ASP.NET Core runtime, for Kestrel. The executables carry it, and the .NET SDK has it for the .NET tool.
 
 ### The first plugins
 
@@ -565,7 +565,7 @@ What the maintainer sets up, outside the repository:
   - **path** `/`, the top of the repository, where the lock file is, so that Workers Builds' own install covers every npm workspace; no build command;
   - **deploy command** `npm run deploy -w server`, which runs wrangler in `server/`. At the top, `npx wrangler deploy` finds no config; with `-c server/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`..`) from the folder it was started in;
   - **preview builds** off: a preview of another branch runs on the live Cloudflare Worker's Durable Objects and bucket, so code that hasn't passed CI would run on live data.
-- **Publishing.** `Taiverns.Client` and the kinds' packages aren't published by CI. A release is to be packed with a .NET 11 SDK, so that it carries net11.0.
+- **Publishing** (CONTEXT.md, decision 40). A version tag starts the release workflow. It checks everything, packs `Taiverns.Client`, the kinds' packages and the tool `Taiverns.Worker` with the .NET 11 SDK, so that the client carries net11.0, and publishes them to nuget.org. It publishes `@taiverns/client` to npm, and attaches the worker's executables, one per OS and CPU, to the tag's release on GitHub. It publishes through trusted publishing, so CI holds no key to nuget.org or npm. The maintainer, once: claims the scope `@taiverns` on npm and the prefix `Taiverns` on nuget.org, and tells each that the release workflow of this repository may publish.
 - **Protecting `live`,** optionally: a rule that only GitHub Actions may push to it, and never by force.
 
 ## Plan
@@ -578,7 +578,8 @@ What the maintainer sets up, outside the repository:
      - contract tests, among them a peon killed mid-job whose job comes back, a peon serving two pools that takes one job at a time, and a key that can't reach another pool's jobs or files.
    - **1b, files by hash:** small files (input and output images) go up through the Cloudflare Worker into R2. Presigned R2 links come in step 2, with the large model files. The client always gets its upload link from the server, so the switch doesn't change it.
    - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
-   - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
+   - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, finding the machine's GPUs, and fetching the engine build for them from the release the plugin names (CONTEXT.md, decision 41). Done when an `image.edit` quest from a test program comes back with the edited image.
+   - **Publishing, with `@taiverns/client` moved up from step 8** (CONTEXT.md, decision 40): `Taiverns.Client` and `@taiverns/client` as packages, and the worker as one executable per OS and a .NET tool, released from a version tag.
 2. **Files and models by hash.** Presigned links and uploads in parts, each tAIvern's store (an S3-compatible bucket its owner connects, CONTEXT.md, decision 36), each tAIvern's models with their versions, adding models from a hub or from local disk, and the peon's cache and downloads.
 3. **Who is in a tAIvern** (CONTEXT.md, decision 33). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it. A peon gets its key from a one-time join link or by pairing (CONTEXT.md, decision 38), which needs nothing else of this step and may come first.
 4. **Direct transfer** (CONTEXT.md, decisions 34 and 36). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; the tAIvern's store when no direct path can be made and it has one; the peon keeping loot until it is collected. With it, the server's own bucket, kept for tAIverns that connected none, goes.
@@ -588,7 +589,7 @@ What the maintainer sets up, outside the repository:
    - A second kind (embeddings) gets its plugin.
    - Two projects run at once on one GPU.
 7. **More peons.** Choosing by loaded model, batch claims, a second machine.
-8. **`@taiverns/client`**, and signing in to the dashboard, if it hasn't come sooner.
+8. **Signing in to the dashboard**, if it hasn't come sooner.
 9. **Friends.** Friends' peons and projects join our tAIvern; gold and XP.
 10. **Public tAIverns**, once checking results and filtering content exist.
 
