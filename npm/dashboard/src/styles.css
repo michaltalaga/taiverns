@@ -1265,8 +1265,16 @@ a:focus-visible,
     margin: 0 auto;
 }
 
-.empty .id-line {
+.empty .id-line,
+.empty .toolbar {
     justify-content: center;
+}
+
+/* A form opened from an empty state, such as a tAIvern's first quest giver key, reads as a form: left-aligned. */
+.empty .form {
+    margin: 1rem auto;
+    text-align: left;
+    color: var(--text);
 }
 
 .loading {

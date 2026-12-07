@@ -1,29 +1,35 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import type { Requirements, WaitingReason } from "@taiverns/shared";
+import type { Me, Requirements, Role, WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
+import { type KeyForm, keyRequest } from "../src/key-form";
 import { pictureType } from "../src/pictures";
-import { href, parseRoute, type Route } from "../src/router";
-import { ordinal, requirements, versionLabel, waitingReason } from "../src/words";
+import { href, opens, parseRoute, type Route, shown } from "../src/router";
+import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
 
 describe("addresses", () => {
+    const routes: Route[] = [
+        { page: "home" },
+        { page: "pool", poolId: "pool-1", tab: "board" },
+        { page: "pool", poolId: "pool-1", tab: "workers" },
+        { page: "pool", poolId: "pool-1", tab: "models" },
+        { page: "pool", poolId: "pool-1", tab: "jobs" },
+        { page: "pool", poolId: "pool-1", tab: "members" },
+        { page: "pool", poolId: "pool-1", tab: "storage" },
+        { page: "pool", poolId: "a pool", tab: "board" },
+        { page: "job", poolId: "pool-1", jobId: "job-7" },
+        { page: "keys" },
+        { page: "accounts" },
+    ];
+    const admin: Me = { role: "admin", account: null, key: null, pools: [] };
+    const keyOf = (role: Role): Me => ({ role, account: { id: "account-1", name: "my-user", createdAt: "2026-12-04T12:00:00.000Z" }, key: null, pools: ["pool-1"] });
+    const others = (Object.keys(roles) as Role[]).filter((role) => role !== admin.role);
+    const unknown = parseRoute("#/cellar");
+
     it("reads each page from its address, and writes it back", () => {
-        const routes: Route[] = [
-            { page: "home" },
-            { page: "pool", poolId: "pool-1", tab: "board" },
-            { page: "pool", poolId: "pool-1", tab: "workers" },
-            { page: "pool", poolId: "pool-1", tab: "models" },
-            { page: "pool", poolId: "pool-1", tab: "jobs" },
-            { page: "pool", poolId: "pool-1", tab: "members" },
-            { page: "pool", poolId: "pool-1", tab: "storage" },
-            { page: "pool", poolId: "a pool", tab: "board" },
-            { page: "job", poolId: "pool-1", jobId: "job-7" },
-            { page: "keys" },
-            { page: "accounts" },
-        ];
         for (const route of routes) expect([route, parseRoute(href(route))]).toEqual([route, route]);
         expect(new Set(routes.map(href)).size).toBe(routes.length);
     });
@@ -33,6 +39,22 @@ describe("addresses", () => {
         expect(parseRoute("#/pools/pool-1/cellar")).toEqual({ page: "notFound" });
         expect(parseRoute("#/pools/a%20pool")).toEqual({ page: "pool", poolId: "a pool", tab: "board" });
         expect(parseRoute("#/pools/pool-1/jobs/job-7")).toEqual({ page: "job", poolId: "pool-1", jobId: "job-7" });
+    });
+
+    it("shows an admin every page", () => {
+        for (const route of routes) expect([route, opens(admin, route), shown(admin, route)]).toEqual([route, true, route]);
+    });
+
+    it("shows anyone else the users' page as no page at all, the same as an address that names none", () => {
+        const accounts = parseRoute(href({ page: "accounts" }));
+        expect(others.length).toBeGreaterThan(0);
+        for (const role of others) expect([role, opens(keyOf(role), accounts), shown(keyOf(role), accounts)]).toEqual([role, false, unknown]);
+    });
+
+    it("shows anyone else every other page as it is", () => {
+        for (const role of others) {
+            for (const route of routes.filter((route) => route.page !== "accounts")) expect([role, route, opens(keyOf(role), route), shown(keyOf(role), route)]).toEqual([role, route, true, route]);
+        }
     });
 });
 
@@ -53,6 +75,23 @@ describe("connecting a bucket", () => {
         expect(connectRequest({ ...s3, region: "" })!.region).toBeUndefined();
         expect(connectRequest({ ...s3, endpoint: "" })).toBeNull();
         expect(r2Endpoint(filled.accountId)).not.toBe(r2Endpoint("another-account"));
+    });
+});
+
+describe("making a key", () => {
+    const filled: KeyForm = { role: "client", name: " My image app ", pool: "pool-1" };
+
+    it("sends a quest giver key's tAIvern, and waits for one", () => {
+        expect(keyRequest(filled)).toEqual({ role: filled.role, name: filled.name.trim(), pool: filled.pool });
+        expect(keyRequest({ ...filled, pool: "" })).toBeNull();
+    });
+
+    it("sends no tAIvern for any other key, even one left chosen", () => {
+        for (const role of ["worker", "account"] as const) expect(keyRequest({ ...filled, role })).toEqual({ role, name: filled.name.trim() });
+    });
+
+    it("waits for a name", () => {
+        for (const role of ["worker", "client", "account"] as const) expect([role, keyRequest({ ...filled, role, name: " " })]).toEqual([role, null]);
     });
 });
 

@@ -3,7 +3,7 @@
 import type { Me } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "./api";
-import { Empty, Loading } from "./components/ui";
+import { Empty, Loading, NotFound } from "./components/ui";
 import { MeContext } from "./context";
 import { AccountsPage } from "./pages/accounts";
 import { Home } from "./pages/home";
@@ -11,7 +11,7 @@ import { JobPage } from "./pages/job";
 import { KeysPage } from "./pages/keys";
 import { PoolPage } from "./pages/pool";
 import { Logo, SignIn } from "./pages/sign-in";
-import { href, type Route, useRoute } from "./router";
+import { href, opens, type Route, shown, useRoute } from "./router";
 import { session } from "./session";
 import { roles } from "./words";
 
@@ -63,10 +63,11 @@ export function App() {
     const refreshMe = async () => {
         setWho({ state: "known", me: await api.me() });
     };
+    const page = shown(who.me, route);
     return (
         <MeContext.Provider value={who.me}>
-            <TopBar me={who.me} route={route} />
-            <Page route={route} onPoolsChanged={refreshMe} />
+            <TopBar me={who.me} route={page} />
+            <Page route={page} onPoolsChanged={refreshMe} />
         </MeContext.Provider>
     );
 }
@@ -87,7 +88,7 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                         Keys
                     </a>
                 )}
-                {me.role === "admin" && (
+                {opens(me, { page: "accounts" }) && (
                     <a href={href({ page: "accounts" })} aria-current={current("accounts")}>
                         Users
                     </a>
@@ -118,12 +119,6 @@ function Page({ route, onPoolsChanged }: { route: Route; onPoolsChanged: () => P
         case "accounts":
             return <AccountsPage />;
         case "notFound":
-            return (
-                <main class="page">
-                    <Empty title="There is no such page.">
-                        <a href="#/">Back to your tAIverns</a>
-                    </Empty>
-                </main>
-            );
+            return <NotFound />;
     }
 }
