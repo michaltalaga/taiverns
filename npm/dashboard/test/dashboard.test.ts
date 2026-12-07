@@ -5,6 +5,7 @@ import type { Me, Requirements, Role, WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
+import { type KeyForm, keyRequest } from "../src/key-form";
 import { pictureType } from "../src/pictures";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
 import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
@@ -74,6 +75,23 @@ describe("connecting a bucket", () => {
         expect(connectRequest({ ...s3, region: "" })!.region).toBeUndefined();
         expect(connectRequest({ ...s3, endpoint: "" })).toBeNull();
         expect(r2Endpoint(filled.accountId)).not.toBe(r2Endpoint("another-account"));
+    });
+});
+
+describe("making a key", () => {
+    const filled: KeyForm = { role: "client", name: " My image app ", pool: "pool-1" };
+
+    it("sends a quest giver key's tAIvern, and waits for one", () => {
+        expect(keyRequest(filled)).toEqual({ role: filled.role, name: filled.name.trim(), pool: filled.pool });
+        expect(keyRequest({ ...filled, pool: "" })).toBeNull();
+    });
+
+    it("sends no tAIvern for any other key, even one left chosen", () => {
+        for (const role of ["worker", "account"] as const) expect(keyRequest({ ...filled, role })).toEqual({ role, name: filled.name.trim() });
+    });
+
+    it("waits for a name", () => {
+        for (const role of ["worker", "client", "account"] as const) expect([role, keyRequest({ ...filled, role, name: " " })]).toEqual([role, null]);
     });
 });
 

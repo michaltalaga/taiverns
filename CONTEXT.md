@@ -345,6 +345,31 @@ Each was met in practice before tAIverns was thought of:
       - the worker needs the ASP.NET Core runtime, for Kestrel. The .NET SDK has it, and the Docker image `taiverns/worker` is to start from the `aspnet` image;
       - in a container, localhost is the container's own, so the page can't be reached from the host until it can be given another address (DESIGN.md, open questions).
 
+38. **A peon gets its key from a one-time join link or by pairing, so that no lasting key is copied to its machine** (DESIGN.md, "The peon"). Every peon still has a key of its own, kept hashed and revoked as before; what changes is how the key reaches the machine. The maintainer asked whether a peon needs a key at all if it can be sent a link, and chose both of these ways.
+    - **It still needs one.** A tAIvern's id is no secret: it is in the dashboard's addresses and on its pages. Something only the peon holds must say which peon it is and whose, or anyone could connect one and take the tAIvern's quests, inputs and all (principle 7). A link can stop a key being copied around, but can't stand in for one.
+    - **A join link** is for a user's own machine. The tAIvern's owner makes one on its Peons tab, and runs `taiverns worker join <link>` on the machine.
+      - The link names the server and the tAIvern, and carries a code that works once and expires after an hour. It can be revoked while unused, and the dashboard shows which machine used it.
+      - The peon's first run trades the code for a peon key of its own, in the account of the link's maker and named after the machine. The peon keeps the key, the server and the tAIvern in its folder in the user's profile, and from then on `taiverns worker` alone starts it.
+      - The code sits after the link's `#`. A browser, or a chat's link preview, that opens the link never sends it to the server, so it reaches no log. Only the peon's POST uses it up, so a preview can't use it up either.
+    - **Pairing** is for any machine, and for another user's peon above all, as in `gh auth login`.
+      - `taiverns worker --server <origin>`, with no key, asks the server for a pairing, and shows a short code and the address of the dashboard's page that approves it. The code expires after 15 minutes.
+      - A user signed in to the dashboard enters the code, sees the machine's name and where it connects from, and approves it, choosing among their own tAIverns the ones it serves.
+      - The peon asks the server until the pairing is approved or expires. It then receives its key, in the approver's account, and keeps it as a join link's peon does.
+      - Nothing that lets anyone in passes through a chat: the code is worth nothing until a signed-in user approves it.
+    - **Whose peon:** always the account of whoever made the link or approved the pairing. A friend's peon is paired into the friend's own account and joins another user's tAIvern through step 3's consent (decision 33). It never joins through that user's join link, which would make it that user's peon.
+    - **Kept:** keys made on the Keys page and given as `--key` or `TAIVERNS_KEY`, for Docker and scripts, where nobody is at the machine to paste a link or approve a code. Revoking a peon's key works the same whichever way it came.
+    - **It replaces** making a peon key on the Keys page and pasting its secret into `taiverns worker --key … --pool …` as the way to start a peon.
+    - **Why:** a key that lasts gets pasted into chats, notes and scripts on its way to the peon's machine. It stays there, still working, until it is revoked, and anyone who later reads that history can run a peon in the tAIvern and see its quests' inputs. A join link left in a chat is dead once used, or after the hour. A pairing code lets nobody in without a signed-in user's approval. Both also make starting a peon one command.
+    - **Weighed:**
+      - the key in a link: one thing to paste, but the same lasting key, now in a URL that chats, link previews and logs keep;
+      - the key as it was, with the dashboard filling it into the command: nothing new to build, but the lasting key still travels.
+    - **Costs accepted:**
+      - the server holds pending links and pairings, and answers requests for a pairing that come with no key, so it limits how many it takes;
+      - the peon keeps its key on disk, as a script holding `TAIVERNS_KEY` already did;
+      - a user can be talked into approving a stranger's pairing code, which would let that machine see their quests. The approval page names the machine and where it connects from, and says what approving gives it;
+      - a join link that leaks before it is used lets one machine in, within the hour, as its maker's peon, which the dashboard shows.
+    - **Open:** whether a peon learns from the server which tAIverns its key has joined, so that `--pool` goes (DESIGN.md, open questions).
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

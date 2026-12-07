@@ -1,12 +1,14 @@
 // A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
-// owner, where its files are stored.
+// owner, where its files are stored and a key for each new quest giver.
 
-import type { BoardView, JobPage, JobState, Pool } from "@taiverns/shared";
+import type { BoardView, CreatedKey, JobPage, JobState, Pool } from "@taiverns/shared";
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { JobRow } from "../components/jobs";
 import { Chip, Copy, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, Tile } from "../components/ui";
 import { WorkerCard } from "../components/workers";
+import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
 import { StorageTab } from "./storage";
 import { type PoolNames, useMe, usePoolNames } from "../context";
@@ -29,6 +31,9 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
     const board = useLoad(() => api.board(poolId), [poolId], 3_000);
     const names = usePoolNames(poolId);
     const now = useNow();
+    // A new key's secret, shown until its owner says they have copied it, or leaves for another tAIvern.
+    const [created, setCreated] = useState<CreatedKey | null>(null);
+    useEffect(() => setCreated(null), [poolId]);
 
     if (pool.data === null) {
         return <main class="page">{pool.error === null ? <Loading /> : <Empty title="This tAIvern can't be shown.">{pool.error.message}</Empty>}</main>;
@@ -37,6 +42,19 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
     // A tab that isn't listed for this key is no page at all to it, like an admin's page to a user.
     const listed = tabs.filter((entry) => owns || entry.ownerOnly !== true);
     if (!listed.some((entry) => entry.tab === tab)) return <NotFound />;
+    // Its owner makes quest givers' keys here, in their own account. An admin's key belongs to no account to make them in.
+    const newQuestGiver =
+        me.role === "account" && me.account !== null && me.account.id === pool.data.ownerAccountId ? (
+            <NewKey
+                accountId={me.account.id}
+                kinds={["client"]}
+                pool={pool.data}
+                onCreated={async (key) => {
+                    setCreated(key);
+                    await names.refresh();
+                }}
+            />
+        ) : null;
     const view = board.data;
     return (
         <main class="page">
@@ -55,15 +73,16 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     </a>
                 ))}
             </nav>
+            {created !== null && <CreatedNotice created={created} poolName={pool.data.name} onDone={() => setCreated(null)} />}
             {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" ? (
                 board.error === null ? <Loading /> : <ErrorNote error={board.error} />
             ) : (
                 <>
-                    {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} />}
+                    {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} newQuestGiver={newQuestGiver} />}
                     {tab === "workers" && view !== null && <WorkersTab poolId={poolId} view={view} names={names} now={now} />}
                     {tab === "models" && <ModelsTab poolId={poolId} names={names} now={now} />}
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
-                    {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} />}
+                    {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
                     {tab === "storage" && <StorageTab pool={pool.data} />}
                 </>
             )}
@@ -84,7 +103,7 @@ function Live({ at, error, now }: { at: number | null; error: Error | null; now:
     );
 }
 
-function BoardTab({ poolId, view, names, now }: { poolId: string; view: BoardView; names: PoolNames; now: number }) {
+function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string; view: BoardView; names: PoolNames; now: number; newQuestGiver: ComponentChildren }) {
     const online = view.workers.filter((worker) => worker.activity !== "offline");
     const idle = online.filter((worker) => worker.activity === "idle").length;
     const working = online.filter((worker) => worker.activity === "working").length;
@@ -104,8 +123,16 @@ function BoardTab({ poolId, view, names, now }: { poolId: string; view: BoardVie
             {total === 0 && (
                 <Empty title="No quests yet.">
                     <p>
-                        Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>. Make one on <a href={href({ page: "keys" })}>your keys</a>, and give it to the project.
+                        Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>.{" "}
+                        {newQuestGiver === null ? (
+                            <>
+                                Make one on <a href={href({ page: "keys" })}>your keys</a>, and give it to the project.
+                            </>
+                        ) : (
+                            "Make one here, and give it to the project."
+                        )}
                     </p>
+                    {newQuestGiver}
                     {view.workers.length === 0 && (
                         <p>
                             Then start a peon, on any machine with a GPU, to take them: see <a href={workersTab}>Peons</a>.
@@ -264,7 +291,7 @@ function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; 
     );
 }
 
-function MembersTab({ pool, names, now }: { pool: Pool; names: PoolNames; now: number }) {
+function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: PoolNames; now: number; newQuestGiver: ComponentChildren }) {
     const me = useMe();
     const owns = me.role === "admin" || pool.ownerAccountId === me.account?.id;
     const [accountId, setAccountId] = useState("");
@@ -340,6 +367,7 @@ function MembersTab({ pool, names, now }: { pool: Pool; names: PoolNames; now: n
                         </div>
                     ))}
                 </div>
+                {newQuestGiver}
             </Section>
 
             <Section title="This tAIvern">

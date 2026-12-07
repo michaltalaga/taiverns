@@ -301,6 +301,10 @@ public interface IPlugin
   - A pass that runs out of memory anyway is its plugin's to handle (CONTEXT.md, decision 15).
 - **A peon never downloads tAIverns code.** Its plugins come with it, and updating them means updating the worker. The only native code it fetches is its plugins' engine builds, pinned by hash.
 - **The command:** `taiverns worker --server https://… --key … --pool … --plugin … [--no-watchdog]` connects the peon to each tAIvern it is given (`--pool` once for each), among those it has joined, turns on the plugins named (`--plugin` once for each), and waits for quests. `--cache` and `--cache-gb` say where model files go and how much disk they may take. `--ui-port` gives the peon's page another port than 8790, and `--no-ui` turns it off. The key may come from `TAIVERNS_KEY` instead. The worker is a .NET tool, so `taiverns` is its command once installed. The same command line adds models (`taiverns model add-hf`, `taiverns model add-local`), but with the owner's account key or one of the owner's quest giver keys, not the peon's ("Adding a model").
+- **Getting its key** (CONTEXT.md, decision 38). A peon's key needn't be copied to its machine; there are two ways for the machine to get one of its own, and either way the peon keeps the key, the server and its tAIverns in its folder in the user's profile, so that later `taiverns worker` alone starts it.
+  - **A join link,** for the user's own machine: the tAIvern's owner makes one on its Peons tab and runs `taiverns worker join https://…/#/join/<code>`. The code works once and expires after an hour. The peon trades it for a key in the link's maker's account, named after the machine, and serves that tAIvern. The code sits after the `#`, so a browser or a link preview that opens the link never sends it to the server, and only the peon's POST uses it up.
+  - **Pairing,** for any machine, another user's above all: `taiverns worker --server https://…` with no key shows a short code, which expires after 15 minutes, and the address of the dashboard's page that approves it. A signed-in user enters it, sees the machine's name and where it connects from, approves it and picks which of their own tAIverns it serves. The peon asks the server until the pairing is approved or expires, then receives its key, in the approver's account.
+  - A key made on the Keys page, given as `--key` or `TAIVERNS_KEY`, still starts a peon where nobody is at the machine: Docker, scripts.
 - **Stopping it is pulling the plug.** Its connections drop and its quest is not reported: the lease brings the quest back for another peon. A graceful stop, which finishes the quest first, can come later.
 
 ### The peon's page
@@ -365,6 +369,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | For | Call |
 |---|---|
 | users | open a tAIvern: `/pools`; let peons and quest givers in, and offer their own peons to others' tAIverns (plan, step 3) |
+| | make and revoke a tAIvern's join links for peons, and approve a peon's pairing (CONTEXT.md, decision 38) |
 | | `GET`, `PUT`, `DELETE /pools/{pool}/store`: the owner's account key: the bucket connected as the tAIvern's store, never with its secret |
 | | `GET /me`: who a key is, and its account's tAIverns |
 | | `GET /pools/{pool}/keys`: the tAIvern's quest givers and peons, by name |
@@ -374,6 +379,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end |
 | | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect) |
 | the owner, and the owner's quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
+| a peon's machine, with no key yet | trade a join link's code for a key; ask for a pairing, then ask until it is approved or expires, which are the only calls that need no key |
 | peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
 | admins | accounts and keys; and everything an owner can, in every tAIvern |
@@ -382,7 +388,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 - **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 33).
   - A user opens a tAIvern and owns it.
   - Each of a user's quest givers has its own key, which posts to one tAIvern: its own owner's, or another's that lets it in.
-  - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed.
+  - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed. The key reaches the peon's machine through a join link or pairing, not by being copied there ("The peon", "Getting its key").
   - A user manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns and lets peons and quest givers in, reads their boards and cancels the user's own quests, but neither posts quests nor runs them. The dashboard uses it until users sign in.
   - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot (principle 7). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
   - Admins have admin keys. The first is a secret of the Cloudflare Worker (`ADMIN_KEY`), and it makes the accounts.
@@ -394,7 +400,8 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - its models: each name, the version it points at, its files and where they come from, and the older versions, which the owner can point the name back at;
   - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
-  - the user's keys, made and revoked there, with a new key's secret shown once;
+  - the user's keys, made and revoked there, with a new key's secret shown once; a tAIvern's owner also makes its quest givers' keys on its page;
+  - a tAIvern's join links for peons, and the page that approves a peon's pairing;
   - for admins, the users, each made with a first key.
 
   What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.
@@ -556,7 +563,7 @@ What the maintainer sets up, outside the repository:
    - **The dashboard, moved up from step 6** (CONTEXT.md, decision 23), before the worker and the client, so that what the server holds can be seen.
    - **1c, the `stable-diffusion-cpp` plugin:** the existing engine moved behind `IPlugin`, with the model's path in the peon's local config, and what it needs around it: the watchdog that restarts a crashed peon, and finding the machine's GPUs. Done when an `image.edit` quest from a test program comes back with the edited image.
 2. **Files and models by hash.** Presigned links and uploads in parts, each tAIvern's store (an S3-compatible bucket its owner connects, CONTEXT.md, decision 36), each tAIvern's models with their versions, adding models from a hub or from local disk, and the peon's cache and downloads.
-3. **Who is in a tAIvern** (CONTEXT.md, decision 33). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it.
+3. **Who is in a tAIvern** (CONTEXT.md, decision 33). Users own tAIverns; peons and quest givers join them, one key at a time, with both sides' consent: a peon's owner offers it and the tAIvern's owner accepts, or the tAIvern's owner invites a quest giver or a peon and its owner accepts. It replaces members, and joining public tAIverns, with the API and the dashboard's pages for it. A peon gets its key from a one-time join link or by pairing (CONTEXT.md, decision 38), which needs nothing else of this step and may come first.
 4. **Direct transfer** (CONTEXT.md, decisions 34 and 36). Inputs and loot peer to peer over WebRTC, introduced by the server over the connections already open, with Cloudflare's public STUN server and no TURN relay; the path taken recorded on each attempt; the tAIvern's store when no direct path can be made and it has one; the peon keeping loot until it is collected. With it, the server's own bucket, kept for tAIverns that connected none, goes.
 5. **Progress, cancel, priority.** Progress to the quest giver over a WebSocket, cancel through the peon's WebSocket, and interactive quests before batch ones.
 6. **The first projects move over.**
@@ -575,6 +582,7 @@ What the maintainer sets up, outside the repository:
 - **Gold and XP across tAIverns.** Whether a user's gold and XP count across all tAIverns or in each one. Proposed: XP follows the user everywhere but is earned only for checked work, which means public tAIverns; gold is kept per tAIvern, so gold earned among friends can't buy priority among strangers. Also whether guilds are still needed, now that a team can open a tAIvern of its own.
 - **Signing in.** How users sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a user's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
 - **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. To settle with step 3, and again before public tAIverns open.
+- **Which tAIverns a peon serves.** A peon started from a join link or by pairing keeps, with its key, the tAIverns it was given then. Whether it learns from the server which tAIverns its key has joined, so that `--pool` goes and a tAIvern it joins later needs no new command, is to be settled with step 3.
 - **A tAIvern's own model files without a store.** A model whose files are only on one machine goes up to the tAIvern's store today. Without one, whether a peon fetches them from another peon, or from the machine that has them, peer to peer like quest files, is to be settled with direct transfer.
 - **The peon's page in a container.** In Docker, localhost is the container's own, so the page can't be reached from the host. To settle when the image `taiverns/worker` is built: whether the page can be given another address there, behind a key since it shows quests' inputs, or stays off in the image.
 - **Removing models and files.** Model versions are never removed, so that old quests can be replayed, and nothing deletes files yet. Whether an owner can remove a version, and when files that nothing names any more are deleted (loot after its TTL, inputs once their quests end, model files once no version names them), is to be settled before storage grows.
