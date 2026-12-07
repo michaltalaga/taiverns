@@ -5,12 +5,26 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- A release takes its version from its tag: `-p:Version=1.2.3` (.github/workflows/release.yml). -->
     <Version>0.0.0</Version>
+  </PropertyGroup>
+
+  <!-- What the packages say of themselves on nuget.org (CONTEXT.md, decision 40). Projects that aren't published set IsPackable to false. -->
+  <PropertyGroup>
     <Authors>the tAIverns contributors</Authors>
     <Copyright>Copyright (c) the tAIverns contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <!-- The repository's objects are named by sha256, which the SDK's git reader (for Source Link) can't open. -->
-    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
-    <EnableSourceLink>false</EnableSourceLink>
+    <PackageTags>taiverns;ai;queue;jobs;gpu;worker;inference</PackageTags>
+    <!-- Source Link: the repository's address and the commit go into each package, and the debugger fetches the sources from them. -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <!-- The symbols go to nuget.org beside each package, as a .snupkg. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <!-- On CI, the paths in the builds are the repository's, not the runner's, so that a build can be made again byte for byte. -->
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
 </Project>

@@ -10,6 +10,10 @@ test("a change to the docs alone runs nothing", () => {
     assert.deepEqual(running(planOf(["DESIGN.md", "CONTEXT.md", "LICENSE", ".gitignore"])), []);
 });
 
+test("the nightly check and the release, which CI doesn't run, run nothing", () => {
+    assert.deepEqual(running(planOf([".github/workflows/full.yml", ".github/workflows/release.yml"])), []);
+});
+
 test("nothing changed runs nothing", () => {
     assert.deepEqual(running(planOf([])), []);
 });

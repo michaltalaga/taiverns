@@ -38,8 +38,8 @@ const RULES = [
     [/^dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
     [/^dotnet\//, ["dotnet", "contract"]],
-    // Read by people, or by the nightly check alone, which runs everything anyway.
-    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/full\.yml$/, []],
+    // Read by people, or by the nightly check and the release alone, which run everything anyway.
+    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release)\.yml$/, []],
 ];
 
 const everything = why => ({ ...Object.fromEntries(ALL.map(part => [part, true])), why });
