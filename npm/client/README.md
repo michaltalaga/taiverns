@@ -12,7 +12,7 @@ In code everything has its plain name: a tAIvern is a pool, a quest is a job, a 
 npm install @taiverns/client
 ```
 
-It needs Node 22 or newer, and nothing else: no dependencies. It is ESM with types, and CommonJS too.
+It needs Node 26 or newer, and nothing else: no dependencies. It is ESM with types, and CommonJS too.
 
 You need the address of the server, the id of a pool, and a key of that pool for a quest giver (a client key). The owner of the pool makes one on the pool's page in the dashboard.
 

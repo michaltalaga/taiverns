@@ -30,7 +30,7 @@ export function json(body: unknown, status = 200, headers: Record<string, string
 }
 
 /** Made-up bytes, different for each seed. */
-export function bytesOf(size: number, seed = 1): Uint8Array {
+export function bytesOf(size: number, seed = 1): Uint8Array<ArrayBuffer> {
     const bytes = new Uint8Array(size);
     for (let index = 0; index < size; index++) bytes[index] = (index * 31 + seed * 7 + (index >> 8)) & 0xff;
     return bytes;

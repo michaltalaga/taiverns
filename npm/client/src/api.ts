@@ -84,7 +84,7 @@ export class Api {
     /** Opens a WebSocket to the server, with the key, once it is open. Its messages are kept from the start, so none is missed. */
     async connect(path: string, signal: AbortSignal | undefined): Promise<Messages> {
         const WebSocket = this.WebSocket ?? (globalThis.WebSocket as unknown as WebSocketConstructor | undefined);
-        if (WebSocket === undefined) throw new Error("This runtime has no WebSocket: run on Node 22 or newer, or give the client one that takes headers (its WebSocket option).");
+        if (WebSocket === undefined) throw new Error("This runtime has no WebSocket: run on Node 26 or newer, or give the client one that takes headers (its WebSocket option).");
         const url = this.url(path);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         signal?.throwIfAborted();

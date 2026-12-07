@@ -40,7 +40,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "publishConfig": {
     "access": "public"
@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@taiverns/shared": "0.0.0",
-    "@types/node": "22.20.7",
+    "@types/node": "26.6.11",
     "tsdown": "0.23.8",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
