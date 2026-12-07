@@ -1,7 +1,7 @@
 name: Node, the npm packages, and .NET
 description: >-
-  Node, and the repository's node_modules (all its npm workspaces) as its lock file has them: from a cache of the folder itself where there
-  is one, else by `npm ci`. With `dotnet` "true", also the .NET 10 and .NET 11 SDKs and the NuGet packages. Not from a cache where `fresh`
+  Node 26, and the repository's node_modules (all its npm workspaces) as its lock file has them: from a cache of the folders themselves where
+  there is one, else by `npm ci`. With `dotnet` "true", also the .NET 10 and .NET 11 SDKs and the NuGet packages. Not from a cache where `fresh`
   is "true": the nightly check installs everything anew, so that a lock file npm refuses, or a package gone, is found within a day.
 
 inputs:
@@ -15,15 +15,21 @@ inputs:
 runs:
   using: composite
   steps:
+    # The one Node everything runs on: the checks, the builds, the release, and what @taiverns/client asks of its users.
     - uses: actions/setup-node@v7
       with:
-        node-version: 24
+        node-version: 26
+    # A workspace's own node_modules too: where it needs another version of a package than the top's, npm puts that there, and a cache
+    # without it would quietly hand the workspace the top's version.
     - id: cache
       if: inputs.fresh != 'true'
       uses: actions/cache/restore@v6
       with:
-        path: node_modules
-        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json') }}
+        path: |
+          node_modules
+          */node_modules
+          npm/*/node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: npm ci --no-audit --no-fund
@@ -33,7 +39,10 @@ runs:
       continue-on-error: true
       uses: actions/cache/save@v6
       with:
-        path: node_modules
+        path: |
+          node_modules
+          */node_modules
+          npm/*/node_modules
         key: ${{ steps.cache.outputs.cache-primary-key }}
 
     # The .NET 11 SDK builds everything, the client's net11.0 too, which an older SDK leaves out; the .NET 10 runtime, which comes with the
