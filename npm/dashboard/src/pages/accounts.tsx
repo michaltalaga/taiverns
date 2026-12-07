@@ -1,16 +1,15 @@
-// For admins: the server's users, and making a new one with a first key to open the dashboard with.
+// For admins: the server's users, and making a new one with a first key to open the dashboard with. No one else is
+// shown this page (`opens`, in router.ts).
 
 import type { CreatedKey } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
-import { Empty, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
-import { useMe } from "../context";
+import { ErrorNote, Loading, PageHeader, Section } from "../components/ui";
 import { ago, shortId } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { CreatedNotice } from "./keys";
 
 export function AccountsPage() {
-    const me = useMe();
     const now = useNow();
     const accounts = useLoad(() => api.accounts(), []);
     const [name, setName] = useState("");
@@ -23,14 +22,6 @@ export function AccountsPage() {
         await accounts.refresh();
     });
 
-    if (me.role !== "admin") {
-        return (
-            <main class="page">
-                <PageHeader title="Users" />
-                <Empty title="Only an admin makes users." />
-            </main>
-        );
-    }
     return (
         <main class="page">
             <PageHeader title="Users">
