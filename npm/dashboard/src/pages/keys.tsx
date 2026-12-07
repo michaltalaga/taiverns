@@ -2,7 +2,7 @@
 // its quest givers' keys with the same form, and shows the new key the same way.
 
 import type { CreatedKey, Key, Pool } from "@taiverns/shared";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
@@ -190,8 +190,12 @@ export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [
 
 /** A new key's secret, shown this once: the server keeps only its hash. */
 export function CreatedNotice({ created, poolName, onDone }: { created: CreatedKey; poolName: string | null; onDone: () => void }) {
+    // It shows above the page's content, which may be scrolled far below it, as on a tAIvern's Members tab. Centred, so
+    // that the sticky top bar hides none of it.
+    const notice = useRef<HTMLDivElement>(null);
+    useEffect(() => notice.current?.scrollIntoView({ block: "center", behavior: "smooth" }), [created.id]);
     return (
-        <div class="card callout callout-good created" role="status">
+        <div ref={notice} class="card callout callout-good created" role="status">
             <h2>{created.name} is ready</h2>
             <p>
                 Copy the key now: it is shown only this once. Lost, it can't be read again; revoke it and make another.
