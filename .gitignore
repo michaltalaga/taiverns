@@ -1,9 +1,10 @@
 # Private to the owner's machine: where their other projects are, their machine, their ways. Never committed: this repository is public.
 CLAUDE.local.md
 .claude/settings.local.json
-# npm, the dashboard's build, and wrangler's local state and secrets for `wrangler dev`.
+# npm, the builds of the dashboard and the client, and wrangler's local state and secrets for `wrangler dev`.
 node_modules/
 npm/dashboard/dist/
+npm/client/dist/
 .wrangler/
 .dev.vars
 # .NET's builds and test results.

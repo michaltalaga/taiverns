@@ -19,20 +19,24 @@ test("nothing changed runs nothing", () => {
 });
 
 test("a change to the shared types runs everything that uses them", () => {
-    assert.deepEqual(running(planOf(["npm/shared/src/index.ts"])), ["shared", "server", "dashboard", "contract"]);
+    assert.deepEqual(running(planOf(["npm/shared/src/index.ts"])), ["shared", "server", "dashboard", "client", "contract"]);
 });
 
 test("the lock file counts as shared by every npm part", () => {
     assert.deepEqual(running(planOf(["package-lock.json"])), running(planOf(["npm/shared/src/index.ts"])));
 });
 
-test("the server's code runs the server and the contract tests, its tests the server alone", () => {
-    assert.deepEqual(running(planOf(["server/src/board.ts"])), ["server", "contract"]);
+test("the server's code runs the server and both sets of contract tests, its tests the server alone", () => {
+    assert.deepEqual(running(planOf(["server/src/board.ts"])), ["server", "client", "contract"]);
     assert.deepEqual(running(planOf(["server/test/jobs.test.ts"])), ["server"]);
 });
 
 test("the dashboard runs the dashboard alone", () => {
     assert.deepEqual(running(planOf(["npm/dashboard/src/app.tsx"])), ["dashboard"]);
+});
+
+test("the npm client runs the npm client alone", () => {
+    assert.deepEqual(running(planOf(["npm/client/src/client.ts", "npm/client/test/contract/jobs.test.ts", "npm/client/package.json"])), ["client"]);
 });
 
 test(".NET's code runs .NET and the contract tests; each set of tests runs itself", () => {
