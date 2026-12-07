@@ -1,8 +1,8 @@
 name: CI
 
 # Checks what a push or a pull request could have broken, and nothing else: scripts/ci/plan.mjs says what that is, and the run's page says
-# why. What passes on main goes live (the last job). Everything runs every night (full.yml), and by hand here (Actions → CI → Run
-# workflow).
+# why. What passes on main goes live, and is released (the last job). Everything runs every night (full.yml), and by hand here (Actions →
+# CI → Run workflow).
 #
 # There is no `paths:` filter on purpose: GitHub reads only the first files of a push for it, and the plan says more than it can.
 #
@@ -182,8 +182,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: dotnet test tests/Taiverns.ContractTests -p:ClientTargetFramework=netstandard2.0
 
-  # Cloudflare is to deploy the branch `live`, which only this job moves: what is there has passed every check its change needed. A new job
-  # that should hold a deploy back is added here twice: to `needs`, and to the condition.
+  # Cloudflare is to deploy the branch `live`, which only this job moves: what is there has passed every check its change needed. Then it
+  # starts the release of live. A new job that should hold a deploy back is added here twice: to `needs`, and to the condition.
   live:
     name: Move live
     needs: [plan, shared, server, dashboard, client, dotnet, contract]
@@ -200,28 +200,45 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Move the branch live to this commit
+        id: move
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
-        # Forwards only, and never by force: an older commit, checked again, leaves a newer one live.
+        # Forwards only, and never by force: an older commit, checked again, leaves a newer one live, which its own run releases.
         run: |
           if ! gh api "repos/$REPO/branches/live" --silent 2> error.txt; then
             grep -q "HTTP 404" error.txt || { cat error.txt; exit 1; }
             gh api "repos/$REPO/git/refs" -f ref=refs/heads/live -f sha="$COMMIT" --silent
             echo "The branch live is new, at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "release=true" >> "$GITHUB_OUTPUT"
             exit
           fi
           standing=$(gh api "repos/$REPO/compare/live...$COMMIT?per_page=1" --jq .status)
           case "$standing" in
             ahead)
               gh api -X PATCH "repos/$REPO/git/refs/heads/live" -f sha="$COMMIT" -F force=false --silent
-              echo "live is now at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY" ;;
-            identical | behind)
-              echo "live already holds $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY" ;;
+              echo "live is now at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "release=true" >> "$GITHUB_OUTPUT" ;;
+            identical)
+              echo "live is at $COMMIT already." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "release=true" >> "$GITHUB_OUTPUT" ;;
+            behind)
+              echo "live holds $COMMIT already, and newer commits." | tee -a "$GITHUB_STEP_SUMMARY" ;;
             *)
               echo "::error::live holds commits that main does not, so it was not moved. Bring them into main, or move live back by hand (DESIGN.md, \"CI\")."
               exit 1 ;;
           esac
+      # What live now holds is released (release.yml), where something published changed. A push made with this run's token starts no
+      # workflow, but a dispatch does, so the release is started here. Started again on a commit it has released, it releases nothing.
+      - name: Release what is live
+        if: steps.move.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run release.yml --repo "$REPO" --ref live
+          echo "The release of live is started: https://github.com/$REPO/actions/workflows/release.yml" | tee -a "$GITHUB_STEP_SUMMARY"
