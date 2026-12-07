@@ -89,7 +89,7 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                 )}
                 {me.role === "admin" && (
                     <a href={href({ page: "accounts" })} aria-current={current("accounts")}>
-                        Patrons
+                        Users
                     </a>
                 )}
             </nav>

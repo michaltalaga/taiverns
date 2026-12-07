@@ -1,4 +1,4 @@
-// A walk through one job, against a running server: a patron opens a pool, posts a job to it, connects a fake peon
+// A walk through one job, against a running server: a user opens a pool, posts a job to it, connects a fake peon
 // over the WebSocket, gets offered the job, sends a heartbeat, reports it done, and reads the result. It also uploads
 // an input and an output file by hash to the pool, and follows the job as its quest giver.
 //
@@ -68,12 +68,12 @@ async function expectMessage(connection, type) {
     return message;
 }
 
-step(`An admin makes a patron's account and its own key (${server})`);
-const account = await call("POST", "/accounts", adminKey, { name: "walk-through patron" });
-const own = await call("POST", `/accounts/${account.id}/keys`, adminKey, { role: "account", name: "walk-through patron's own key" });
+step(`An admin makes a user's account and its own key (${server})`);
+const account = await call("POST", "/accounts", adminKey, { name: "walk-through user" });
+const own = await call("POST", `/accounts/${account.id}/keys`, adminKey, { role: "account", name: "walk-through user's own key" });
 console.log(`account ${account.id}, its own key ${own.id}`);
 
-step("The patron opens a private pool, and makes a quest giver's key for it and a peon's key");
+step("The user opens a private pool, and makes a quest giver's key for it and a peon's key");
 const opened = await call("POST", "/pools", own.secret, { name: "walk-through pool" });
 const pool = `/pools/${opened.id}`;
 const client = await call("POST", `/accounts/${account.id}/keys`, own.secret, { role: "client", name: "walk-through quest giver", pool: opened.id });
@@ -128,7 +128,7 @@ console.log(JSON.stringify({ state: result.state, result: result.result, attempt
 const downloaded = await fetch(`${server}${pool}/files/${result.result.files[0]}`, { headers: { Authorization: `Bearer ${client.secret}` } });
 console.log(`output file: ${JSON.stringify(await downloaded.text())}`);
 
-step("Another patron's key can't see the pool's job");
+step("Another user's key can't see the pool's job");
 const stranger = await call("POST", "/accounts", adminKey, { name: "walk-through stranger" });
 const strangerOwn = await call("POST", `/accounts/${stranger.id}/keys`, adminKey, { role: "account", name: "the stranger's own key" });
 const hidden = await fetch(`${server}${pool}/jobs/${posted.id}`, { headers: { Authorization: `Bearer ${strangerOwn.secret}` } });

@@ -1,6 +1,6 @@
-// The wire types of tAIverns' API: what quest givers, peons, patrons and admins send to the server and get back.
+// The wire types of tAIverns' API: what quest givers, peons, users and admins send to the server and get back.
 // The server and @taiverns/client share them; the server's code is the reference for the protocol (CONTEXT.md, decision 20).
-// Plain words throughout: a tAIvern is a Pool, a quest is a Job, a peon is a Worker, a patron is an Account (CONTEXT.md, decisions 17 and 22).
+// Plain words throughout: a tAIvern is a Pool, a quest is a Job, a peon is a Worker, a user is an Account (CONTEXT.md, decisions 17, 22 and 33).
 // Jobs, models, files and workers' connections are under their pool: /pools/{pool}/jobs, /pools/{pool}/models,
 // /pools/{pool}/files, /pools/{pool}/workers/connect.
 
@@ -39,12 +39,12 @@ export type ErrorCode =
  * What a key may do:
  * - client: post and follow jobs in its one pool (a quest giver);
  * - worker: run jobs in the pools its account belongs to (a peon), connecting to each pool it serves;
- * - account: act for its account (a patron): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs;
+ * - account: act for its account (a user): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs;
  * - admin: all of that, for any account.
  */
 export type Role = "client" | "worker" | "account" | "admin";
 
-/** A patron. `POST /accounts` and `GET /accounts`, for admins. */
+/** A user's account. `POST /accounts` and `GET /accounts`, for admins. */
 export interface Account {
     id: string;
     name: string;
@@ -80,7 +80,7 @@ export interface CreatedKey extends Key {
     secret: string;
 }
 
-/** A tAIvern: a group of patrons who share their jobs and their workers. Private (members only, added by its owner) or public (anyone may join). */
+/** A tAIvern: a group of users who share their jobs and their workers. Private (members only, added by its owner) or public (anyone may join). */
 export interface Pool {
     id: string;
     name: string;
@@ -107,7 +107,7 @@ export interface Member {
 }
 
 /**
- * `GET /me`, with any key: who the key is. The dashboard asks this first. Until patrons sign in (DESIGN.md, open
+ * `GET /me`, with any key: who the key is. The dashboard asks this first. Until users sign in (DESIGN.md, open
  * questions), the dashboard holds an account key; a signed-in session will answer the same way.
  */
 export interface Me {

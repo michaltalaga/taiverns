@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
-  "description": "tAIverns' dashboard: what patrons see of their tAIverns, served as static files by the Cloudflare Worker. Not published.",
+  "description": "tAIverns' dashboard: what users see of their tAIverns, served as static files by the Cloudflare Worker. Not published.",
   "type": "module",
   "scripts": {
     "dev": "vite",

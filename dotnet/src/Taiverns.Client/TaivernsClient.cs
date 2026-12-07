@@ -55,7 +55,7 @@ public sealed class TaivernsClient : IDisposable
     public Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation = default) => api.DownloadAsync(sha256, destination, cancellation);
 
     // -----------------------------------------------------------------------------------------------------------------
-    // The pool's models. Any key of the pool's patrons reads and adds them: an agent finds it needs a model and adds it.
+    // The pool's models. Any key of the pool's members reads and adds them: an agent finds it needs a model and adds it.
 
     public Task<IReadOnlyList<Model>> ListModelsAsync(CancellationToken cancellation = default) => api.SendAsync<IReadOnlyList<Model>>(HttpMethod.Get, api.PoolPath("/models"), null, cancellation);
 

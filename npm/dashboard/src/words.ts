@@ -34,7 +34,7 @@ export const outcomes: Record<AttemptOutcome, { label: string; tone: Tone }> = {
 export const roles: Record<Role, { label: string; plural: string; meaning: string }> = {
     worker: { label: "Peon key", plural: "Peon keys", meaning: "A peon (the program that runs quests, on a machine with a GPU) uses it to take quests in your tAIverns." },
     client: { label: "Quest giver key", plural: "Quest giver keys", meaning: "An app or project uses it to post quests to one tAIvern and collect the loot." },
-    account: { label: "Patron key", plural: "Patron keys", meaning: "Acts for you: manages your keys and tAIverns, and opens this dashboard." },
+    account: { label: "Account key", plural: "Account keys", meaning: "Acts for you: manages your keys and tAIverns, and opens this dashboard." },
     admin: { label: "Admin key", plural: "Admin keys", meaning: "Reaches everything on this server." },
 };
 

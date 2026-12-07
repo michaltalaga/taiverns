@@ -4,7 +4,7 @@
 import type { ConnectStoreRequest, ErrorResponse, PoolStore, UploadResponse } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { FakeS3 } from "./fake-s3";
-import { addMember, adminKey, callJson, expectJson, newPatron, sha256Of, useStoreFetch } from "./helpers";
+import { addMember, adminKey, callJson, expectJson, newUser, sha256Of, useStoreFetch } from "./helpers";
 
 function connection(fake: FakeS3): ConnectStoreRequest {
     const { endpoint, bucket, accessKeyId, secretAccessKey, region } = fake.credentials;
@@ -13,7 +13,7 @@ function connection(fake: FakeS3): ConnectStoreRequest {
 
 describe("a pool's store", () => {
     it("connects a bucket once it took an object and gave it back, and shows it without its secret", async () => {
-        const owner = await newPatron();
+        const owner = await newUser();
         const fake = new FakeS3();
         await useStoreFetch(owner.pool.id, fake.fetch);
         const store = `/pools/${owner.pool.id}/store`;
@@ -34,7 +34,7 @@ describe("a pool's store", () => {
     });
 
     it("saves nothing when the bucket refuses, can't be reached, or isn't named right", async () => {
-        const owner = await newPatron();
+        const owner = await newUser();
         const fake = new FakeS3();
         await useStoreFetch(owner.pool.id, fake.fetch);
         const store = `/pools/${owner.pool.id}/store`;
@@ -55,9 +55,9 @@ describe("a pool's store", () => {
     });
 
     it("is seen and changed only by the owner's own account key, or an admin", async () => {
-        const owner = await newPatron("the owner");
-        const fellow = await newPatron("a member");
-        const stranger = await newPatron("a stranger");
+        const owner = await newUser("the owner");
+        const fellow = await newUser("a member");
+        const stranger = await newUser("a stranger");
         await addMember(owner, owner.pool.id, fellow);
         const fake = new FakeS3();
         await useStoreFetch(owner.pool.id, fake.fetch);
@@ -74,7 +74,7 @@ describe("a pool's store", () => {
     });
 
     it("is where the pool's files go once connected, and the server's own bucket once disconnected", async () => {
-        const owner = await newPatron();
+        const owner = await newUser();
         const fake = new FakeS3();
         await useStoreFetch(owner.pool.id, fake.fetch);
         const store = `/pools/${owner.pool.id}/store`;

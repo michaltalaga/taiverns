@@ -23,18 +23,18 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         timeout.Dispose();
     }
 
-    private async Task<RunningWorker> StartWorkerAsync(Patron patron, params string[] pools)
+    private async Task<RunningWorker> StartWorkerAsync(User user, params string[] pools)
     {
-        var worker = await patron.StartWorkerAsync(pools);
+        var worker = await user.StartWorkerAsync(pools);
         workers.Add(worker);
         return worker;
     }
 
-    private async Task<(Patron Patron, string Pool, TaivernsClient Client)> NewPoolAsync(string name)
+    private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name)
     {
-        var patron = await server.NewPatronAsync($"{name}'s patron");
-        var pool = await patron.OpenPoolAsync(name);
-        return (patron, pool, await patron.NewClientAsync(pool));
+        var user = await server.NewUserAsync($"{name}'s owner");
+        var pool = await user.OpenPoolAsync(name);
+        return (user, pool, await user.NewClientAsync(pool));
     }
 
     /// <summary>A model of the pool for the test plugin, with one small made-up file uploaded to the pool's store.</summary>
@@ -50,8 +50,8 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_job_goes_to_the_worker_and_its_loot_comes_back()
     {
-        var (patron, pool, client) = await NewPoolAsync("one job");
-        var worker = await StartWorkerAsync(patron, pool);
+        var (user, pool, client) = await NewPoolAsync("one job");
+        var worker = await StartWorkerAsync(user, pool);
         var bytes = "an input picture, in bytes"u8.ToArray();
         var picture = new FileInfo(Path.GetTempFileName());
         await File.WriteAllBytesAsync(picture.FullName, bytes, Cancellation);
@@ -82,9 +82,9 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_worker_shows_the_job_in_hand_and_its_progress_then_how_it_ended()
     {
-        var (patron, pool, client) = await NewPoolAsync("status");
+        var (user, pool, client) = await NewPoolAsync("status");
         var heard = new RecordingSink();
-        var worker = await patron.StartWorkerWithStatusAsync(heard, pool);
+        var worker = await user.StartWorkerWithStatusAsync(heard, pool);
         workers.Add(worker);
         var model = await AddTestModelAsync(client);
 
@@ -113,9 +113,9 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_job_its_quest_giver_cancels_ends_as_stopped_on_the_worker()
     {
-        var (patron, pool, client) = await NewPoolAsync("stopped");
+        var (user, pool, client) = await NewPoolAsync("stopped");
         var heard = new RecordingSink();
-        var worker = await patron.StartWorkerWithStatusAsync(heard, pool);
+        var worker = await user.StartWorkerWithStatusAsync(heard, pool);
         workers.Add(worker);
 
         var job = await client.PostAsync(TestPlugin.Kind, new { steps = 50, stepMs = 200 }, [], cancellation: Cancellation);
@@ -141,8 +141,8 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_model_already_loaded_is_not_loaded_again()
     {
-        var (patron, pool, client) = await NewPoolAsync("one model");
-        var worker = await StartWorkerAsync(patron, pool);
+        var (user, pool, client) = await NewPoolAsync("one model");
+        var worker = await StartWorkerAsync(user, pool);
         var model = await AddTestModelAsync(client);
 
         await (await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: model.Name), Cancellation)).ResultAsync(Cancellation);
@@ -155,8 +155,8 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_plugin_failure_is_final()
     {
-        var (patron, pool, client) = await NewPoolAsync("a failure");
-        await StartWorkerAsync(patron, pool);
+        var (user, pool, client) = await NewPoolAsync("a failure");
+        await StartWorkerAsync(user, pool);
 
         var raised = new JobError("emptyPrompt", "the prompt is empty", Retryable: false);
 
@@ -171,8 +171,8 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_retryable_failure_is_tried_again_up_to_its_attempts()
     {
-        var (patron, pool, client) = await NewPoolAsync("retries");
-        await StartWorkerAsync(patron, pool);
+        var (user, pool, client) = await NewPoolAsync("retries");
+        await StartWorkerAsync(user, pool);
 
         var raised = new JobError("outOfMemory", "the GPU ran out of memory", Retryable: true);
         var attempts = 2;
@@ -187,8 +187,8 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_cancelled_job_stops_its_worker_which_takes_the_next()
     {
-        var (patron, pool, client) = await NewPoolAsync("a cancel");
-        var worker = await StartWorkerAsync(patron, pool);
+        var (user, pool, client) = await NewPoolAsync("a cancel");
+        var worker = await StartWorkerAsync(user, pool);
 
         var job = await client.PostAsync(TestPlugin.Kind, new { steps = 100, stepMs = 200 }, [], null, Cancellation);
         await foreach (var _ in job.ProgressAsync(Cancellation)) break;
@@ -205,14 +205,14 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_job_whose_worker_is_killed_comes_back_to_another()
     {
-        var (patron, pool, client) = await NewPoolAsync("a killed peon");
-        var first = await StartWorkerAsync(patron, pool);
+        var (user, pool, client) = await NewPoolAsync("a killed peon");
+        var first = await StartWorkerAsync(user, pool);
         var text = "survive";
         var job = await client.PostAsync(TestPlugin.Kind, new { text, steps = 10, stepMs = 300 }, [], null, Cancellation);
         await foreach (var _ in job.ProgressAsync(Cancellation)) break;
 
         await first.KillAsync();
-        var second = await StartWorkerAsync(patron, pool);
+        var second = await StartWorkerAsync(user, pool);
         var result = await job.ResultAsync(Cancellation);
 
         Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
@@ -224,10 +224,10 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_worker_serving_two_pools_runs_one_job_at_a_time()
     {
-        var (patron, first, firstClient) = await NewPoolAsync("the first of two");
-        var second = await patron.OpenPoolAsync("the second of two");
-        var secondClient = await patron.NewClientAsync(second);
-        var worker = await StartWorkerAsync(patron, first, second);
+        var (user, first, firstClient) = await NewPoolAsync("the first of two");
+        var second = await user.OpenPoolAsync("the second of two");
+        var secondClient = await user.NewClientAsync(second);
+        var worker = await StartWorkerAsync(user, first, second);
 
         var jobs = new List<PostedJob>();
         var rounds = 3;
@@ -246,7 +246,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_key_cannot_reach_another_pools_jobs_or_files()
     {
-        var (patron, pool, client) = await NewPoolAsync("kept to itself");
+        var (user, pool, client) = await NewPoolAsync("kept to itself");
         var (stranger, strangersPool, strangersClient) = await NewPoolAsync("the stranger's");
         var picture = new FileInfo(Path.GetTempFileName());
         await File.WriteAllBytesAsync(picture.FullName, "a private picture"u8.ToArray(), Cancellation);

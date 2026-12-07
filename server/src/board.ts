@@ -92,7 +92,7 @@ export class Board {
     /** A client key cancels its own account's jobs, and so does an account key, which sees the others too; an admin cancels any. */
     async cancelJob(principal: Principal, jobId: string): Promise<Job> {
         const job = await this.visibleJob(principal, jobId);
-        if (principal.role === "account" && job.accountId !== principal.accountId) throw new BoardError("forbidden", "A patron cancels only their own account's jobs.");
+        if (principal.role === "account" && job.accountId !== principal.accountId) throw new BoardError("forbidden", "An account key cancels only its own account's jobs.");
         if (job.state === "cancelled") return this.view(job);
         if (job.state === "succeeded" || job.state === "failed") throw new BoardError("conflict", `The job already ${job.state}.`);
         if (job.workerId !== null) {

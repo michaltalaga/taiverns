@@ -1,4 +1,4 @@
-// Who is using the dashboard. Patrons will sign in one day (DESIGN.md, open questions); until then the patron pastes
+// Who is using the dashboard. Users will sign in one day (DESIGN.md, open questions); until then the user pastes
 // an account key, which this browser keeps. Signing in will replace what is kept here, not the calls that use it:
 // everything else asks this module for the Authorization header.
 

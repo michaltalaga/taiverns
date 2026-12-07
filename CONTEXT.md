@@ -192,21 +192,21 @@ Each was met in practice before tAIverns was thought of:
     - **How:**
       - Each tAIvern's board is a Durable Object of its own, so a busy tAIvern doesn't slow the others. One more Durable Object, the directory, holds the accounts and keys, the list of tAIverns, and who belongs to which. Each tAIvern's models are on its board (decision 27); the directory held one model catalog for all tAIverns until then.
       - A quest is posted to one tAIvern, and only the peons that serve it can take it. A quest giver's key posts to one tAIvern.
-      - A peon's key belongs to its patron. The peon serves the tAIverns its patron chooses, among those the patron belongs to, and runs one quest at a time across all of them (decision 14).
+      - A peon's key belongs to a user. The peon serves the tAIverns that user chooses, among those they belong to, and runs one quest at a time across all of them (decision 14).
       - Files are stored once in R2, by hash, but whether a tAIvern has a file is answered for that tAIvern only, so nobody can probe another tAIvern's files. Model files are files like any other: a tAIvern's own model files are held by that tAIvern (decision 27; until then, model files and the catalog were to be shared by all tAIverns).
     - **The plain word, `pool`:** a pool of peons and the quests they share ("AI Pool" was turned down as the project's name for being plain, which is what a word in code should be). "Group" and "team" say only people, and "workspace" and "organization" say a company's account rather than shared machines.
     - **Open:** whether gold and XP count across tAIverns or in each one (DESIGN.md, open questions). Whether a tAIvern can keep a model to itself was open too, until decision 27 gave every tAIvern only its own.
 23. **The dashboard comes before the worker and the client**, as part of finishing the server's side. It was step 6 of the plan, after the first projects had moved over.
     - **Why:** the maintainer wants the server finished first, with a friendly dashboard that makes clear what is going on: a tAIvern, its peons, what waits and why. In their words: "dashboards first, so make it user-friendly".
-    - **Accounts from the start, signing in later:** "consider there will be users that log in, so you have to have an account. But don't implement the logging in." The dashboard opens as a patron (an account), never as a bare tAIvern. Until patrons sign in, it opens with the patron's account key, which the browser keeps. One module, `session.ts`, holds it, so signing in replaces only that. How patrons sign in is open (DESIGN.md, open questions). Cloudflare Access, which DESIGN.md had in front of the dashboard, is one way, but it needs the maintainer's Cloudflare account for every patron.
+    - **Accounts from the start, signing in later:** "consider there will be users that log in, so you have to have an account. But don't implement the logging in." The dashboard opens as a user (an account), never as a bare tAIvern. Until users sign in, it opens with the user's account key, which the browser keeps. One module, `session.ts`, holds it, so signing in replaces only that. How users sign in is open (DESIGN.md, open questions). Cloudflare Access, which DESIGN.md had in front of the dashboard, is one way, but it needs the maintainer's Cloudflare account for every user.
     - **What came with it:**
-      - **Reads for patrons:**
+      - **Reads for users:**
         - an account key reads its tAIverns' boards, pages of their quests and any of their quests;
-        - it cancels its own patron's quests;
+        - it cancels its own account's quests;
         - `GET /me` says who a key is;
-        - `GET /pools/{pool}/keys` names a tAIvern's peons and quest givers for its patrons;
-        - a member carries its patron's name.
-      - **Every patron of a tAIvern sees all its quests,** whoever posted them, with their input and loot. That was already so for its files (principle 7). A quest giver's key still sees only its own account's quests. What a public tAIvern's patrons should see of each other's quests is open.
+        - `GET /pools/{pool}/keys` names a tAIvern's peons and quest givers for its members;
+        - a member carries its user's name.
+      - **Every member of a tAIvern sees all its quests,** whoever posted them, with their input and loot. That was already so for its files (principle 7). A quest giver's key still sees only its own account's quests. What a public tAIvern's members should see of each other's quests is open.
       - **A queued quest says why it waits,** and its place in line, by the innkeeper's own matching: no peon online; none that runs its kind; none that meets its needs; or all busy. The quest giver sees it too.
       - **Each peon's activity:** working, idle, busy, connecting or offline. Also how its attempts ended, and their average time.
     - **How it is built:**
@@ -216,7 +216,7 @@ Each was met in practice before tAIverns was thought of:
     - **Weighed:**
       - React: the same model, but heavier;
       - no framework: more code for the same pages;
-      - a WebSocket for the board, as the quest givers have for a job (decision 18). It is left for when patrons sign in with a cookie. Until then, asking a Durable Object every few seconds costs little for a few patrons.
+      - a WebSocket for the board, as the quest givers have for a job (decision 18). It is left for when users sign in with a cookie. Until then, asking a Durable Object every few seconds costs little for a few users.
 24. **The docs record no progress.** What is built is what the code holds; `git log` says when.
     - **It replaces:** a status line in CLAUDE.md, a dated "Status" log at the end of this document, and "Built" notes under the steps of DESIGN.md's plan.
     - **Why:** they repeated the code and the history, they were the part most likely to fall out of step with the code, so work had to check the code anyway, and every change edited the same lines, so two branches open at once always conflicted there. In the maintainer's words: "the code itself is the status".

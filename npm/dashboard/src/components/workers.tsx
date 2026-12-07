@@ -19,7 +19,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                 <div>
                     <h3>{names.key(worker.id)}</h3>
                     <div class="muted small">
-                        {names.patron(worker.accountId)}'s peon{worker.version !== null && ` · version ${worker.version}`}
+                        {names.account(worker.accountId)}'s peon{worker.version !== null && ` · version ${worker.version}`}
                     </div>
                 </div>
                 <Status tone={activity.tone} label={activity.label} title={activity.meaning} pulse={worker.activity === "working"} />

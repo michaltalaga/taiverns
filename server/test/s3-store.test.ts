@@ -8,7 +8,7 @@ import type { FileStore } from "../src/file-store";
 import { type FileServices, fileKey, handleFiles } from "../src/files";
 import { probeStore, S3Store } from "../src/s3-store";
 import { FakeS3 } from "./fake-s3";
-import { expectJson, newPatron, origin, type Patron, poolObject, sha256Of } from "./helpers";
+import { expectJson, newUser, origin, type User, poolObject, sha256Of } from "./helpers";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const stream = (body: Uint8Array) => new Blob([body]).stream();
@@ -113,11 +113,11 @@ describe("probeStore", () => {
 
 describe("a pool's files in its own bucket", () => {
     /** The file routes over the fake bucket, as the Cloudflare Worker serves them once the pool's owner connected it. Uploads go in parts above 16 bytes, of 8. */
-    function routes(patron: Patron, fake: FakeS3, store?: () => Promise<FileStore>) {
+    function routes(user: User, fake: FakeS3, store?: () => Promise<FileStore>) {
         const services: FileServices = {
             store: store ?? (async () => new S3Store(fake.credentials, fake.fetch, now)),
             directory: env.DIRECTORY.get(env.DIRECTORY.idFromName("directory")),
-            pool: poolObject(patron.pool.id),
+            pool: poolObject(user.pool.id),
             overrides: { singleMaxBytes: 16, partBytes: 8 },
             now,
         };
@@ -128,38 +128,38 @@ describe("a pool's files in its own bucket", () => {
         };
     }
 
-    async function plan(send: ReturnType<typeof routes>, patron: Patron, body: Uint8Array): Promise<UploadResponse> {
-        const response = await send("POST", `/pools/${patron.pool.id}/files`, { key: patron.client.secret, body: JSON.stringify({ sha256: await sha256Of(body), size: body.length }) });
+    async function plan(send: ReturnType<typeof routes>, user: User, body: Uint8Array): Promise<UploadResponse> {
+        const response = await send("POST", `/pools/${user.pool.id}/files`, { key: user.client.secret, body: JSON.stringify({ sha256: await sha256Of(body), size: body.length }) });
         expect(response.status).toBe(200);
         return response.json();
     }
 
     it("hands out links to the bucket, and holds the file once the bytes are there", async () => {
-        const patron = await newPatron();
+        const user = await newUser();
         const fake = new FakeS3();
-        const send = routes(patron, fake);
+        const send = routes(user, fake);
         const body = bytes("a small file");
-        const { upload } = await plan(send, patron, body);
+        const { upload } = await plan(send, user, body);
         const [part] = upload!.parts;
         expect(new URL(part!.url).origin).toBe(fake.credentials.endpoint);
         expect((await send("POST", upload!.complete!.url)).status).toBe(400);
         expect((await fake.fetch(new Request(part!.url, { method: "PUT", headers: part!.headers, body }))).ok).toBe(true);
         expect((await send("POST", upload!.complete!.url)).status).toBe(201);
 
-        const file = `/pools/${patron.pool.id}/files/${await sha256Of(body)}`;
-        expect(new Uint8Array(await (await send("GET", file, { key: patron.worker.secret })).arrayBuffer())).toEqual(body);
-        const redirect = await send("GET", `${file}?redirect=1`, { key: patron.worker.secret });
+        const file = `/pools/${user.pool.id}/files/${await sha256Of(body)}`;
+        expect(new Uint8Array(await (await send("GET", file, { key: user.worker.secret })).arrayBuffer())).toEqual(body);
+        const redirect = await send("GET", `${file}?redirect=1`, { key: user.worker.secret });
         expect(redirect.status).toBe(302);
         expect(new Uint8Array(await (await fake.fetch(new Request(redirect.headers.get("Location")!))).arrayBuffer())).toEqual(body);
-        expect((await plan(send, patron, body)).exists).toBe(true);
+        expect((await plan(send, user, body)).exists).toBe(true);
     });
 
     it("uploads a bigger file in parts, straight to the bucket", async () => {
-        const patron = await newPatron();
+        const user = await newUser();
         const fake = new FakeS3();
-        const send = routes(patron, fake);
+        const send = routes(user, fake);
         const body = bytes("a file bigger than one part of eight bytes");
-        const { upload } = await plan(send, patron, body);
+        const { upload } = await plan(send, user, body);
         expect(upload!.parts.length).toBe(Math.ceil(body.length / 8));
         const etags = [];
         for (const part of [...upload!.parts].reverse()) {
@@ -171,30 +171,30 @@ describe("a pool's files in its own bucket", () => {
     });
 
     it("uploads a file again that the pool holds but its bucket lacks, as after its owner connected another", async () => {
-        const patron = await newPatron();
+        const user = await newUser();
         const before = new FakeS3();
         const body = bytes("a small file");
-        const { upload } = await plan(routes(patron, before), patron, body);
+        const { upload } = await plan(routes(user, before), user, body);
         await before.fetch(new Request(upload!.parts[0]!.url, { method: "PUT", headers: upload!.parts[0]!.headers, body }));
-        expect((await routes(patron, before)("POST", upload!.complete!.url)).status).toBe(201);
+        expect((await routes(user, before)("POST", upload!.complete!.url)).status).toBe(201);
 
         const after = new FakeS3({ ...before.credentials, bucket: "another-bucket" });
-        const again = await plan(routes(patron, after), patron, body);
+        const again = await plan(routes(user, after), user, body);
         expect([again.exists, new URL(again.upload!.parts[0]!.url).pathname.split("/")[1]]).toEqual([false, after.credentials.bucket]);
     });
 
     it("asks for the pool's store only once the key or the pool is known", async () => {
-        const patron = await newPatron();
+        const user = await newUser();
         let asked = 0;
-        const send = routes(patron, new FakeS3(), async () => {
+        const send = routes(user, new FakeS3(), async () => {
             asked++;
             throw new Error("The store was asked for.");
         });
         const sha256 = await sha256Of(bytes("a small file"));
         expect((await send("PUT", `/pools/a-made-up-pool/files/${sha256}?token=upload_made-up`)).status).toBe(401);
-        expect((await send("GET", `/pools/${patron.pool.id}/files/${sha256}`, { key: "a made-up key" })).status).toBe(401);
-        expect((await send("GET", `/pools/${patron.pool.id}/files/${sha256}`, { key: patron.worker.secret })).status).toBe(404);
+        expect((await send("GET", `/pools/${user.pool.id}/files/${sha256}`, { key: "a made-up key" })).status).toBe(401);
+        expect((await send("GET", `/pools/${user.pool.id}/files/${sha256}`, { key: user.worker.secret })).status).toBe(404);
         expect(asked).toBe(0);
-        await expectJson(404, "GET", `/pools/${patron.pool.id}/store`, patron.key.secret);
+        await expectJson(404, "GET", `/pools/${user.pool.id}/store`, user.key.secret);
     });
 });

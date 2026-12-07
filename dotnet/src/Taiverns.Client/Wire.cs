@@ -1,6 +1,6 @@
 // The wire types of tAIverns' API that a quest giver (and the worker) reads and writes. They follow the server's own types
 // in npm/shared, which are the reference for the protocol (CONTEXT.md, decision 20); the contract tests hold them to it.
-// Plain words throughout: a tAIvern is a pool, a quest is a job, a peon is a worker, a patron is an account.
+// Plain words throughout: a tAIvern is a pool, a quest is a job, a peon is a worker, a user is an account.
 // Enums go on the wire in camelCase (Wire.Json).
 
 using System.Text.Json.Nodes;
