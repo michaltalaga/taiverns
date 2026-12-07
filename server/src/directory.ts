@@ -265,12 +265,11 @@ export class Directory {
         return pairingView(await this.pairingByCode(request.code));
     }
 
-    /** A user approves the machine that shows a code: its key goes into their account, to serve pools they own. */
+    /** A user approves the machine that shows a code: its key goes into their account, to serve pools the account belongs to. */
     async approvePairing(principal: Principal, request: ApprovePairingRequest): Promise<Pairing> {
         const { accountId } = accountOf(allow(principal, "account"));
         for (const poolId of request.pools) {
-            const pool = await this.store.getPool(poolId);
-            if (pool === null || pool.ownerAccountId !== accountId) throw new BoardError("notFound", `You own no pool ${poolId}: a peon is paired to serve your own tAIverns, and joins others' with their owners' consent.`);
+            if ((await this.store.getMember(poolId, accountId)) === null) throw new BoardError("notFound", `You belong to no pool ${poolId}: a peon is paired to serve your tAIverns.`);
         }
         const pairing = await this.pairingByCode(request.code);
         const approved = { ...pairing, approvedAt: this.clock.now(), accountId, poolIds: request.pools };

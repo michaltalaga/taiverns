@@ -103,9 +103,11 @@ describe("join links", () => {
 });
 
 describe("pairing", () => {
-    it("gives the machine a worker key once a user approves its code, for the pools they pick among their own", async () => {
+    it("gives the machine a worker key once a user approves its code, for the pools they pick among those they belong to", async () => {
         const owner = await newUser("the owner");
         const second = await newPool(owner.key.secret, "a second pool");
+        const friend = await newUser("a friend");
+        await addMember(friend, friend.pool.id, owner);
         const machine = "the rented GPU";
         const pairing = await pair(machine);
         expect((await status(pairing)).body).toEqual({ state: "waiting", expiresAt: pairing.expiresAt });
@@ -114,7 +116,7 @@ describe("pairing", () => {
         const typed = pairing.code.toLowerCase().replace("-", "");
         const found = await expectJson<Pairing>(200, "POST", "/pairings/find", owner.key.secret, { code: typed });
         expect([found.machine, found.pools]).toEqual([machine, null]);
-        const pools = [owner.pool.id, second.id];
+        const pools = [owner.pool.id, second.id, friend.pool.id];
         const approved = await expectJson<Pairing>(200, "POST", "/pairings/approve", owner.key.secret, { code: typed, pools });
         expect(approved.pools).toEqual(pools);
 
@@ -122,15 +124,14 @@ describe("pairing", () => {
         expect(given.status).toBe(200);
         const key = given.body as Extract<PairingStatus, { state: "approved" }>;
         expect([key.state, key.key.role, key.key.accountId, key.key.name, key.pools]).toEqual(["approved", "worker", owner.account.id, machine, pools]);
-        expect(await connects(owner.pool.id, key.key.secret)).toBe(true);
+        for (const poolId of pools) expect(await connects(poolId, key.key.secret)).toBe(true);
         expect((await status(pairing)).status).toBe(404);
         expect((await call("POST", "/pairings/find", owner.key.secret, { code: typed })).status).toBe(404);
     });
 
-    it("answers only the secret it gave, and is approved only once, by an account key, for pools that account owns", async () => {
+    it("answers only the secret it gave, and is approved only once, by an account key, for pools that account belongs to", async () => {
         const owner = await newUser("the owner");
         const other = await newUser("another user");
-        await addMember(other, other.pool.id, owner);
         const pairing = await pair("a machine");
         const approve = (key: string, pools: string[]) => call("POST", "/pairings/approve", key, { code: pairing.code, pools });
 

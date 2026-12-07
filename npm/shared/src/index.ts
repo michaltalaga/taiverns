@@ -210,7 +210,7 @@ export interface FindPairingRequest {
     code: string;
 }
 
-/** `POST /pairings/approve`, with an account key: the worker's key goes into the key's account, to serve these pools, which the account owns. */
+/** `POST /pairings/approve`, with an account key: the worker's key goes into the key's account, to serve these pools, which the account belongs to. */
 export interface ApprovePairingRequest {
     code: string;
     pools: string[];

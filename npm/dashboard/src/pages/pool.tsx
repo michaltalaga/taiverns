@@ -1,5 +1,5 @@
 // A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
-// owner, where its files are stored and a key for each new quest giver.
+// owner, where its files are stored, a key for each new quest giver, and invitations for peons.
 
 import type { BoardView, CreatedKey, JobPage, JobState, Pool } from "@taiverns/shared";
 import type { ComponentChildren } from "preact";
@@ -10,10 +10,12 @@ import { Chip, Copy, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, T
 import { WorkerCard } from "../components/workers";
 import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
+import { InvitePeon } from "./peons";
 import { StorageTab } from "./storage";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago, when } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
+import { pairCommand } from "../peon-links";
 import { href, type PoolTab } from "../router";
 
 const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
@@ -79,7 +81,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
             ) : (
                 <>
                     {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} newQuestGiver={newQuestGiver} />}
-                    {tab === "workers" && view !== null && <WorkersTab poolId={poolId} view={view} names={names} now={now} />}
+                    {tab === "workers" && view !== null && <WorkersTab pool={pool.data} owns={owns} view={view} names={names} now={now} />}
                     {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
                     {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
@@ -185,7 +187,8 @@ function oldest(view: BoardView): string {
     return view.queued.reduce((earliest, job) => (job.createdAt < earliest ? job.createdAt : earliest), view.queued[0]!.createdAt);
 }
 
-function WorkersTab({ poolId, view, names, now }: { poolId: string; view: BoardView; names: PoolNames; now: number }) {
+function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolean; view: BoardView; names: PoolNames; now: number }) {
+    const poolId = pool.id;
     const seen = new Set(view.workers.map((worker) => worker.id));
     const neverConnected = names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && !seen.has(key.id));
     return (
@@ -193,10 +196,16 @@ function WorkersTab({ poolId, view, names, now }: { poolId: string; view: BoardV
             <p class="lead small">Peons are the programs that run quests, on machines with a GPU. Each runs one quest at a time, and takes the quest whose model it already has, when it can.</p>
             {view.workers.length === 0 && (
                 <Empty title="No peon has joined this tAIvern yet.">
-                    <p>A peon is the program that runs quests, on a machine with a GPU. Make a peon key on <a href={href({ page: "keys" })}>your keys</a>, then start it there:</p>
-                    <pre class="command">
-                        taiverns worker --server {window.location.origin} --key &lt;the peon key&gt; --pool {poolId}
-                    </pre>
+                    {owns ? (
+                        <p>
+                            A peon is the program that runs quests, on a machine with a GPU. Invite one below: with a join link for your own machine, or by pairing any machine.
+                        </p>
+                    ) : (
+                        <>
+                            <p>A peon is the program that runs quests, on a machine with a GPU. Run this on the machine, then enter the code it shows on <a href={href({ page: "pair" })}>Pair a peon</a>, and pick this tAIvern:</p>
+                            <pre class="command">{pairCommand(window.location.origin)}</pre>
+                        </>
+                    )}
                 </Empty>
             )}
             <div class="worker-grid">
@@ -220,6 +229,7 @@ function WorkersTab({ poolId, view, names, now }: { poolId: string; view: BoardV
                     </div>
                 </Section>
             )}
+            {owns && <InvitePeon pool={pool} names={names} now={now} />}
         </>
     );
 }

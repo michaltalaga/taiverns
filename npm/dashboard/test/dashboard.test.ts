@@ -1,11 +1,12 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import type { Me, Requirements, Role, WaitingReason } from "@taiverns/shared";
+import type { JoinLink, Me, Requirements, Role, WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
 import { type KeyForm, keyRequest } from "../src/key-form";
+import { joinCommand, joinLink, joinLinkState } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
 import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
@@ -23,6 +24,8 @@ describe("addresses", () => {
         { page: "job", poolId: "pool-1", jobId: "job-7" },
         { page: "keys" },
         { page: "accounts" },
+        { page: "pair" },
+        { page: "join", code: "a code/with+its own=letters" },
     ];
     const admin: Me = { role: "admin", account: null, key: null, pools: [] };
     const keyOf = (role: Role): Me => ({ role, account: { id: "account-1", name: "my-user", createdAt: "2026-12-04T12:00:00.000Z" }, key: null, pools: ["pool-1"] });
@@ -92,6 +95,32 @@ describe("making a key", () => {
 
     it("waits for a name", () => {
         for (const role of ["worker", "client", "account"] as const) expect([role, keyRequest({ ...filled, role, name: " " })]).toEqual([role, null]);
+    });
+});
+
+describe("join links", () => {
+    const origin = "https://taiverns.example";
+    const code = "a code/with+its own=letters";
+
+    it("open the page that says what to run, with the code where a browser never sends it", () => {
+        const link = new URL(joinLink(origin, code));
+        expect(link.origin).toBe(origin);
+        expect(parseRoute(link.hash)).toEqual({ page: "join", code });
+        expect(decodeURIComponent(link.pathname + link.search)).not.toContain(code);
+    });
+
+    it("go whole into the command the machine runs", () => {
+        const link = joinLink(origin, code);
+        expect(joinCommand(link).endsWith(` ${link}`)).toBe(true);
+        expect(joinCommand(link).split(" ").length).toBe(4);
+    });
+
+    it("work until they expire, unless a machine used one first", () => {
+        const made: JoinLink = { id: "link-1", pool: "pool-1", accountId: "account-1", createdAt: "2026-12-07T12:00:00.000Z", expiresAt: "2026-12-07T13:00:00.000Z", usedAt: null, machine: null, keyId: null };
+        const expires = Date.parse(made.expiresAt);
+        expect([joinLinkState(made, expires - 1), joinLinkState(made, expires)]).toEqual(["unused", "expired"]);
+        const used = { ...made, usedAt: "2026-12-07T12:30:00.000Z", machine: "the attic PC", keyId: "key-1" };
+        expect([joinLinkState(used, expires - 1), joinLinkState(used, expires)]).toEqual(["used", "used"]);
     });
 });
 
