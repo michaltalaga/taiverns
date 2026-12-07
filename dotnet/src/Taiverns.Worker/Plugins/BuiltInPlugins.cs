@@ -1,11 +1,12 @@
+using Taiverns.Worker.Plugins.StableDiffusionCpp;
+
 namespace Taiverns.Worker.Plugins;
 
 /// <summary>
 /// The plugins built into the worker, each in a folder of its own under Plugins/ (CONTEXT.md, decision 21). A machine turns
-/// on the ones it wants by name. The first, stable-diffusion-cpp, comes in step 1c of DESIGN.md's plan; the test plugin
-/// lives with the tests, which hand it to the worker.
+/// on the ones it wants by name. The test plugin lives with the tests, which hand it to the worker.
 /// </summary>
 public static class BuiltInPlugins
 {
-    public static IReadOnlyList<Func<IPlugin>> All { get; } = [];
+    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin()];
 }

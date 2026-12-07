@@ -23,6 +23,10 @@ The join link comes from the tAIvern's Peons tab in the dashboard, and works onc
 
 While it runs, the peon's page at http://localhost:8790 shows what it is doing. A watchdog starts the peon again if it crashes.
 
+## Plugins and their engines
+
+`--plugin` turns a plugin on, such as `taiverns worker --plugin stable-diffusion-cpp`. A plugin with a native engine gets it the first time: the worker says which build of the engine suits the machine's GPU, and why, and how big it is, then asks before it downloads it. Answer at the command line or on the peon's page; `--yes` downloads without asking. The build is checked against its sha256 and kept in `engines` beside the worker. `--engine-build` picks another build of the same release, and `--engine <folder>` gives a build of your own, at your own risk. `taiverns engine check <folder>` tells whether a build loads.
+
 ## More
 
 `taiverns` with no arguments lists every option. The repository holds the design, the server and the client packages. The licence is MIT.

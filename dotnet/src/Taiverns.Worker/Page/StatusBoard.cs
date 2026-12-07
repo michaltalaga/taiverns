@@ -1,11 +1,14 @@
+using Taiverns.Worker.Engines;
+
 namespace Taiverns.Worker.Page;
 
 /// <summary>
 /// What the peon's page shows (DESIGN.md, "The peon's page"): the peon as its watchdog sees it (its runs and crashes),
 /// and what the peon itself said: its status, the jobs it ended, and its log. The watchdog holds it, so it outlives the
 /// peon's crashes, and a job the peon was on when it crashed is recorded as lost. Without a watchdog, the peon holds its own.
+/// It also holds how getting each plugin's engine goes, and passes on the page's requests to download one.
 /// </summary>
-public sealed class StatusBoard : IStatusSink
+public sealed class StatusBoard : IStatusSink, IEngineRequests
 {
     /// <summary>How much it keeps: the newest log lines, jobs and crashes.</summary>
     public const int LogLines = 1000, Jobs = 50, Crashes = 50;
@@ -15,6 +18,8 @@ public sealed class StatusBoard : IStatusSink
     private readonly Queue<NumberedLine> log = new();
     private readonly List<EndedJob> jobs = [];
     private readonly List<Crash> crashes = [];
+    private readonly List<EngineState> engines = [];
+    private readonly Dictionary<string, TaskCompletionSource<string>> requests = [];
     private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long version;
     private long logged;
@@ -85,9 +90,48 @@ public sealed class StatusBoard : IStatusSink
         if (status?.Job is { } running && running.Id == job.Id && running.Attempt == job.Attempt) status = status with { Job = null };
     });
 
+    /// <summary>How getting a plugin's engine goes now. A request to download it that nobody took is dropped once it downloads.</summary>
+    public void Engine(EngineState state) => Change(() =>
+    {
+        var index = engines.FindIndex(engine => engine.Plugin == state.Plugin);
+        if (index < 0) engines.Add(state);
+        else engines[index] = state;
+        if (state.Phase is not (EnginePhase.Waiting or EnginePhase.Failed)) requests.Remove(state.Plugin);
+    });
+
+    /// <summary>
+    /// Asks for one of the builds offered for a plugin's engine to be downloaded, as the page does. It is taken only while the
+    /// engine waits for a yes, or its download failed, and only for a build offered.
+    /// </summary>
+    public EngineRequest RequestEngine(string plugin, string build)
+    {
+        TaskCompletionSource<string> request;
+        lock (gate)
+        {
+            if (engines.Find(engine => engine.Plugin == plugin) is not { } engine) return EngineRequest.NoSuchEngine;
+            if (engine.Phase is not (EnginePhase.Waiting or EnginePhase.Failed) || !engine.Others.Prepend(engine.Build).Any(offer => offer?.Name == build)) return EngineRequest.NotOffered;
+            request = Request(plugin);
+        }
+        request.TrySetResult(build);
+        return EngineRequest.Taken;
+    }
+
+    /// <summary>Waits for the page to ask for one of the plugin's builds; a request made before it is called counts.</summary>
+    public async Task<string> RequestedAsync(string plugin, CancellationToken cancellation)
+    {
+        TaskCompletionSource<string> request;
+        lock (gate) request = Request(plugin);
+        var build = await request.Task.WaitAsync(cancellation);
+        lock (gate)
+        {
+            if (requests.GetValueOrDefault(plugin) == request) requests.Remove(plugin);
+        }
+        return build;
+    }
+
     public BoardState Snapshot()
     {
-        lock (gate) return new(Watched, now(), StartedAt, runs, runningSince, restartAt, status, jobs.ToList(), crashes.ToList(), logged);
+        lock (gate) return new(Watched, now(), StartedAt, runs, runningSince, restartAt, status, jobs.ToList(), crashes.ToList(), logged, engines.ToList());
     }
 
     /// <summary>The log lines kept after line <paramref name="number"/>, oldest first.</summary>
@@ -122,6 +166,12 @@ public sealed class StatusBoard : IStatusSink
         done.TrySetResult();
     }
 
+    private TaskCompletionSource<string> Request(string plugin)
+    {
+        if (!requests.TryGetValue(plugin, out var request)) requests[plugin] = request = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        return request;
+    }
+
     /// <summary>Adds an item first, and keeps the newest <paramref name="most"/>.</summary>
     private static void Add<T>(List<T> list, T item, int most)
     {
@@ -133,9 +183,12 @@ public sealed class StatusBoard : IStatusSink
 /// <summary>
 /// The board at a glance, as the page shows it: the peon's runs, when the watchdog starts it again after a crash, its
 /// latest status (null until it first says; from its last run while it isn't running), the jobs it ended and its crashes,
-/// newest first, and how many lines it has logged.
+/// newest first, how many lines it has logged, and how getting each plugin's engine goes.
 /// </summary>
-public sealed record BoardState(bool Watched, DateTimeOffset Now, DateTimeOffset StartedAt, int Runs, DateTimeOffset? RunningSince, DateTimeOffset? RestartAt, WorkerStatus? Worker, IReadOnlyList<EndedJob> Jobs, IReadOnlyList<Crash> Crashes, long Logged);
+public sealed record BoardState(bool Watched, DateTimeOffset Now, DateTimeOffset StartedAt, int Runs, DateTimeOffset? RunningSince, DateTimeOffset? RestartAt, WorkerStatus? Worker, IReadOnlyList<EndedJob> Jobs, IReadOnlyList<Crash> Crashes, long Logged, IReadOnlyList<EngineState> Engines);
+
+/// <summary>What became of a request to download an engine: taken, or refused since no plugin has that engine, or since that build isn't offered now.</summary>
+public enum EngineRequest { Taken, NoSuchEngine, NotOffered }
 
 /// <summary>A run of the peon that ended in a crash: when it started and ended, its exit code, and the job it was on.</summary>
 public sealed record Crash(DateTimeOffset StartedAt, DateTimeOffset At, int ExitCode, string? JobId);

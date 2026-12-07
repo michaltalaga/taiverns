@@ -1,0 +1,585 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Json;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Taiverns.Worker.Engines;
+using Taiverns.Worker.Page;
+
+namespace Taiverns.Worker.Tests;
+
+/// <summary>A release of a made-up engine, with zips that are really served, and the GPUs of a few machines.</summary>
+internal static class Engines
+{
+    public static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64), Mac = new(EngineOs.MacOS, Architecture.Arm64);
+
+    public static readonly Gpu Nvidia = new("an NVIDIA GPU", ["cuda", "vulkan"], 16, 15), Amd = new("an AMD GPU", ["vulkan"], 8, 7);
+
+    /// <summary>A zip holding one file, its bytes, and its archive in a release.</summary>
+    public static (EngineArchive Archive, byte[] Bytes) Zip(string name, string file, string text)
+    {
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry(file).Open());
+            writer.Write(text);
+        }
+        var bytes = memory.ToArray();
+        return (new EngineArchive(new Uri($"https://engines.example/{name}.zip"), Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes.Length), bytes);
+    }
+
+    /// <summary>
+    /// A release with a CUDA build in two archives (the engine and a runtime), Vulkan and CPU builds for Windows, Vulkan and CPU
+    /// builds for Linux, and a Metal one for the Mac; and the files to serve for it. The CUDA build is the biggest.
+    /// </summary>
+    public static (EngineRelease Release, Dictionary<string, byte[]> Files) Release(string tag = "v1")
+    {
+        var files = new Dictionary<string, byte[]>();
+        EngineArchive Served(string name, string file, string text)
+        {
+            var (archive, bytes) = Zip($"{tag}/{name}", file, text);
+            files[archive.Url.AbsolutePath] = bytes;
+            return archive;
+        }
+        var bigText = new string('c', 4000);
+        return (new EngineRelease("my-engine", tag, "abc1234",
+        [
+            new("cuda", "CUDA", Windows, EngineBackend.Cuda, [Served("cuda", "engine.dll", bigText), Served("runtime", "runtime.dll", bigText)]),
+            new("vulkan", "Vulkan", Windows, EngineBackend.Vulkan, [Served("vulkan", "engine.dll", "vulkan")]),
+            new("cpu", "CPU", Windows, EngineBackend.Cpu, [Served("cpu", "engine.dll", "cpu")]),
+            new("vulkan", "Vulkan", Linux, EngineBackend.Vulkan, [Served("linux-vulkan", "libengine.so", "vulkan")]),
+            new("cpu", "CPU", Linux, EngineBackend.Cpu, [Served("linux-cpu", "libengine.so", "cpu")]),
+            new("metal", "Metal", Mac, EngineBackend.Metal, [Served("metal", "libengine.dylib", "metal")]),
+        ]), files);
+    }
+
+    public static EngineBuild Build(this EngineRelease release, Platform platform, string name) => release.For(platform).Single(build => build.Name == name);
+
+    public static EngineState Waiting(string plugin, EngineBuild build, params EngineBuild[] others) => new(plugin, "my-engine", "v1", EngineOffer.Of(build), "for a GPU", EnginePhase.Waiting, DateTimeOffset.UtcNow, others.Select(EngineOffer.Of).ToList());
+}
+
+public sealed class EngineChooserTests
+{
+    private readonly EngineRelease release = Engines.Release().Release;
+
+    [Fact]
+    public void An_NVIDIA_GPU_gets_the_CUDA_build_and_is_offered_the_smaller_Vulkan_one()
+    {
+        var choice = EngineChooser.Choose(release, Engines.Windows, [Engines.Nvidia]);
+
+        Assert.Same(release.Build(Engines.Windows, "cuda"), choice.Build);
+        Assert.Equal([release.Build(Engines.Windows, "vulkan")], choice.Others);
+    }
+
+    [Fact]
+    public void Another_GPU_gets_the_Vulkan_build()
+    {
+        var choice = EngineChooser.Choose(release, Engines.Windows, [Engines.Amd]);
+
+        Assert.Same(release.Build(Engines.Windows, "vulkan"), choice.Build);
+        Assert.Empty(choice.Others);
+    }
+
+    [Fact]
+    public void Of_two_GPUs_the_NVIDIA_one_decides()
+    {
+        Assert.Same(release.Build(Engines.Windows, "cuda"), EngineChooser.Choose(release, Engines.Windows, [Engines.Amd, Engines.Nvidia]).Build);
+    }
+
+    [Fact]
+    public void No_GPU_gets_the_CPU_build()
+    {
+        Assert.Same(release.Build(Engines.Windows, "cpu"), EngineChooser.Choose(release, Engines.Windows, []).Build);
+    }
+
+    [Fact]
+    public void An_NVIDIA_GPU_without_a_CUDA_build_for_its_system_gets_the_Vulkan_build()
+    {
+        Assert.Same(release.Build(Engines.Linux, "vulkan"), EngineChooser.Choose(release, Engines.Linux, [Engines.Nvidia]).Build);
+    }
+
+    [Fact]
+    public void A_Mac_gets_the_Metal_build()
+    {
+        Assert.Same(release.Build(Engines.Mac, "metal"), EngineChooser.Choose(release, Engines.Mac, []).Build);
+    }
+
+    [Fact]
+    public void A_build_asked_for_is_taken_over_the_one_the_GPU_would_get()
+    {
+        Assert.Same(release.Build(Engines.Windows, "cpu"), EngineChooser.Choose(release, Engines.Windows, [Engines.Nvidia], asked: "cpu").Build);
+        Assert.Throws<EngineException>(() => EngineChooser.Choose(release, Engines.Windows, [Engines.Nvidia], asked: "metal"));
+    }
+
+    [Fact]
+    public void A_system_without_builds_gets_none()
+    {
+        Assert.Null(EngineChooser.Choose(release, new Platform(EngineOs.Linux, Architecture.Arm64), [Engines.Nvidia]).Build);
+        Assert.Null(EngineChooser.Choose(release, null, []).Build);
+    }
+
+    [Fact]
+    public void An_engine_option_names_its_plugin_unless_only_one_has_an_engine()
+    {
+        Assert.Equal("cpu", EngineOptions.PerPlugin("--engine-build", ["cpu"], ["one"])["one"]);
+        Assert.Equal("cpu", EngineOptions.PerPlugin("--engine-build", ["two=cpu"], ["one", "two"])["two"]);
+        Assert.Throws<EngineException>(() => EngineOptions.PerPlugin("--engine-build", ["cpu"], ["one", "two"]));
+        Assert.Throws<EngineException>(() => EngineOptions.PerPlugin("--engine-build", ["cpu"], []));
+    }
+}
+
+public sealed class EngineStoreTests : IDisposable
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-engines-");
+    private readonly (EngineRelease Release, Dictionary<string, byte[]> Files) served = Engines.Release();
+
+    public void Dispose() => folder.Delete(recursive: true);
+
+    private EngineStore Store() => new([new DirectoryInfo(Path.Combine(folder.FullName, "beside")), new DirectoryInfo(Path.Combine(folder.FullName, "local"))]);
+
+    private Task<DirectoryInfo> InstallAsync(EngineStore store, EngineBuild build, FakeServer server, List<long>? progress = null, EngineRelease? release = null) =>
+        store.InstallAsync("my-plugin", release ?? served.Release, build, new HttpClient(server), bytes => progress?.Add(bytes), () => { }, CancellationToken.None);
+
+    [Fact]
+    public async Task A_build_is_downloaded_checked_unpacked_and_found_once_complete()
+    {
+        var store = Store();
+        var build = served.Release.Build(Engines.Windows, "cuda");
+        var progress = new List<long>();
+        Assert.Null(store.Find("my-plugin", served.Release, build));
+
+        var installed = await InstallAsync(store, build, FakeServer.Files(served.Files), progress);
+
+        Assert.Equal(installed.FullName, store.Find("my-plugin", served.Release, build)?.FullName);
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "engine.dll")));
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "runtime.dll")));
+        Assert.Equal(build.Size, progress[^1]);
+        Assert.Null(store.Find("my-plugin", served.Release, served.Release.Build(Engines.Windows, "vulkan")));
+        Assert.DoesNotContain(Directory.EnumerateFiles(store.Roots[0].FullName, "*", SearchOption.AllDirectories), file => Path.GetDirectoryName(file)!.EndsWith(".downloads", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_download_that_broke_off_is_resumed_where_it_stopped()
+    {
+        var store = Store();
+        var build = served.Release.Build(Engines.Windows, "vulkan");
+        var archive = build.Archives[0];
+        var bytes = served.Files[archive.Url.AbsolutePath];
+        var partial = new FileInfo(Path.Combine(store.Roots[0].FullName, "my-plugin", ".downloads", archive.Sha256 + ".partial"));
+        partial.Directory!.Create();
+        await File.WriteAllBytesAsync(partial.FullName, bytes[..(bytes.Length / 2)]);
+        var server = FakeServer.Files(served.Files);
+        Assert.Equal(bytes.Length / 2, store.Downloaded("my-plugin", build));
+
+        var installed = await InstallAsync(store, build, server);
+
+        Assert.Equal(bytes.Length / 2, server.Requests.Single().Headers.Range!.Ranges.Single().From);
+        Assert.NotNull(store.Find("my-plugin", served.Release, build));
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "engine.dll")));
+    }
+
+    [Fact]
+    public async Task Bytes_without_the_hash_named_are_thrown_away()
+    {
+        var store = Store();
+        var build = served.Release.Build(Engines.Windows, "cpu");
+        var other = Engines.Zip("other", "engine.dll", "not the engine").Bytes;
+        var server = FakeServer.Files(new Dictionary<string, byte[]> { [build.Archives[0].Url.AbsolutePath] = other });
+
+        await Assert.ThrowsAsync<EngineException>(() => InstallAsync(store, build, server));
+
+        Assert.Null(store.Find("my-plugin", served.Release, build));
+        Assert.Empty(Directory.EnumerateFiles(store.Roots[0].FullName, "*.partial", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task A_refused_download_says_so_without_trying_again()
+    {
+        var server = FakeServer.Files(new Dictionary<string, byte[]>());
+
+        await Assert.ThrowsAsync<EngineException>(() => InstallAsync(Store(), served.Release.Build(Engines.Windows, "cpu"), server));
+
+        Assert.Single(server.Requests);
+    }
+
+    [Fact]
+    public async Task Where_the_first_place_cant_be_written_the_next_is_used()
+    {
+        var blocked = new FileInfo(Path.Combine(folder.FullName, "a file"));
+        await File.WriteAllBytesAsync(blocked.FullName, []);
+        var store = new EngineStore([new DirectoryInfo(Path.Combine(blocked.FullName, "engines")), new DirectoryInfo(Path.Combine(folder.FullName, "local"))]);
+        var build = served.Release.Build(Engines.Windows, "cpu");
+
+        var installed = await InstallAsync(store, build, FakeServer.Files(served.Files));
+
+        Assert.StartsWith(store.Roots[1].FullName, installed.FullName, StringComparison.Ordinal);
+        Assert.Equal(installed.FullName, store.Find("my-plugin", served.Release, build)?.FullName);
+    }
+
+    [Fact]
+    public async Task A_new_release_takes_the_old_ones_away()
+    {
+        var store = Store();
+        var old = served.Release.Build(Engines.Windows, "cpu");
+        var oldFolder = await InstallAsync(store, old, FakeServer.Files(served.Files));
+        var (release, files) = Engines.Release("v2");
+
+        await InstallAsync(store, release.Build(Engines.Windows, "cpu"), FakeServer.Files(files), release: release);
+
+        Assert.False(Directory.Exists(oldFolder.FullName));
+        Assert.Null(store.Find("my-plugin", served.Release, old));
+    }
+}
+
+public sealed class EngineSetupTests : IDisposable
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-setup-");
+    private readonly (EngineRelease Release, Dictionary<string, byte[]> Files) served = Engines.Release();
+    private readonly List<EngineState> shown = [];
+    private readonly List<string> questions = [];
+
+    public void Dispose() => folder.Delete(recursive: true);
+
+    private EngineStore Store() => new([folder]);
+
+    private EngineSetup Setup(FakeServer server, Func<string, CancellationToken, Task<string>>? ask = null, IEngineRequests? page = null, bool yes = false) =>
+        new(Store(), new HttpClient(server), _ => { }, state => { lock (shown) shown.Add(state); })
+        {
+            Ask = ask is null ? null : (question, cancellation) =>
+            {
+                lock (questions) questions.Add(question);
+                return ask(question, cancellation);
+            },
+            Page = page,
+            Yes = yes,
+            RetryAfter = _ => TimeSpan.FromMilliseconds(10),
+        };
+
+    private EngineChoice ForNvidia() => EngineChooser.Choose(served.Release, Engines.Windows, [Engines.Nvidia]);
+
+    /// <summary>Answers the terminal's questions in turn.</summary>
+    private static Func<string, CancellationToken, Task<string>> Answers(params string[] answers)
+    {
+        var next = new Queue<string>(answers);
+        return (_, _) => Task.FromResult(next.Dequeue());
+    }
+
+    [Fact]
+    public async Task A_yes_at_the_terminal_downloads_the_build_chosen()
+    {
+        var choice = ForNvidia();
+
+        var ready = await Setup(FakeServer.Files(served.Files), Answers("y")).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+
+        Assert.Same(choice.Build, ready?.Build);
+        Assert.Equal(ready!.Folder.FullName, Store().Find("my-plugin", served.Release, choice.Build!)?.FullName);
+        Assert.Equal([EnginePhase.Waiting, EnginePhase.Downloading, EnginePhase.Unpacking, EnginePhase.Ready], shown.Select(state => state.Phase).Distinct());
+    }
+
+    [Fact]
+    public async Task The_terminal_can_pick_a_build_offered_instead()
+    {
+        var choice = ForNvidia();
+        var other = Assert.Single(choice.Others);
+
+        var ready = await Setup(FakeServer.Files(served.Files), Answers(other.Name)).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+
+        Assert.Same(other, ready?.Build);
+    }
+
+    [Fact]
+    public async Task A_no_downloads_nothing_and_leaves_the_plugin_off()
+    {
+        var server = FakeServer.Files(served.Files);
+
+        var ready = await Setup(server, Answers("n")).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
+
+        Assert.Null(ready);
+        Assert.Empty(server.Requests);
+        Assert.Equal(EnginePhase.Declined, shown[^1].Phase);
+    }
+
+    [Fact]
+    public async Task A_build_already_on_the_machine_is_used_without_asking()
+    {
+        var choice = ForNvidia();
+        await Setup(FakeServer.Files(served.Files), yes: true).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+        var server = FakeServer.Files(served.Files);
+
+        var ready = await Setup(server, Answers()).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+
+        Assert.Same(choice.Build, ready?.Build);
+        Assert.Empty(server.Requests);
+        Assert.Empty(questions);
+    }
+
+    [Fact]
+    public async Task The_page_can_say_yes_while_the_terminal_asks()
+    {
+        var board = new StatusBoard(watched: true);
+        var choice = ForNvidia();
+        var asked = new TaskCompletionSource();
+        var terminalCancelled = false;
+        async Task<string> Wait(string question, CancellationToken cancellation)
+        {
+            asked.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, cancellation); }
+            catch (OperationCanceledException) { terminalCancelled = true; throw; }
+            return "";
+        }
+        var setup = new EngineSetup(Store(), new HttpClient(FakeServer.Files(served.Files)), _ => { }, board.Engine) { Ask = Wait, Page = board };
+
+        var readying = setup.ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+        await asked.Task;
+        Assert.Equal(EngineRequest.Taken, board.RequestEngine("my-plugin", choice.Build!.Name));
+        var ready = await readying;
+
+        Assert.Same(choice.Build, ready?.Build);
+        Assert.True(terminalCancelled);
+        Assert.Equal(EnginePhase.Ready, board.Snapshot().Engines.Single().Phase);
+    }
+
+    [Fact]
+    public async Task With_yes_it_downloads_without_asking_and_tries_again_by_itself()
+    {
+        var failures = 0;
+        var files = FakeServer.Files(served.Files);
+        var server = new FakeServer(request => failures++ < 1 ? new HttpResponseMessage(HttpStatusCode.NotFound) : files.Answer(request));
+        static async Task<string> Never(string question, CancellationToken cancellation)
+        {
+            await Task.Delay(Timeout.Infinite, cancellation);
+            return "";
+        }
+
+        var ready = await Setup(server, Never, yes: true).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
+
+        // Only the failed download is asked about again, and tried again without an answer.
+        Assert.NotNull(ready);
+        Assert.Single(questions);
+        Assert.Contains(shown, state => state.Phase == EnginePhase.Failed && state.Error is not null);
+    }
+
+    [Fact]
+    public async Task A_failed_download_is_offered_again()
+    {
+        var failures = 0;
+        var files = FakeServer.Files(served.Files);
+        var server = new FakeServer(request => failures++ < 1 ? new HttpResponseMessage(HttpStatusCode.NotFound) : files.Answer(request));
+
+        var ready = await Setup(server, Answers("y", "y")).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
+
+        Assert.NotNull(ready);
+        Assert.Equal(2, questions.Count);
+        Assert.NotEqual(questions[0], questions[1]);
+    }
+
+    [Fact]
+    public async Task Without_a_terminal_a_page_or_yes_nobody_can_say_yes()
+    {
+        await Assert.ThrowsAsync<EngineException>(() => Setup(FakeServer.Files(served.Files)).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Without_a_build_for_the_machine_the_plugin_stays_off()
+    {
+        var choice = EngineChooser.Choose(served.Release, null, []);
+
+        var ready = await Setup(FakeServer.Files(served.Files), yes: true).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+
+        Assert.Null(ready);
+        Assert.Equal(EnginePhase.Failed, shown.Single().Phase);
+    }
+}
+
+public sealed class EngineRequestTests
+{
+    private readonly EngineRelease release = Engines.Release().Release;
+
+    [Fact]
+    public async Task The_page_can_ask_only_for_a_build_offered_while_one_waits()
+    {
+        var board = new StatusBoard(watched: true);
+        var chosen = release.Build(Engines.Windows, "cuda");
+        var other = release.Build(Engines.Windows, "vulkan");
+        Assert.Equal(EngineRequest.NoSuchEngine, board.RequestEngine("my-plugin", chosen.Name));
+
+        board.Engine(Engines.Waiting("my-plugin", chosen, other));
+        Assert.Equal(EngineRequest.NotOffered, board.RequestEngine("my-plugin", release.Build(Engines.Windows, "cpu").Name));
+        Assert.Equal(EngineRequest.Taken, board.RequestEngine("my-plugin", other.Name));
+        Assert.Equal(other.Name, await board.RequestedAsync("my-plugin", CancellationToken.None));
+
+        board.Engine(Engines.Waiting("my-plugin", chosen) with { Phase = EnginePhase.Downloading });
+        Assert.Equal(EngineRequest.NotOffered, board.RequestEngine("my-plugin", chosen.Name));
+    }
+
+    [Fact]
+    public async Task A_request_nobody_took_is_dropped_once_the_download_starts()
+    {
+        var board = new StatusBoard(watched: true);
+        var chosen = release.Build(Engines.Windows, "cuda");
+        board.Engine(Engines.Waiting("my-plugin", chosen));
+        board.RequestEngine("my-plugin", chosen.Name);
+
+        board.Engine(Engines.Waiting("my-plugin", chosen) with { Phase = EnginePhase.Downloading });
+        board.Engine(Engines.Waiting("my-plugin", chosen) with { Phase = EnginePhase.Failed });
+
+        var waiting = board.RequestedAsync("my-plugin", CancellationToken.None);
+        await Task.Delay(50);
+        Assert.False(waiting.IsCompleted);
+    }
+}
+
+public sealed class EnginePageTests : IAsyncLifetime
+{
+    private readonly StatusBoard board = new(watched: true);
+    private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly EngineBuild chosen = Engines.Release().Release.Build(Engines.Windows, "cuda");
+    private StatusPage page = null!;
+
+    public async Task InitializeAsync()
+    {
+        page = await StatusPage.StartAsync(board, 0, CancellationToken.None);
+        board.Engine(Engines.Waiting("my-plugin", chosen));
+    }
+
+    public async Task DisposeAsync()
+    {
+        await page.DisposeAsync();
+        http.Dispose();
+    }
+
+    private string Origin => page.Url.GetLeftPart(UriPartial.Authority);
+
+    private async Task<HttpStatusCode> PostAsync(string? origin, string? token, string? site = "same-origin", string plugin = "my-plugin")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(page.Url, $"engines/{plugin}/download")) { Content = JsonContent.Create(new { build = chosen.Name }) };
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        if (token is not null) request.Headers.Add(StatusPage.TokenHeader, token);
+        if (site is not null) request.Headers.Add("Sec-Fetch-Site", site);
+        using var response = await http.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    [Fact]
+    public async Task The_page_is_served_with_its_token()
+    {
+        Assert.Contains(page.Token, await http.GetStringAsync(page.Url), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_pages_own_request_starts_the_download()
+    {
+        Assert.Equal(HttpStatusCode.Accepted, await PostAsync(Origin, page.Token));
+        Assert.Equal(chosen.Name, await board.RequestedAsync("my-plugin", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_request_without_the_pages_origin_is_refused()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(origin: null, page.Token));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("https://taiverns.example", page.Token, site: "cross-site"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("null", page.Token));
+    }
+
+    [Fact]
+    public async Task A_request_another_site_sent_is_refused()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(Origin, page.Token, site: "cross-site"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(Origin, page.Token, site: "same-site"));
+    }
+
+    [Fact]
+    public async Task A_request_without_the_pages_token_is_refused()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(Origin, token: null));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(Origin, new string('0', page.Token.Length)));
+    }
+
+    [Fact]
+    public async Task Nothing_is_taken_where_no_download_waits()
+    {
+        Assert.Equal(HttpStatusCode.NotFound, await PostAsync(Origin, page.Token, plugin: "another-plugin"));
+        board.Engine(Engines.Waiting("my-plugin", chosen) with { Phase = EnginePhase.Ready });
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(Origin, page.Token));
+    }
+}
+
+public sealed class TerminalTests
+{
+    /// <summary>What is typed, line by line, as the test types it.</summary>
+    private sealed class Keyboard : TextReader
+    {
+        public System.Collections.Concurrent.BlockingCollection<string> Lines { get; } = [];
+
+        public override string? ReadLine() => Lines.Take();
+    }
+
+    [Fact]
+    public async Task A_question_gets_the_line_typed_after_it()
+    {
+        var keyboard = new Keyboard();
+        var terminal = new Terminal(new StringWriter(), keyboard, inPlace: true, canAsk: true);
+
+        var answer = terminal.AskAsync("Download it now? ", CancellationToken.None);
+        keyboard.Lines.Add("v");
+
+        Assert.Equal("v", await answer.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task A_question_can_be_answered_elsewhere()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new Keyboard(), inPlace: true, canAsk: true);
+        using var elsewhere = new CancellationTokenSource();
+
+        var answer = terminal.AskAsync("Download it now? ", elsewhere.Token);
+        await elsewhere.CancelAsync();
+        terminal.Line("started on the page");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => answer);
+        Assert.Equal(2, output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public void Where_the_output_isnt_a_terminal_progress_comes_now_and_then_and_at_the_end()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: false, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
+
+        terminal.Progress(0.1, "a tenth");
+        terminal.Progress(0.2, "a fifth");
+        terminal.Progress(1, "all", done: true);
+
+        Assert.Equal(2, output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
+    [Fact]
+    public void A_line_written_during_progress_clears_it_first()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
+
+        terminal.Progress(0.5, "half");
+        terminal.Line("a line");
+
+        // The line starts where the progress was wiped out: nothing of it is left before it.
+        var text = output.ToString();
+        var line = text.IndexOf("a line", StringComparison.Ordinal);
+        Assert.Equal(1, text.Count(letter => letter == '\n'));
+        Assert.EndsWith("a line" + Environment.NewLine, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("half", text[(text.LastIndexOf('\r', line) + 1)..line], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_pace_is_the_bytes_a_second_over_the_last_moments()
+    {
+        var pace = new Pace(TimeSpan.FromSeconds(5));
+        var at = DateTimeOffset.UnixEpoch;
+
+        Assert.Null(pace.Add(at, 0));
+        Assert.Equal(1000, pace.Add(at.AddSeconds(2), 2000));
+        Assert.Null(pace.Add(at.AddSeconds(3), 10));
+    }
+}

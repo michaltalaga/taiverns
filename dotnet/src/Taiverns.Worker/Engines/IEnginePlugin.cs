@@ -1,0 +1,30 @@
+namespace Taiverns.Worker.Engines;
+
+/// <summary>
+/// A plugin whose native engine isn't part of the worker's build (CONTEXT.md, decisions 40 and 41). It names the release it
+/// was written for, with the sha256 of each build it may use; the worker chooses the build for the machine, fetches it,
+/// and hands the plugin its folder to load before the plugin is turned on. A build of the person's own can be given instead.
+/// </summary>
+public interface IEnginePlugin : IPlugin
+{
+    EngineRelease Release { get; }
+
+    /// <summary>
+    /// Loads the engine in <paramref name="folder"/>, a build of <see cref="Release"/> or of the person's own, and says what it
+    /// found. The engine's own messages that matter go to <paramref name="log"/>. Throws <see cref="EngineException"/> when
+    /// the library doesn't load or lacks a function the plugin calls. Called once per process.
+    /// </summary>
+    LoadedEngine LoadEngine(DirectoryInfo folder, Action<string> log);
+}
+
+/// <summary>An engine as loaded: the commit it was built from and its version, as it reports them, and the devices it can run on.</summary>
+public sealed record LoadedEngine(string? Commit, string? Version, IReadOnlyList<EngineDevice> Devices);
+
+/// <summary>A device an engine can run on, by the engine's name for it ("CUDA0") and what it is.</summary>
+public sealed record EngineDevice(string Name, string Description);
+
+/// <summary>
+/// A plugin's engine in the peon, for its page: the build loaded (null for a build of the person's own), from which folder,
+/// and what loading it found, or why it didn't load.
+/// </summary>
+public sealed record EngineLoad(string Plugin, string Release, string? Build, string Folder, LoadedEngine? Loaded, string? Error = null);

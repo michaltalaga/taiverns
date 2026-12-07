@@ -2,11 +2,13 @@
 <!--
     The peon's page (DESIGN.md, "The peon's page"): what this machine's peon is doing, served by its watchdog on localhost.
     One file, no build: the worker embeds it. It listens to /events and draws the board; the theme's words are for here.
+    The one thing it changes is starting the download of a plugin's engine, with the token it is served with.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="taiverns-page" content="">
 <title>Peon</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='8' width='17' height='20' rx='3' fill='%23b8701c'/%3E%3Cpath d='M22 12h3a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-3' fill='none' stroke='%23b8701c' stroke-width='3'/%3E%3Crect x='5' y='4' width='17' height='6' rx='3' fill='%23f3ece2' stroke='%23b8701c' stroke-width='1.5'/%3E%3C/svg%3E">
 <style>
@@ -129,6 +131,17 @@ ul.plain > li + li { margin-top: 10px; padding-top: 10px; border-top: 1px solid 
 .kinds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .kinds code { background: var(--surface-2); border-radius: 6px; padding: 1px 6px; font-size: 12px; }
 .error { color: var(--bad); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
+.path { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+
+#engines { margin-bottom: 16px; }
+#engines:empty { display: none; }
+.engine-why { margin: 10px 0 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+button { font: inherit; font-size: 14px; font-weight: 600; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
+button.primary { background: var(--active); border-color: var(--active); color: var(--surface); }
+button:hover:not(:disabled) { filter: brightness(1.08); }
+button:disabled { opacity: 0.6; cursor: default; }
+button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 
 .table-wrap { overflow-x: auto; margin: 0 -16px; padding: 0 16px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -157,6 +170,7 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
         <span id="state" class="pill big tone-quiet" role="status">Starting</span>
     </header>
     <div id="lost" class="banner" role="alert">Lost touch with the peon's watchdog. Trying again…</div>
+    <section id="engines" class="grid" aria-live="polite"></section>
     <main id="board" class="grid"></main>
     <section class="card full" style="margin-top:16px">
         <div class="log-head">
@@ -166,7 +180,7 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
         </div>
         <div id="log" tabindex="0" aria-label="The peon's log"></div>
     </section>
-    <footer>Only this machine can open this page. It shows what the peon does and changes nothing.</footer>
+    <footer>Only this machine can open this page. It shows what the peon does, and changes nothing but starting the download of a plugin's engine.</footer>
 </div>
 <script>
 "use strict";
@@ -196,6 +210,14 @@ const stopReasons = {
     cancelled: "Its quest giver called it off.",
     timedOut: "It ran out of time.",
     lost: "Its lease ran out, so the tAIvern took it back.",
+};
+const enginePhases = {
+    waiting: { label: "Waiting for a yes", tone: "waiting" },
+    downloading: { label: "Downloading", tone: "active" },
+    unpacking: { label: "Unpacking", tone: "active" },
+    ready: { label: "Ready", tone: "good" },
+    failed: { label: "Failed", tone: "bad" },
+    declined: { label: "Not downloaded", tone: "quiet" },
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -266,27 +288,39 @@ const exitCode = (code) => code < 0 || code > 0xffff ? `0x${(code >>> 0).toStrin
 
 let board = null;
 
-// How fast the file being downloaded comes, smoothed over the states that report it; null until known, or once it stalls.
-const speed = { sha256: null, bytes: 0, at: 0, perSecond: null };
+// How fast a download comes, the quest's file or an engine, smoothed over the states that report it; null until known,
+// or once it stalls. A download is known by its key.
+const speedOf = () => ({ key: null, bytes: 0, at: 0, perSecond: null });
+const questSpeed = speedOf(), engineSpeed = speedOf();
 
-function measure(download) {
+function measure(speed, key, bytes) {
     const at = Date.now();
-    if (download === null || download.sha256 !== speed.sha256 || download.bytes < speed.bytes) {
-        Object.assign(speed, { sha256: download?.sha256 ?? null, bytes: download?.bytes ?? 0, at, perSecond: null });
+    if (key === null || key !== speed.key || bytes < speed.bytes) {
+        Object.assign(speed, { key, bytes, at, perSecond: null });
         return;
     }
     const seconds = (at - speed.at) / 1000;
-    if (download.bytes > speed.bytes && seconds >= 1) {
-        const latest = (download.bytes - speed.bytes) / seconds;
+    if (bytes > speed.bytes && seconds >= 1) {
+        const latest = (bytes - speed.bytes) / seconds;
         speed.perSecond = speed.perSecond === null ? latest : speed.perSecond * 0.7 + latest * 0.3;
-        Object.assign(speed, { bytes: download.bytes, at });
+        Object.assign(speed, { bytes, at });
     } else if (seconds > 10) {
         speed.perSecond = null;
     }
 }
 
+// How much is here, of how much, how fast, and how long is left.
+function pace(speed, key, done, size) {
+    const rate = speed.key === key ? speed.perSecond : null;
+    return `${bytes(done)}${size === null ? "" : ` of ${bytes(size)}`}${rate === null ? "" : `, ${bytes(rate)}/s${size === null ? "" : `, ${duration((size - done) / rate * 1000)} left`}`}`;
+}
+
 function headline(state) {
     const worker = state.worker;
+    const engines = state.engines;
+    if (engines.some((engine) => engine.phase === "waiting")) return { label: "Waiting for a yes to its engine", tone: "waiting" };
+    if (engines.some((engine) => engine.phase === "downloading" || engine.phase === "unpacking")) return { label: "Getting its engine", tone: "active" };
+    if (state.runningSince === null && engines.some((engine) => engine.phase === "failed")) return { label: "Its engine failed", tone: "bad" };
     if (state.runningSince === null) {
         if (state.restartAt !== null) return { label: `Crashed; up again in ${duration(ms(state.restartAt) - now())}`, tone: "bad" };
         return state.runs === 0 ? { label: "Starting", tone: "quiet" } : { label: "Not running", tone: "quiet" };
@@ -314,9 +348,7 @@ function questCard(state) {
         const download = job.download;
         const what = download.role === null ? "An input file" : `The model's ${download.role}`;
         const size = download.size;
-        const rate = speed.sha256 === download.sha256 ? speed.perSecond : null;
-        const pace = rate === null ? "" : `, ${bytes(rate)}/s${size === null ? "" : `, ${duration((size - download.bytes) / rate * 1000)} left`}`;
-        detail.push(meter(what, `${bytes(download.bytes)}${size === null ? "" : ` of ${bytes(size)}`}${pace}`, size ? download.bytes / size : null, "active"));
+        detail.push(meter(what, pace(questSpeed, download.sha256, download.bytes, size), size ? download.bytes / size : null, "active"));
     }
     if (job.phase === "running" && job.progress !== null) {
         const progress = job.progress;
@@ -372,13 +404,102 @@ function modelCard(worker) {
         h("p", { class: "muted small", style: "margin:6px 0 0" }, worker.cachedFiles === 1 ? "1 model file" : `${worker.cachedFiles} model files`));
 }
 
-function pluginsCard(worker) {
+function pluginsCard(state) {
+    const worker = state.worker;
     if (worker === null) return card("Plugins", "", h("p", { class: "empty" }, "Not known until the peon runs."));
     if (worker.plugins.length === 0) return card("Plugins", "", h("p", { class: "empty" }, "None turned on: this peon takes no quests. Turn one on with --plugin."));
-    return card("Plugins", "", h("ul", { class: "plain" }, worker.plugins.map((plugin) =>
-        h("li", {}, h("div", { class: "row" }, h("span", { class: "label" }, plugin.name), h("span", { class: "muted small" }, `v${plugin.version}`)),
-            h("div", { class: "kinds" }, plugin.kinds.map((kind) => h("code", {}, kind)))))));
+    return card("Plugins", "", h("ul", { class: "plain" }, worker.plugins.map((plugin) => {
+        const engine = state.engines.find((engine) => engine.plugin === plugin.name) ?? null;
+        const loaded = (worker.engines ?? []).find((load) => load.plugin === plugin.name)?.loaded ?? null;
+        return h("li", {}, h("div", { class: "row" }, h("span", { class: "label" }, plugin.name), h("span", { class: "muted small" }, `v${plugin.version}`)),
+            h("div", { class: "kinds" }, plugin.kinds.map((kind) => h("code", {}, kind))),
+            engine === null ? null : h("div", { class: "muted small", style: "margin-top:6px" }, `${engine.engine} ${loaded?.commit ?? engine.release}, `, engine.build === null ? "a build of your own" : `its ${engine.build.label} build`),
+            loaded === null ? null : h("div", { class: "kinds" }, loaded.devices.map((device) => h("code", { title: device.description }, device.name))));
+    })));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Engines: a card on top for each that isn't ready, or didn't load, with its download's controls. It is drawn again only
+// when it changes, so that a button isn't swapped under the pointer.
+
+const pageToken = document.querySelector('meta[name="taiverns-page"]').content;
+// The page's own requests, by plugin: whether one is on its way, and why the last one was refused.
+const requests = new Map();
+let enginesDrawn = null;
+
+async function download(plugin, build) {
+    requests.set(plugin, { pending: true, error: null });
+    drawEngines();
+    let error = null;
+    try {
+        const response = await fetch(`engines/${encodeURIComponent(plugin)}/download`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken },
+            body: JSON.stringify({ build }),
+        });
+        if (!response.ok) error = (await response.text()) || `The peon said no (${response.status}).`;
+    } catch {
+        error = "The peon didn't answer: is it still running?";
+    }
+    requests.set(plugin, { pending: false, error });
+    drawEngines();
+}
+
+function engineCard(state, engine) {
+    const look = enginePhases[engine.phase] ?? { label: engine.phase, tone: "quiet" };
+    const load = (state.worker?.engines ?? []).find((load) => load.plugin === engine.plugin) ?? null;
+    const failedToLoad = engine.phase === "ready" && load?.error;
+    const build = engine.build;
+    const request = requests.get(engine.plugin) ?? { pending: false, error: null };
+    const offers = build === null ? [] : [build, ...engine.others];
+    const buttons = (again) => h("div", { class: "actions" },
+        offers.map((offer, index) => h("button", { type: "button", class: index === 0 ? "primary" : "", disabled: request.pending, "data-plugin": engine.plugin, "data-build": offer.name },
+            index === 0 ? `${again ? "Try again" : "Download it"}: ${bytes(offer.size)}` : `The ${offer.label} build instead: ${bytes(offer.size)}`)),
+        request.pending ? h("span", { class: "muted small" }, "Asking the peon…") : null);
+    const body = [];
+    if (build !== null) body.push(h("p", { class: "engine-why" }, `The ${build.label} build, ${engine.why}.`));
+    if (engine.phase === "waiting") {
+        body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It isn't on this machine yet: ${bytes(build.size)} to download, checked against the sha256 the plugin names, and unpacked beside the worker.`,
+            engine.bytes ? ` ${bytes(engine.bytes)} of it came before, and the download goes on from there.` : "",
+            engine.asked ? " The command line asks too: answer there or here." : ""));
+        body.push(buttons(false));
+    } else if (engine.phase === "downloading") {
+        const key = `${engine.plugin}/${build.name}`;
+        body.push(h("div", { style: "margin-top:12px" }, meter(`Downloading the ${build.label} build`, pace(engineSpeed, key, engine.bytes ?? 0, build.size), (engine.bytes ?? 0) / build.size, "active")));
+    } else if (engine.phase === "unpacking") {
+        body.push(h("div", { style: "margin-top:12px" }, meter("Downloaded, and it matches its sha256: unpacking", bytes(build.size), null, "active")));
+    } else if (engine.phase === "failed") {
+        body.push(h("div", { class: "error" }, engine.error ?? "It failed."));
+        if (build === null) body.push(h("p", { class: "muted small", style: "margin:8px 0 0" }, "The plugin stays off. Give a build of your own with --engine <folder>."));
+        else body.push(buttons(true));
+    } else if (engine.phase === "declined") {
+        body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, "Turned down at the command line: the plugin stays off until the worker starts again."));
+    } else if (failedToLoad) {
+        body.push(h("div", { class: "error" }, `The peon couldn't load it: ${load.error}`));
+        body.push(h("p", { class: "muted small", style: "margin:8px 0 0" }, "The plugin stays off. Ask for another build with --engine-build, or give one of your own with --engine."));
+    }
+    if (engine.folder) body.push(h("p", { class: "muted small", style: "margin:8px 0 0" }, "In ", h("span", { class: "path" }, engine.folder)));
+    if (request.error) body.push(h("div", { class: "error", role: "alert" }, request.error));
+    return h("section", { class: "card full" },
+        h("h2", {}, `Engine of ${engine.plugin}`),
+        h("div", { class: "row" }, h("span", { class: "label" }, `${engine.engine} ${engine.release}`), failedToLoad ? pill("Didn't load", "bad") : pill(look.label, look.tone)),
+        body);
+}
+
+function drawEngines() {
+    if (board === null) return;
+    const state = board;
+    const shown = state.engines.filter((engine) => engine.phase !== "ready" || (state.worker?.engines ?? []).some((load) => load.plugin === engine.plugin && load.error));
+    const drawn = JSON.stringify([shown, (state.worker?.engines ?? []).filter((load) => load.error), [...requests], engineSpeed.perSecond]);
+    if (drawn === enginesDrawn) return;
+    enginesDrawn = drawn;
+    document.getElementById("engines").replaceChildren(...shown.map((engine) => engineCard(state, engine)));
+}
+
+document.getElementById("engines").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-build]");
+    if (button !== null && !button.disabled) download(button.dataset.plugin, button.dataset.build);
+});
 
 function watchdogCard(state) {
     if (!state.watched) return card("Watchdog", "", h("p", { class: "empty" }, "None: started with --no-watchdog, so the system starts the peon again after a crash."));
@@ -421,11 +542,13 @@ function draw() {
     pillElement.textContent = look.label;
     pillElement.className = `pill big tone-${look.tone}`;
     document.title = `Peon: ${look.label}`;
-    document.getElementById("who").textContent = worker === null
-        ? "Waiting to hear from the peon…"
-        : `taiverns worker ${worker.workerVersion}, serving ${worker.pools.map((pool) => pool.pool).join(", ")}`;
+    document.getElementById("who").textContent = worker !== null
+        ? `taiverns worker ${worker.workerVersion}, serving ${worker.pools.map((pool) => pool.pool).join(", ")}`
+        : state.engines.some((engine) => engine.phase !== "ready") ? "The peon starts once its engine is ready."
+        : "Waiting to hear from the peon…";
+    drawEngines();
     document.getElementById("board").replaceChildren(
-        questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(worker), watchdogCard(state), questsCard(state));
+        questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(state), watchdogCard(state), questsCard(state));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -485,7 +608,10 @@ function listen() {
     events.addEventListener("state", (event) => {
         board = JSON.parse(event.data);
         clockOffset = ms(board.now) - Date.now();
-        measure(board.worker?.job?.download ?? null);
+        const download = board.worker?.job?.download ?? null;
+        measure(questSpeed, download?.sha256 ?? null, download?.bytes ?? 0);
+        const engine = board.engines.find((engine) => engine.phase === "downloading") ?? null;
+        measure(engineSpeed, engine === null ? null : `${engine.plugin}/${engine.build.name}`, engine?.bytes ?? 0);
         draw();
     });
     events.addEventListener("log", (event) => addLines(JSON.parse(event.data)));

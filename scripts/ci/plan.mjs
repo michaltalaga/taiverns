@@ -41,8 +41,8 @@ const RULES = [
     [/^dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
     [/^dotnet\//, ["dotnet", "contract"]],
-    // Read by people, or by the nightly check and the release alone, which run everything anyway.
-    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release)\.yml$/, []],
+    // Read by people, or by the nightly check, the release and the weekly engine check alone, which CI never runs.
+    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release|engine-check)\.yml$/, []],
 ];
 
 const everything = why => ({ ...Object.fromEntries(ALL.map(part => [part, true])), why });

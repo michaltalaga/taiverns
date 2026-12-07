@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Reflection;
 using System.Text.Json;
 using Taiverns.Client;
+using Taiverns.Worker.Engines;
 
 namespace Taiverns.Worker;
 
@@ -43,13 +44,15 @@ public sealed class TaivernsWorker
     private readonly HttpClient http;
     private readonly Action<string> log;
     private readonly IStatusSink? status;
+    private readonly IReadOnlyList<EngineLoad> engines;
     private readonly List<PoolConnection> connections;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly ModelCache cache;
     private RunningJob? current;
     private Holding? loaded;
 
-    public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Action<string>? log = null, IStatusSink? status = null)
+    /// <param name="engines">The plugins' engines as loaded, or not, before the worker starts, for its status.</param>
+    public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Action<string>? log = null, IStatusSink? status = null, IReadOnlyList<EngineLoad>? engines = null)
     {
         if (options.Pools.Count == 0) throw new ArgumentException("A worker serves at least one pool.", nameof(options));
         this.options = options;
@@ -59,6 +62,7 @@ public sealed class TaivernsWorker
         this.http = http ?? new HttpClient();
         this.log = log ?? (_ => { });
         this.status = status;
+        this.engines = engines ?? [];
         connections = options.Pools.Distinct().Select(pool => new PoolConnection(this, new Api(options.Server, pool, options.Key, this.http))).ToList();
         cache = new ModelCache(new DirectoryInfo(Path.Combine(options.Cache.FullName, "models")), options.CacheBudgetBytes);
     }
@@ -85,7 +89,7 @@ public sealed class TaivernsWorker
     }
 
     /// <summary>What the worker is doing now: its connections, its job and how far it is, the model it holds, and its machine's free memory.</summary>
-    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count);
+    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines);
 
     private async Task SendStatusAsync(IStatusSink sink, CancellationToken stop)
     {
@@ -461,6 +465,7 @@ public sealed class TaivernsWorker
                                 case RegisteredMessage registered:
                                     heartbeatInterval = worker.options.HeartbeatInterval ?? TimeSpan.FromSeconds(Math.Min(5, registered.LeaseSeconds / 4));
                                     if (heartbeats.IsCompleted) heartbeats = HeartbeatsAsync(connected.Token);
+                                    if (Status.State != ConnectionState.Connected) worker.log($"{Api.Pool}: connected, waiting for jobs.");
                                     Status = new PoolStatus(Api.Pool, ConnectionState.Connected, DateTimeOffset.UtcNow, registered.WorkerId);
                                     await worker.RegisteredAsync(this, stop);
                                     break;
