@@ -403,6 +403,8 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - the user's keys, made and revoked there, with a new key's secret shown once; a tAIvern's owner also makes its quest givers' keys on its page;
   - a tAIvern's join links for peons, and the page that approves a peon's pairing;
   - for admins, the users, each made with a first key.
+
+  What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.
 - **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
   - Both client packages are written by hand (the protocol is small).
   - The server and `@taiverns/client` share their TypeScript types through `npm/shared`, a workspace package that isn't published.

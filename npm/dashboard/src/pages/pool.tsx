@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { JobRow } from "../components/jobs";
-import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section, Tile } from "../components/ui";
+import { Chip, Copy, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, Tile } from "../components/ui";
 import { WorkerCard } from "../components/workers";
 import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
@@ -39,6 +39,9 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
         return <main class="page">{pool.error === null ? <Loading /> : <Empty title="This tAIvern can't be shown.">{pool.error.message}</Empty>}</main>;
     }
     const owns = me.role === "admin" || pool.data.ownerAccountId === me.account?.id;
+    // A tab that isn't listed for this key is no page at all to it, like an admin's page to a user.
+    const listed = tabs.filter((entry) => owns || entry.ownerOnly !== true);
+    if (!listed.some((entry) => entry.tab === tab)) return <NotFound />;
     // Its owner makes quest givers' keys here, in their own account. An admin's key belongs to no account to make them in.
     const newQuestGiver =
         me.role === "account" && me.account !== null && me.account.id === pool.data.ownerAccountId ? (
@@ -62,7 +65,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                 </div>
             </PageHeader>
             <nav class="tabs" aria-label="This tAIvern">
-                {tabs.filter((entry) => owns || entry.ownerOnly !== true).map((entry) => (
+                {listed.map((entry) => (
                     <a key={entry.tab} href={href({ page: "pool", poolId, tab: entry.tab })} class={entry.tab === tab ? "tab tab-current" : "tab"} aria-current={entry.tab === tab ? "page" : undefined}>
                         {entry.label}
                         {entry.tab === "workers" && view !== null && <span class="count">{view.workers.filter((worker) => worker.activity !== "offline").length}</span>}
@@ -80,7 +83,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     {tab === "models" && <ModelsTab poolId={poolId} names={names} now={now} />}
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
                     {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
-                    {tab === "storage" && (owns ? <StorageTab pool={pool.data} /> : <Empty title="Only this tAIvern's owner sees where its files are stored." />)}
+                    {tab === "storage" && <StorageTab pool={pool.data} />}
                 </>
             )}
         </main>
