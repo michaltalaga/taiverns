@@ -8,6 +8,8 @@ export interface Principal {
     role: Role;
     accountId: string | null;
     keyId: string | null;
+    /** Whether the key does what an admin does: the admin key, or the account key of a user whose role is admin. */
+    admin: boolean;
     /** Whether the key's account owns the pool it calls: set when the directory authorizes a call to a pool. */
     ownsPool?: boolean;
 }
@@ -25,6 +27,12 @@ export function bearer(request: Request): string | null {
 /** Refuses a key of any role but these. */
 export function allow(principal: Principal, ...roles: Role[]): Principal {
     if (!roles.includes(principal.role)) throw new BoardError("forbidden", `This call is for ${roles.join(" or ")} keys, not ${principal.role} keys.`);
+    return principal;
+}
+
+/** Refuses anyone but an admin: the admin key, or an admin's own account key. */
+export function allowAdmin(principal: Principal): Principal {
+    if (!principal.admin) throw new BoardError("forbidden", "This call is for admins.");
     return principal;
 }
 

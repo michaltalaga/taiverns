@@ -1,9 +1,9 @@
 // The directory: accounts and their keys, the pools (tAIverns) and who belongs to which (CONTEXT.md, decision 22).
 // Every call that reaches a pool is first authorized here. Like the board, it knows nothing of Cloudflare.
 
-import type { Account, ApprovePairingRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
+import type { Account, ApprovePairingRequest, CreateAccountRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, SetAccountRoleRequest, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
 import { joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
-import { accountOf, allow, type Principal } from "./auth";
+import { accountOf, allow, allowAdmin, type Principal } from "./auth";
 import type { Clock } from "./board";
 import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolRow } from "./directory-store";
 import { BoardError } from "./errors";
@@ -24,12 +24,14 @@ export type Authorization = { principal: Principal; refusal: null } | { principa
 export class Directory {
     constructor(private readonly store: DirectoryStore, private readonly clock: Clock, private readonly boards: PoolBoards, private readonly settings: DirectorySettings) {}
 
+    /** Who a key is. A user's admin role goes with their account key alone: their quest givers and peons are a user's. */
     async authenticate(secret: string | null): Promise<Principal | null> {
         if (secret === null) return null;
-        if (this.settings.adminKey !== null && (await sameSecret(secret, this.settings.adminKey))) return { role: "admin", accountId: null, keyId: null };
+        if (this.settings.adminKey !== null && (await sameSecret(secret, this.settings.adminKey))) return { role: "admin", accountId: null, keyId: null, admin: true };
         const key = await this.store.getKeyByHash(await sha256Hex(secret));
         if (key === null || key.revokedAt !== null) return null;
-        return { role: key.role, accountId: key.accountId, keyId: key.id };
+        const admin = key.role === "account" && (await this.store.getAccount(key.accountId))?.role === "admin";
+        return { role: key.role, accountId: key.accountId, keyId: key.id, admin };
     }
 
     /**
@@ -43,7 +45,7 @@ export class Directory {
         const pool = await this.store.getPool(poolId);
         const notFound = refuse("notFound", `There is no pool ${poolId} that this key's account belongs to.`);
         if (pool === null) return notFound;
-        if (principal.role === "admin") return { principal, refusal: null };
+        if (principal.admin) return { principal: { ...principal, ownsPool: principal.accountId === pool.ownerAccountId }, refusal: null };
         if (principal.accountId === null || (await this.store.getMember(poolId, principal.accountId)) === null) return notFound;
         if (principal.role === "client" && (await this.store.getKey(principal.keyId!))?.poolId !== poolId) return refuse("forbidden", "This client key posts to another pool.");
         return { principal: { ...principal, ownsPool: principal.accountId === pool.ownerAccountId }, refusal: null };
@@ -57,31 +59,39 @@ export class Directory {
     // -----------------------------------------------------------------------------------------------------------------
     // Accounts and keys
 
-    /** Who a key is: its role, its account, and the pools the account belongs to. */
+    /** Who a key is: its role, whether it does what an admin does, its account, and the pools the account belongs to. */
     async me(principal: Principal): Promise<Me> {
-        if (principal.accountId === null || principal.keyId === null) return { role: principal.role, account: null, key: null, pools: [] };
+        if (principal.accountId === null || principal.keyId === null) return { role: principal.role, admin: principal.admin, account: null, key: null, pools: [] };
         const account = await this.store.getAccount(principal.accountId);
         const key = await this.store.getKey(principal.keyId);
         if (account === null || key === null) throw new Error(`The key ${principal.keyId} or its account is gone.`);
-        return { role: principal.role, account: accountView(account), key: keyView(key), pools: (await this.store.listMemberships(account.id)).map((membership) => membership.poolId) };
+        return { role: principal.role, admin: principal.admin, account: accountView(account), key: keyView(key), pools: (await this.store.listMemberships(account.id)).map((membership) => membership.poolId) };
     }
 
-    async createAccount(principal: Principal, name: string): Promise<Account> {
-        allow(principal, "admin");
-        const account: AccountRow = { id: crypto.randomUUID(), name, createdAt: this.clock.now() };
+    async createAccount(principal: Principal, request: CreateAccountRequest): Promise<Account> {
+        allowAdmin(principal);
+        const account: AccountRow = { id: crypto.randomUUID(), name: request.name, role: request.role ?? "user", createdAt: this.clock.now() };
         await this.store.insertAccount(account);
         return accountView(account);
     }
 
     async listAccounts(principal: Principal): Promise<Account[]> {
-        allow(principal, "admin");
+        allowAdmin(principal);
         return (await this.store.listAccounts()).map(accountView);
     }
 
-    /** An admin makes any key; an account key makes its own account's keys, but no admin key. A client key posts to one pool, which its account must belong to. */
+    /** An admin makes a user an admin, or an admin a user again; their account key gains or loses an admin's reach at its next call. */
+    async setAccountRole(principal: Principal, accountId: string, request: SetAccountRoleRequest): Promise<Account> {
+        allowAdmin(principal);
+        const account = await this.store.getAccount(accountId);
+        if (account === null) throw new BoardError("notFound", `There is no account ${accountId}.`);
+        await this.store.setAccountRole(account.id, request.role);
+        return accountView({ ...account, role: request.role });
+    }
+
+    /** An admin makes any account's keys; an account key makes its own account's. A client key posts to one pool, which its account must belong to. */
     async createKey(principal: Principal, accountId: string, request: CreateKeyRequest): Promise<CreatedKey> {
         await this.actFor(principal, accountId);
-        if (principal.role !== "admin" && request.role === "admin") throw new BoardError("forbidden", "Only an admin makes admin keys.");
         if (request.role === "client" && request.pool === undefined) throw new BoardError("invalid", "pool must be given for a client key: the pool it posts to.");
         if (request.role !== "client" && request.pool !== undefined) throw new BoardError("invalid", "pool is only for client keys.");
         if (request.pool !== undefined && (await this.store.getMember(request.pool, accountId)) === null) throw new BoardError("notFound", `Account ${accountId} doesn't belong to a pool ${request.pool}.`);
@@ -111,12 +121,15 @@ export class Directory {
     // -----------------------------------------------------------------------------------------------------------------
     // Pools and members
 
-    /** Opens a pool, private unless asked otherwise. An account key opens one for its own account; an admin names the owner. The owner is its first member. */
+    /**
+     * Opens a pool, private unless asked otherwise. An account key opens one for its own account, an admin's too; an
+     * admin may name another owner, and the admin key, which has no account, must. The owner is its first member.
+     */
     async createPool(principal: Principal, request: CreatePoolRequest): Promise<Pool> {
         allow(principal, "account", "admin");
-        const ownerAccountId = principal.role === "admin" ? request.ownerAccountId : accountOf(principal).accountId;
-        if (ownerAccountId === undefined) throw new BoardError("invalid", "ownerAccountId must be given when an admin opens a pool.");
-        if (principal.role !== "admin" && request.ownerAccountId !== undefined && request.ownerAccountId !== ownerAccountId) throw new BoardError("forbidden", "An account key opens pools for its own account.");
+        const ownerAccountId = request.ownerAccountId ?? principal.accountId;
+        if (ownerAccountId === null) throw new BoardError("invalid", "ownerAccountId must be given when the admin key opens a pool: it belongs to no account.");
+        if (!principal.admin && ownerAccountId !== principal.accountId) throw new BoardError("forbidden", "An account key opens pools for its own account.");
         if ((await this.store.getAccount(ownerAccountId)) === null) throw new BoardError("notFound", `There is no account ${ownerAccountId}.`);
         const now = this.clock.now();
         const pool: PoolRow = { id: crypto.randomUUID(), name: request.name, ownerAccountId, public: request.public ?? false, createdAt: now };
@@ -127,7 +140,7 @@ export class Directory {
 
     /** All pools for an admin; for anyone else, the pools their account belongs to and the public ones. */
     async listPools(principal: Principal): Promise<Pool[]> {
-        return (await this.store.listPools(principal.role === "admin" ? null : principal.accountId)).map(poolView);
+        return (await this.store.listPools(principal.admin ? null : principal.accountId)).map(poolView);
     }
 
     async getPool(principal: Principal, poolId: string): Promise<Pool> {
@@ -291,12 +304,12 @@ export class Directory {
     /** Refuses anyone but an admin or the account's own account key. */
     private async actFor(principal: Principal, accountId: string): Promise<void> {
         allow(principal, "account", "admin");
-        if (principal.role !== "admin" && principal.accountId !== accountId) throw new BoardError("forbidden", "An account key acts only for its own account.");
+        if (!principal.admin && principal.accountId !== accountId) throw new BoardError("forbidden", "An account key acts only for its own account.");
         if ((await this.store.getAccount(accountId)) === null) throw new BoardError("notFound", `There is no account ${accountId}.`);
     }
 
     private async isMember(principal: Principal, pool: PoolRow): Promise<boolean> {
-        if (principal.role === "admin") return true;
+        if (principal.admin) return true;
         return principal.accountId !== null && (await this.store.getMember(pool.id, principal.accountId)) !== null;
     }
 
@@ -309,7 +322,7 @@ export class Directory {
     private async ownedPool(principal: Principal, poolId: string, what = "manages its members"): Promise<PoolRow> {
         allow(principal, "account", "admin");
         const pool = await this.memberPool(principal, poolId);
-        if (principal.role !== "admin" && principal.accountId !== pool.ownerAccountId) throw new BoardError("forbidden", `Only the pool's owner ${what}.`);
+        if (!principal.admin && principal.accountId !== pool.ownerAccountId) throw new BoardError("forbidden", `Only the pool's owner ${what}.`);
         return pool;
     }
 
@@ -336,7 +349,7 @@ function instant(milliseconds: number): string {
 }
 
 function accountView(account: AccountRow): Account {
-    return { id: account.id, name: account.name, createdAt: instant(account.createdAt) };
+    return { id: account.id, name: account.name, role: account.role, createdAt: instant(account.createdAt) };
 }
 
 function keyView(key: KeyRow): Key {

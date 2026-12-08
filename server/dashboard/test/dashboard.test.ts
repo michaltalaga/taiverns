@@ -28,8 +28,9 @@ describe("addresses", () => {
         { page: "pair" },
         { page: "join", code: "a code/with+its own=letters" },
     ];
-    const admin: Me = { role: "admin", account: null, key: null, pools: [] };
-    const keyOf = (role: Role): Me => ({ role, account: { id: "account-1", name: "my-user", createdAt: "2026-12-04T12:00:00.000Z" }, key: null, pools: ["pool-1"] });
+    const admin: Me = { role: "admin", admin: true, account: null, key: null, pools: [] };
+    const keyOf = (role: Role): Me => ({ role, admin: false, account: { id: "account-1", name: "my-user", role: "user", createdAt: "2026-12-04T12:00:00.000Z" }, key: null, pools: ["pool-1"] });
+    const anAdminsOwn: Me = { ...keyOf("account"), admin: true, account: { ...keyOf("account").account!, role: "admin" } };
     const others = (Object.keys(roles) as Role[]).filter((role) => role !== admin.role);
     const unknown = parseRoute("#/cellar");
 
@@ -45,8 +46,8 @@ describe("addresses", () => {
         expect(parseRoute("#/pools/pool-1/jobs/job-7")).toEqual({ page: "job", poolId: "pool-1", jobId: "job-7" });
     });
 
-    it("shows an admin every page", () => {
-        for (const route of routes) expect([route, opens(admin, route), shown(admin, route)]).toEqual([route, true, route]);
+    it("shows an admin every page, with the admin key or their own account key", () => {
+        for (const me of [admin, anAdminsOwn]) for (const route of routes) expect([me.role, route, opens(me, route), shown(me, route)]).toEqual([me.role, route, true, route]);
     });
 
     it("shows anyone else the users' page as no page at all, the same as an address that names none", () => {
@@ -100,19 +101,20 @@ describe("making a key", () => {
 });
 
 describe("opening a tAIvern", () => {
-    const filled: PoolForm = { name: " My machines ", public: true, owner: "account-1" };
+    const own = "account-1";
+    const filled: PoolForm = { name: " My machines ", public: true, owner: own };
 
-    it("opens a user's tAIvern as their own, naming no owner, even one left chosen", () => {
-        expect(poolRequest(filled, "account")).toEqual({ name: filled.name.trim(), public: filled.public });
+    it("opens it as the opener's own, naming no owner", () => {
+        expect(poolRequest(filled, own)).toEqual({ name: filled.name.trim(), public: filled.public });
     });
 
-    it("names the owner an admin chose, and waits for one", () => {
-        expect(poolRequest(filled, "admin")).toEqual({ name: filled.name.trim(), public: filled.public, ownerAccountId: filled.owner });
-        expect(poolRequest({ ...filled, owner: "" }, "admin")).toBeNull();
+    it("names another owner an admin chose, as the admin key, which has no account, always does", () => {
+        const theirs = { ...filled, owner: "account-2" };
+        for (const opener of [own, null]) expect([opener, poolRequest(theirs, opener)]).toEqual([opener, { name: filled.name.trim(), public: filled.public, ownerAccountId: theirs.owner }]);
     });
 
-    it("waits for a name", () => {
-        for (const role of ["account", "admin"] as const) expect([role, poolRequest({ ...filled, name: " " }, role)]).toEqual([role, null]);
+    it("waits for a name, and for an owner", () => {
+        for (const opener of [own, null]) expect([opener, poolRequest({ ...filled, name: " " }, opener), poolRequest({ ...filled, owner: "" }, opener)]).toEqual([opener, null, null]);
     });
 });
 

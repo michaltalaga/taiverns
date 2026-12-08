@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, Sha256, Signal, TransferPath, TransferRecord, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, Sha256, Signal, TransferPath, TransferRecord, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -77,13 +77,22 @@ export function parseFailed(body: unknown): Failure {
     };
 }
 
+const accountRoles = ["user", "admin"] as const satisfies readonly AccountRole[];
+
 export function parseCreateAccount(body: unknown): CreateAccountRequest {
-    return { name: string(object(body, "the account").name, "name") };
+    const fields = object(body, "the account");
+    const account: CreateAccountRequest = { name: string(fields.name, "name") };
+    if (fields.role !== undefined && fields.role !== null) account.role = oneOf(fields.role, "role", accountRoles);
+    return account;
+}
+
+export function parseSetAccountRole(body: unknown): SetAccountRoleRequest {
+    return { role: oneOf(object(body, "the role").role, "role", accountRoles) };
 }
 
 export function parseCreateKey(body: unknown): CreateKeyRequest {
     const fields = object(body, "the key");
-    const key: CreateKeyRequest = { role: oneOf(fields.role, "role", ["client", "worker", "account", "admin"] as const satisfies readonly Role[]), name: string(fields.name, "name") };
+    const key: CreateKeyRequest = { role: oneOf(fields.role, "role", ["client", "worker", "account"] as const satisfies readonly Role[]), name: string(fields.name, "name") };
     if (fields.pool !== undefined && fields.pool !== null) key.pool = string(fields.pool, "pool");
     return key;
 }

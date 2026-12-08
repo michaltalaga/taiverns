@@ -2,12 +2,13 @@
 // only to fit the DirectoryStore interface.
 
 import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow } from "./directory-store";
-import { fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+import { addMissingColumns, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists accounts (
     id text primary key,
     name text not null,
+    role text not null default 'user',
     created_at integer not null
 );
 create table if not exists keys (
@@ -67,10 +68,18 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
     constructor(sql: SqlStorage) {
         super(sql);
         sql.exec(schema);
+        addMissingColumns(sql, "accounts", { role: "text not null default 'user'" });
+        // Admin was once a key's role, not a user's: a user who held an admin key is an admin, and the key their account key.
+        sql.exec("update accounts set role = 'admin' where id in (select account_id from keys where role = 'admin')");
+        sql.exec("update keys set role = 'account' where role = 'admin'");
     }
 
     async insertAccount(account: AccountRow): Promise<void> {
-        this.sql.exec("insert into accounts (id, name, created_at) values (?, ?, ?)", account.id, account.name, account.createdAt);
+        this.sql.exec("insert into accounts (id, name, role, created_at) values (?, ?, ?, ?)", account.id, account.name, account.role, account.createdAt);
+    }
+
+    async setAccountRole(id: string, role: AccountRow["role"]): Promise<void> {
+        this.sql.exec("update accounts set role = ? where id = ?", role, id);
     }
 
     async getAccount(id: string): Promise<AccountRow | null> {
@@ -227,7 +236,7 @@ function toPairing(row: Row): PairingRow {
 }
 
 function toAccount(row: Row): AccountRow {
-    return { id: text(row.id), name: text(row.name), createdAt: integer(row.created_at) };
+    return { id: text(row.id), name: text(row.name), role: text(row.role) as AccountRow["role"], createdAt: integer(row.created_at) };
 }
 
 function toKey(row: Row): KeyRow {

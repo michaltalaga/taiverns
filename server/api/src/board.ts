@@ -95,7 +95,7 @@ export class Board {
     /** A client key cancels its own account's jobs, and so does an account key, which sees the others too; an admin cancels any. */
     async cancelJob(principal: Principal, jobId: string): Promise<Job> {
         const job = await this.visibleJob(principal, jobId);
-        if (principal.role === "account" && job.accountId !== principal.accountId) throw new BoardError("forbidden", "An account key cancels only its own account's jobs.");
+        if (!principal.admin && principal.role === "account" && job.accountId !== principal.accountId) throw new BoardError("forbidden", "An account key cancels only its own account's jobs.");
         if (job.state === "cancelled") return this.view(job);
         if (job.state === "succeeded" || job.state === "failed") throw new BoardError("conflict", `The job already ${job.state}.`);
         if (job.workerId !== null) {
@@ -501,7 +501,7 @@ export class Board {
     /** A client key sees its own account's jobs; an account key, every job of the pool, which its account belongs to (the directory checked); an admin, any. */
     private async visibleJob(principal: Principal, jobId: string): Promise<JobRow> {
         const job = await this.store.getJob(jobId);
-        const visible = principal.role === "admin" || principal.role === "account" || job?.accountId === principal.accountId;
+        const visible = principal.admin || principal.role === "account" || job?.accountId === principal.accountId;
         if (job === null || !visible) throw new BoardError("notFound", `There is no job ${jobId}.`);
         return job;
     }

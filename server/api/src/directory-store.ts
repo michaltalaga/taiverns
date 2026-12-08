@@ -2,11 +2,12 @@
 // keeps it in SQLite (sqlite-directory-store.ts), and a build on Node and PostgreSQL would implement the same interface.
 // Instants are milliseconds since the epoch.
 
-import type { Role } from "@taiverns/shared";
+import type { AccountRole, Role } from "@taiverns/shared";
 
 export interface AccountRow {
     id: string;
     name: string;
+    role: AccountRole;
     createdAt: number;
 }
 
@@ -76,6 +77,7 @@ export interface DirectoryStore {
     insertAccount(account: AccountRow): Promise<void>;
     getAccount(id: string): Promise<AccountRow | null>;
     listAccounts(): Promise<AccountRow[]>;
+    setAccountRole(id: string, role: AccountRow["role"]): Promise<void>;
 
     insertKey(key: KeyRow): Promise<void>;
     updateKey(key: KeyRow): Promise<void>;

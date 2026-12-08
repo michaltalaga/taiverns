@@ -2,12 +2,16 @@
 // account and pool routes, and authorizes every call that reaches a pool for the Cloudflare Worker.
 //
 //   GET    /me                                    any key: who it is
+//
+// "admin" is the admin key, or the account key of a user whose role is admin.
+//
 //   POST   /accounts                              admin
 //   GET    /accounts                              admin
+//   PUT    /accounts/{id}/role                    admin: makes a user an admin, or an admin a user again
 //   POST   /accounts/{id}/keys                    admin, or the account's own account key
 //   GET    /accounts/{id}/keys                    admin, or the account's own account key
 //   DELETE /accounts/{id}/keys/{keyId}            admin, or the account's own account key
-//   POST   /pools                                 account key (opens it for its account), admin (names the owner)
+//   POST   /pools                                 account key (opens it for its account), admin (may name another owner; the admin key must)
 //   GET    /pools                                 any key: the pools its account belongs to and the public ones; all for an admin
 //   GET    /pools/{pool}                          any key of a member, or any key for a public pool
 //   GET    /pools/{pool}/members                  any key of a member
@@ -32,7 +36,7 @@ import { type Authorization, Directory, type PoolBoards } from "./directory";
 import type { Env } from "./env";
 import { errorResponse, json, refusal } from "./errors";
 import { SqliteDirectoryStore } from "./sqlite-directory-store";
-import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseUseJoinLink, readJson } from "./validate";
+import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseSetAccountRole, parseUseJoinLink, readJson } from "./validate";
 
 export class DirectoryObject extends DurableObject<Env> {
     /** The directory's clock. Tests swap it for one they move by hand. */
@@ -88,9 +92,10 @@ export class DirectoryObject extends DurableObject<Env> {
 
         if (collection === "accounts") {
             if (id === undefined && part === undefined) {
-                if (method === "POST") return json(await this.directory.createAccount(principal, parseCreateAccount(await readJson(request)).name), 201);
+                if (method === "POST") return json(await this.directory.createAccount(principal, parseCreateAccount(await readJson(request))), 201);
                 if (method === "GET") return json(await this.directory.listAccounts(principal));
             }
+            if (id !== undefined && part === "role" && partId === undefined && method === "PUT") return json(await this.directory.setAccountRole(principal, id, parseSetAccountRole(await readJson(request))));
             if (id !== undefined && part === "keys") {
                 if (partId === undefined && method === "POST") return json(await this.directory.createKey(principal, id, parseCreateKey(await readJson(request))), 201);
                 if (partId === undefined && method === "GET") return json(await this.directory.listKeys(principal, id));

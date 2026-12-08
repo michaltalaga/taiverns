@@ -429,7 +429,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | a peon's machine, with no key yet | `POST /join-links/use`: trade a join link's code for a key; `POST /pairings`: ask for a pairing, then `GET /pairings/{id}` with the pairing's secret until it is approved or expires. These are the only calls that need no key |
 | peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory), hears of cancels, and exchanges signals with the quest giver of the quest it holds (`signal`, and `clientAway` when no quest giver serves it) |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
-| admins | accounts and keys; and everything an owner can, in every tAIvern |
+| admins | users and their keys: `/accounts`; a user's role: `PUT /accounts/{id}/role`; and everything an owner can, in every tAIvern, opening one for another user too |
 
 - **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the server never calls anyone.
 - **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 33).
@@ -438,7 +438,8 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed. The key reaches the peon's machine through a join link or pairing, not by being copied there ("The peon", "Getting its key").
   - A user manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns and lets peons and quest givers in, reads their boards and cancels the user's own quests, but neither posts quests nor runs them. The dashboard uses it until users sign in.
   - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot (principle 7). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
-  - Admins have admin keys. The first is a secret of the Cloudflare Worker (`ADMIN_KEY`), and it makes the accounts.
+  - Each user has a role, user or admin (CONTEXT.md, decision 44). An admin is a user like any other, who owns tAIverns, keys and peons, and whose own account key also does what an admin does: makes users and sets their roles, and does everything an owner can, in every tAIvern. Their quest givers' and peons' keys stay a user's.
+  - The admin key is a secret of the Cloudflare Worker (`ADMIN_KEY`), and belongs to no user: it makes the first admin, and is a way back in.
   - Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
 - **The dashboard** reads the same API, and refreshes every few seconds while it is in view. A browser's WebSocket can't carry the key, so it asks rather than listens until users sign in. It shows:
   - the user's tAIverns, each with its counts;
@@ -449,7 +450,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
   - the user's keys, made and revoked there, with a new key's secret shown once; a tAIvern's owner also makes its quest givers' keys on its page;
   - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it. Both say first which file to download, for the system the browser runs on where it can tell, and the others to choose instead; the command then runs that file from the Downloads folder;
-  - for admins, the users, each made with a first key; and every tAIvern, and opening one for a user, who owns it (an admin's key belongs to no account);
+  - for admins, the users and their roles, each user made with a first key and a role an admin changes there; every other tAIvern, after their own; and, opening a tAIvern, another user to own it in their place (the admin key, which belongs to no user, always names one);
   - at the foot of every page, on the left, the build it was made from: its commit and the commit's date and time, marked where the folder held changes not committed or the dev server serves it, so that a screenshot says which code it shows.
 
   What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.

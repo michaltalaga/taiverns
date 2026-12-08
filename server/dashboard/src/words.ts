@@ -1,6 +1,6 @@
 // The theme's words, for what people see (DESIGN.md, "Words"): the API's plain values, as the dashboard says them.
 
-import type { AttemptOutcome, JobState, ModelRef, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
+import type { AccountRole, AttemptOutcome, JobState, ModelRef, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
 
 /** How each state looks: its label, and the tone that colours it. */
 export type Tone = "waiting" | "active" | "good" | "bad" | "quiet";
@@ -35,7 +35,13 @@ export const roles: Record<Role, { label: string; plural: string; meaning: strin
     worker: { label: "Peon key", plural: "Peon keys", meaning: "A peon (the program that runs quests, on a machine with a GPU) uses it to take quests in your tAIverns." },
     client: { label: "Quest giver key", plural: "Quest giver keys", meaning: "An app or project uses it to post quests to one tAIvern and collect the loot." },
     account: { label: "Account key", plural: "Account keys", meaning: "Acts for you: manages your keys and tAIverns, and opens this dashboard." },
-    admin: { label: "Admin key", plural: "Admin keys", meaning: "Reaches everything on this server." },
+    admin: { label: "Admin key", plural: "Admin keys", meaning: "The server's own key, set where it runs: it belongs to no user, makes the first admin, and reaches everything." },
+};
+
+/** Each role a user has: what it is called, and what it lets them do. */
+export const accountRoles: Record<AccountRole, { label: string; meaning: string }> = {
+    user: { label: "User", meaning: "Opens tAIverns, joins others, and makes their own keys." },
+    admin: { label: "Admin", meaning: "Also makes users, sets their roles, and reaches every tAIvern, with their own account key." },
 };
 
 /** What a job needs of a peon's machine, in words: "a cuda or vulkan GPU with 8 GB, 16 GB of RAM". */

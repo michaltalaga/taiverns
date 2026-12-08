@@ -34,7 +34,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
     const state = jobStates[quest.state];
     const ended = quest.endedAt !== null;
     const active = quest.state === "leased" || quest.state === "running";
-    const mayCancel = !ended && (me.role === "admin" || quest.accountId === me.account?.id);
+    const mayCancel = !ended && (me.admin || quest.accountId === me.account?.id);
     const needs = requirements(quest.requirements);
     return (
         <main class="page">

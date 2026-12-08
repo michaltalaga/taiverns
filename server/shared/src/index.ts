@@ -34,27 +34,42 @@ export type ErrorCode =
     | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Accounts, keys and pools. Every key belongs to an account and has one role; the admin key from the Cloudflare
-// Worker's secret ADMIN_KEY belongs to none.
+// Accounts, keys and pools. Every user has an account, with a role; every key belongs to an account and has a role of
+// its own. The admin key from the Cloudflare Worker's secret ADMIN_KEY belongs to none.
 
 /**
  * What a key may do:
  * - client: post and follow jobs in its one pool (a quest giver);
  * - worker: run jobs in the pools its account belongs to (a peon), connecting to each pool it serves;
- * - account: act for its account (a user): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs;
- * - admin: all of that, for any account.
+ * - account: act for its account (a user): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs. An admin's account key also does all an admin does;
+ * - admin: the Cloudflare Worker's secret ADMIN_KEY, which belongs to no account: all of that, for any account. It makes the first admin; no key is made with this role.
  */
 export type Role = "client" | "worker" | "account" | "admin";
+
+/**
+ * What a user may do, whichever key they use:
+ * - user: act for their own account;
+ * - admin: also make users and set their roles, and do anything in any pool, for any account. Only through their own account key: their projects' client keys and their peons' worker keys stay those of a user.
+ */
+export type AccountRole = "user" | "admin";
 
 /** A user's account. `POST /accounts` and `GET /accounts`, for admins. */
 export interface Account {
     id: string;
     name: string;
+    role: AccountRole;
     createdAt: Instant;
 }
 
 export interface CreateAccountRequest {
     name: string;
+    /** Default user. */
+    role?: AccountRole;
+}
+
+/** `PUT /accounts/{id}/role`, by an admin: makes a user an admin, or an admin a user again. */
+export interface SetAccountRoleRequest {
+    role: AccountRole;
 }
 
 /** A key, without its secret. `GET /accounts/{id}/keys`; `DELETE /accounts/{id}/keys/{keyId}` revokes one. A worker key's id is also its worker's id. */
@@ -69,9 +84,9 @@ export interface Key {
     revokedAt: Instant | null;
 }
 
-/** `POST /accounts/{id}/keys`, by an admin, or by the account's own account key (any role but admin). */
+/** `POST /accounts/{id}/keys`, by an admin, or by the account's own account key. Admin is a user's role, not a key's: no key is made with it. */
 export interface CreateKeyRequest {
-    role: Role;
+    role: Exclude<Role, "admin">;
     name: string;
     /** Required for a client key: a pool the account belongs to. */
     pool?: string;
@@ -91,12 +106,12 @@ export interface Pool {
     createdAt: Instant;
 }
 
-/** `POST /pools`, by an account key (its account owns the pool) or an admin (who names the owner). The owner is the first member. */
+/** `POST /pools`, by an account key (its account owns the pool) or an admin (who may name another owner). The owner is the first member. */
 export interface CreatePoolRequest {
     name: string;
     /** Default false. */
     public?: boolean;
-    /** For admins only: the account that owns the pool. */
+    /** For admins only: the account that owns the pool, if not their own. The admin key, which has no account, must give it. */
     ownerAccountId?: string;
 }
 
@@ -114,6 +129,8 @@ export interface Member {
  */
 export interface Me {
     role: Role;
+    /** Whether the key does what an admin does: the admin key, or an admin's own account key. */
+    admin: boolean;
     /** The key's account; null for the admin key, which belongs to none. */
     account: Account | null;
     /** The key, without its secret; null for the admin key. */

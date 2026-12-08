@@ -125,7 +125,7 @@ async function models(request: Request, board: Board, principal: Principal, name
 }
 
 function mayChangeModels(principal: Principal): void {
-    if (principal.role === "admin" || ((principal.role === "account" || principal.role === "client") && principal.ownsPool === true)) return;
+    if (principal.admin || ((principal.role === "account" || principal.role === "client") && principal.ownsPool === true)) return;
     throw new BoardError("forbidden", "A pool's models are added and changed by its owner's own account key and client keys, or an admin.");
 }
 
@@ -135,7 +135,7 @@ function mayChangeModels(principal: Principal): void {
  * no business moving the pool's files elsewhere.
  */
 async function store(request: Request, board: Board, principal: Principal, probe: StoreProbe): Promise<Response> {
-    if (principal.role !== "admin" && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
+    if (!principal.admin && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
     const none = () => new BoardError("notFound", "The pool has no store connected: its files go directly between clients and workers.");
     const method = request.method;
     if (method === "GET") {
