@@ -449,7 +449,8 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
   - the user's keys, made and revoked there, with a new key's secret shown once; a tAIvern's owner also makes its quest givers' keys on its page;
   - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it. Both say first which file to download, for the system the browser runs on where it can tell, and the others to choose instead; the command then runs that file from the Downloads folder;
-  - for admins, the users, each made with a first key.
+  - for admins, the users, each made with a first key;
+  - at the foot of every page, on the left, the build it was made from: its commit and the commit's date and time, marked where the folder held changes not committed or the dev server serves it, so that a screenshot says which code it shows.
 
   What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.
 - **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
