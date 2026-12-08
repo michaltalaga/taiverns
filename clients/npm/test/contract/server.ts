@@ -28,7 +28,8 @@ declare module "vitest" {
 }
 
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-    const store = spawn(process.execPath, [join(repositoryRoot(), "server", "api", "test", "fake-s3-server.mjs")], { stdio: ["ignore", "pipe", "inherit"] });
+    // Detached, as wrangler is below, so that it leads a process group of its own, which is what killTree stops outside Windows.
+    const store = spawn(process.execPath, [join(repositoryRoot(), "server", "api", "test", "fake-s3-server.mjs")], { stdio: ["ignore", "pipe", "inherit"], detached: process.platform !== "win32" });
     const bucket = await new Promise<Record<string, string>>((resolve, reject) => {
         let line = "";
         store.stdout.on("data", (chunk: Buffer) => {
