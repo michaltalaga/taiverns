@@ -3,10 +3,11 @@ name: Release
 # Every move of the branch live releases what changed of what tAIverns publishes (CONTEXT.md, decision 40; DESIGN.md, "CI"). CI's last job
 # moves live to what passed on main, then starts this on live; by hand, Actions → Release → Run workflow, on live. It releases live's commit
 # and nothing else, npm and .NET apart: each side whose own files changed since its last release, as the next patch of the two numbers in
-# its version.txt (scripts/ci/versions.mjs). Everything is checked first (full.yml), and then each side's tag is made, npm-v1.2.3 or
-# dotnet-v1.2.3. Then @taiverns/client goes to npm; the NuGet packages go to nuget.org, and the worker's executables, one per OS and CPU, to
-# the tag's release on GitHub, which is made last, once everything is out. Only .NET makes a release on GitHub, so that the latest release
-# always holds the executables, which the dashboard and the README link to.
+# its version.txt (scripts/ci/versions.mjs). It releases only a commit CI passed, and checks nothing again: CI checked what each change
+# could break, and full.yml checks everything every night. Each side's tag is made first, npm-v1.2.3 or dotnet-v1.2.3. Then @taiverns/client
+# goes to npm; the NuGet packages go to nuget.org, and the worker's executables, one per OS and CPU, to the tag's release on GitHub, which is
+# made last, once everything is out. Only .NET makes a release on GitHub, so that the latest release always holds the executables, which
+# the dashboard and the README link to.
 #
 # Publishing is trusted: nuget.org and npm take GitHub's word for which repository and workflow this is, and hand it a key that lasts
 # minutes. No key to either is kept here. What the maintainer sets up once, on nuget.org and npm, is in DESIGN.md, "CI".
@@ -29,7 +30,11 @@ jobs:
   versions:
     name: What is released
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Mostly the wait for CI's run, below: a minute when CI's last job started the release.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     outputs:
       npm: ${{ steps.versions.outputs.npm }}
       dotnet: ${{ steps.versions.outputs.dotnet }}
@@ -39,6 +44,22 @@ jobs:
         run: |
           echo "::error::A release is of the branch live alone: run it on live."
           exit 1
+      # Only a commit CI passed is released. Started by CI's last job, the release finds that run still finishing, and waits for its end.
+      - name: Passed by CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          run=$(gh run list --repo "$REPO" --workflow ci.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::CI never ran on $GITHUB_SHA, and only a commit CI passed is released."
+            exit 1
+          fi
+          if ! gh run watch "$run" --repo "$REPO" --exit-status --interval 10 > /dev/null; then
+            echo "::error::CI didn't pass on $GITHUB_SHA: https://github.com/$REPO/actions/runs/$run"
+            exit 1
+          fi
+          echo "CI passed on $GITHUB_SHA: https://github.com/$REPO/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
       # The whole history and every tag: each side's last release, and what changed since.
       - uses: actions/checkout@v7
         with:
@@ -50,20 +71,12 @@ jobs:
         id: versions
         run: node scripts/ci/versions.mjs "$GITHUB_SHA"
 
-  check:
-    name: Everything checked
-    needs: versions
-    if: needs.versions.outputs.npm != '' || needs.versions.outputs.dotnet != ''
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/full.yml
-
-  # A side's tag says which commit its version is. It is made once the checks pass and before anything is published, so that a version is
-  # never two commits: a run that fails after it is run again, and the next move of live takes the next version.
+  # A side's tag says which commit its version is. It is made before anything is published, so that a version is never two commits: a run
+  # that fails after it is run again, and the next move of live takes the next version.
   tags:
     name: The tags
-    needs: [versions, check]
+    needs: versions
+    if: needs.versions.outputs.npm != '' || needs.versions.outputs.dotnet != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
