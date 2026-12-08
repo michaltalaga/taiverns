@@ -7,7 +7,7 @@ name: Release
 # could break, and full.yml checks everything every night. Each side's tag is made first, npm-v1.2.3 or dotnet-v1.2.3. Then @taiverns/client
 # goes to npm; the NuGet packages go to nuget.org, and the worker's executables, one per OS and CPU, to the tag's release on GitHub, which is
 # made last, once everything is out. Only .NET makes a release on GitHub, so that the latest release always holds the executables, which
-# the dashboard and the README link to.
+# the dashboard links to.
 #
 # Publishing is trusted: nuget.org and npm take GitHub's word for which repository and workflow this is, and hand it a key that lasts
 # minutes. No key to either is kept here. What the maintainer sets up once, on nuget.org and npm, is in DESIGN.md, "CI".
@@ -254,7 +254,7 @@ jobs:
         working-directory: release
         run: sha256sum taiverns-* | tee SHA256SUMS
       # The files keep their names from one release to the next, so that …/releases/latest/download/taiverns-<os> always gives the newest:
-      # the dashboard and the README link there.
+      # the dashboard links there.
       - name: The release, with the executables
         env:
           GH_TOKEN: ${{ github.token }}
