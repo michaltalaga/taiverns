@@ -188,18 +188,20 @@ function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Pr
 /** For an admin: the user who owns the new tAIvern, from the server's users. */
 function OwnerChoice({ owner, onChoose }: { owner: string; onChoose: (accountId: string) => void }) {
     const accounts = useLoad(() => api.accounts(), []);
+    // A deleted user owns nothing new until an admin restores them (CONTEXT.md, decision 44).
+    const users = accounts.data?.filter((account) => account.deletedAt === null) ?? null;
     return (
         <>
-            {accounts.data !== null && accounts.data.length === 0 ? (
+            {users !== null && users.length === 0 ? (
                 <p class="muted small">
                     A user owns it, and there is none yet. <a href={href({ page: "accounts" })}>Make a user</a> first.
                 </p>
             ) : (
                 <>
                     <label for="pool-owner">Its owner</label>
-                    <select id="pool-owner" value={owner} disabled={accounts.data === null} onChange={(event) => onChoose((event.target as HTMLSelectElement).value)}>
-                        <option value="">{accounts.data === null ? "Loading the users…" : "Choose a user"}</option>
-                        {(accounts.data ?? []).map((account) => (
+                    <select id="pool-owner" value={owner} disabled={users === null} onChange={(event) => onChoose((event.target as HTMLSelectElement).value)}>
+                        <option value="">{users === null ? "Loading the users…" : "Choose a user"}</option>
+                        {(users ?? []).map((account) => (
                             <option key={account.id} value={account.id}>
                                 {account.name}
                             </option>

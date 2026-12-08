@@ -481,6 +481,24 @@ Each was met in practice before tAIverns was thought of:
       - the shared types at the top, or in `clients/npm/`: neither owns the protocol, and the server's code and the dashboard use them too;
       - the .NET client and the worker in one folder, as before: the client is what quest givers take and the worker what peons run; they share the solution at the top, not a folder;
       - a release of its own for each of the .NET client and the worker: two versions to keep in step for packages built from one solution, the one built on the other.
+44. **Deleting a user erases nothing, and an admin can restore them** (DESIGN.md, "The server"). A deleted user is marked deleted: their keys stop working, and the tAIverns they own close to everyone but admins, until an admin restores them, which brings all of it back as it was. An admin deletes any user, on the Users page; a user deletes their own account with their account key, on their Keys page; only an admin restores. Settled with the maintainer, who asked for the soft delete and the restore.
+    - **What closes, and what stays:**
+      - every key of the user's stops working, and their peons' connections are closed. A key revoked on its own stays revoked after a restore;
+      - the tAIverns they own close: only admins reach them, and every peon's connection to them is closed, other users' peons too. Their quests, models and store stay on their boards;
+      - they stay a member of others' tAIverns, which stay open, shown there as deleted. Their quests there stay, as a revoked key's do;
+      - nobody gives a deleted user a key, a tAIvern or a membership, and their join links and the pairings they approved give no peon.
+    - **Restoring** clears the mark. A peon tries its connection again every few seconds, so a restored user's peons come back by themselves.
+    - **Why:**
+      - every quest is recorded well enough to replay it (decision 9), and a user's quests and models in others' tAIverns name their account: erasing it would leave bare ids there;
+      - a deletion made by mistake, or a user who comes back, costs one click to undo;
+      - the server had no way to delete a user at all, and the maintainer couldn't remove the users they had made.
+    - **Weighed:**
+      - erasing the account and its keys: old quests elsewhere keep only bare ids, and nothing can be undone;
+      - closing a deleted owner's tAIverns for good, wiping their boards: it erases their record, can't be undone, and the server has no way yet to close a tAIvern;
+      - refusing to delete a user while they own a tAIvern, until it is closed or handed over: neither exists, so most users couldn't be deleted;
+      - handing a deleted owner's tAIverns to another user: a tAIvern would stay connected to the old owner's bucket, with their key (decision 36);
+      - admins alone deleting users, with a user deleting their own account left for signing in: the maintainer chose to let users delete their own too.
+    - **Costs accepted:** a deleted user's data stays on the server, and others' tAIverns go on listing them as members until their owners remove them. Erasing a user for good is open (DESIGN.md, open questions).
 
 ## Research: what exists (December 2026)
 
