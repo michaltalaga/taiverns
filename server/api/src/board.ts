@@ -30,6 +30,7 @@ export interface Connections {
     closeWorker(workerId: string, reason: string): void;
     hasWatchers(jobId: string): boolean;
     sendToWatchers(jobId: string, event: JobEvent): void;
+    /** After the job's end: closes its watchers' connections, unless they close them first. */
     closeWatchers(jobId: string): void;
     /** Whether a client follows the job with `?serve=1`. */
     isServing(jobId: string): boolean;
@@ -479,7 +480,7 @@ export class Board {
         return ended;
     }
 
-    /** Tells the quest givers following a job of its new state; after its end, closes their connections. */
+    /** Tells the quest givers following a job of its new state; after its end, their connections close. */
     private async notify(job: JobRow): Promise<void> {
         if (!this.connections.hasWatchers(job.id)) return;
         const view = await this.view(job);

@@ -161,6 +161,9 @@ Each was met in practice before tAIverns was thought of:
     - **Kept:**
       - Leases stay. A socket that drops stops the heartbeats, and the lease brings the job back.
       - A job's outcome (done, failed) goes over HTTP, and the peon repeats the request until it is accepted, so a dropped socket can't lose it.
+    - **After a quest's end, the quest giver closes its WebSocket;** the server closes it only if the quest giver hasn't within a few seconds.
+      - **It replaces:** the server closing it as it sent the end.
+      - **Why:** workerd drops a hibernating WebSocket's connection at once only when the other side starts the close. When the server starts it from another request, as it does when a quest ends, the connection stays open until the Durable Object hibernates, which a tAIvern whose peons send heartbeats never does. Node's WebSocket waits for the server to drop the connection, so a quest giver on Node never ended its process. .NET's drops the connection itself.
 19. **The licence is MIT**, for all of tAIverns (`LICENSE`), with the copyright held by "the tAIverns contributors".
     - **Why:** the maintainer is fine with anyone doing anything with it. MIT asks only that the notice is kept. It is what .NET, most npm packages and the runtimes the plugins call use, so nobody has to check anything before adopting tAIverns.
     - **Weighed:**

@@ -123,6 +123,13 @@ export async function useManualClock(...poolIds: string[]): Promise<ManualClock>
     return clock;
 }
 
+/** How long the pool gives a quest giver to close its connection to a job that ended, before the pool closes it. */
+export async function useEndedGrace(poolId: string, graceMs: number): Promise<void> {
+    await runInDurableObject(poolObject(poolId), (instance: PoolObject) => {
+        instance.endedGraceMs = graceMs;
+    });
+}
+
 /** The pool's board reaches buckets being connected as its store through `fetch`, in place of the network. */
 export async function useStoreFetch(poolId: string, fetch: FetchLike): Promise<void> {
     await runInDurableObject(poolObject(poolId), (instance: PoolObject) => {

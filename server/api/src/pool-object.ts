@@ -28,12 +28,14 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     clock: Clock = systemClock;
     /** How the pool reaches a bucket being connected as its store. Tests swap it for a fake one. */
     fetcher: FetchLike = (request) => fetch(request);
+    /** How long a quest giver has to close its connection to a job that ended, before the server closes it (`closeWhenLeft`). Tests shorten it. */
+    endedGraceMs = 5000;
     private readonly board: Board;
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
         const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000 };
-        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), { now: () => this.clock.now() }, new SocketConnections(ctx), new StorageAlarm(ctx.storage), settings);
+        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), { now: () => this.clock.now() }, new SocketConnections(ctx, () => this.endedGraceMs), new StorageAlarm(ctx.storage), settings);
     }
 
     override async fetch(request: Request): Promise<Response> {
@@ -60,7 +62,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         this.ctx.acceptWebSocket(server, serving ? [watcherTag(jobId), servingTag(jobId)] : [watcherTag(jobId)]);
         server.serializeAttachment({ kind: "watcher", jobId, serving } satisfies Attachment);
         server.send(JSON.stringify(first));
-        if (first.type === "end") close(server, 1000, "The job ended.");
+        if (first.type === "end") closeWhenLeft([server], this.endedGraceMs);
         else if (serving) await this.board.clientServing(jobId);
         return new Response(null, { status: 101, webSocket: client });
     }
@@ -137,7 +139,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
 }
 
 class SocketConnections implements Connections {
-    constructor(private readonly ctx: DurableObjectState) {}
+    constructor(private readonly ctx: DurableObjectState, private readonly endedGraceMs: () => number) {}
 
     isWorkerConnected(workerId: string): boolean {
         return this.open(workerTag(workerId)).length > 0;
@@ -162,7 +164,7 @@ class SocketConnections implements Connections {
     }
 
     closeWatchers(jobId: string): void {
-        for (const socket of this.ctx.getWebSockets(watcherTag(jobId))) close(socket, 1000, "The job ended.");
+        closeWhenLeft(this.ctx.getWebSockets(watcherTag(jobId)), this.endedGraceMs());
     }
 
     isServing(jobId: string): boolean {
@@ -199,6 +201,21 @@ function send(socket: WebSocket, message: ServerMessage | JobEvent | Signal): vo
     } catch {
         // The socket closed meanwhile; its close handler tidies up.
     }
+}
+
+/**
+ * Closes the connections of quest givers following a job that ended, once they have had `graceMs` to close them
+ * themselves, having read the end; those they closed are left as they are. The quest giver closes first because workerd
+ * drops a hibernating WebSocket's connection at once only when the other side started the close. When the server starts
+ * it, outside that socket's own events, the connection stays open until the Durable Object hibernates, which a pool
+ * with a worker's heartbeats coming in never does, and a client that waits for the server to drop it, as Node's does,
+ * never ends.
+ */
+function closeWhenLeft(sockets: WebSocket[], graceMs: number): void {
+    if (sockets.length === 0) return;
+    setTimeout(() => {
+        for (const socket of sockets) if (socket.readyState === open) close(socket, 1000, "The job ended.");
+    }, graceMs);
 }
 
 function close(socket: WebSocket, code: number, reason: string): void {

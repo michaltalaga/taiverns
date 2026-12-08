@@ -1,7 +1,7 @@
 // A job's life through the server: posted, offered to a worker, followed by its quest giver, done.
 
 import { describe, expect, it } from "vitest";
-import { done, expectJson, getJob, JobWatcher, newUser, postJob, record, TestWorker, useManualClock } from "./helpers";
+import { done, expectJson, getJob, JobWatcher, newUser, postJob, record, TestWorker, useEndedGrace, useManualClock } from "./helpers";
 import type { Job } from "@taiverns/shared";
 
 describe("the job loop", () => {
@@ -68,6 +68,10 @@ describe("the job loop", () => {
         const end = await watcher.expect("end");
         expect(end.job.state).toBe("succeeded");
         expect(end.job.result).toEqual({ output, files: [] });
+        // Having read the end, the quest giver closes the connection: the server leaves that to it.
+        expect(await closedWithin(watcher, 200)).toBe(false);
+        watcher.close();
+        await watcher.closed;
         worker.close();
     });
 
@@ -77,5 +81,28 @@ describe("the job loop", () => {
         await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${posted.id}/cancel`, user.client.secret);
         const watcher = await JobWatcher.open(user.pool.id, user.client.secret, posted.id);
         expect((await watcher.expect("end")).job.state).toBe("cancelled");
+        expect(await closedWithin(watcher, 200)).toBe(false);
+        watcher.close();
+        await watcher.closed;
+    });
+
+    it("closes the connections that quest givers leave open after the end, once they have had time to close them", async () => {
+        const user = await newUser();
+        await useEndedGrace(user.pool.id, 100);
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const following = await JobWatcher.open(user.pool.id, user.client.secret, posted.id);
+        await following.expect("state");
+        await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${posted.id}/cancel`, user.client.secret);
+        await following.expect("end");
+        const after = await JobWatcher.open(user.pool.id, user.client.secret, posted.id);
+        await after.expect("end");
+
+        expect((await following.closed).code).toBe(1000);
+        expect((await after.closed).code).toBe(1000);
     });
 });
+
+/** Whether the server closes the watcher's connection within `ms`. */
+function closedWithin(watcher: JobWatcher, ms: number): Promise<boolean> {
+    return Promise.race([watcher.closed.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
+}
