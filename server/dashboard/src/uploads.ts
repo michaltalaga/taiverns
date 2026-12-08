@@ -74,7 +74,7 @@ export function sendWithXhr(part: UploadPart, bytes: Blob, progress: (sentBytes:
         const settle = () => signal?.removeEventListener("abort", abort);
         xhr.onload = () => {
             settle();
-            if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.getResponseHeader("ETag") ?? etagOf(xhr.responseText));
+            if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.getResponseHeader("ETag"));
             reject(new TransferError(`${hostOf(part.url)} refused the bytes (${xhr.status}): ${refusalOf(xhr.responseText)}`, xhr.status >= 500 || xhr.status === 429));
         };
         xhr.onerror = () => {
@@ -98,15 +98,6 @@ export function corsRule(origin: string): unknown {
     return [{ AllowedOrigins: [origin], AllowedMethods: ["PUT"], AllowedHeaders: ["content-type", "x-amz-checksum-sha256"], ExposeHeaders: ["ETag"], MaxAgeSeconds: 3600 }];
 }
 
-/** The server's own part responses carry the ETag in their JSON too. */
-function etagOf(text: string): string | null {
-    try {
-        const etag = (JSON.parse(text) as { etag?: unknown }).etag;
-        return typeof etag === "string" && etag !== "" ? etag : null;
-    } catch {
-        return null;
-    }
-}
 
 /** The server's message, or the first of a bucket's XML answer. */
 function refusalOf(text: string): string {

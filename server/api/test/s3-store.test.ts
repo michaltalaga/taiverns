@@ -191,7 +191,7 @@ describe("a pool's files in its own bucket", () => {
             throw new Error("The store was asked for.");
         });
         const sha256 = await sha256Of(bytes("a small file"));
-        expect((await send("PUT", `/pools/a-made-up-pool/files/${sha256}?token=upload_made-up`)).status).toBe(401);
+        expect((await send("POST", `/pools/a-made-up-pool/files/${sha256}/complete?token=upload_made-up`)).status).toBe(401);
         expect((await send("GET", `/pools/${user.pool.id}/files/${sha256}`, { key: "a made-up key" })).status).toBe(401);
         expect((await send("GET", `/pools/${user.pool.id}/files/${sha256}`, { key: user.worker.secret })).status).toBe(404);
         expect(asked).toBe(0);

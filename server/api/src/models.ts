@@ -18,6 +18,7 @@ export class ModelCatalog {
     async add(principal: Principal, name: string, request: NewModelVersion): Promise<{ version: ModelVersion; created: boolean }> {
         if (!modelNamePattern.test(name)) throw new BoardError("invalid", "A model's name is letters, digits, dots, dashes and underscores, starting with a letter or a digit, at most 100 of them.");
         const stored = request.files.filter((file) => file.url === null).map((file) => file.sha256);
+        if (stored.length > 0 && (await this.store.getStoreConfig()) === null) throw new BoardError("noStore", "A model's file with no url goes in the pool's store, and the pool has none: give each file a url, or have the pool's owner connect a store.");
         const missing = await this.store.missingFiles(stored);
         if (missing.length > 0) throw new BoardError("missingFiles", `Upload these files to the pool first, or give each a url: ${missing.join(", ")}.`);
         const model = await this.store.getModel(name);

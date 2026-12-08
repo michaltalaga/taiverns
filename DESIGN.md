@@ -230,7 +230,8 @@ The form is for someone who knows only where a model is. It starts from what the
 
 - **A local file** is hashed in the browser as soon as it is picked, in a Web Worker and a few MB at a time, so that a file of tens of GB is never held in memory. The page asks whether the tAIvern holds the hash; the files it lacks go up to its store when the version is added, as the upload plan says, with their progress shown.
 - **From the hub,** the browser reads the metadata itself, which the hub serves to any page, and pins the files to the commit as `add-hf` does. A token for a gated or private repository stays in the page and goes only to the hub; peons need their own, in `HF_TOKEN`.
-- **A connected bucket** takes a browser's uploads only if it allows the dashboard's origin: a CORS rule allowing PUT with the `content-type` and `x-amz-checksum-sha256` headers, and exposing `ETag`. The form gives the rule when it has files to send to one. Through the Cloudflare Worker, nothing is needed.
+- **A connected bucket** takes a browser's uploads only if it allows the dashboard's origin: a CORS rule allowing PUT with the `content-type` and `x-amz-checksum-sha256` headers, and exposing `ETag`. The form gives the rule when it has files to send.
+- **A file from local disk needs a store.** A version's file with no URL is fetched from the tAIvern's store, so a tAIvern with none refuses it (`noStore`): give the file a URL, or connect a store first.
 
 ### The peon's cache
 
@@ -242,27 +243,32 @@ The form is for someone who knows only where a model is. It starts from what the
 
 ## Files
 
-**Direct transfer** (CONTEXT.md, decision 34; plan, step 4). A quest's inputs and loot go straight between the quest giver and the peon, peer to peer over WebRTC, by default:
+**Direct transfer** (CONTEXT.md, decision 34). A quest's inputs and loot go straight between the quest giver and the peon, peer to peer, by default:
 
-- The server only introduces the two sides, over the connections each already keeps open (a peon's WebSocket, a quest giver's following its quest), passing on their offers and candidates. Everyone still connects out.
-- On one network, WebRTC finds the local path by itself. Across routers, the public STUN server `stun:stun.cloudflare.com:3478` tells each side its address as the internet sees it; no data passes through it.
-- There is no TURN relay: a connection is direct or it fails. The peon records on the attempt which path it took, on the local network or through the router. With no direct path, the file goes through the tAIvern's store if it has one; otherwise the attempt fails with a clear reason, and another peon can try.
-- The quest giver stays online until its inputs are fetched and its loot collected. The peon keeps the loot until it is collected; if it is lost first, the quest runs again.
-- Files are still named by sha256, and each side checks what it receives.
-- Without a store, old pictures can't be viewed in the dashboard, and replaying a quest needs its quest giver to still have the inputs.
+- **The introduction.** A quest giver that posts a quest keeps its input files, and follows the quest until it ends with `GET /pools/{pool}/jobs/{id}/events?serve=1`. The server passes signals between that WebSocket and the peon's, for the attempt the peon holds, without reading them. Everyone still connects out.
+  - A peon whose signal reaches no serving client hears `clientAway`, and so does the peon holding a quest when the last client serving it goes.
+  - A queued quest whose files its store doesn't hold goes to no peon while no client serves it: it waits, and says so (`clientAway`).
+- **The connection** is WebRTC's data channel and nothing more: ICE, DTLS 1.2 and SCTP, with one channel and no media, built from each runtime's own packages (Keryx's in .NET, werift's in TypeScript, so neither needs native code). The peon offers and the client answers, each with a description in JSON: its ICE user fragment and password, its certificate's fingerprint, and the candidates it gathered. There is no SDP.
+- **On one network** the two find each other by their host addresses. Across routers, Cloudflare's public STUN server `stun:stun.cloudflare.com:3478` tells each side its address as the internet sees it; no data passes through it. A connect has 15 s.
+- **There is no TURN relay:** a connection is direct or it fails. The peon records on the attempt which path each way took (`record.transfer`): `local` when both ends used host addresses, `internet` through the routers, `store` through the tAIvern's store.
+- **On the channel,** the peon asks and the client answers, one file at a time, by sha256: the peon gets each input it lacks, and puts each file of loot, which the client keeps in its loot folder. Each side checks the size and sha256 of what it receives before it keeps it.
+- **In order,** a peon fetching inputs tries its cache, then the store, then the client; when the client's files can't come directly, it asks the client to upload them to the store, and fetches them from there. It hands loot to the client directly, and to the store when that fails.
+- **When there is no direct path and no store,** the attempt fails as worth another try (`noDirectPath`), for another peon or a better moment.
+- **When the quest giver has gone,** the peon puts the loot in the store at once if there is one. Otherwise it keeps the loot and offers it again every 5 s, for 10 minutes by default (`KeepLoot`), and then the attempt fails as worth another try (`clientAway`).
+- A quest whose files went directly passes through nobody's store: only the quest giver and the peon ever have them. The quest giver collects its loot from its own loot folder.
+- Without a store, old pictures can't be viewed in the dashboard, replaying a quest needs its quest giver to still have the inputs, and a quest giver must stay up until its quests end.
 
-**The file store**, for tAIverns whose owner connects one, for quest givers that can't stay online, and for model files of a tAIvern's own:
+**The file store**, for tAIverns whose owner connects one: for quest givers that can't stay up, for files no direct path can carry, and for model files of a tAIvern's own. A tAIvern with none holds no files, and refuses to take one (`noStore`).
 
 - The store is an S3-compatible bucket the tAIvern's owner connects: the endpoint, the bucket's name, an access key and its region, kept with the board (CONTEXT.md, decision 36). R2's endpoint is `https://{account id}.r2.cloudflarestorage.com`; MinIO on the owner's own network, or any store with an S3 API, connects the same way. A user may give each of their tAIverns a bucket from a different account, or none, and the host's tAIverns connect theirs like anyone's.
 - **Connecting** is the owner's, on the tAIvern's Storage page in the dashboard, or `PUT /pools/{pool}/store` with their account key. The owner makes an API token for the one bucket (for R2, with Object Read & Write) and pastes its key. The server puts one object in the bucket and deletes it again before it saves anything, and says what the bucket answered when it refuses. The secret is kept with the board and never returned.
-- **One interface, two stores** (`server/api/src/file-store.ts`): the owner's bucket, reached over its S3 API with signed `fetch` and nothing else; and, for a tAIvern with none, the server's own bound bucket (`FILES`), which signs no links, so the bytes are streamed through the Cloudflare Worker. Clients and peons do the same either way: they follow the plan and the links they are given. Under `wrangler dev` the bound bucket is a local one.
-- The server hands out presigned links, signed with the connected bucket's key, so bytes don't pass through it (CONTEXT.md, decision 31).
+- The server reaches the bucket over its S3 API with signed `fetch` and nothing else (`server/api/src/file-store.ts`), and hands out presigned links, signed with the bucket's key, so bytes don't pass through it (CONTEXT.md, decision 31).
 - R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine.
-- To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB (100 MB through the Cloudflare Worker), or parts for a bigger one; then, unless the one request went through the Cloudflare Worker, a call that completes it.
+- To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB, or parts for a bigger one; then a call that completes it.
   - A file sent in one request carries its sha256 as `x-amz-checksum-sha256`, and the store checks the bytes against it as it stores them. A store that ignored it would be checked by size alone, as a file in parts is.
   - No store can check the whole of a file sent in parts. The peon checks the sha256 of every file it downloads, and an upload in parts never replaces bytes the store already holds under that hash.
   - A tAIvern holds a file only while its store has the bytes: one it holds but its current store lacks, as after its owner connected another, gets an upload plan again.
-- To download, the client sends its key and, to resume, a Range. A peon asks for a redirect to a presigned link, and gets the bytes from the bucket directly when its store signs links.
+- To download, the client sends its key and, to resume, a Range. A peon asks for a redirect to a presigned link, and gets the bytes from the bucket directly.
 - **Each tAIvern's files sit in its own bucket.** Whether a tAIvern has a hash is answered for that tAIvern alone, so nobody learns what another tAIvern holds; a file two tAIverns need is stored in both (CONTEXT.md, decision 36). Reading a file needs the key of a tAIvern that holds it. A tAIvern's own model files are files like any other.
 - How long files are kept:
   - loot, for a while (a TTL per quest giver);
@@ -400,9 +406,9 @@ The server runs on Cloudflare (CONTEXT.md, decisions 4 and 22):
   - A busy tAIvern doesn't slow the others down, since each board is an object of its own.
   - Its logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible if Cloudflare ever stops fitting.
 - **The directory** is one more Durable Object. It holds the accounts and keys, the list of tAIverns, and which peons and quest givers have joined which. Each tAIvern's models are on its board.
-- **Files** travel peer to peer, or sit in the bucket a tAIvern's owner connected; the server's own bound bucket (`FILES`) holds those of tAIverns that connected none (see "Files").
+- **Files** travel peer to peer, or sit in the bucket a tAIvern's owner connected; the server keeps none of its own (see "Files").
 - **The dashboard** is static files served by the same Cloudflare Worker (`server/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Users will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a user opens it with their account key, which the browser keeps.
-- **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`), with one R2 bucket, `taiverns-files`, for the tAIverns whose owners connect none; it goes with direct transfer (plan, step 4). Each tAIvern's own store is the bucket its owner connects (CONTEXT.md, decision 36), so the server needs no keys of its own to sign links. `wrangler dev` runs all of it on one machine, the Durable Objects and a local bucket included, for development and for the contract tests.
+- **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`): a Cloudflare Worker and its Durable Objects, with no bucket. Each tAIvern's store is the bucket its owner connects (CONTEXT.md, decision 36), so the server needs no keys of its own to sign links. `wrangler dev` runs all of it on one machine, for development and for the contract tests.
 
 The API, in outline. Everything a quest giver or a peon does with quests, models and files is under its tAIvern, `/pools/{pool}`; accounts are not.
 
@@ -417,11 +423,11 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | | `GET /pools/{pool}/board`: the board at a glance: counts, every peon and what it is doing, the quests in progress, the queue in line order with why each quest waits, and the latest to end |
 | | `GET /pools/{pool}/jobs?state=…&before=…`: the tAIvern's quests, newest first, a page at a time; `GET /pools/{pool}/jobs/{id}`: any of them; `POST /pools/{pool}/jobs/{id}/cancel`: their own |
 | quest givers | `POST /pools/{pool}/jobs`, `GET /pools/{pool}/jobs/{id}`, `POST /pools/{pool}/jobs/{id}/cancel` |
-| | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end |
-| | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect) |
+| | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end; with `?serve=1`, for a quest giver's own quests, it also carries the signals between the quest giver and the peon holding the quest, for direct transfer ("Files") |
+| | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect): the tAIvern's store, for a tAIvern that has one |
 | the owner, and the owner's quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
 | a peon's machine, with no key yet | `POST /join-links/use`: trade a join link's code for a key; `POST /pairings`: ask for a pairing, then `GET /pairings/{id}` with the pairing's secret until it is approved or expires. These are the only calls that need no key |
-| peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory) and hears of cancels |
+| peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory), hears of cancels, and exchanges signals with the quest giver of the quest it holds (`signal`, and `clientAway` when no quest giver serves it) |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
 | admins | accounts and keys; and everything an owner can, in every tAIvern |
 
@@ -472,9 +478,11 @@ const result = await job.result<ImageEditResult>();
 
 What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taiverns.Kinds.Image`, and an npm twin once a Node project needs one), and nothing in the server.
 
-`Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
+**A quest's files go directly** between the client and the peon ("Files"). Posting a quest hashes its input files and keeps them; the client then follows the quest with `?serve=1` until it ends, answers the peon's offer, hands over the inputs and takes the loot into its loot folder (`LootFolder`, `lootFolder`; a folder under the system's temporary one by default), from which `DownloadAsync` and `readFile` give it. So a quest giver keeps its client, and its input files, until its quests end; disposing or closing the client stops serving them. A file uploaded to the tAIvern's store beforehand (`UploadAsync` and `PostUploadedAsync`; `upload` and `postUploaded`) needs no serving.
 
-`@taiverns/client` mirrors `Taiverns.Client`, in TypeScript's ways: promises and async iterators, an `AbortSignal` where .NET takes a `CancellationToken`, and a file given as a path, a `Blob` or bytes. It runs on Node 26 and newer, the Node the whole repository runs on, with nothing but Node's own `fetch`, `WebSocket` and streams, and no dependencies (CONTEXT.md, decision 40). A file on disk is hashed and sent a slice at a time, so that a model of tens of GB is never held in memory. It is a package for Node, not for browsers: a browser's `WebSocket` can't send the key as a header, and files on disk are read through Node's modules. It is ESM and CommonJS, each with its types; its build bundles the wire types from `server/shared` into them.
+`Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. Direct transfer, built on Keryx's ICE, DTLS and SCTP, needs .NET 10: on .NET Standard 2.0 the client uploads a quest's files to the tAIvern's store instead, so its quests with files need a tAIvern with a store. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
+
+`@taiverns/client` mirrors `Taiverns.Client`, in TypeScript's ways: promises and async iterators, an `AbortSignal` where .NET takes a `CancellationToken`, and a file given as a path, a `Blob` or bytes. It runs on Node 26 and newer, the Node the whole repository runs on, with nothing but Node's own `fetch`, `WebSocket` and streams, and no dependencies (CONTEXT.md, decision 40). Direct transfer uses werift's ICE, DTLS and SCTP, pure TypeScript, which the build bundles in with the notices of their licences (`dist/THIRD-PARTY-NOTICES.md`). A file on disk is hashed and sent a slice at a time, so that a model of tens of GB is never held in memory. It is a package for Node, not for browsers: a browser's `WebSocket` can't send the key as a header, and files on disk are read through Node's modules. It is ESM and CommonJS, each with its types; its build bundles the wire types from `server/shared` into them.
 
 ## How a project moves over
 
@@ -607,11 +615,11 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
 
 What the maintainer sets up, outside the repository:
 
-- **Deploying.** Connect the Cloudflare Worker `taiverns` to the repository through Cloudflare's Workers Builds, turn R2 on in the Cloudflare account (the first deploy makes the bucket `taiverns-files` that `FILES` names, since wrangler creates a bound resource that is missing), and give the Cloudflare Worker its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key. Workers Builds' settings:
+- **Deploying.** Connect the Cloudflare Worker `taiverns` to the repository through Cloudflare's Workers Builds, and give the Cloudflare Worker its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key. Workers Builds' settings:
   - **production branch** `live`;
   - **path** `/`, the top of the repository, where the lock file is, so that Workers Builds' own install covers every npm workspace; no build command;
   - **deploy command** `npm run deploy -w @taiverns/server`, which runs wrangler in the workspace's folder, `server/api/`. It names the workspace rather than its folder, so that moving the folder doesn't break the deploy. At the top, `npx wrangler deploy` finds no config; with `-c server/api/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`../..`) from the folder it was started in;
-  - **preview builds** off: a preview of another branch runs on the live Cloudflare Worker's Durable Objects and bucket, so code that hasn't passed CI would run on live data.
+  - **preview builds** off: a preview of another branch runs on the live Cloudflare Worker's Durable Objects, so code that hasn't passed CI would run on live data.
 - **Publishing,** once, before the first release ("Releasing", above). On each registry, the maintainer claims the names, and tells it that this repository's `release.yml` may publish.
   - **nuget.org:**
     1. Sign in with the account that is to own the packages, with two-factor authentication on.
@@ -659,6 +667,5 @@ What the maintainer sets up, outside the repository:
 - **Signing in.** How users sign in to the dashboard: Cloudflare Access in front of it, as first planned, or the server's own sign-in (passkeys, or an identity provider) so that invited friends, and later strangers, can have accounts without a Cloudflare account of the maintainer's. Until then the dashboard opens with a user's account key, kept in the browser. The dashboard asks one module (`session.ts`) for its credentials, so signing in replaces only that.
 - **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. To settle with step 3, and again before public tAIverns open.
 - **Which tAIverns a peon serves.** A peon started from a join link or by pairing keeps, with its key, the tAIverns it was given then. Whether it learns from the server which tAIverns its key has joined, so that `--pool` goes and a tAIvern it joins later needs no new command, is to be settled with step 3.
-- **A tAIvern's own model files without a store.** A model whose files are only on one machine goes up to the tAIvern's store today. Without one, whether a peon fetches them from another peon, or from the machine that has them, peer to peer like quest files, is to be settled with direct transfer.
 - **The peon's page in a container.** In Docker, localhost is the container's own, so the page can't be reached from the host. To settle when the image `taiverns/worker` is built: whether the page can be given another address there, behind a key since it shows quests' inputs, or stays off in the image.
 - **Removing models and files.** Model versions are never removed, so that old quests can be replayed, and nothing deletes files yet. Whether an owner can remove a version, and when files that nothing names any more are deleted (loot after its TTL, inputs once their quests end, model files once no version names them), is to be settled before storage grows.

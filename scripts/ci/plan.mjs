@@ -17,7 +17,7 @@ export const PARTS = {
     dashboard: "Dashboard",
     client: "npm client (@taiverns/client), its package, and its contract tests against wrangler dev",
     dotnet: ".NET: worker, client and plugins",
-    contract: "Contract tests (.NET against wrangler dev)",
+    contract: "Contract tests (.NET against wrangler dev, and against a quest giver on the npm client)",
 };
 
 const ALL = Object.keys(PARTS);
@@ -37,7 +37,9 @@ const RULES = [
     // Both sets of contract tests run against the server: .NET's, and the npm client's.
     [/^server\/api\//, ["server", "client", "contract"]],
     [/^server\/dashboard\//, ["dashboard"]],
-    [/^clients\/npm\//, ["client"]],
+    [/^clients\/npm\/test\//, ["client"]],
+    // The .NET contract tests run a quest giver on the npm client, against the .NET worker.
+    [/^clients\/npm\//, ["client", "contract"]],
     [/^workers\/dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
     // The .NET client and the worker are built together, from the solution and the build's settings at the top.

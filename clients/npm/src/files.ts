@@ -1,10 +1,10 @@
 // Files by sha256 (DESIGN.md, "Files"): hashed as they are read, never held whole; uploaded by the server's plan, in one
-// request or in parts, to the server or straight to the pool's bucket, the same either way; downloaded with a Range to
-// resume, and checked against their hash before they take their name.
+// request or in parts, straight to the pool's store; downloaded with a Range to resume, and checked against their hash
+// before they take their name, as is a file that came directly from a worker into the loot folder.
 
 import { createHash } from "node:crypto";
 import { openAsBlob } from "node:fs";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { copyFile as copy, mkdir, open, readFile as readBytes, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CompleteUploadRequest, Sha256, UploadPart, UploadRequest, UploadResponse } from "@taiverns/shared";
@@ -74,17 +74,7 @@ async function sendPart(fetch: typeof globalThis.fetch, part: UploadPart, file: 
     const response = await fetch(part.url, { method: part.method, headers: part.headers, body: file.slice(part.offset, part.offset + part.length), signal });
     const text = await response.text();
     if (!response.ok) throw refusal(response.status, text);
-    return response.headers.get("ETag") ?? etagOf(text);
-}
-
-/** The server's own part responses carry the ETag in their JSON too. */
-function etagOf(text: string): string | null {
-    try {
-        const etag = (JSON.parse(text) as { etag?: unknown }).etag;
-        return typeof etag === "string" && etag !== "" ? etag : null;
-    } catch {
-        return null;
-    }
+    return response.headers.get("ETag");
 }
 
 /** Runs `send` up to `partAttempts` times, while it fails in a way another try may mend: the network, or a store that was busy or broke (5xx, 429). */
@@ -131,6 +121,19 @@ export async function downloadFile(fetch: typeof globalThis.fetch, request: Down
             await target.close();
         }
     }
+    await takeName(partial, sha256, destination, signal);
+}
+
+/** Copies a file on this machine, such as one that came into the loot folder, into `destination`, and checks its sha256 before it takes its name. */
+export async function copyFile(source: string, sha256: Sha256, destination: string, signal?: AbortSignal): Promise<void> {
+    await mkdir(dirname(destination), { recursive: true });
+    const partial = `${destination}.partial`;
+    await copy(source, partial);
+    await takeName(partial, sha256, destination, signal);
+}
+
+/** Gives the partial file the destination's name if it has the sha256; deletes it if it hasn't. */
+async function takeName(partial: string, sha256: Sha256, destination: string, signal: AbortSignal | undefined): Promise<void> {
     const actual = (await stat(partial).catch(() => null)) === null ? null : await sha256Of(partial, signal);
     if (actual !== sha256) {
         await rm(partial, { force: true });
@@ -139,10 +142,14 @@ export async function downloadFile(fetch: typeof globalThis.fetch, request: Down
     await rename(partial, destination);
 }
 
-/** Reads a whole file by its sha256 into memory, and checks its hash. For small files: a big one goes to disk with `downloadFile`. */
-export async function readFile(response: Response, sha256: Sha256): Promise<Uint8Array> {
-    await throwIfRefused(response);
-    const bytes = new Uint8Array(await response.arrayBuffer());
+/** Reads a whole file by its sha256 into memory, from a response or from disk, and checks its hash. For small files: a big one goes to disk with `downloadFile`. */
+export async function readFile(from: Response | string, sha256: Sha256): Promise<Uint8Array> {
+    let bytes: Uint8Array;
+    if (typeof from === "string") bytes = new Uint8Array(await readBytes(from));
+    else {
+        await throwIfRefused(from);
+        bytes = new Uint8Array(await from.arrayBuffer());
+    }
     const actual = createHash("sha256").update(bytes).digest("hex");
     if (actual !== sha256) throw new Error(`The file read as ${sha256} has the sha256 ${actual}.`);
     return bytes;

@@ -19,11 +19,13 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
    await taiverns.DownloadAsync(loot.Files[0], new FileInfo("watercolour.png"));
    ```
 
-   Or in Node: `npm install @taiverns/client`, as [its README](clients/npm/README.md) shows.
+   The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, as [its README](clients/npm/README.md) shows.
+
+   A tAIvern can also keep files in a bucket of yours (R2's, or any S3-compatible one), connected on its **Storage** tab: then a project can hand files over and go, and model files from your computer have somewhere to live.
 
 ## Run your own server
 
-It runs on Cloudflare. You need a Cloudflare account with R2 turned on (in Cloudflare's dashboard, under R2: the server keeps files there for tAIverns that connect no bucket of their own), [Node.js](https://nodejs.org) and [Git](https://git-scm.com). In a terminal:
+It runs on Cloudflare. You need a Cloudflare account, [Node.js](https://nodejs.org) and [Git](https://git-scm.com). In a terminal:
 
 ```sh
 git clone https://github.com/michaltalaga/taiverns

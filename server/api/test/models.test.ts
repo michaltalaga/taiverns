@@ -1,9 +1,8 @@
 // A pool's models: versions by file hash, a name that points at one, and jobs resolved to a version when posted.
 
-import type { ErrorResponse, Job, Model, ModelVersion, UploadResponse } from "@taiverns/shared";
-import { exports } from "cloudflare:workers";
+import type { ErrorResponse, Job, Model, ModelVersion } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addModel, adminKey, callJson, expectJson, filesOf, getJob, newUser, postJob, sha256Of, TestWorker, testPlugin, useManualClock } from "./helpers";
+import { addModel, adminKey, callJson, connectStore, expectJson, filesOf, getJob, newUser, postJob, sha256Of, TestWorker, testPlugin, uploadTo, useManualClock } from "./helpers";
 
 describe("models", () => {
     it("adds versions, points the name at the newest, and keeps the old ones", async () => {
@@ -43,17 +42,19 @@ describe("models", () => {
         await addModel(second.pool.id, second.client.secret, "my-image-model");
     });
 
-    it("needs a file with no url to be in the pool's file store", async () => {
+    it("needs a file with no url to be in the pool's store, which a pool without one can't have", async () => {
         const user = await newUser();
         const bytes = new TextEncoder().encode("the weights of a model of our own");
         const sha256 = await sha256Of(bytes);
         const file = { role: "weights", sha256, size: bytes.length };
-        const refused = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/models/my-own-model/versions`, user.client.secret, { plugin: testPlugin.name, kinds: testPlugin.kinds, files: [file] });
-        expect([refused.status, refused.body.error.code]).toEqual([400, "missingFiles"]);
+        const add = () => callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/models/my-own-model/versions`, user.client.secret, { plugin: testPlugin.name, kinds: testPlugin.kinds, files: [file] });
+        const noStore = await add();
+        expect([noStore.status, noStore.body.error.code]).toEqual([409, "noStore"]);
+        await connectStore(user);
+        const missing = await add();
+        expect([missing.status, missing.body.error.code]).toEqual([400, "missingFiles"]);
 
-        const plan = (await expectJson<UploadResponse>(200, "POST", `/pools/${user.pool.id}/files`, user.worker.secret, { sha256, size: bytes.length })).upload!;
-        const part = plan.parts[0]!;
-        await exports.default.fetch(new Request(part.url, { method: part.method, headers: { ...part.headers, "Content-Length": String(bytes.length) }, body: bytes }));
+        await uploadTo(user, bytes);
         const added = await addModel(user.pool.id, user.client.secret, "my-own-model", { files: [file] });
         expect(added.files).toEqual([{ ...file, url: null }]);
     });

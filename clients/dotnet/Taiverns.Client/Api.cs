@@ -153,6 +153,17 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
 /// </summary>
 public static class Downloads
 {
+    /// <summary>Copies a file on this machine, such as one that arrived in the loot folder, into <paramref name="destination"/>, and checks its sha256 before it takes the name.</summary>
+    public static async Task FetchAsync(FileInfo source, string sha256, FileInfo destination, CancellationToken cancellation)
+    {
+        destination.Directory?.Create();
+        var partial = new FileInfo(destination.FullName + ".partial");
+        using (var from = source.OpenRead())
+        using (var to = new FileStream(partial.FullName, FileMode.Create, FileAccess.Write))
+            await from.CopyToAsync(to, 1 << 16, cancellation);
+        await TakeNameAsync(partial, sha256, destination, cancellation);
+    }
+
     /// <summary>
     /// Fetches what <paramref name="request"/> asks for into <paramref name="destination"/>. A partial file left by an
     /// earlier try is resumed; a server that ignores the Range starts it over. Bytes that don't have the hash are deleted.
@@ -184,6 +195,12 @@ public static class Downloads
                 }
             }
         }
+        await TakeNameAsync(partial, sha256, destination, cancellation);
+    }
+
+    /// <summary>Checks the partial file's sha256, and gives it the destination's name; deletes it if it isn't <paramref name="sha256"/>.</summary>
+    private static async Task TakeNameAsync(FileInfo partial, string sha256, FileInfo destination, CancellationToken cancellation)
+    {
         partial.Refresh();
         var actual = partial.Exists ? await Api.Sha256Async(partial, cancellation) : "";
         if (actual != sha256)

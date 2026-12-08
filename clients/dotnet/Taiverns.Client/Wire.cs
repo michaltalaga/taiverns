@@ -14,7 +14,7 @@ public enum PriorityClass { Interactive, Batch }
 
 public enum AttemptOutcome { Succeeded, Failed, Lost, TimedOut, Cancelled }
 
-public enum WaitingReason { NoWorkers, NoPlugin, Requirements, Busy }
+public enum WaitingReason { NoWorkers, NoPlugin, Requirements, Busy, ClientAway }
 
 /// <summary>Interactive jobs go before batch ones; within a class, a higher value goes first.</summary>
 public sealed record Priority(PriorityClass Class, int Value)
@@ -39,7 +39,13 @@ public sealed record JobResult(JsonNode? Output, IReadOnlyList<string> Files);
 public sealed record JobError(string? Code, string Message, bool Retryable);
 
 /// <summary>What a worker records of a run, so that it can be replayed and checked (DESIGN.md, principle 5): the plugin and its exact version among it.</summary>
-public sealed record RunRecord(string Plugin, string? PluginVersion, string WorkerVersion, RecordedModel? Model, long? Seed, JsonNode? Parameters, IReadOnlyDictionary<string, long> Timings);
+public sealed record RunRecord(string Plugin, string? PluginVersion, string WorkerVersion, RecordedModel? Model, long? Seed, JsonNode? Parameters, IReadOnlyDictionary<string, long> Timings, TransferRecord? Transfer = null);
+
+/// <summary>How a file went between a job's client and its worker: directly within one network, directly across the internet, or through the pool's store.</summary>
+public enum TransferPath { Local, Internet, Store }
+
+/// <summary>How an attempt's files moved: its input files, to the worker, and its output files, back. Null where none moved: there were none, or all were in the worker's cache.</summary>
+public sealed record TransferRecord(TransferPath? Inputs, TransferPath? Outputs);
 
 /// <summary>The model a run used, as "name@version", with its files' hashes.</summary>
 public sealed record RecordedModel(string Id, IReadOnlyList<string> Files);

@@ -170,6 +170,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           dotnet: "true"
+      # One test runs a quest giver on the npm client as built, against the .NET worker.
+      - name: The npm client, built
+        run: npm run build -w @taiverns/client
       - name: Contract tests
         run: dotnet test workers/dotnet/tests/Taiverns.ContractTests
       - name: Contract tests, with the client built for .NET Standard 2.0

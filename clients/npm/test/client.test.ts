@@ -125,6 +125,7 @@ describe("posting", () => {
         const input = { prompt: "turn it into a watercolour", seed: 42 };
 
         await client.post("image.edit", input, { model: "my-image-model@2", maxAttempts: 1 });
+        client.close();
 
         expect(seen[0]!.url.pathname).toBe("/pools/my-pool/jobs");
         expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", input, files: [], model: "my-image-model@2", maxAttempts: 1 });

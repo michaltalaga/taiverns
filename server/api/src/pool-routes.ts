@@ -6,7 +6,7 @@
 //   GET  /pools/{pool}/jobs                 account (of a member), admin: a page of the pool's jobs, newest first
 //   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), account (any of the pool's), admin
 //   POST /pools/{pool}/jobs/{id}/cancel     client and account (their own account's jobs), admin
-//   GET  /pools/{pool}/jobs/{id}/events     client (its own account's jobs), admin: a WebSocket
+//   GET  /pools/{pool}/jobs/{id}/events     client (its own account's jobs), admin: a WebSocket; with ?serve=1, a client only, which serves the job's files too
 //   POST /pools/{pool}/jobs/{id}/done       worker
 //   POST /pools/{pool}/jobs/{id}/failed     worker
 //   GET  /pools/{pool}/workers/connect      worker: a WebSocket
@@ -28,10 +28,10 @@ import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { S3Credentials } from "./presign";
 import { parseAddModelVersion, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, readJson } from "./validate";
 
-/** Accepts the WebSockets: a worker's connection, and a quest giver's following a job. */
+/** Accepts the WebSockets: a worker's connection, and a quest giver's following a job, serving its files or not. */
 export interface WebSocketAcceptor {
     acceptWorker(workerId: string, accountId: string): Promise<Response>;
-    acceptWatcher(principal: Principal, jobId: string): Promise<Response>;
+    acceptWatcher(principal: Principal, jobId: string, serving: boolean): Promise<Response>;
 }
 
 /** Checks that a bucket works as a store before it is connected (s3-store.ts, probeStore); a BoardError says why not. */
@@ -75,7 +75,10 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
         if (id !== undefined) {
             if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account", "admin"), id));
             if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account", "admin"), id));
-            if (action === "events" && method === "GET") return sockets.acceptWatcher(webSocket(request, allow(principal, "client", "admin")), id);
+            if (action === "events" && method === "GET") {
+                const serving = new URL(request.url).searchParams.get("serve") === "1";
+                return sockets.acceptWatcher(webSocket(request, serving ? allow(principal, "client") : allow(principal, "client", "admin")), id, serving);
+            }
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));
                 return json(await board.done(workerId(allow(principal, "worker")), id, report.attempt, report.result, report.record));
@@ -133,7 +136,7 @@ function mayChangeModels(principal: Principal): void {
  */
 async function store(request: Request, board: Board, principal: Principal, probe: StoreProbe): Promise<Response> {
     if (principal.role !== "admin" && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
-    const none = () => new BoardError("notFound", "The pool has no store connected: its files are in the server's own.");
+    const none = () => new BoardError("notFound", "The pool has no store connected: its files go directly between clients and workers.");
     const method = request.method;
     if (method === "GET") {
         const connected = await board.storeConfig();

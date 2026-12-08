@@ -2,18 +2,25 @@
 // results. The core is untyped, a kind and its JSON; a kind's package of contracts puts typed jobs on top. It mirrors
 // Taiverns.Client, the .NET client (DESIGN.md, "The clients").
 
+import { stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AddModelVersionRequest, Job, JobEvent, Json, Model, ModelVersion, PostJobRequest, Priority, Progress, Requirements, Sha256, SetCurrentVersionRequest } from "@taiverns/shared";
 import { Api, type CallOptions, JobFailedError, type WebSocketConstructor } from "./api";
-import { downloadFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
+import { copyFile, downloadFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
 import { HuggingFace } from "./hugging-face";
+import { serveJob } from "./serving";
+import { defaultDirectOptions } from "./transfer";
 import type { JobResult } from "./wire";
 
 export interface TaivernsClientOptions {
     /** The fetch to call the server with; the global one by default. */
     fetch?: typeof globalThis.fetch;
-    /** The WebSocket to follow jobs with; the global one by default, which Node has from version 22. Another must take headers, as `new WebSocket(url, { headers })`. */
+    /** The WebSocket to follow jobs with; the global one by default, which Node has from version 22. Another must take headers and send text, as `new WebSocket(url, { headers })`. */
     WebSocket?: WebSocketConstructor;
+    /** Where the loot of this client's jobs arrives when it comes directly from the worker, by sha256: by default a folder in the system's temporary folder. `download` and `readFile` look there first. */
+    lootFolder?: string;
 }
 
 /** How a job is to be run. Left out, each takes the server's default: no model, no requirements, batch priority, no timeout, three attempts. */
@@ -32,11 +39,11 @@ export interface JobOptions {
 }
 
 export interface PostOptions extends JobOptions, CallOptions {
-    /** Input files, uploaded first unless the pool holds them already. */
+    /** Input files. They stay here, and go to the worker directly; the client keeps them until the job ends. */
     files?: FileInput[];
 }
 
-/** A version to add to a model: what runs it, for which kinds, and the rest. A file with no url must be in the pool's file store. */
+/** A version to add to a model: what runs it, for which kinds, and the rest. A file with no url must be in the pool's store. */
 export type NewModelVersion = AddModelVersionRequest;
 
 /** How long `events` waits before it follows a job again, when its connection dropped before the job ended. */
@@ -53,8 +60,18 @@ export function parseJobEvent(text: string): JobEvent {
     return event;
 }
 
+/**
+ * A quest giver. A job's files go directly between it and the worker that runs the job (DESIGN.md, "Files"): the client
+ * keeps a job's input files and follows the job until it ends, so keep it, and the files, until then; `close` stops it.
+ * The loot arrives in `lootFolder`. The pool's store, when its owner connected one, takes the files only when no direct
+ * path can be made.
+ */
 export class TaivernsClient {
     private readonly api: Api;
+    private readonly stopping = new AbortController();
+
+    /** Where the loot of this client's jobs arrives when it comes directly from the worker, by sha256. */
+    readonly lootFolder: string;
 
     /**
      * @param server The server's address, such as "https://taiverns.example".
@@ -63,6 +80,7 @@ export class TaivernsClient {
      */
     constructor(server: string | URL, pool: string, key: string, options: TaivernsClientOptions = {}) {
         this.api = new Api(new URL(server), pool, key, options.fetch ?? globalThis.fetch.bind(globalThis), options.WebSocket);
+        this.lootFolder = options.lootFolder ?? join(tmpdir(), "taiverns", "loot");
     }
 
     get server(): URL {
@@ -73,18 +91,36 @@ export class TaivernsClient {
         return this.api.pool;
     }
 
-    /** Posts a job: uploads the files the pool lacks, then posts the kind with its input, the kind's own JSON. */
+    /** Posts a job: the kind with its input, the kind's own JSON, and its input files, which go to the worker directly. */
     async post(kind: string, input?: unknown, options: PostOptions = {}): Promise<PostedJob> {
         const files: Sha256[] = [];
-        for (const file of options.files ?? []) files.push(await this.upload(file, options));
-        return this.postUploaded(kind, input, files, options);
+        const inputs = new Map<Sha256, Blob>();
+        for (const file of options.files ?? []) {
+            const blob = await openFile(file);
+            const sha256 = await sha256Of(blob, options.signal);
+            files.push(sha256);
+            inputs.set(sha256, blob);
+        }
+        return this.postServed(kind, input, files, inputs, options);
     }
 
-    /** Posts a job whose input files the pool already holds, by sha256 (`upload`). */
-    async postUploaded(kind: string, input: unknown, files: Sha256[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
+    /** Posts a job whose input files the pool's store already holds, by sha256 (`upload`). */
+    postUploaded(kind: string, input: unknown, files: Sha256[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
+        return this.postServed(kind, input, files, new Map(), options);
+    }
+
+    /** Stops serving the jobs this client posted: a worker can no longer get their input files from it, nor hand it their loot. */
+    close(): void {
+        this.stopping.abort();
+    }
+
+    private async postServed(kind: string, input: unknown, files: Sha256[], inputs: ReadonlyMap<Sha256, Blob>, options: JobOptions & CallOptions): Promise<PostedJob> {
         const { model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey } = options;
         const request: PostJobRequest = { kind, input: input as Json | undefined, files, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey };
-        return new PostedJob(this, await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal));
+        const job = await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal);
+        // Until the job ends, the client serves it: its input files, and its loot.
+        if (!hasEnded(job)) void serveJob(this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
+        return new PostedJob(this, job);
     }
 
     /** A job of this key's account, as the server holds it now. */
@@ -135,7 +171,7 @@ export class TaivernsClient {
         }
     }
 
-    /** Uploads a file to the pool, unless it holds it already, and returns its sha256. A big file goes in parts, and is never held in memory. */
+    /** Uploads a file to the pool's store, unless it holds it already, and returns its sha256. A big file goes in parts, and is never held in memory. A pool with no store refuses it (`noStore`). */
     async upload(file: FileInput, options: CallOptions & { sha256?: Sha256 } = {}): Promise<Sha256> {
         const blob = await openFile(file);
         const sha256 = options.sha256 ?? (await sha256Of(blob, options.signal));
@@ -143,14 +179,24 @@ export class TaivernsClient {
         return sha256;
     }
 
-    /** Downloads a file the pool holds, such as a job's output, to `destination`, resuming an earlier try, and checks its sha256. */
-    download(sha256: Sha256, destination: string, options: CallOptions & { onProgress?: (bytes: number) => void } = {}): Promise<void> {
+    /** Downloads a file, such as a job's output, to `destination`: from the loot folder if it came there directly, else from the pool's store, resuming an earlier try. Either way it checks its sha256. */
+    async download(sha256: Sha256, destination: string, options: CallOptions & { onProgress?: (bytes: number) => void } = {}): Promise<void> {
+        const arrived = await this.arrived(sha256);
+        if (arrived !== null) return copyFile(arrived, sha256, destination, options.signal);
         return downloadFile(this.api.fetch, (headers) => [this.fileUrl(sha256), { headers: { ...this.api.authorization(), ...headers } }], sha256, destination, options);
     }
 
-    /** Reads a file the pool holds into memory, such as a small output, and checks its sha256. */
+    /** Reads a file into memory, such as a small output, from the loot folder or the pool's store, and checks its sha256. */
     async readFile(sha256: Sha256, options: CallOptions = {}): Promise<Uint8Array> {
-        return readFile(await this.api.fetch(this.fileUrl(sha256), { headers: this.api.authorization(), signal: options.signal }), sha256);
+        const arrived = await this.arrived(sha256);
+        return readFile(arrived ?? (await this.api.fetch(this.fileUrl(sha256), { headers: this.api.authorization(), signal: options.signal })), sha256);
+    }
+
+    /** The file in the loot folder, if it came there directly from a worker. */
+    private async arrived(sha256: Sha256): Promise<string | null> {
+        if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
+        const path = join(this.lootFolder, sha256);
+        return (await stat(path).catch(() => null))?.isFile() === true ? path : null;
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -197,8 +243,9 @@ export class TaivernsClient {
     }
 
     /**
-     * Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its file store (in
-     * parts when big), and adds the version. `filesByRole` names them, such as `{ diffusion: "./model.safetensors" }`.
+     * Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its store (in parts
+     * when big), and adds the version. `filesByRole` names them, such as `{ diffusion: "./model.safetensors" }`. The pool
+     * needs a store for this: a model's files go there, for any worker to download.
      */
     async addLocalModel(name: string, filesByRole: Record<string, FileInput>, version: Omit<NewModelVersion, "files">, options: CallOptions & { log?: (line: string) => void } = {}): Promise<ModelVersion> {
         const { log, signal } = options;
@@ -223,7 +270,7 @@ export class TaivernsClient {
         return this.api.poolPath(`/models/${encodeURIComponent(name)}${rest}`);
     }
 
-    /** A file of the pool; `redirect=1` lets the server send the bytes straight from the pool's bucket, when it signs links. */
+    /** A file of the pool's store; `redirect=1` lets the server send the bytes straight from the store. */
     private fileUrl(sha256: Sha256): URL {
         return this.api.url(this.api.poolPath(`/files/${sha256}?redirect=1`));
     }

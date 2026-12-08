@@ -20,6 +20,7 @@ const statuses: Record<ErrorCode, number> = {
     tooLarge: 413,
     lengthRequired: 411,
     storeUnreachable: 400,
+    noStore: 409,
     tooMany: 429,
 };
 

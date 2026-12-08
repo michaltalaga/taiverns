@@ -12,7 +12,7 @@ In code everything has its plain name: a tAIvern is a pool, a quest is a job, a 
 npm install @taiverns/client
 ```
 
-It needs Node 26 or newer, and nothing else: no dependencies. It is ESM with types, and CommonJS too.
+It needs Node 26 or newer, and nothing else: no dependencies. It is ESM with types, and CommonJS too. Direct transfer's WebRTC layers (werift's, pure TypeScript) are bundled in, with their licences in `dist/THIRD-PARTY-NOTICES.md`.
 
 You need the address of the server, the id of a pool, and a key of that pool for a quest giver (a client key). The owner of the pool makes one on the pool's page in the dashboard.
 
@@ -29,16 +29,22 @@ for await (const progress of job.progress()) console.log(progress.stage, progres
 
 const { output, files } = await job.result<{ width: number; height: number }>();
 await taiverns.download(files[0]!, "./watercolour.webp");
+
+taiverns.close(); // once its quests have ended
 ```
 
-- `post(kind, input, options)` uploads the files the pool lacks, then posts the job. The input is the kind's own JSON. The options say how to run it, each left to the server's default when left out: `model` (a model of the pool, by name, or `"my-image-model@2"` for one version), `requirements` (`{ gpu: ["cuda"], vramGb: 8 }`), `priority` (`{ class: "interactive", value: 0 }` goes before batch jobs), `timeoutSeconds`, `maxAttempts`, and `idempotencyKey` (posting again with the same key returns the job already posted).
+- `post(kind, input, options)` hashes the input files and posts the job; the files stay here until a peon takes the job. The input is the kind's own JSON. The options say how to run it, each left to the server's default when left out: `model` (a model of the pool, by name, or `"my-image-model@2"` for one version), `requirements` (`{ gpu: ["cuda"], vramGb: 8 }`), `priority` (`{ class: "interactive", value: 0 }` goes before batch jobs), `timeoutSeconds`, `maxAttempts`, and `idempotencyKey` (posting again with the same key returns the job already posted).
 - `job.progress()` yields the peon's progress until the job ends. `taiverns.events(id)` yields every event: the job's `state` at each change, `progress`, and its `end`. Both follow the job again if the connection drops.
 - `job.result<T>()` waits for the end. It gives the loot, `output` (the kind's JSON, typed as you say) and `files` (by sha256), or throws a `JobFailedError` whose `job` says how it ended.
 - `job.cancel()`, `job.refresh()`, and `taiverns.get(id)`, `taiverns.find(id)` (a job posted before, to follow), `taiverns.cancel(id)`.
 
 ## Files
 
-Files never travel inside JSON: each is named by its sha256. A file can be a path, a `file:` URL, a `Blob`, or a `Uint8Array`. Files on disk are hashed and sent a slice at a time, so a file of tens of GB is never held in memory; a big one goes up in parts.
+Files never travel inside JSON: each is named by its sha256. A file can be a path, a `file:` URL, a `Blob`, or a `Uint8Array`. Files on disk are hashed and sent a slice at a time, so a file of tens of GB is never held in memory.
+
+**A quest's files go directly** between this client and the peon that takes it, peer to peer, with no server in between. The client follows each quest it posts until the quest ends: it hands the peon the input files, and takes the loot into its loot folder (the `lootFolder` option; a folder under the system's temporary one by default), from which `download` and `readFile` give it. So keep the client, and the input files, until your quests end; `close()` stops it. When no direct path can be made, the files go through the pool's store, if its owner connected one; otherwise the attempt fails and is tried again.
+
+A pool with a store also takes files beforehand, for a project that can't stay up:
 
 ```ts
 const sha256 = await taiverns.upload("./photo.webp"); // unless the pool has it already
@@ -58,7 +64,7 @@ import { HuggingFace } from "@taiverns/client";
 // From the Hugging Face hub: hashes from the hub's metadata, nothing downloaded; peons fetch the files from the hub.
 await taiverns.addHuggingFaceModel("my-image-model", "my-org/my-image-model", { diffusion: "model.safetensors" }, { plugin: "stable-diffusion-cpp", kinds: ["image.generate"] }, { hub: new HuggingFace({ token: process.env.HF_TOKEN }) });
 
-// From files on this machine: hashed, and uploaded to the pool's store unless it has them.
+// From files on this machine: hashed, and uploaded to the pool's store unless it has them. The pool needs a store.
 await taiverns.addLocalModel("my-own-model", { diffusion: "./model.safetensors" }, { plugin: "stable-diffusion-cpp", kinds: ["image.generate"] });
 
 const models = await taiverns.listModels();

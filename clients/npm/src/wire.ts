@@ -24,6 +24,8 @@ export type {
     Requirements,
     RunRecord,
     Sha256,
+    TransferPath,
+    TransferRecord,
     UploadPart,
     UploadPlan,
     UploadResponse,

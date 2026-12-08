@@ -120,6 +120,8 @@ export class ScriptedSockets {
                 this.listeners.set(type, [...(this.listeners.get(type) ?? []), { listener, once: options?.once ?? false }]);
             }
 
+            send(): void {}
+
             close(): void {
                 if (this.state === "connecting") this.fail();
             }

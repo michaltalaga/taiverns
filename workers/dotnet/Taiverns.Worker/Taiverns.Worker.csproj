@@ -39,6 +39,16 @@
     <InternalsVisibleTo Include="Taiverns.Worker.Tests" />
     <InternalsVisibleTo Include="Taiverns.ContractTests" />
   </ItemGroup>
+  <!--
+    `-p:ClientTargetFramework=netstandard2.0` gives the worker the client's .NET Standard build, which has no direct transfer
+    (Keryx is for net10.0 and up): the worker builds the client's transfer into itself, so that it still connects directly.
+  -->
+  <ItemGroup Condition="'$(ClientTargetFramework)' == 'netstandard2.0'">
+    <Compile Include="../../../clients/dotnet/Taiverns.Client/Transfer/**/*.cs" LinkBase="Transfer" />
+    <PackageReference Include="Proxeno.Keryx.Ice" Version="0.7.0" />
+    <PackageReference Include="Proxeno.Keryx.Dtls" Version="0.7.0" />
+    <PackageReference Include="Proxeno.Keryx.Sctp" Version="0.7.0" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Page/index.html" LogicalName="Taiverns.Worker.Page.index.html" />
     <None Include="README.md" Pack="true" PackagePath="/" />

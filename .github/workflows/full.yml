@@ -57,9 +57,12 @@ jobs:
       - name: .NET build
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
         run: dotnet build Taiverns.slnx
+      # The contract tests run a quest giver on the npm client as built.
       - name: .NET tests, contract tests among them
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
-        run: dotnet test Taiverns.slnx
+        run: |
+          npm run build -w @taiverns/client
+          dotnet test Taiverns.slnx
       - name: .NET tests, with the client built for .NET Standard 2.0
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
         run: dotnet test Taiverns.slnx -p:ClientTargetFramework=netstandard2.0

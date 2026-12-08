@@ -1,6 +1,7 @@
 // The contract tests' global setup: the real server, under `wrangler dev`, with a fresh state, a made-up admin key and a
 // lease of 3 seconds, as the .NET contract tests start it (workers/dotnet/tests/Taiverns.ContractTests/Server.cs). Set
-// TAIVERNS_URL and ADMIN_KEY to run against a server already running instead; its lease should be as short.
+// TAIVERNS_URL and ADMIN_KEY to run against a server already running instead; its lease should be as short. A bucket
+// for pools' stores runs beside it: S3's API in memory (server/api/test/fake-s3-server.mjs).
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -21,16 +22,26 @@ export const uploadPartBytes = 5 * 1024 * 1024;
 
 declare module "vitest" {
     export interface ProvidedContext {
-        taiverns: { url: string; adminKey: string };
+        /** The server, its admin key, and the credentials of the bucket in memory, as `PUT /pools/{pool}/store` takes them. */
+        taiverns: { url: string; adminKey: string; bucket: Record<string, string> };
     }
 }
 
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
+    const store = spawn(process.execPath, [join(repositoryRoot(), "server", "api", "test", "fake-s3-server.mjs")], { stdio: ["ignore", "pipe", "inherit"] });
+    const bucket = await new Promise<Record<string, string>>((resolve, reject) => {
+        let line = "";
+        store.stdout.on("data", (chunk: Buffer) => {
+            line += chunk.toString();
+            if (line.includes("\n")) resolve(JSON.parse(line.split("\n")[0]!) as Record<string, string>);
+        });
+        store.once("exit", () => reject(new Error("The bucket in memory didn't start.")));
+    });
     const { TAIVERNS_URL, ADMIN_KEY } = process.env;
     if (TAIVERNS_URL !== undefined) {
         if (ADMIN_KEY === undefined) throw new Error("Set ADMIN_KEY with TAIVERNS_URL.");
-        project.provide("taiverns", { url: TAIVERNS_URL, adminKey: ADMIN_KEY });
-        return async () => {};
+        project.provide("taiverns", { url: TAIVERNS_URL, adminKey: ADMIN_KEY, bucket });
+        return async () => killTree(store);
     }
 
     const server = join(repositoryRoot(), "server", "api");
@@ -47,6 +58,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     wrangler.stderr.on("data", (chunk: Buffer) => (said += chunk.toString()));
 
     const stop = async () => {
+        killTree(store);
         killTree(wrangler);
         // The kill returns before workerd is gone, and on Windows its files can't be deleted while it holds them.
         for (let tries = 0; tries < 20; tries++) {
@@ -63,7 +75,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     while (Date.now() < deadline && wrangler.exitCode === null) {
         try {
             if ((await fetch(`${url}/me`)).status === 401) {
-                project.provide("taiverns", { url, adminKey });
+                project.provide("taiverns", { url, adminKey, bucket });
                 return stop;
             }
         } catch {

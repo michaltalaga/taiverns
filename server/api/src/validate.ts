@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, Sha256, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import type { AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, Sha256, Signal, TransferPath, TransferRecord, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -233,9 +233,32 @@ export function parseWorkerMessage(text: string): WorkerMessage {
             return { type: "busy" };
         case "decline":
             return { type: "decline", jobId: string(fields.jobId, "jobId"), attempt: attempt(fields.attempt) };
+        case "signal":
+            return signal(fields);
         default:
-            throw new BoardError("invalid", "type must be register, ready, heartbeat, busy or decline.");
+            throw new BoardError("invalid", "type must be register, ready, heartbeat, busy, decline or signal.");
     }
+}
+
+/** What a client following its job with `?serve=1` sends: a signal for the worker holding the job. */
+export function parseServingMessage(text: string): Signal {
+    let body: unknown;
+    try {
+        body = JSON.parse(text);
+    } catch {
+        throw new BoardError("invalid", "A message must be JSON.");
+    }
+    const fields = object(body, "the message");
+    if (fields.type !== "signal") throw new BoardError("invalid", "type must be signal.");
+    return signal(fields);
+}
+
+/** The most a signal's own JSON may weigh: enough for a connection's description, with its candidates. */
+export const maxSignalLength = 64 * 1024;
+
+function signal(fields: Record<string, unknown>): Signal {
+    if (fields.signal === undefined || JSON.stringify(fields.signal).length > maxSignalLength) throw new BoardError("invalid", `signal must be JSON of at most ${maxSignalLength} characters.`);
+    return { type: "signal", jobId: string(fields.jobId, "jobId"), attempt: attempt(fields.attempt), signal: fields.signal as Json };
 }
 
 /** Parses a request's JSON body, refusing one over `maxLength` characters. */
@@ -291,7 +314,16 @@ function runRecord(value: unknown, path: string): RunRecord {
             const timings = object(item, itemPath);
             return Object.fromEntries(Object.entries(timings).map(([name, milliseconds]) => [name, number(milliseconds, `${itemPath}.${name}`, { min: 0 })]));
         }),
+        transfer: nullable(fields.transfer, `${path}.transfer`, transferRecord),
     };
+}
+
+const transferPaths = ["local", "internet", "store"] as const satisfies readonly TransferPath[];
+
+function transferRecord(value: unknown, path: string): TransferRecord {
+    const fields = object(value, path);
+    const way = (item: unknown, itemPath: string) => oneOf(item, itemPath, transferPaths);
+    return { inputs: nullable(fields.inputs, `${path}.inputs`, way), outputs: nullable(fields.outputs, `${path}.outputs`, way) };
 }
 
 function plugin(value: unknown, path: string): Plugin {

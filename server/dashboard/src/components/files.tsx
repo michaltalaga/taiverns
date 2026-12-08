@@ -1,8 +1,9 @@
 // A tAIvern's files, by hash: shown as a picture when they are one, and offered for download. The server reads files
-// only with a key, so the dashboard fetches the bytes and hands the browser a local link to them.
+// only with a key, so the dashboard fetches the bytes and hands the browser a local link to them. A file that went
+// directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown.
 
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import { bytes, shortId } from "../format";
 import { pictureType } from "../pictures";
 
@@ -18,6 +19,7 @@ const showLimit = 25 * 1000 * 1000;
 export function FileView({ poolId, sha256, label }: { poolId: string; sha256: string; label: string }) {
     const [loaded, setLoaded] = useState<Loaded | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [elsewhere, setElsewhere] = useState(false);
 
     useEffect(() => {
         let url: string | null = null;
@@ -30,7 +32,9 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
                 if (gone) URL.revokeObjectURL(url);
                 else setLoaded({ url, size: blob.size, picture: blob.size <= showLimit ? picture : null });
             } catch (failure) {
-                if (!gone) setError(failure instanceof Error ? failure.message : String(failure));
+                if (gone) return;
+                if (failure instanceof ApiError && failure.status === 404) setElsewhere(true);
+                else setError(failure instanceof Error ? failure.message : String(failure));
             }
         })();
         return () => {
@@ -55,7 +59,8 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
                         Download
                     </a>
                 )}
-                {loaded === null && error === null && <span class="muted">loading…</span>}
+                {loaded === null && error === null && !elsewhere && <span class="muted">loading…</span>}
+                {elsewhere && <span class="muted">not in this tAIvern's store: it went directly between quest giver and peon</span>}
                 {error !== null && <span class="error-text">{error}</span>}
             </figcaption>
         </figure>

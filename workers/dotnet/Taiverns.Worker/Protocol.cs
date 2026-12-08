@@ -13,6 +13,7 @@ namespace Taiverns.Worker;
 [JsonDerivedType(typeof(HeartbeatMessage), "heartbeat")]
 [JsonDerivedType(typeof(BusyMessage), "busy")]
 [JsonDerivedType(typeof(DeclineMessage), "decline")]
+[JsonDerivedType(typeof(SignalMessage), "signal")]
 internal abstract record WorkerMessage;
 
 public sealed record PluginDeclaration(string Name, string Version, IReadOnlyList<string> Kinds, IReadOnlyList<FileRole> Roles);
@@ -31,11 +32,16 @@ internal sealed record BusyMessage : WorkerMessage;
 
 internal sealed record DeclineMessage(string JobId, int Attempt) : WorkerMessage;
 
+/// <summary>A signal for the client serving the job, which the server passes on as it is (<see cref="JobTransfer"/>).</summary>
+internal sealed record SignalMessage(string JobId, int Attempt, JsonNode Signal) : WorkerMessage;
+
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type", IgnoreUnrecognizedTypeDiscriminators = true)]
 [JsonDerivedType(typeof(RegisteredMessage), "registered")]
 [JsonDerivedType(typeof(OfferMessage), "offer")]
 [JsonDerivedType(typeof(CancelMessage), "cancel")]
 [JsonDerivedType(typeof(ServerErrorMessage), "error")]
+[JsonDerivedType(typeof(ClientSignalMessage), "signal")]
+[JsonDerivedType(typeof(ClientAwayMessage), "clientAway")]
 internal record ServerMessage;
 
 internal sealed record RegisteredMessage(string WorkerId, double LeaseSeconds) : ServerMessage;
@@ -50,6 +56,12 @@ internal sealed record OfferMessage(JobOffer Job) : ServerMessage;
 internal sealed record CancelMessage(string JobId, int Attempt, string Reason) : ServerMessage;
 
 internal sealed record ServerErrorMessage(string Code, string Message) : ServerMessage;
+
+/// <summary>A signal from the client serving the job, passed on by the server.</summary>
+internal sealed record ClientSignalMessage(string JobId, int Attempt, JsonNode Signal) : ServerMessage;
+
+/// <summary>No client serves the job: none had a signal the worker sent, or the last one has gone.</summary>
+internal sealed record ClientAwayMessage(string JobId, int Attempt) : ServerMessage;
 
 internal sealed record DoneRequest(int Attempt, Client.JobResult Result, RunRecord Record);
 

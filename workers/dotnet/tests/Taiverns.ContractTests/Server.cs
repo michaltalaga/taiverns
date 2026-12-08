@@ -13,7 +13,7 @@ namespace Taiverns.ContractTests;
 /// <summary>
 /// The real server, under <c>wrangler dev</c>, with a fresh state, a made-up admin key and a lease of 3 seconds, so that
 /// a lost job comes back quickly. Set TAIVERNS_URL and ADMIN_KEY to run against a server already running instead; its
-/// lease should be as short.
+/// lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs).
 /// </summary>
 public sealed class Server : IAsyncLifetime
 {
@@ -23,14 +23,23 @@ public sealed class Server : IAsyncLifetime
     public const long SingleUploadMaxBytes = 6 * 1024 * 1024, UploadPartBytes = 5 * 1024 * 1024;
 
     private Process? wrangler;
+    private Process? bucket;
     private DirectoryInfo? state;
 
     public Uri Url { get; private set; } = null!;
     public string AdminKey { get; private set; } = null!;
     public HttpClient Http { get; } = new();
 
+    /// <summary>The credentials of the bucket in memory, as <c>PUT /pools/{pool}/store</c> takes them.</summary>
+    public JsonElement Bucket { get; private set; }
+
+    /// <summary>Whether this client connects directly to workers: not the .NET Standard build, which goes through the pool's store.</summary>
+    public static bool ClientConnectsDirectly { get; } = typeof(TaivernsClient).Assembly.GetType("Taiverns.Client.Transfer.DirectConnection") is not null;
+
     public async Task InitializeAsync()
     {
+        bucket = Process.Start(new ProcessStartInfo("node", [Path.Combine(RepositoryRoot().FullName, "server", "api", "test", "fake-s3-server.mjs")]) { RedirectStandardOutput = true })!;
+        Bucket = JsonDocument.Parse(await bucket.StandardOutput.ReadLineAsync() ?? throw new InvalidOperationException("The bucket in memory didn't start.")).RootElement.Clone();
         if (Environment.GetEnvironmentVariable("TAIVERNS_URL") is { } url)
         {
             Url = new Uri(url);
@@ -75,6 +84,7 @@ public sealed class Server : IAsyncLifetime
     {
         if (wrangler is { HasExited: false }) wrangler.Kill(entireProcessTree: true);
         wrangler?.WaitForExit(10_000);
+        if (bucket is { HasExited: false }) bucket.Kill(entireProcessTree: true);
         // The kill returns before workerd is gone, and on Windows its files can't be deleted while it holds them.
         for (var tries = 0; state is not null && Directory.Exists(state.FullName) && tries < 20; tries++)
         {
@@ -112,7 +122,7 @@ public sealed class Server : IAsyncLifetime
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private static DirectoryInfo RepositoryRoot()
+    internal static DirectoryInfo RepositoryRoot()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
             if (File.Exists(Path.Combine(folder.FullName, "server", "api", "wrangler.jsonc"))) return folder;
@@ -148,8 +158,11 @@ public sealed class User(Server server, string accountId, string accountKey)
 
     public async Task<string> NewKeyAsync(string role, string name, string? pool = null) => (await server.CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{AccountId}/keys", AccountKey, new { role, name, pool })).GetProperty("secret").GetString()!;
 
-    /// <summary>A quest giver: a client key of the pool, in a client.</summary>
-    public async Task<TaivernsClient> NewClientAsync(string pool) => new(server.Url, pool, await NewKeyAsync("client", "a quest giver", pool), server.Http);
+    /// <summary>A quest giver: a client key of the pool, in a client with a loot folder of its own.</summary>
+    public async Task<TaivernsClient> NewClientAsync(string pool) => new(server.Url, pool, await NewKeyAsync("client", "a quest giver", pool), server.Http) { LootFolder = Directory.CreateTempSubdirectory("taiverns-loot-") };
+
+    /// <summary>Connects the server's bucket in memory as the pool's store.</summary>
+    public Task ConnectStoreAsync(string pool) => server.CallAsync<JsonElement>(HttpMethod.Put, $"/pools/{pool}/store", AccountKey, server.Bucket);
 
     /// <summary>A join link to the user's pool, as the dashboard shows it: the server, with the code after the #.</summary>
     public async Task<string> NewJoinLinkAsync(string pool) => new Uri(server.Url, $"/#/join/{(await server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/join-links", AccountKey, null)).GetProperty("code").GetString()}").ToString();
@@ -159,6 +172,9 @@ public sealed class User(Server server, string accountId, string accountKey)
 
     /// <summary>A peon serving the pools with the test plugin, started; stopping it is pulling its plug.</summary>
     public async Task<RunningWorker> StartWorkerAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools);
+
+    /// <summary>A peon that never connects directly to a quest giver, as when no path can be made: files go through the pool's store.</summary>
+    public async Task<RunningWorker> StartWorkerWithNoDirectPathAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon with no direct path"), pools, direct: false);
 
     /// <summary>A peon that tells a sink what it is doing.</summary>
     public async Task<RunningWorker> StartWorkerWithStatusAsync(IStatusSink status, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, status: status);
@@ -178,10 +194,11 @@ public sealed class RunningWorker : IAsyncDisposable
     public string Key { get; private init; } = null!;
     public TaivernsWorker Worker { get; private set; } = null!;
 
-    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null)
+    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true)
     {
         var worker = new RunningWorker { Key = key, Plugin = new TestPlugin { Version = pluginVersion } };
         var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100) };
+        if (!direct) options = options with { Direct = null };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));
         worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, server.Http, status: status);
         worker.running = Task.Run(() => worker.Worker.RunAsync(worker.stop.Token));
