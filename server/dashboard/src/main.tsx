@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { App } from "./app";
+import { Footer } from "./components/footer";
 import "./styles.css";
 
-render(<App />, document.getElementById("app")!);
+render(<><App /><Footer /></>, document.getElementById("app")!);
