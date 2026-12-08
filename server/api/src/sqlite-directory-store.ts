@@ -2,13 +2,14 @@
 // only to fit the DirectoryStore interface.
 
 import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow } from "./directory-store";
-import { fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+import { addMissingColumns, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists accounts (
     id text primary key,
     name text not null,
-    created_at integer not null
+    created_at integer not null,
+    deleted_at integer
 );
 create table if not exists keys (
     id text primary key,
@@ -67,10 +68,15 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
     constructor(sql: SqlStorage) {
         super(sql);
         sql.exec(schema);
+        addMissingColumns(sql, "accounts", { deleted_at: "integer" });
     }
 
     async insertAccount(account: AccountRow): Promise<void> {
-        this.sql.exec("insert into accounts (id, name, created_at) values (?, ?, ?)", account.id, account.name, account.createdAt);
+        this.sql.exec("insert into accounts (id, name, created_at, deleted_at) values (?, ?, ?, ?)", account.id, account.name, account.createdAt, account.deletedAt);
+    }
+
+    async updateAccount(account: AccountRow): Promise<void> {
+        this.sql.exec("update accounts set name = ?, deleted_at = ? where id = ?", account.name, account.deletedAt, account.id);
     }
 
     async getAccount(id: string): Promise<AccountRow | null> {
@@ -227,7 +233,7 @@ function toPairing(row: Row): PairingRow {
 }
 
 function toAccount(row: Row): AccountRow {
-    return { id: text(row.id), name: text(row.name), createdAt: integer(row.created_at) };
+    return { id: text(row.id), name: text(row.name), createdAt: integer(row.created_at), deletedAt: nullableInteger(row.deleted_at) };
 }
 
 function toKey(row: Row): KeyRow {

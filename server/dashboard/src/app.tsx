@@ -32,7 +32,7 @@ export function App() {
         } catch (error) {
             if (error instanceof ApiError && error.status === 401) {
                 session.signOut();
-                setWho({ state: "signedOut", refusal: "The server doesn't know that key, or it was revoked." });
+                setWho({ state: "signedOut", refusal: "The server doesn't know that key, or it was revoked, or its user was deleted." });
             } else {
                 setWho({ state: "unreachable", message: error instanceof Error ? error.message : String(error) });
             }

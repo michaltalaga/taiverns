@@ -3,7 +3,9 @@
 //
 //   GET    /me                                    any key: who it is
 //   POST   /accounts                              admin
-//   GET    /accounts                              admin
+//   GET    /accounts                              admin: deleted users too
+//   DELETE /accounts/{id}                         admin, or the account's own account key: deletes the user, to be restored
+//   POST   /accounts/{id}/restore                 admin
 //   POST   /accounts/{id}/keys                    admin, or the account's own account key
 //   GET    /accounts/{id}/keys                    admin, or the account's own account key
 //   DELETE /accounts/{id}/keys/{keyId}            admin, or the account's own account key
@@ -91,6 +93,8 @@ export class DirectoryObject extends DurableObject<Env> {
                 if (method === "POST") return json(await this.directory.createAccount(principal, parseCreateAccount(await readJson(request)).name), 201);
                 if (method === "GET") return json(await this.directory.listAccounts(principal));
             }
+            if (id !== undefined && part === undefined && method === "DELETE") return json(await this.directory.deleteAccount(principal, id));
+            if (id !== undefined && part === "restore" && partId === undefined && method === "POST") return json(await this.directory.restoreAccount(principal, id));
             if (id !== undefined && part === "keys") {
                 if (partId === undefined && method === "POST") return json(await this.directory.createKey(principal, id, parseCreateKey(await readJson(request))), 201);
                 if (partId === undefined && method === "GET") return json(await this.directory.listKeys(principal, id));

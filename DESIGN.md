@@ -419,6 +419,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | | `POST /pairings/find`, `POST /pairings/approve`: an account key: the machine that shows a pairing code, and approving it for tAIverns the account belongs to; the code goes in the body, never in an address |
 | | `GET`, `PUT`, `DELETE /pools/{pool}/store`: the owner's account key: the bucket connected as the tAIvern's store, never with its secret |
 | | `GET /me`: who a key is, and its account's tAIverns |
+| | `DELETE /accounts/{id}`: the account's own account key: deletes the user, until an admin restores them (CONTEXT.md, decision 44) |
 | | `GET /pools/{pool}/keys`: the tAIvern's quest givers and peons, by name |
 | | `GET /pools/{pool}/board`: the board at a glance: counts, every peon and what it is doing, the quests in progress, the queue in line order with why each quest waits, and the latest to end |
 | | `GET /pools/{pool}/jobs?state=…&before=…`: the tAIvern's quests, newest first, a page at a time; `GET /pools/{pool}/jobs/{id}`: any of them; `POST /pools/{pool}/jobs/{id}/cancel`: their own |
@@ -429,7 +430,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | a peon's machine, with no key yet | `POST /join-links/use`: trade a join link's code for a key; `POST /pairings`: ask for a pairing, then `GET /pairings/{id}` with the pairing's secret until it is approved or expires. These are the only calls that need no key |
 | peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory), hears of cancels, and exchanges signals with the quest giver of the quest it holds (`signal`, and `clientAway` when no quest giver serves it) |
 | | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
-| admins | accounts and keys; and everything an owner can, in every tAIvern |
+| admins | accounts and keys; deleting users and restoring them (`DELETE /accounts/{id}`, `POST /accounts/{id}/restore`); and everything an owner can, in every tAIvern |
 
 - **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the server never calls anyone.
 - **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 33).
@@ -440,6 +441,11 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot (principle 7). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
   - Admins have admin keys. The first is a secret of the Cloudflare Worker (`ADMIN_KEY`), and it makes the accounts.
   - Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
+  - A user is deleted by an admin, or by themselves with their account key, and restored by an admin (CONTEXT.md, decision 44). Deleting erases nothing, and restoring brings all of it back:
+    - every key of the user's stops working, and their peons' connections are closed; a key revoked on its own stays revoked after a restore;
+    - the tAIverns they own close to everyone but admins, and every peon's connection to them is closed, other users' peons too; their quests, models and store stay on their boards;
+    - they stay a member of others' tAIverns, shown there as deleted, and their quests there stay, as a revoked key's do;
+    - nobody gives a deleted user a key, a tAIvern or a membership, and their join links and the pairings they approved give no peon.
 - **The dashboard** reads the same API, and refreshes every few seconds while it is in view. A browser's WebSocket can't carry the key, so it asks rather than listens until users sign in. It shows:
   - the user's tAIverns, each with its counts;
   - a tAIvern's board: the quests in progress with their progress, the queue in line order with why each quest waits (no peon online, none that runs its kind, none that meets its needs, or all busy), and the latest to end;
@@ -447,9 +453,9 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - its models: each name and the version it points at, with its plugin, kinds, needs, licence and source, its files and where they come from, and which peons have it loaded or cached; the older versions, which the owner can point the name back at; and, for the owner, a form to add a model or a version ("Adding a model");
   - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
-  - the user's keys, made and revoked there, with a new key's secret shown once; a tAIvern's owner also makes its quest givers' keys on its page;
+  - the user's keys, made and revoked there, with a new key's secret shown once, and their own account, which they can delete there; a tAIvern's owner also makes its quest givers' keys on its page;
   - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it. Both say first which file to download, for the system the browser runs on where it can tell, and the others to choose instead; the command then runs that file from the Downloads folder;
-  - for admins, the users, each made with a first key; and every tAIvern, and opening one for a user, who owns it (an admin's key belongs to no account);
+  - for admins, the users, each made with a first key, and deleted and restored there, with the tAIverns a deletion closes named before it is confirmed; and every tAIvern, and opening one for a user, who owns it (an admin's key belongs to no account);
   - at the foot of every page, on the left, the build it was made from: its commit and the commit's date and time, marked where the folder held changes not committed or the dev server serves it, so that a screenshot says which code it shows.
 
   What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.
@@ -669,4 +675,5 @@ What the maintainer sets up, outside the repository:
 - **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. To settle with step 3, and again before public tAIverns open.
 - **Which tAIverns a peon serves.** A peon started from a join link or by pairing keeps, with its key, the tAIverns it was given then. Whether it learns from the server which tAIverns its key has joined, so that `--pool` goes and a tAIvern it joins later needs no new command, is to be settled with step 3.
 - **The peon's page in a container.** In Docker, localhost is the container's own, so the page can't be reached from the host. To settle when the image `taiverns/worker` is built: whether the page can be given another address there, behind a key since it shows quests' inputs, or stays off in the image.
+- **Erasing a user for good.** Deleting a user only marks them, so that an admin can restore them (CONTEXT.md, decision 44). Whether and how a user is erased for good (their account, their keys, and their quests and models in the tAIverns' records), as a privacy law may ask once strangers have accounts, is to be settled before public tAIverns open.
 - **Removing models and files.** Model versions are never removed, so that old quests can be replayed, and nothing deletes files yet. Whether an owner can remove a version, and when files that nothing names any more are deleted (loot after its TTL, inputs once their quests end, model files once no version names them), is to be settled before storage grows.
