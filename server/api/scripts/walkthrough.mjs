@@ -1,14 +1,18 @@
 // A walk through one job, against a running server: a user opens a pool, posts a job to it, connects a fake peon
-// over the WebSocket, gets offered the job, sends a heartbeat, reports it done, and reads the result. It also uploads
-// an input and an output file by hash to the pool, and follows the job as its quest giver.
+// over the WebSocket, gets offered the job, sends a heartbeat, reports it done, and reads the result. It also connects
+// a bucket as the pool's store, uploads an input and an output file by hash to it, and follows the job as its quest giver.
 //
 //   npx wrangler dev                          (in server/api/, with ADMIN_KEY=… in server/api/.dev.vars)
 //   npm run walkthrough -w @taiverns/server   (from the repository's root)
 //
 // TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY (default: the one in server/api/.dev.vars) say where and how.
+// The bucket is S3's API in memory (server/api/test/fake-s3-server.mjs), which the script starts on 127.0.0.1 and stops
+// when it ends: the server must reach it there, as one under `wrangler dev` on the same machine does.
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const server = process.env.TAIVERNS_URL ?? "http://localhost:8787";
 const adminKey = process.env.ADMIN_KEY ?? devVar("ADMIN_KEY");
@@ -38,8 +42,30 @@ async function uploadFile(pool, key, bytes) {
         const response = await fetch(part.url, { method: part.method, headers: part.headers, body: bytes.subarray(part.offset, part.offset + part.length) });
         if (!response.ok) throw new Error(`Upload: ${response.status} ${await response.text()}`);
     }
+    // The plan's end: the pool holds the file once the store has its bytes. The files here go in one part, whose end takes no body.
+    if (asked.upload !== null) {
+        const { method, url, headers } = asked.upload.complete;
+        const response = await fetch(url, { method, headers });
+        if (!response.ok) throw new Error(`Upload's end: ${response.status} ${await response.text()}`);
+    }
     console.log(`${sha256}: ${asked.exists ? "already there" : "uploaded"}`);
     return sha256;
+}
+
+/** Starts the bucket in memory, and gives its credentials, as `PUT /pools/{pool}/store` takes them, once it listens. */
+async function startBucket() {
+    const bucket = spawn(process.execPath, [fileURLToPath(new URL("../test/fake-s3-server.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
+    // Stopped however the script ends, a failure included.
+    process.on("exit", () => bucket.kill());
+    const credentials = await new Promise((resolve, reject) => {
+        let said = "";
+        bucket.stdout.on("data", (chunk) => {
+            said += chunk.toString();
+            if (said.includes("\n")) resolve(JSON.parse(said.split("\n")[0]));
+        });
+        bucket.once("exit", () => reject(new Error("The bucket in memory didn't start.")));
+    });
+    return { credentials, stop: () => bucket.kill() };
 }
 
 /** A WebSocket whose messages are taken in order. Node's WebSocket takes headers, which carry the key. */
@@ -79,6 +105,11 @@ const pool = `/pools/${opened.id}`;
 const client = await call("POST", `/accounts/${account.id}/keys`, own.secret, { role: "client", name: "walk-through quest giver", pool: opened.id });
 const worker = await call("POST", `/accounts/${account.id}/keys`, own.secret, { role: "worker", name: "walk-through peon" });
 console.log(`pool ${opened.id} (public: ${opened.public}), client key ${client.id}, worker key ${worker.id}`);
+
+step("The user connects a bucket as the pool's store, to hold its files");
+const bucket = await startBucket();
+const store = await call("PUT", `${pool}/store`, own.secret, bucket.credentials);
+console.log(`bucket ${store.bucket} at ${store.endpoint}`);
 
 step("The quest giver uploads an input file by hash");
 const input = await uploadFile(pool, client.secret, new TextEncoder().encode("an input picture, in bytes"));
@@ -138,5 +169,6 @@ console.log(`GET ${pool}/jobs/${posted.id} with the stranger's key: ${hidden.sta
 if (hidden.status !== 404) throw new Error("The stranger saw the job.");
 
 peon.socket.close(1000, "The walk-through is done.");
+bucket.stop();
 if (result.state !== "succeeded") throw new Error(`The job ended ${result.state}.`);
 step("The walk-through worked");
