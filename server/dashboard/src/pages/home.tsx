@@ -202,7 +202,8 @@ function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Pr
 /** For an admin: the user who owns the new tAIvern, themselves first, from the server's users. */
 function OwnerChoice({ owner, own, onChoose }: { owner: string; own: string | null; onChoose: (accountId: string) => void }) {
     const accounts = useLoad(() => api.accounts(), []);
-    const others = (accounts.data ?? []).filter((account) => account.id !== own);
+    // A deleted user owns nothing new until an admin restores them (CONTEXT.md, decision 44).
+    const others = (accounts.data ?? []).filter((account) => account.id !== own && account.deletedAt === null);
     return (
         <>
             {own === null && accounts.data !== null && others.length === 0 ? (

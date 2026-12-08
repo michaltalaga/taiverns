@@ -481,11 +481,30 @@ Each was met in practice before tAIverns was thought of:
       - the shared types at the top, or in `clients/npm/`: neither owns the protocol, and the server's code and the dashboard use them too;
       - the .NET client and the worker in one folder, as before: the client is what quest givers take and the worker what peons run; they share the solution at the top, not a folder;
       - a release of its own for each of the .NET client and the worker: two versions to keep in step for packages built from one solution, the one built on the other.
-44. **Admin is a user's role, not a kind of key: an admin is a user, who owns tAIverns, keys and peons like anyone else** (DESIGN.md, "The API"). The maintainer settled that users have roles and that an admin is one of them; the details below follow from it.
+44. **Deleting a user erases nothing, and an admin can restore them** (DESIGN.md, "The server"). A deleted user is marked deleted: their keys stop working, and the tAIverns they own close to everyone but admins, until an admin restores them, which brings all of it back as it was. An admin deletes any user, on the Users page; a user deletes their own account with their account key, on their Keys page; only an admin restores. Settled with the maintainer, who asked for the soft delete and the restore.
+    - **What closes, and what stays:**
+      - every key of the user's stops working, and their peons' connections are closed. A key revoked on its own stays revoked after a restore;
+      - the tAIverns they own close: only admins reach them, and every peon's connection to them is closed, other users' peons too. Their quests, models and store stay on their boards;
+      - they stay a member of others' tAIverns, which stay open, shown there as deleted. Their quests there stay, as a revoked key's do;
+      - nobody gives a deleted user a key, a tAIvern or a membership, and their join links and the pairings they approved give no peon.
+    - **Restoring** clears the mark. A peon tries its connection again every few seconds, so a restored user's peons come back by themselves.
+    - **Why:**
+      - every quest is recorded well enough to replay it (decision 9), and a user's quests and models in others' tAIverns name their account: erasing it would leave bare ids there;
+      - a deletion made by mistake, or a user who comes back, costs one click to undo;
+      - the server had no way to delete a user at all, and the maintainer couldn't remove the users they had made.
+    - **Weighed:**
+      - erasing the account and its keys: old quests elsewhere keep only bare ids, and nothing can be undone;
+      - closing a deleted owner's tAIverns for good, wiping their boards: it erases their record, can't be undone, and the server has no way yet to close a tAIvern;
+      - refusing to delete a user while they own a tAIvern, until it is closed or handed over: neither exists, so most users couldn't be deleted;
+      - handing a deleted owner's tAIverns to another user: a tAIvern would stay connected to the old owner's bucket, with their key (decision 36);
+      - admins alone deleting users, with a user deleting their own account left for signing in: the maintainer chose to let users delete their own too.
+    - **Costs accepted:** a deleted user's data stays on the server, and others' tAIverns go on listing them as members until their owners remove them. Erasing a user for good is open (DESIGN.md, open questions).
+45. **Admin is a user's role, not a kind of key: an admin is a user, who owns tAIverns, keys and peons like anyone else** (DESIGN.md, "The API"). The maintainer settled that users have roles and that an admin is one of them; the details below follow from it.
     - **Each user has one role,** `user` or `admin`, which an admin sets. An admin's own account key acts for their account, as any user's does, and also does what an admin does: makes users and sets their roles, and does what an owner can in every tAIvern. Opening a tAIvern, an admin owns it unless they name another user.
     - **Only the account key carries it.** An admin's quest givers' and peons' keys stay a user's: a project's key or a machine's reaches no further because its owner is an admin.
     - **The admin key stays,** the Cloudflare Worker's secret `ADMIN_KEY`, which belongs to no user: it is how a new server gets its first admin, and a way back in. A tAIvern it opens names its owner.
     - **It replaces** admin as a role of keys: the admin key, and admin keys made in accounts, which acted for no account. An admin owned nothing and had no keys or peons of their own, so owning a tAIvern took a second, ordinary user. A key made with the admin role before this became its account's key, and its user an admin.
+    - **A deleted admin is deleted like any user** (decision 44): their key stops working, and another admin, or the admin key, restores them.
     - **Why:** whoever runs a server uses it too. One person is one user, with one key to open the dashboard, rather than an overseer apart from the users.
     - **Weighed:**
       - the admin key as a user itself, made on first use: everyone who holds the secret would share that one user;

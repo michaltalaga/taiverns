@@ -9,6 +9,8 @@ export interface AccountRow {
     name: string;
     role: AccountRole;
     createdAt: number;
+    /** When the user was deleted; null while they aren't (CONTEXT.md, decision 44). */
+    deletedAt: number | null;
 }
 
 export interface KeyRow {
@@ -75,9 +77,9 @@ export interface PairingRow {
 
 export interface DirectoryStore {
     insertAccount(account: AccountRow): Promise<void>;
+    updateAccount(account: AccountRow): Promise<void>;
     getAccount(id: string): Promise<AccountRow | null>;
     listAccounts(): Promise<AccountRow[]>;
-    setAccountRole(id: string, role: AccountRow["role"]): Promise<void>;
 
     insertKey(key: KeyRow): Promise<void>;
     updateKey(key: KeyRow): Promise<void>;

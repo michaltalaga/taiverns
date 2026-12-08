@@ -1,7 +1,7 @@
-// The user's own keys: their peons', their quest givers' and their own, made and revoked here. A tAIvern's page makes
-// its quest givers' keys with the same form, and shows the new key the same way.
+// The user's own keys: their peons', their quest givers' and their own, made and revoked here, and the user's account,
+// deleted here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way.
 
-import type { CreatedKey, Key, Pool } from "@taiverns/shared";
+import type { Account, CreatedKey, Key, Pool } from "@taiverns/shared";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
@@ -10,6 +10,7 @@ import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { keyRequest, type OwnRole } from "../key-form";
 import { href } from "../router";
+import { session } from "../session";
 import { roles } from "../words";
 
 const kinds: OwnRole[] = ["worker", "client", "account"];
@@ -74,7 +75,30 @@ export function KeysPage() {
                         </Section>
                     );
                 })}
+
+            {me.role === "account" && <DeleteAccount account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} />}
         </main>
+    );
+}
+
+/** The user deletes their own account (CONTEXT.md, decision 44). Only an admin can bring it back. */
+function DeleteAccount({ account, owned }: { account: Account; owned: Pool[] }) {
+    const remove = useAction(async () => {
+        await api.deleteAccount(account.id);
+        session.signOut();
+    });
+    const ownedNames = owned.map((pool) => pool.name).join(", ");
+    const closing = owned.length > 0 ? ` The tAIverns you own close for everyone in them: ${ownedNames}.` : "";
+    return (
+        <Section title="Delete your account">
+            <p class="muted small section-note">
+                Every key of yours stops working at once, and this dashboard signs out.{closing} Nothing is erased: an admin can restore your account, and all of it comes back.
+            </p>
+            <button type="button" class="button button-danger" disabled={remove.busy} onClick={() => window.confirm(`Delete your account, ${account.name}?${closing} Only an admin can restore it.`) && remove.run()}>
+                Delete your account
+            </button>
+            <ErrorNote error={remove.error} />
+        </Section>
     );
 }
 

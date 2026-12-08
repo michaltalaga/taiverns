@@ -6,8 +6,10 @@
 // "admin" is the admin key, or the account key of a user whose role is admin.
 //
 //   POST   /accounts                              admin
-//   GET    /accounts                              admin
+//   GET    /accounts                              admin: deleted users too
 //   PUT    /accounts/{id}/role                    admin: makes a user an admin, or an admin a user again
+//   DELETE /accounts/{id}                         admin, or the account's own account key: deletes the user, to be restored
+//   POST   /accounts/{id}/restore                 admin
 //   POST   /accounts/{id}/keys                    admin, or the account's own account key
 //   GET    /accounts/{id}/keys                    admin, or the account's own account key
 //   DELETE /accounts/{id}/keys/{keyId}            admin, or the account's own account key
@@ -96,6 +98,8 @@ export class DirectoryObject extends DurableObject<Env> {
                 if (method === "GET") return json(await this.directory.listAccounts(principal));
             }
             if (id !== undefined && part === "role" && partId === undefined && method === "PUT") return json(await this.directory.setAccountRole(principal, id, parseSetAccountRole(await readJson(request))));
+            if (id !== undefined && part === undefined && method === "DELETE") return json(await this.directory.deleteAccount(principal, id));
+            if (id !== undefined && part === "restore" && partId === undefined && method === "POST") return json(await this.directory.restoreAccount(principal, id));
             if (id !== undefined && part === "keys") {
                 if (partId === undefined && method === "POST") return json(await this.directory.createKey(principal, id, parseCreateKey(await readJson(request))), 201);
                 if (partId === undefined && method === "GET") return json(await this.directory.listKeys(principal, id));

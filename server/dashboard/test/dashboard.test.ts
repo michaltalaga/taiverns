@@ -29,7 +29,7 @@ describe("addresses", () => {
         { page: "join", code: "a code/with+its own=letters" },
     ];
     const admin: Me = { role: "admin", admin: true, account: null, key: null, pools: [] };
-    const keyOf = (role: Role): Me => ({ role, admin: false, account: { id: "account-1", name: "my-user", role: "user", createdAt: "2026-12-04T12:00:00.000Z" }, key: null, pools: ["pool-1"] });
+    const keyOf = (role: Role): Me => ({ role, admin: false, account: { id: "account-1", name: "my-user", role: "user", createdAt: "2026-12-04T12:00:00.000Z", deletedAt: null }, key: null, pools: ["pool-1"] });
     const anAdminsOwn: Me = { ...keyOf("account"), admin: true, account: { ...keyOf("account").account!, role: "admin" } };
     const others = (Object.keys(roles) as Role[]).filter((role) => role !== admin.role);
     const unknown = parseRoute("#/cellar");

@@ -6,7 +6,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { DirectoryObject } from "../src/directory-object";
 import { SqliteDirectoryStore } from "../src/sqlite-directory-store";
-import { addMember, adminKey, call, callJson, expectJson, newKey, newUser, newPool, postJob, record, sha256Of, type User } from "./helpers";
+import { addMember, adminKey, call, callJson, expectJson, JobWatcher, newKey, newUser, newPool, postJob, record, sha256Of, type User } from "./helpers";
 
 describe("keys", () => {
     it("refuses a call without a key, or with a key the server doesn't know", async () => {
@@ -142,9 +142,14 @@ describe("roles", () => {
         expect((await expectJson<Pool[]>(200, "GET", "/pools", admin.key.secret)).map((pool) => pool.id)).toEqual(expect.arrayContaining([admin.pool.id, stranger.pool.id]));
         await expectJson(200, "GET", strangersBoard, admin.key.secret);
         const job = await postJob(stranger.pool.id, stranger.client.secret, { kind: "test.echo" });
+        const watcher = await JobWatcher.open(stranger.pool.id, admin.key.secret, job.id);
+        expect((await watcher.expect("state")).job.id).toBe(job.id);
+        watcher.close();
         expect((await expectJson<Job>(200, "POST", `/pools/${stranger.pool.id}/jobs/${job.id}/cancel`, admin.key.secret)).state).toBe("cancelled");
 
         await setRole(admin, "user");
+        const watching = await call("GET", `/pools/${admin.pool.id}/jobs/${(await postJob(admin.pool.id, admin.client.secret, { kind: "test.echo" })).id}/events`, admin.key.secret, undefined, { Upgrade: "websocket" });
+        expect([watching.status, watching.webSocket]).toEqual([403, null]);
         expect((await expectJson<Me>(200, "GET", "/me", admin.key.secret)).admin).toBe(false);
         expect((await call("GET", "/accounts", admin.key.secret)).status).toBe(403);
         expect((await call("GET", strangersBoard, admin.key.secret)).status).toBe(404);

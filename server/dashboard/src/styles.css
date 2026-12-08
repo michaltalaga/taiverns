@@ -392,6 +392,13 @@ a.row:hover {
     flex-shrink: 0;
 }
 
+/* A row's buttons, side by side. */
+.row-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
 .row-progress {
     margin-top: 0.5rem;
     display: flex;

@@ -321,14 +321,18 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                 <p class="muted small section-note">Members share this tAIvern's quests and peons: each sees every quest on the board, and each member's peons take them.</p>
                 <div class="list">
                     {names.members.map((member) => (
-                        <div key={member.accountId} class="row">
+                        <div key={member.accountId} class={member.deletedAt === null ? "row" : "row row-revoked"}>
                             <div class="row-main">
                                 <div class="row-title">
                                     {member.name}
                                     {member.accountId === pool.ownerAccountId && <Chip tone="good">Owner</Chip>}
                                     {member.accountId === me.account?.id && <Chip tone="quiet">You</Chip>}
+                                    {member.deletedAt !== null && <Chip tone="bad">Deleted</Chip>}
                                 </div>
-                                <div class="row-meta">joined {when(member.joinedAt)}</div>
+                                <div class="row-meta">
+                                    joined {when(member.joinedAt)}
+                                    {member.deletedAt !== null && <> · deleted {when(member.deletedAt)}: their peons and quest givers stay stopped until an admin restores them</>}
+                                </div>
                             </div>
                             {owns && member.accountId !== pool.ownerAccountId && (
                                 <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(`Remove ${member.name} from ${pool.name}? Their peons stop serving it.`) && remove.run(member.accountId)}>

@@ -126,4 +126,6 @@ export const api = {
     accounts: () => call<Account[]>("GET", "/accounts"),
     createAccount: (name: string, role: AccountRole) => call<Account>("POST", "/accounts", { name, role }),
     setAccountRole: (accountId: string, role: AccountRole) => call<Account>("PUT", `/accounts/${encodeURIComponent(accountId)}/role`, { role }),
+    deleteAccount: (accountId: string) => call<Account>("DELETE", `/accounts/${encodeURIComponent(accountId)}`),
+    restoreAccount: (accountId: string) => call<Account>("POST", `/accounts/${encodeURIComponent(accountId)}/restore`),
 };

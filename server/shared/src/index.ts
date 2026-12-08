@@ -47,18 +47,24 @@ export type ErrorCode =
 export type Role = "client" | "worker" | "account" | "admin";
 
 /**
- * What a user may do, whichever key they use:
+ * What a user may do, whichever key they use (CONTEXT.md, decision 45):
  * - user: act for their own account;
  * - admin: also make users and set their roles, and do anything in any pool, for any account. Only through their own account key: their projects' client keys and their peons' worker keys stay those of a user.
  */
 export type AccountRole = "user" | "admin";
 
-/** A user's account. `POST /accounts` and `GET /accounts`, for admins. */
+/**
+ * A user's account. `POST /accounts` and `GET /accounts`, for admins. `DELETE /accounts/{id}`, by an admin or the
+ * account's own account key, deletes the user; `POST /accounts/{id}/restore`, by an admin, brings them back
+ * (CONTEXT.md, decision 44).
+ */
 export interface Account {
     id: string;
     name: string;
     role: AccountRole;
     createdAt: Instant;
+    /** When the user was deleted; null while they aren't. A deleted user's keys don't work, and the pools they own are closed to all but admins, until an admin restores them. */
+    deletedAt: Instant | null;
 }
 
 export interface CreateAccountRequest {
@@ -121,6 +127,8 @@ export interface Member {
     /** The account's name, so that the pool's members know each other. */
     name: string;
     joinedAt: Instant;
+    /** When the member was deleted as a user; null while they aren't. A deleted user stays a member, so that a restore brings them back. */
+    deletedAt: Instant | null;
 }
 
 /**

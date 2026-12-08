@@ -1,19 +1,23 @@
-// For admins: the server's users and their roles, making a new one with a first key to open the dashboard with, and
-// making a user an admin or an admin a user again. No one else is shown this page (`opens`, in router.ts).
+// For admins: the server's users and their roles, making a new one with a first key to open the dashboard with, making
+// a user an admin or an admin a user again (CONTEXT.md, decision 45), and deleting and restoring them (decision 44). No
+// one else is shown this page (`opens`, in router.ts).
 
-import type { Account, AccountRole, CreatedKey } from "@taiverns/shared";
+import type { Account, AccountRole, CreatedKey, Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago, shortId } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
+import { session } from "../session";
 import { accountRoles } from "../words";
 import { CreatedNotice } from "./keys";
 
 export function AccountsPage() {
+    const me = useMe();
     const now = useNow();
     const accounts = useLoad(() => api.accounts(), []);
+    const pools = useLoad(() => api.pools(), []);
     const [name, setName] = useState("");
     const [role, setRole] = useState<AccountRole>("user");
     const [created, setCreated] = useState<CreatedKey | null>(null);
@@ -25,7 +29,14 @@ export function AccountsPage() {
         setCreated(key);
         await accounts.refresh();
     });
+    const changed = async () => {
+        await Promise.all([accounts.refresh(), pools.refresh()]);
+    };
 
+    const all = accounts.data ?? [];
+    const users = all.filter((account) => account.deletedAt === null);
+    const deleted = all.filter((account) => account.deletedAt !== null);
+    const row = (account: Account) => <AccountRow key={account.id} account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} own={account.id === me.account?.id} now={now} onChanged={changed} />;
     return (
         <main class="page">
             <PageHeader title="Users">
@@ -56,44 +67,77 @@ export function AccountsPage() {
                 <ErrorNote error={create.error} />
             </form>
 
-            <Section title="All users" count={accounts.data?.length}>
+            <Section title="All users" count={users.length}>
                 <ErrorNote error={accounts.error} />
                 {accounts.data === null && accounts.error === null && <Loading />}
-                <div class="list">
-                    {(accounts.data ?? []).map((account) => (
-                        <AccountRow key={account.id} account={account} now={now} onChanged={accounts.refresh} />
-                    ))}
-                </div>
+                <div class="list">{users.map(row)}</div>
             </Section>
+
+            {deleted.length > 0 && (
+                <Section title="Deleted users" count={deleted.length}>
+                    <p class="muted small section-note">Their keys don't work, and the tAIverns they own are closed to everyone but admins. Restoring a user brings it all back as it was, but for keys revoked on their own.</p>
+                    <div class="list">{deleted.map(row)}</div>
+                </Section>
+            )}
         </main>
     );
 }
 
-/** A user, their role, and the button that changes it. An admin doesn't take their own role away here, so as not to lock themselves out by a slip. */
-function AccountRow({ account, now, onChanged }: { account: Account; now: number; onChanged: () => Promise<void> }) {
-    const me = useMe();
-    const yourself = account.id === me.account?.id;
+/** A user, their role and whether they were deleted, and the buttons that change those. An admin doesn't take their own role away here, so as not to lock themselves out by a slip. */
+function AccountRow({ account, owned, own, now, onChanged }: { account: Account; owned: Pool[]; own: boolean; now: number; onChanged: () => Promise<void> }) {
     const other: AccountRole = account.role === "admin" ? "user" : "admin";
     const change = useAction(async () => {
         await api.setAccountRole(account.id, other);
         await onChanged();
     });
+    const remove = useAction(async () => {
+        await api.deleteAccount(account.id);
+        // The dashboard's own key belonged to that user, and works no more.
+        if (own) session.signOut();
+        else await onChanged();
+    });
+    const restore = useAction(async () => {
+        await api.restoreAccount(account.id);
+        await onChanged();
+    });
+    const deleted = account.deletedAt !== null;
+    const ownedNames = owned.map((pool) => pool.name).join(", ");
+    const warning = [
+        `Delete ${account.name}? Their keys stop working at once`,
+        owned.length > 0 ? `, and the tAIverns they own close for everyone in them: ${ownedNames}` : "",
+        ". Nothing is erased: an admin can restore them.",
+        own ? " This dashboard's key is theirs, so it signs out." : "",
+    ].join("");
     return (
-        <div class="row">
+        <div class={deleted ? "row row-revoked" : "row"}>
             <div class="row-main">
                 <div class="row-title">
                     {account.name} <Chip tone={account.role === "admin" ? "good" : "quiet"}>{accountRoles[account.role].label}</Chip>
-                    {yourself && <Chip tone="quiet">You</Chip>}
+                    {own && <Chip tone="quiet">You</Chip>}
+                    {deleted && <Chip tone="bad">Deleted</Chip>}
                 </div>
                 <div class="row-meta">
                     <code title={account.id}>{shortId(account.id)}</code> · joined {ago(account.createdAt, now)}
+                    {deleted && <> · deleted {ago(account.deletedAt!, now)}</>}
+                    {owned.length > 0 && <> · owns {ownedNames}</>}
                 </div>
-                <ErrorNote error={change.error} />
+                <ErrorNote error={change.error ?? remove.error ?? restore.error} />
             </div>
-            {!yourself && (
-                <button type="button" class="button button-small" disabled={change.busy} onClick={() => void change.run()}>
-                    {other === "admin" ? "Make an admin" : "Make a user again"}
+            {deleted ? (
+                <button type="button" class="button button-small" disabled={restore.busy} onClick={() => void restore.run()}>
+                    Restore
                 </button>
+            ) : (
+                <div class="row-actions">
+                    {!own && (
+                        <button type="button" class="button button-small" disabled={change.busy} onClick={() => void change.run()}>
+                            {other === "admin" ? "Make an admin" : "Make a user again"}
+                        </button>
+                    )}
+                    <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(warning) && remove.run()}>
+                        Delete
+                    </button>
+                </div>
             )}
         </div>
     );

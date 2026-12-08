@@ -19,6 +19,8 @@
 //   GET    /pools/{pool}/store                               the owner's account key, admin: the bucket connected as the pool's store, without its secret
 //   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
 //   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
+//
+// "admin" is the admin key, or an admin's own account key.
 
 import type { PoolStore } from "@taiverns/shared";
 import { allow, type Principal, principalHeader } from "./auth";
@@ -77,7 +79,8 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
             if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account", "admin"), id));
             if (action === "events" && method === "GET") {
                 const serving = new URL(request.url).searchParams.get("serve") === "1";
-                return sockets.acceptWatcher(webSocket(request, serving ? allow(principal, "client") : allow(principal, "client", "admin")), id, serving);
+                // Only a quest giver serves a job's files; an admin, with the admin key or their own account key, may watch any job too.
+                return sockets.acceptWatcher(webSocket(request, serving || !principal.admin ? allow(principal, "client") : principal), id, serving);
             }
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));
