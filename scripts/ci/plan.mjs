@@ -12,7 +12,7 @@ import { appendFileSync } from "node:fs";
 
 /** The parts CI checks, each a job of its own, with what a person reads about it. */
 export const PARTS = {
-    shared: "Shared types (npm/shared)",
+    shared: "Shared types (server/shared)",
     server: "Server (Cloudflare Worker)",
     dashboard: "Dashboard",
     client: "npm client (@taiverns/client), its package, and its contract tests against wrangler dev",
@@ -32,15 +32,16 @@ const USES_SHARED = ["shared", "server", "dashboard", "client", "contract"];
 const RULES = [
     [/^(\.github\/actions\/|\.github\/workflows\/ci\.yml$|scripts\/ci\/)/, null],
     [/^package(-lock)?\.json$/, USES_SHARED],
-    [/^npm\/shared\//, USES_SHARED],
-    [/^server\/test\//, ["server"]],
+    [/^server\/shared\//, USES_SHARED],
+    [/^server\/api\/test\//, ["server"]],
     // Both sets of contract tests run against the server: .NET's, and the npm client's.
-    [/^server\//, ["server", "client", "contract"]],
-    [/^npm\/dashboard\//, ["dashboard"]],
-    [/^npm\/client\//, ["client"]],
-    [/^dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
-    [/^dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
-    [/^dotnet\//, ["dotnet", "contract"]],
+    [/^server\/api\//, ["server", "client", "contract"]],
+    [/^server\/dashboard\//, ["dashboard"]],
+    [/^clients\/npm\//, ["client"]],
+    [/^workers\/dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
+    [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
+    // The .NET client and the worker are built together, from the solution and the build's settings at the top.
+    [/^(clients|workers)\/dotnet\/|^Taiverns\.slnx$|^Directory\.Build\.props$/, ["dotnet", "contract"]],
     // Read by people, or by the nightly check, the release and the weekly engine check alone, which CI never runs.
     [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release|engine-check)\.yml$/, []],
 ];

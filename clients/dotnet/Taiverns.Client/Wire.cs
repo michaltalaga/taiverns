@@ -1,0 +1,106 @@
+// The wire types of tAIverns' API that a quest giver (and the worker) reads and writes. They follow the server's own types
+// in server/shared, which are the reference for the protocol (CONTEXT.md, decision 20); the contract tests hold them to it.
+// Plain words throughout: a tAIvern is a pool, a quest is a job, a peon is a worker, a user is an account.
+// Enums go on the wire in camelCase (Wire.Json).
+
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace Taiverns.Client;
+
+public enum JobState { Queued, Leased, Running, Succeeded, Failed, Cancelled }
+
+public enum PriorityClass { Interactive, Batch }
+
+public enum AttemptOutcome { Succeeded, Failed, Lost, TimedOut, Cancelled }
+
+public enum WaitingReason { NoWorkers, NoPlugin, Requirements, Busy }
+
+/// <summary>Interactive jobs go before batch ones; within a class, a higher value goes first.</summary>
+public sealed record Priority(PriorityClass Class, int Value)
+{
+    public static Priority Batch { get; } = new(PriorityClass.Batch, 0);
+    public static Priority Interactive { get; } = new(PriorityClass.Interactive, 0);
+}
+
+/// <summary>What a worker's machine must have, matched against its totals. Null fields ask nothing.</summary>
+public sealed record Requirements([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Gpu = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? VramGb = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? RamGb = null);
+
+/// <summary>Progress, as a worker reports it. The preview is a file, by sha256 (CONTEXT.md, decision 13).</summary>
+public sealed record Progress(string? Stage = null, int? Step = null, int? Steps = null, string? Message = null, string? Preview = null)
+{
+    public override string ToString() => string.Join(" ", new[] { Stage, Step is null ? null : Steps is null ? $"{Step}" : $"{Step}/{Steps}", Message }.Where(part => part is not null));
+}
+
+/// <summary>A job's result, its loot: the kind's own output, and output files by sha256.</summary>
+public sealed record JobResult(JsonNode? Output, IReadOnlyList<string> Files);
+
+/// <summary>Why a job or an attempt failed. The code is a plugin's own, or the server's ("lost", "lostTwice", "timedOut").</summary>
+public sealed record JobError(string? Code, string Message, bool Retryable);
+
+/// <summary>What a worker records of a run, so that it can be replayed and checked (DESIGN.md, principle 5): the plugin and its exact version among it.</summary>
+public sealed record RunRecord(string Plugin, string? PluginVersion, string WorkerVersion, RecordedModel? Model, long? Seed, JsonNode? Parameters, IReadOnlyDictionary<string, long> Timings);
+
+/// <summary>The model a run used, as "name@version", with its files' hashes.</summary>
+public sealed record RecordedModel(string Id, IReadOnlyList<string> Files);
+
+public sealed record Attempt(int Number, string Worker, DateTimeOffset LeasedAt, DateTimeOffset? EndedAt, AttemptOutcome? Outcome, JobError? Error, RunRecord? Record);
+
+public sealed record Waiting(WaitingReason Reason, int Position);
+
+/// <summary>A job as the server holds it.</summary>
+public sealed record Job(
+    string Id, string Pool, string AccountId, string KeyId, string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int? TimeoutSeconds, int MaxAttempts, string? IdempotencyKey,
+    JobState State, string? Worker, DateTimeOffset? LeaseExpiresAt, Progress? Progress, JobResult? Result, JobError? Error, Waiting? Waiting, IReadOnlyList<Attempt> Attempts, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt)
+{
+    [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
+}
+
+/// <summary>What <c>POST /pools/{pool}/jobs</c> takes. Null fields are left out, and take the server's defaults.</summary>
+internal sealed record PostJobRequest(string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey);
+
+/// <summary>What <c>GET /pools/{pool}/jobs/{id}/events</c> sends: the state now and at each change, progress, then the end.</summary>
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(JobStateEvent), "state")]
+[JsonDerivedType(typeof(JobProgressEvent), "progress")]
+[JsonDerivedType(typeof(JobEndEvent), "end")]
+public abstract record JobEvent;
+
+public sealed record JobStateEvent(Job Job) : JobEvent;
+
+public sealed record JobProgressEvent(string JobId, int Attempt, Progress Progress) : JobEvent;
+
+public sealed record JobEndEvent(Job Job) : JobEvent;
+
+/// <summary>One file of a model version, by sha256. <see cref="Url"/> says where to download it, such as a model hub; null when it is in the pool's file store.</summary>
+public sealed record ModelFile(string Role, string Sha256, long Size, string? Url = null);
+
+/// <summary>A version of one of the pool's models: the plugin that runs it, at least at <see cref="PluginVersion"/>, and its files.</summary>
+public sealed record ModelVersion(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<string> Kinds, IReadOnlyList<ModelFile> Files, Requirements Requirements, string? Licence, JsonNode? Defaults, string? Source, string? AccountId, string? KeyId, DateTimeOffset CreatedAt);
+
+/// <summary>One of the pool's models: its name points at <see cref="Current"/>, one of its versions.</summary>
+public sealed record Model(string Name, ModelVersion Current, int Versions, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>A version to add to a model. A file with no url must be in the pool's file store: <see cref="TaivernsClient.AddLocalModelAsync"/> uploads them.</summary>
+public sealed record NewModelVersion(
+    string Plugin, IReadOnlyList<string> Kinds, IReadOnlyList<ModelFile> Files, string? PluginVersion = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements = null, string? Licence = null, JsonNode? Defaults = null, string? Source = null);
+
+internal sealed record SetCurrentVersionRequest(int Version);
+
+internal sealed record UploadRequest(string Sha256, long Size);
+
+internal sealed record UploadPart(string Method, Uri Url, IReadOnlyDictionary<string, string> Headers, long Offset, long Length);
+
+internal sealed record UploadCompletion(string Method, Uri Url, IReadOnlyDictionary<string, string> Headers);
+
+internal sealed record UploadPlan(IReadOnlyList<UploadPart> Parts, UploadCompletion? Complete, DateTimeOffset ExpiresAt);
+
+internal sealed record UploadResponse(string Sha256, bool Exists, UploadPlan? Upload);
+
+internal sealed record CompletedPart(int PartNumber, string Etag);
+
+internal sealed record CompleteUploadRequest(IReadOnlyList<CompletedPart> Parts);
+
+internal sealed record ErrorBody(string Code, string Message);
+
+internal sealed record ErrorResponse(ErrorBody Error);

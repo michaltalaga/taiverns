@@ -57,13 +57,10 @@ jobs:
           npm run test:contract -w @taiverns/client
       - name: .NET build
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
-        working-directory: dotnet
         run: dotnet build Taiverns.slnx
       - name: .NET tests, contract tests among them
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
-        working-directory: dotnet
         run: dotnet test Taiverns.slnx
       - name: .NET tests, with the client built for .NET Standard 2.0
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
-        working-directory: dotnet
         run: dotnet test Taiverns.slnx -p:ClientTargetFramework=netstandard2.0

@@ -81,5 +81,5 @@ By default, work goes on a new branch in a worktree of its own, and is merged in
 
 Every change that reaches `live` is released by CI, npm and .NET apart, with nothing done by hand (DESIGN.md, "CI").
 
-- **A change that breaks the users** of `@taiverns/client`, or of the .NET packages and the worker, raises the two numbers in that side's `version.txt` in the same commit: `npm/client/version.txt` or `dotnet/version.txt`, `0.1` to `0.2` before 1.0, `1.4` to `2.0` after.
+- **A change that breaks the users** of `@taiverns/client`, or of the .NET packages and the worker, raises the two numbers in that side's `version.txt` in the same commit: `clients/npm/version.txt` or `clients/dotnet/version.txt`, `0.1` to `0.2` before 1.0, `1.4` to `2.0` after.
 - **No tag `npm-v…` or `dotnet-v…` by hand:** the release makes them, and counts the next version from them.
