@@ -23,14 +23,13 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
 
 ## Run your own server
 
-It runs on Cloudflare. You need a Cloudflare account with R2 turned on (in Cloudflare's dashboard, under R2), [Node.js](https://nodejs.org) and [Git](https://git-scm.com). In a terminal:
+It runs on Cloudflare. You need a Cloudflare account with R2 turned on (in Cloudflare's dashboard, under R2: the server keeps files there for tAIverns that connect no bucket of their own), [Node.js](https://nodejs.org) and [Git](https://git-scm.com). In a terminal:
 
 ```sh
 git clone https://github.com/michaltalaga/taiverns
 cd taiverns
 npm ci
 npx wrangler login
-npx wrangler r2 bucket create taiverns-files
 npm run deploy -w @taiverns/server
 ```
 

@@ -607,7 +607,7 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
 
 What the maintainer sets up, outside the repository:
 
-- **Deploying.** Connect the Cloudflare Worker `taiverns` to the repository through Cloudflare's Workers Builds, make the R2 bucket `taiverns-files` that `FILES` names, and give the Cloudflare Worker its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key. Workers Builds' settings:
+- **Deploying.** Connect the Cloudflare Worker `taiverns` to the repository through Cloudflare's Workers Builds, turn R2 on in the Cloudflare account (the first deploy makes the bucket `taiverns-files` that `FILES` names, since wrangler creates a bound resource that is missing), and give the Cloudflare Worker its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key. Workers Builds' settings:
   - **production branch** `live`;
   - **path** `/`, the top of the repository, where the lock file is, so that Workers Builds' own install covers every npm workspace; no build command;
   - **deploy command** `npm run deploy -w @taiverns/server`, which runs wrangler in the workspace's folder, `server/api/`. It names the workspace rather than its folder, so that moving the folder doesn't break the deploy. At the top, `npx wrangler deploy` finds no config; with `-c server/api/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`../..`) from the folder it was started in;
