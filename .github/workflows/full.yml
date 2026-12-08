@@ -2,11 +2,10 @@ name: Full check
 
 # Everything, every night that brought something new to main, and by hand (Actions → Full check → Run workflow): the packages installed
 # anew, then every type-check, test and build, the npm client's package and contract tests, and .NET's contract tests both ways. What
-# CI's choice of checks (ci.yml) lets through fails here. A release runs it first (release.yml).
+# CI's choice of checks (ci.yml) lets through fails here.
 
 on:
   workflow_dispatch:
-  workflow_call:
   schedule:
     - cron: "40 2 * * *"
 

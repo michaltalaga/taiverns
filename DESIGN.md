@@ -596,7 +596,7 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   - **.NET:** the NuGet packages, the worker tool and the worker's executables, when `clients/dotnet` or `workers/dotnet` changed, not the tests, or the solution or `Directory.Build.props` at the top. Its numbers are in `clients/dotnet/version.txt`, and its tags are `dotnet-v1.2.3`.
 
   A side's version is the two numbers in its `version.txt` and the next patch after its last release, which its tags say: `0.1` gives 0.1.1, then 0.1.2, and so on. A change that breaks the side's users raises those numbers in the same commit, `0.1` to `0.2` before 1.0 and `1.4` to `2.0` after, and is released as `0.2.0`. The tags `v1.2.3` of before count as both sides' releases. A release:
-  1. checks everything (`full.yml`);
+  1. makes sure CI passed on `live`'s commit, waiting for CI's run to end when CI's last job started the release, and checks nothing again: CI checked what each change could break, and `full.yml` checks everything every night;
   2. tags `live`'s commit for each side it releases, before anything is published, so that a version is never two commits;
   3. npm: builds `@taiverns/client` and publishes it to npm, with provenance: npm records which commit and workflow built it;
   4. .NET: packs `Taiverns.Client`, the kinds' packages and the tool `Taiverns.Worker` with the .NET 11 SDK, so that the client carries net11.0, each with its symbols, and pushes them to nuget.org; and publishes the worker as one executable per OS and CPU, each on a runner of its own system, where it is run once before it goes out;
