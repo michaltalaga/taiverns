@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -45,7 +45,7 @@ export const api = {
 
     pools: () => call<Pool[]>("GET", "/pools"),
     pool: (id: string) => call<Pool>("GET", pool(id)),
-    openPool: (name: string, isPublic: boolean) => call<Pool>("POST", "/pools", { name, public: isPublic }),
+    openPool: (request: CreatePoolRequest) => call<Pool>("POST", "/pools", request),
     join: (id: string) => call<Member[]>("POST", `${pool(id)}/join`),
     members: (id: string) => call<Member[]>("GET", `${pool(id)}/members`),
     addMember: (id: string, accountId: string) => call<Member[]>("POST", `${pool(id)}/members`, { accountId }),

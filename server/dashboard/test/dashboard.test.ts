@@ -8,6 +8,7 @@ import { ago, between, bytes, duration } from "../src/format";
 import { type KeyForm, keyRequest } from "../src/key-form";
 import { ALL_DOWNLOADS, DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
+import { type PoolForm, poolRequest } from "../src/pool-form";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
 import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
 
@@ -95,6 +96,23 @@ describe("making a key", () => {
 
     it("waits for a name", () => {
         for (const role of ["worker", "client", "account"] as const) expect([role, keyRequest({ ...filled, role, name: " " })]).toEqual([role, null]);
+    });
+});
+
+describe("opening a tAIvern", () => {
+    const filled: PoolForm = { name: " My machines ", public: true, owner: "account-1" };
+
+    it("opens a user's tAIvern as their own, naming no owner, even one left chosen", () => {
+        expect(poolRequest(filled, "account")).toEqual({ name: filled.name.trim(), public: filled.public });
+    });
+
+    it("names the owner an admin chose, and waits for one", () => {
+        expect(poolRequest(filled, "admin")).toEqual({ name: filled.name.trim(), public: filled.public, ownerAccountId: filled.owner });
+        expect(poolRequest({ ...filled, owner: "" }, "admin")).toBeNull();
+    });
+
+    it("waits for a name", () => {
+        for (const role of ["account", "admin"] as const) expect([role, poolRequest({ ...filled, name: " " }, role)]).toEqual([role, null]);
     });
 });
 

@@ -1,4 +1,5 @@
-// The user's tAIverns at a glance, the public ones they may join, and opening a new one.
+// The user's tAIverns at a glance, the public ones they may join, and opening a new one; for an admin, every tAIvern,
+// and opening one for a user.
 
 import type { Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
@@ -6,6 +7,7 @@ import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
 import { reaches, useMe } from "../context";
 import { useAction, useLoad } from "../hooks";
+import { poolRequest } from "../pool-form";
 import { href } from "../router";
 
 export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }) {
@@ -27,7 +29,7 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
             <ErrorNote error={pools.error} />
             {pools.data === null && pools.error === null && <Loading />}
 
-            {me.role === "account" && (
+            {(me.role === "account" || me.role === "admin") && (
                 <div class="toolbar">
                     {!opening && (
                         <button type="button" class="button button-primary" onClick={() => setOpening(true)}>
@@ -39,7 +41,7 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
             {opening && <OpenPool onDone={() => setOpening(false)} onOpened={changed} />}
 
             {pools.data !== null && mine.length === 0 && (
-                <Empty title="You don't belong to any tAIvern yet.">
+                <Empty title={me.role === "admin" ? "No tAIvern has been opened yet." : "You don't belong to any tAIvern yet."}>
                     {me.role === "account" && me.account !== null && (
                         <>
                             <p>Open one of your own, or ask a tAIvern's owner to add you. They need your account id:</p>
@@ -141,11 +143,15 @@ function JoinRow({ pool, onJoined }: { pool: Pool; onJoined: () => Promise<void>
     );
 }
 
+/** The form for a new tAIvern. A user's is their own; an admin, whose key belongs to no account, chooses the user who owns it. */
 function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Promise<void> }) {
+    const me = useMe();
     const [name, setName] = useState("");
     const [isPublic, setPublic] = useState(false);
+    const [owner, setOwner] = useState("");
+    const request = poolRequest({ name, public: isPublic, owner }, me.role);
     const open = useAction(async () => {
-        const pool = await api.openPool(name.trim(), isPublic);
+        const pool = await api.openPool(request!);
         await onOpened();
         onDone();
         window.location.hash = href({ page: "pool", poolId: pool.id, tab: "board" });
@@ -161,13 +167,14 @@ function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Pr
             <h2>Open a tAIvern</h2>
             <label for="pool-name">Name</label>
             <input id="pool-name" value={name} maxLength={200} placeholder="My machines" onInput={(event) => setName((event.target as HTMLInputElement).value)} />
+            {me.role === "admin" && <OwnerChoice owner={owner} onChoose={setOwner} />}
             <label class="check">
                 <input type="checkbox" checked={isPublic} onChange={(event) => setPublic((event.target as HTMLInputElement).checked)} />
-                Public: anyone may join. Leave it off to invite only those you choose.
+                {me.role === "admin" ? "Public: anyone may join. Leave it off for its owner to invite only those they choose." : "Public: anyone may join. Leave it off to invite only those you choose."}
             </label>
             <ErrorNote error={open.error} />
             <div class="form-actions">
-                <button type="submit" class="button button-primary" disabled={open.busy || name.trim() === ""}>
+                <button type="submit" class="button button-primary" disabled={open.busy || request === null}>
                     Open it
                 </button>
                 <button type="button" class="button" onClick={onDone}>
@@ -175,5 +182,32 @@ function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Pr
                 </button>
             </div>
         </form>
+    );
+}
+
+/** For an admin: the user who owns the new tAIvern, from the server's users. */
+function OwnerChoice({ owner, onChoose }: { owner: string; onChoose: (accountId: string) => void }) {
+    const accounts = useLoad(() => api.accounts(), []);
+    return (
+        <>
+            {accounts.data !== null && accounts.data.length === 0 ? (
+                <p class="muted small">
+                    A user owns it, and there is none yet. <a href={href({ page: "accounts" })}>Make a user</a> first.
+                </p>
+            ) : (
+                <>
+                    <label for="pool-owner">Its owner</label>
+                    <select id="pool-owner" value={owner} disabled={accounts.data === null} onChange={(event) => onChoose((event.target as HTMLSelectElement).value)}>
+                        <option value="">{accounts.data === null ? "Loading the users…" : "Choose a user"}</option>
+                        {(accounts.data ?? []).map((account) => (
+                            <option key={account.id} value={account.id}>
+                                {account.name}
+                            </option>
+                        ))}
+                    </select>
+                </>
+            )}
+            <ErrorNote error={accounts.error} />
+        </>
     );
 }
