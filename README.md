@@ -1,65 +1,53 @@
 # tAIverns
 
-One queue for every AI job of every project, run by peons on any machine with a GPU: a project posts a quest, any free peon takes it, and the project collects the loot.
+One queue for the AI work of all your projects. A project posts a **quest** (make an image, edit one); a **peon**, any machine of yours with a GPU, takes it, runs it and hands back the **loot**. A **tAIvern** is one such queue, which your peons and projects join.
 
-- **A tAIvern** is one queue. A user opens one and owns it; peons and quest givers join it.
-- **A quest giver** is a project that posts quests: images to make or edit, text to embed, anything a plugin can run.
-- **A peon** is a worker on a machine with a GPU. It takes the tAIvern's quests, fetches the models they need, runs them and hands back the loot. It connects out to the server, so it needs no open port, and it can sit behind any router.
+## Use it
 
-The server knows nothing about AI, and runs on Cloudflare. Each kind of AI work is a plugin of the peon.
+1. **Get a server.** If someone runs one, ask them to make you a user: you get its address and a key. Otherwise [run your own](#run-your-own-server).
+2. **Open a tAIvern.** Open the server's address in a browser, sign in with your key, and press **Open a tAIvern**.
+3. **Add a peon.** On the tAIvern's **Peons** tab, press **Make a join link**, and do what it says on the machine with the GPU: download one file, run one command. The first time, the peon asks to download the AI engine for its GPU: say yes. To start it again later, run the same file with `worker` in place of `worker join <link>`. While it runs, http://localhost:8790 shows what it's doing.
+4. **Add a model.** On the **Models** tab, press **Add a model**, paste the model's Hugging Face link, and follow the form.
+5. **Post quests.** On the **Board** tab, or later under **Keys**, make a quest giver key for your project. It shows the server's address and the tAIvern's id too. Then, in .NET (`dotnet add package Taiverns.Client`):
 
-## Lend a GPU: run a peon
+   ```csharp
+   using Taiverns.Client;
 
-1. **Download the peon** for the machine with the GPU. It is one file, with nothing to install:
-
-   | System | File |
-   |---|---|
-   | Windows | [taiverns-win-x64.exe](https://github.com/michaltalaga/taiverns/releases/latest/download/taiverns-win-x64.exe) |
-   | macOS (Apple silicon) | [taiverns-osx-arm64](https://github.com/michaltalaga/taiverns/releases/latest/download/taiverns-osx-arm64) |
-   | Linux | [taiverns-linux-x64](https://github.com/michaltalaga/taiverns/releases/latest/download/taiverns-linux-x64) |
-   | Linux on ARM | [taiverns-linux-arm64](https://github.com/michaltalaga/taiverns/releases/latest/download/taiverns-linux-arm64) |
-
-   Your browser may ask whether to keep it, since it isn't signed yet: keep it.
-
-2. **Get a join link.** The tAIvern's owner makes one on its Peons tab, in the dashboard. It works once, within an hour. The tab also shows the command below, with the link filled in.
-
-3. **Start it with the link.** On Windows, open PowerShell and run:
-
-   ```powershell
-   cd ~\Downloads; .\taiverns-win-x64.exe worker join https://my-taiverns.example/#/join/<code>
+   using var taiverns = new TaivernsClient(new Uri("<the server's address>"), "<the tAIvern's id>", "<the key>");
+   var job = await taiverns.PostAsync("image.edit", new { prompt = "turn it into a watercolour" }, [new FileInfo("photo.png")], new JobOptions(Model: "<the model's name>"));
+   var loot = await job.ResultAsync();
+   await taiverns.DownloadAsync(loot.Files[0], new FileInfo("watercolour.png"));
    ```
 
-   On macOS, open Terminal and run:
+   Or in Node: `npm install @taiverns/client`, as [its README](clients/npm/README.md) shows.
 
-   ```sh
-   cd ~/Downloads && chmod +x taiverns-osx-arm64 && xattr -c taiverns-osx-arm64 && ./taiverns-osx-arm64 worker join https://my-taiverns.example/#/join/<code>
-   ```
+## Run your own server
 
-   On Linux, the same without `xattr`, with the file for your machine.
+It runs on Cloudflare. You need a Cloudflare account with R2 turned on (in Cloudflare's dashboard, under R2), [Node.js](https://nodejs.org) and [Git](https://git-scm.com). In a terminal:
 
-The machine trades the link for a key of its own and keeps it, so that from then on the same file with `worker` alone, and no link, starts the peon (`.\taiverns-win-x64.exe worker` on Windows). While it runs, http://localhost:8790 shows what it is doing. If it crashes, it starts again by itself.
-
-A machine can pair instead, a friend's above all: with `worker --server <the server's address>` in place of `worker join <link>`, it shows a code, which you approve in the dashboard, signed in as the peon's owner.
-
-With .NET 10 or newer, the peon is also a .NET tool: `dotnet tool install -g Taiverns.Worker` gives the command `taiverns`, and `dnx Taiverns.Worker` runs it without installing.
-
-## Post quests from a project
-
-- .NET: `dotnet add package Taiverns.Client` (.NET Standard 2.0, .NET 10 and .NET 11).
-- Node: `npm install @taiverns/client`.
-
-```csharp
-using var taiverns = new TaivernsClient(new Uri("https://my-taiverns.example"), pool: "my-pool", key);
-var job = await taiverns.PostAsync("image.edit", new { model = "my-image-model", prompt = "turn it into a watercolour" }, files: [photo]);
-await foreach (var progress in job.ProgressAsync()) Console.WriteLine(progress);
-var result = await job.ResultAsync();
+```sh
+git clone https://github.com/michaltalaga/taiverns
+cd taiverns
+npm ci
+npx wrangler login
+npx wrangler r2 bucket create taiverns-files
+npm run deploy -w @taiverns/server
 ```
 
-A quest giver's key comes from the tAIvern's page in the dashboard.
+The last command prints the server's address. Then make up an admin key, a long random password, and give it to the server:
+
+```sh
+cd server/api
+npx wrangler secret put ADMIN_KEY
+```
+
+Open the address, sign in with the admin key, make a user for yourself under **Users**, sign out, and sign in again with your user's key.
+
+To try it on one Windows computer instead, `.\dev.ps1` runs it at http://localhost:8787 and prints its admin key.
 
 ## More
 
 - [CONTEXT.md](CONTEXT.md): what tAIverns is for, and every decision, with what was weighed.
-- [DESIGN.md](DESIGN.md): how it is built, how to run a server of your own on Cloudflare, and how it is released.
+- [DESIGN.md](DESIGN.md): how it is built and released.
 
 The licence is MIT ([LICENSE](LICENSE)).
