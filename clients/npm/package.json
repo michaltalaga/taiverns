@@ -50,7 +50,7 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run --project unit",
-    "test:contract": "vitest run --project contract",
+    "test:contract": "npm run build && vitest run --project contract",
     "check:package": "node scripts/check-package.mjs"
   },
   "devDependencies": {

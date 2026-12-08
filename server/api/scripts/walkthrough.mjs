@@ -121,6 +121,8 @@ await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 console.log("done, reported twice: both accepted");
 await expectMessage(events, "end");
+// Having read the end, the quest giver closes its connection.
+events.socket.close(1000, "The quest giver read the end.");
 
 step("The quest giver reads the result, and downloads the output file");
 const result = await call("GET", `${pool}/jobs/${posted.id}`, client.secret);
