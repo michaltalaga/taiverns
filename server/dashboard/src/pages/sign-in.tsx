@@ -29,7 +29,7 @@ export function SignIn({ refusal }: { refusal: string | null }) {
                 <details class="help">
                     <summary>Where do I get a key?</summary>
                     <p>
-                        Signing in with an account is coming. Until then, the dashboard opens with your <strong>account key</strong>: the key of role <code>account</code> that your server's admin made for you. An admin can also open it with the admin key, to make users.
+                        Signing in with an account is coming. Until then, the dashboard opens with your <strong>account key</strong>: the key of role <code>account</code> that your server's admin made for you. An admin opens it with theirs too. The first time, open it with the server's admin key, to make yourself a user, an admin.
                     </p>
                     <p>The key stays in this browser only. Sign out to forget it.</p>
                 </details>

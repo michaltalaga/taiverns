@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -124,7 +124,8 @@ export const api = {
     revokeKey: (accountId: string, keyId: string) => call<Key>("DELETE", `/accounts/${encodeURIComponent(accountId)}/keys/${encodeURIComponent(keyId)}`),
 
     accounts: () => call<Account[]>("GET", "/accounts"),
-    createAccount: (name: string) => call<Account>("POST", "/accounts", { name }),
+    createAccount: (name: string, role: AccountRole) => call<Account>("POST", "/accounts", { name, role }),
+    setAccountRole: (accountId: string, role: AccountRole) => call<Account>("PUT", `/accounts/${encodeURIComponent(accountId)}/role`, { role }),
     deleteAccount: (accountId: string) => call<Account>("DELETE", `/accounts/${encodeURIComponent(accountId)}`),
     restoreAccount: (accountId: string) => call<Account>("POST", `/accounts/${encodeURIComponent(accountId)}/restore`),
 };

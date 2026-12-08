@@ -19,6 +19,8 @@
 //   GET    /pools/{pool}/store                               the owner's account key, admin: the bucket connected as the pool's store, without its secret
 //   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
 //   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
+//
+// "admin" is the admin key, or an admin's own account key.
 
 import type { PoolStore } from "@taiverns/shared";
 import { allow, type Principal, principalHeader } from "./auth";
@@ -77,7 +79,8 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
             if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account", "admin"), id));
             if (action === "events" && method === "GET") {
                 const serving = new URL(request.url).searchParams.get("serve") === "1";
-                return sockets.acceptWatcher(webSocket(request, serving ? allow(principal, "client") : allow(principal, "client", "admin")), id, serving);
+                // Only a quest giver serves a job's files; an admin, with the admin key or their own account key, may watch any job too.
+                return sockets.acceptWatcher(webSocket(request, serving || !principal.admin ? allow(principal, "client") : principal), id, serving);
             }
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));
@@ -125,7 +128,7 @@ async function models(request: Request, board: Board, principal: Principal, name
 }
 
 function mayChangeModels(principal: Principal): void {
-    if (principal.role === "admin" || ((principal.role === "account" || principal.role === "client") && principal.ownsPool === true)) return;
+    if (principal.admin || ((principal.role === "account" || principal.role === "client") && principal.ownsPool === true)) return;
     throw new BoardError("forbidden", "A pool's models are added and changed by its owner's own account key and client keys, or an admin.");
 }
 
@@ -135,7 +138,7 @@ function mayChangeModels(principal: Principal): void {
  * no business moving the pool's files elsewhere.
  */
 async function store(request: Request, board: Board, principal: Principal, probe: StoreProbe): Promise<Response> {
-    if (principal.role !== "admin" && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
+    if (!principal.admin && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
     const none = () => new BoardError("notFound", "The pool has no store connected: its files go directly between clients and workers.");
     const method = request.method;
     if (method === "GET") {

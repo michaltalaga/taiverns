@@ -499,6 +499,17 @@ Each was met in practice before tAIverns was thought of:
       - handing a deleted owner's tAIverns to another user: a tAIvern would stay connected to the old owner's bucket, with their key (decision 36);
       - admins alone deleting users, with a user deleting their own account left for signing in: the maintainer chose to let users delete their own too.
     - **Costs accepted:** a deleted user's data stays on the server, and others' tAIverns go on listing them as members until their owners remove them. Erasing a user for good is open (DESIGN.md, open questions).
+45. **Admin is a user's role, not a kind of key: an admin is a user, who owns tAIverns, keys and peons like anyone else** (DESIGN.md, "The API"). The maintainer settled that users have roles and that an admin is one of them; the details below follow from it.
+    - **Each user has one role,** `user` or `admin`, which an admin sets. An admin's own account key acts for their account, as any user's does, and also does what an admin does: makes users and sets their roles, and does what an owner can in every tAIvern. Opening a tAIvern, an admin owns it unless they name another user.
+    - **Only the account key carries it.** An admin's quest givers' and peons' keys stay a user's: a project's key or a machine's reaches no further because its owner is an admin.
+    - **The admin key stays,** the Cloudflare Worker's secret `ADMIN_KEY`, which belongs to no user: it is how a new server gets its first admin, and a way back in. A tAIvern it opens names its owner.
+    - **It replaces** admin as a role of keys: the admin key, and admin keys made in accounts, which acted for no account. An admin owned nothing and had no keys or peons of their own, so owning a tAIvern took a second, ordinary user. A key made with the admin role before this became its account's key, and its user an admin.
+    - **A deleted admin is deleted like any user** (decision 44): their key stops working, and another admin, or the admin key, restores them.
+    - **Why:** whoever runs a server uses it too. One person is one user, with one key to open the dashboard, rather than an overseer apart from the users.
+    - **Weighed:**
+      - the admin key as a user itself, made on first use: everyone who holds the secret would share that one user;
+      - an admin key made in an admin's account, beside their account key: two keys for one person, and every check would ask both what the key is and whose it is;
+      - a set of roles, for roles to come: one role covers user and admin, and a set can replace it when a role comes that isn't a step up from another.
 
 ## Research: what exists (December 2026)
 

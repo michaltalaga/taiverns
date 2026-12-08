@@ -2,11 +2,12 @@
 // keeps it in SQLite (sqlite-directory-store.ts), and a build on Node and PostgreSQL would implement the same interface.
 // Instants are milliseconds since the epoch.
 
-import type { Role } from "@taiverns/shared";
+import type { AccountRole, Role } from "@taiverns/shared";
 
 export interface AccountRow {
     id: string;
     name: string;
+    role: AccountRole;
     createdAt: number;
     /** When the user was deleted; null while they aren't (CONTEXT.md, decision 44). */
     deletedAt: number | null;

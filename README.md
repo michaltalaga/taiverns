@@ -42,7 +42,7 @@ cd server/api
 npx wrangler secret put ADMIN_KEY
 ```
 
-Open the address, sign in with the admin key, make a user for yourself under **Users**, sign out, and sign in again with your user's key.
+Open the address, sign in with the admin key, make a user for yourself under **Users** with **An admin** ticked, sign out, and sign in again with your user's key. You are then a user like any other, who also manages the others.
 
 To try it on one Windows computer instead, `.\dev.ps1` runs it at http://localhost:8787 and prints its admin key.
 

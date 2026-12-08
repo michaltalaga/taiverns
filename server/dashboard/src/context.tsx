@@ -18,7 +18,7 @@ export function useMe(): Me {
 
 /** Whether the signed-in key reaches a tAIvern's board: an admin reaches all, a user those they belong to. */
 export function reaches(me: Me, poolId: string): boolean {
-    return me.role === "admin" || me.pools.includes(poolId);
+    return me.admin || me.pools.includes(poolId);
 }
 
 export interface PoolNames {

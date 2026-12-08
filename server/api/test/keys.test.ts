@@ -1,8 +1,12 @@
 // Accounts and keys: who may call what.
 
-import type { Account, CreatedKey, ErrorResponse, Key, Me } from "@taiverns/shared";
+import type { Account, AccountRole, CreatedKey, ErrorResponse, Job, Key, Me, Pool } from "@taiverns/shared";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { addMember, adminKey, call, callJson, expectJson, newKey, newUser, newPool, postJob, record } from "./helpers";
+import type { DirectoryObject } from "../src/directory-object";
+import { SqliteDirectoryStore } from "../src/sqlite-directory-store";
+import { addMember, adminKey, call, callJson, expectJson, JobWatcher, newKey, newUser, newPool, postJob, record, sha256Of, type User } from "./helpers";
 
 describe("keys", () => {
     it("refuses a call without a key, or with a key the server doesn't know", async () => {
@@ -30,7 +34,7 @@ describe("keys", () => {
             [user.key.secret, "GET", "/accounts", undefined],
             [user.worker.secret, "GET", `/accounts/${user.account.id}/keys`, undefined],
             [user.client.secret, "POST", `/accounts/${user.account.id}/keys`, { role: "client", name: "mine too", pool: user.pool.id }],
-            [user.key.secret, "POST", `/accounts/${user.account.id}/keys`, { role: "admin", name: "mine now" }],
+            [user.key.secret, "PUT", `/accounts/${user.account.id}/role`, { role: "admin" }],
             [user.client.secret, "POST", "/pools", { name: "a pool of the client's" }],
         ];
         for (const [key, method, path, body] of refusals) {
@@ -79,7 +83,8 @@ describe("keys", () => {
         expect(JSON.stringify(listed)).not.toContain(key.secret);
 
         expect((await callJson<ErrorResponse>("POST", "/accounts/no-such-account/keys", adminKey, { role: "client", name: "x" })).status).toBe(404);
-        expect((await callJson<ErrorResponse>("POST", `/accounts/${account.id}/keys`, adminKey, { role: "user", name: "x" })).body.error.code).toBe("invalid");
+        // Admin is a user's role, not a key's: not even the admin key makes an admin key.
+        for (const role of ["user", "admin"]) expect([role, (await callJson<ErrorResponse>("POST", `/accounts/${account.id}/keys`, adminKey, { role, name: "x" })).body.error.code]).toEqual([role, "invalid"]);
     });
 
     it("lets an account key manage its own account's keys, and no other account's", async () => {
@@ -102,13 +107,85 @@ describe("keys", () => {
         expect((await callJson<ErrorResponse>("DELETE", `${keys}/${stranger.client.id}`, user.key.secret)).status).toBe(404);
     });
 
-    it("lets a stored admin key do what the admin secret does", async () => {
+});
+
+describe("roles", () => {
+    const setRole = (user: User, role: AccountRole, key = adminKey) => expectJson<Account>(200, "PUT", `/accounts/${user.account.id}/role`, key, { role });
+
+    it("makes each user a user unless an admin asks for an admin, and lets only an admin change it", async () => {
+        const made = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name: "a user" });
+        const madeAdmin = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name: "an admin", role: "admin" });
+        expect([made.role, madeAdmin.role]).toEqual(["user", "admin"]);
+
         const user = await newUser();
-        const admin = await newKey(user.account.id, "admin", "an admin");
-        expect((await expectJson<Account[]>(200, "GET", "/accounts", admin.secret)).map((account) => account.id)).toEqual([user.account.id]);
-        const pool = await expectJson<{ ownerAccountId: string }>(201, "POST", "/pools", admin.secret, { name: "opened by an admin", ownerAccountId: user.account.id });
-        expect(pool.ownerAccountId).toBe(user.account.id);
-        expect((await callJson<ErrorResponse>("POST", "/pools", admin.secret, { name: "no owner" })).status).toBe(400);
-        expect(await newPool(user.key.secret, "another")).toMatchObject({ ownerAccountId: user.account.id, public: false });
+        const other = await newUser("another user");
+        expect((await callJson<ErrorResponse>("PUT", `/accounts/${user.account.id}/role`, user.key.secret, { role: "admin" })).status).toBe(403);
+        expect((await setRole(user, "admin")).role).toBe("admin");
+        expect((await expectJson<Account[]>(200, "GET", "/accounts", adminKey)).find((account) => account.id === user.account.id)?.role).toBe("admin");
+        expect((await setRole(other, "admin", user.key.secret)).role).toBe("admin");
+        expect((await setRole(other, "user", user.key.secret)).role).toBe("user");
+
+        expect((await callJson<ErrorResponse>("PUT", `/accounts/${user.account.id}/role`, adminKey, { role: "owner" })).body.error.code).toBe("invalid");
+        expect((await callJson<ErrorResponse>("PUT", "/accounts/no-such-account/role", adminKey, { role: "admin" })).status).toBe(404);
+    });
+
+    it("lets an admin's own account key do what the admin key does, from its next call, and no more once they are a user again", async () => {
+        const admin = await newUser("an admin");
+        const stranger = await newUser("a stranger");
+        const strangersBoard = `/pools/${stranger.pool.id}/board`;
+        expect((await call("GET", "/accounts", admin.key.secret)).status).toBe(403);
+        expect((await call("GET", strangersBoard, admin.key.secret)).status).toBe(404);
+
+        await setRole(admin, "admin");
+        expect((await expectJson<Me>(200, "GET", "/me", admin.key.secret)).admin).toBe(true);
+        expect((await expectJson<Account[]>(200, "GET", "/accounts", admin.key.secret)).map((account) => account.id)).toContain(stranger.account.id);
+        expect((await expectJson<Pool[]>(200, "GET", "/pools", admin.key.secret)).map((pool) => pool.id)).toEqual(expect.arrayContaining([admin.pool.id, stranger.pool.id]));
+        await expectJson(200, "GET", strangersBoard, admin.key.secret);
+        const job = await postJob(stranger.pool.id, stranger.client.secret, { kind: "test.echo" });
+        const watcher = await JobWatcher.open(stranger.pool.id, admin.key.secret, job.id);
+        expect((await watcher.expect("state")).job.id).toBe(job.id);
+        watcher.close();
+        expect((await expectJson<Job>(200, "POST", `/pools/${stranger.pool.id}/jobs/${job.id}/cancel`, admin.key.secret)).state).toBe("cancelled");
+
+        await setRole(admin, "user");
+        const watching = await call("GET", `/pools/${admin.pool.id}/jobs/${(await postJob(admin.pool.id, admin.client.secret, { kind: "test.echo" })).id}/events`, admin.key.secret, undefined, { Upgrade: "websocket" });
+        expect([watching.status, watching.webSocket]).toEqual([403, null]);
+        expect((await expectJson<Me>(200, "GET", "/me", admin.key.secret)).admin).toBe(false);
+        expect((await call("GET", "/accounts", admin.key.secret)).status).toBe(403);
+        expect((await call("GET", strangersBoard, admin.key.secret)).status).toBe(404);
+    });
+
+    it("gives an admin's quest givers and peons no more than any user's", async () => {
+        const admin = await newUser("an admin");
+        const stranger = await newUser("a stranger");
+        await setRole(admin, "admin");
+        for (const key of [admin.client.secret, admin.worker.secret]) {
+            expect((await expectJson<Me>(200, "GET", "/me", key)).admin).toBe(false);
+            expect((await call("GET", "/accounts", key)).status).toBe(403);
+            expect((await call("GET", `/pools/${stranger.pool.id}/board`, key)).status).toBe(404);
+        }
+    });
+
+    it("lets an admin open tAIverns of their own, or another user's; the admin key, which has no account, names the owner", async () => {
+        const admin = await newUser("an admin");
+        const user = await newUser();
+        await setRole(admin, "admin");
+        expect(await newPool(admin.key.secret, "the admin's own")).toMatchObject({ ownerAccountId: admin.account.id, public: false });
+        expect((await expectJson<Pool>(201, "POST", "/pools", admin.key.secret, { name: "a user's", ownerAccountId: user.account.id })).ownerAccountId).toBe(user.account.id);
+        expect((await expectJson<Pool>(201, "POST", "/pools", adminKey, { name: "by the admin key", ownerAccountId: admin.account.id })).ownerAccountId).toBe(admin.account.id);
+        expect((await callJson<ErrorResponse>("POST", "/pools", adminKey, { name: "no owner" })).body.error.code).toBe("invalid");
+        expect((await callJson<ErrorResponse>("POST", "/pools", user.key.secret, { name: "the admin's", ownerAccountId: admin.account.id })).status).toBe(403);
+    });
+
+    it("makes a user who held an admin key, from before admin was a user's role, an admin, and that key their account key", async () => {
+        const user = await newUser("held an admin key");
+        const secret = "taiverns_an-old-admin-key";
+        const hash = await sha256Of(secret);
+        await runInDurableObject(env.DIRECTORY.get(env.DIRECTORY.idFromName("directory")), (_: DirectoryObject, state: DurableObjectState) => {
+            state.storage.sql.exec("insert into keys (id, account_id, role, name, pool_id, hash, created_at, revoked_at) values (?, ?, 'admin', 'an old admin key', null, ?, 0, null)", "an-old-admin-key", user.account.id, hash);
+            new SqliteDirectoryStore(state.storage.sql);
+        });
+        const me = await expectJson<Me>(200, "GET", "/me", secret);
+        expect([me.role, me.admin, me.account?.role]).toEqual(["account", true, "admin"]);
     });
 });

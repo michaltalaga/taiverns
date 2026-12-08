@@ -1,7 +1,8 @@
-// For admins: the server's users, making a new one with a first key to open the dashboard with, and deleting and
-// restoring them (CONTEXT.md, decision 44). No one else is shown this page (`opens`, in router.ts).
+// For admins: the server's users and their roles, making a new one with a first key to open the dashboard with, making
+// a user an admin or an admin a user again (CONTEXT.md, decision 45), and deleting and restoring them (decision 44). No
+// one else is shown this page (`opens`, in router.ts).
 
-import type { Account, CreatedKey, Pool } from "@taiverns/shared";
+import type { Account, AccountRole, CreatedKey, Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
@@ -9,6 +10,7 @@ import { useMe } from "../context";
 import { ago, shortId } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { session } from "../session";
+import { accountRoles } from "../words";
 import { CreatedNotice } from "./keys";
 
 export function AccountsPage() {
@@ -17,11 +19,13 @@ export function AccountsPage() {
     const accounts = useLoad(() => api.accounts(), []);
     const pools = useLoad(() => api.pools(), []);
     const [name, setName] = useState("");
+    const [role, setRole] = useState<AccountRole>("user");
     const [created, setCreated] = useState<CreatedKey | null>(null);
     const create = useAction(async () => {
-        const account = await api.createAccount(name.trim());
+        const account = await api.createAccount(name.trim(), role);
         const key = await api.createKey(account.id, { role: "account", name: `${account.name}'s first key` });
         setName("");
+        setRole("user");
         setCreated(key);
         await accounts.refresh();
     });
@@ -36,7 +40,7 @@ export function AccountsPage() {
     return (
         <main class="page">
             <PageHeader title="Users">
-                <p class="lead">Everyone who uses this server is a user, with an account. Until signing in comes, a user opens the dashboard with their account key.</p>
+                <p class="lead">Everyone who uses this server is a user, with an account. An admin is a user too, who also manages the others. Until signing in comes, a user opens the dashboard with their account key.</p>
             </PageHeader>
 
             {created !== null && <CreatedNotice created={created} poolName={null} onDone={() => setCreated(null)} />}
@@ -55,6 +59,10 @@ export function AccountsPage() {
                         Make a user
                     </button>
                 </div>
+                <label class="check">
+                    <input type="checkbox" checked={role === "admin"} onChange={(event) => setRole((event.target as HTMLInputElement).checked ? "admin" : "user")} />
+                    An admin: {accountRoles.admin.meaning}
+                </label>
                 <p class="muted small">They get an account key, shown once, to open the dashboard with.</p>
                 <ErrorNote error={create.error} />
             </form>
@@ -75,7 +83,13 @@ export function AccountsPage() {
     );
 }
 
+/** A user, their role and whether they were deleted, and the buttons that change those. An admin doesn't take their own role away here, so as not to lock themselves out by a slip. */
 function AccountRow({ account, owned, own, now, onChanged }: { account: Account; owned: Pool[]; own: boolean; now: number; onChanged: () => Promise<void> }) {
+    const other: AccountRole = account.role === "admin" ? "user" : "admin";
+    const change = useAction(async () => {
+        await api.setAccountRole(account.id, other);
+        await onChanged();
+    });
     const remove = useAction(async () => {
         await api.deleteAccount(account.id);
         // The dashboard's own key belonged to that user, and works no more.
@@ -98,7 +112,7 @@ function AccountRow({ account, owned, own, now, onChanged }: { account: Account;
         <div class={deleted ? "row row-revoked" : "row"}>
             <div class="row-main">
                 <div class="row-title">
-                    {account.name}
+                    {account.name} <Chip tone={account.role === "admin" ? "good" : "quiet"}>{accountRoles[account.role].label}</Chip>
                     {own && <Chip tone="quiet">You</Chip>}
                     {deleted && <Chip tone="bad">Deleted</Chip>}
                 </div>
@@ -107,16 +121,23 @@ function AccountRow({ account, owned, own, now, onChanged }: { account: Account;
                     {deleted && <> · deleted {ago(account.deletedAt!, now)}</>}
                     {owned.length > 0 && <> · owns {ownedNames}</>}
                 </div>
-                <ErrorNote error={remove.error ?? restore.error} />
+                <ErrorNote error={change.error ?? remove.error ?? restore.error} />
             </div>
             {deleted ? (
                 <button type="button" class="button button-small" disabled={restore.busy} onClick={() => void restore.run()}>
                     Restore
                 </button>
             ) : (
-                <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(warning) && remove.run()}>
-                    Delete
-                </button>
+                <div class="row-actions">
+                    {!own && (
+                        <button type="button" class="button button-small" disabled={change.busy} onClick={() => void change.run()}>
+                            {other === "admin" ? "Make an admin" : "Make a user again"}
+                        </button>
+                    )}
+                    <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(warning) && remove.run()}>
+                        Delete
+                    </button>
+                </div>
             )}
         </div>
     );

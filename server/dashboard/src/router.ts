@@ -59,7 +59,7 @@ const adminPages: readonly Route["page"][] = ["accounts"];
 
 /** Whether the signed-in key opens a page. The server refuses the rest anyway; the dashboard doesn't show them. */
 export function opens(me: Me, route: Route): boolean {
-    return me.role === "admin" || !adminPages.includes(route.page);
+    return me.admin || !adminPages.includes(route.page);
 }
 
 /**

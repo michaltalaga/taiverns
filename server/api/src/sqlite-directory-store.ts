@@ -8,6 +8,7 @@ const schema = `
 create table if not exists accounts (
     id text primary key,
     name text not null,
+    role text not null default 'user',
     created_at integer not null,
     deleted_at integer
 );
@@ -68,15 +69,18 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
     constructor(sql: SqlStorage) {
         super(sql);
         sql.exec(schema);
-        addMissingColumns(sql, "accounts", { deleted_at: "integer" });
+        addMissingColumns(sql, "accounts", { deleted_at: "integer", role: "text not null default 'user'" });
+        // Admin was once a key's role, not a user's: a user who held an admin key is an admin, and the key their account key.
+        sql.exec("update accounts set role = 'admin' where id in (select account_id from keys where role = 'admin')");
+        sql.exec("update keys set role = 'account' where role = 'admin'");
     }
 
     async insertAccount(account: AccountRow): Promise<void> {
-        this.sql.exec("insert into accounts (id, name, created_at, deleted_at) values (?, ?, ?, ?)", account.id, account.name, account.createdAt, account.deletedAt);
+        this.sql.exec("insert into accounts (id, name, role, created_at, deleted_at) values (?, ?, ?, ?, ?)", account.id, account.name, account.role, account.createdAt, account.deletedAt);
     }
 
     async updateAccount(account: AccountRow): Promise<void> {
-        this.sql.exec("update accounts set name = ?, deleted_at = ? where id = ?", account.name, account.deletedAt, account.id);
+        this.sql.exec("update accounts set name = ?, role = ?, deleted_at = ? where id = ?", account.name, account.role, account.deletedAt, account.id);
     }
 
     async getAccount(id: string): Promise<AccountRow | null> {
@@ -233,7 +237,7 @@ function toPairing(row: Row): PairingRow {
 }
 
 function toAccount(row: Row): AccountRow {
-    return { id: text(row.id), name: text(row.name), createdAt: integer(row.created_at), deletedAt: nullableInteger(row.deleted_at) };
+    return { id: text(row.id), name: text(row.name), role: text(row.role) as AccountRow["role"], createdAt: integer(row.created_at), deletedAt: nullableInteger(row.deleted_at) };
 }
 
 function toKey(row: Row): KeyRow {

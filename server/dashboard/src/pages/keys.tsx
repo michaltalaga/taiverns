@@ -29,7 +29,7 @@ export function KeysPage() {
                 <PageHeader title="Keys" />
                 <Empty title="The admin key belongs to no user.">
                     <p>
-                        Make users, and their first keys, on <a href={href({ page: "accounts" })}>Users</a>.
+                        Make users, and their first keys, on <a href={href({ page: "accounts" })}>Users</a>. Make yourself one too, an admin, and open the dashboard with your own key: your tAIverns, keys and peons are then yours.
                     </p>
                 </Empty>
             </main>
@@ -76,7 +76,7 @@ export function KeysPage() {
                     );
                 })}
 
-            {(me.role === "account" || me.role === "admin") && <DeleteAccount account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} />}
+            {me.role === "account" && <DeleteAccount account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} />}
         </main>
     );
 }

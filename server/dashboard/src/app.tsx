@@ -3,7 +3,7 @@
 import type { Me } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "./api";
-import { Empty, Loading, NotFound } from "./components/ui";
+import { Chip, Empty, Loading, NotFound } from "./components/ui";
 import { MeContext } from "./context";
 import { AccountsPage } from "./pages/accounts";
 import { Home } from "./pages/home";
@@ -14,7 +14,7 @@ import { PoolPage } from "./pages/pool";
 import { Logo, SignIn } from "./pages/sign-in";
 import { href, opens, type Route, shown, useRoute } from "./router";
 import { session } from "./session";
-import { roles } from "./words";
+import { accountRoles, roles } from "./words";
 
 type Who = { state: "signedOut"; refusal: string | null } | { state: "checking" } | { state: "known"; me: Me } | { state: "unreachable"; message: string };
 
@@ -98,9 +98,10 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                 )}
             </nav>
             <div class="top-who">
-                <span class="top-name" title={roles[me.role].label}>
-                    {me.account?.name ?? "Admin"}
+                <span class="top-name" title={me.account === null ? roles[me.role].label : `${accountRoles[me.account.role].label}, with an ${roles[me.role].label.toLowerCase()}`}>
+                    {me.account?.name ?? "Admin key"}
                 </span>
+                {me.account !== null && me.admin && <Chip tone="good">Admin</Chip>}
                 <button type="button" class="button button-small" onClick={() => session.signOut()}>
                     Sign out
                 </button>
