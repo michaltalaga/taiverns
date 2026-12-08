@@ -27,8 +27,8 @@ runs:
       with:
         path: |
           node_modules
-          */node_modules
-          npm/*/node_modules
+          server/*/node_modules
+          clients/*/node_modules
         key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('package-lock.json') }}
     - if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -41,8 +41,8 @@ runs:
       with:
         path: |
           node_modules
-          */node_modules
-          npm/*/node_modules
+          server/*/node_modules
+          clients/*/node_modules
         key: ${{ steps.cache.outputs.cache-primary-key }}
 
     # The .NET 11 SDK builds everything, the client's net11.0 too, which an older SDK leaves out; the .NET 10 runtime, which comes with the
@@ -57,11 +57,10 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/.nuget/packages
-        key: nuget-${{ runner.os }}-${{ hashFiles('dotnet/**/*.csproj', 'dotnet/**/*.props') }}
+        key: nuget-${{ runner.os }}-${{ hashFiles('clients/dotnet/**/*.csproj', 'workers/dotnet/**/*.csproj', 'Directory.Build.props') }}
     # The SDK that builds must be 11 or newer, or the client's net11.0 is quietly left out.
     - if: inputs.dotnet == 'true'
       shell: bash
-      working-directory: dotnet
       run: |
         version=$(dotnet --version)
         echo "The .NET SDK: $version"

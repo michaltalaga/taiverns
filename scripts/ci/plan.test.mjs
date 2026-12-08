@@ -19,34 +19,34 @@ test("nothing changed runs nothing", () => {
 });
 
 test("a change to the shared types runs everything that uses them", () => {
-    assert.deepEqual(running(planOf(["npm/shared/src/index.ts"])), ["shared", "server", "dashboard", "client", "contract"]);
+    assert.deepEqual(running(planOf(["server/shared/src/index.ts"])), ["shared", "server", "dashboard", "client", "contract"]);
 });
 
 test("the lock file counts as shared by every npm part", () => {
-    assert.deepEqual(running(planOf(["package-lock.json"])), running(planOf(["npm/shared/src/index.ts"])));
+    assert.deepEqual(running(planOf(["package-lock.json"])), running(planOf(["server/shared/src/index.ts"])));
 });
 
 test("the server's code runs the server and both sets of contract tests, its tests the server alone", () => {
-    assert.deepEqual(running(planOf(["server/src/board.ts"])), ["server", "client", "contract"]);
-    assert.deepEqual(running(planOf(["server/test/jobs.test.ts"])), ["server"]);
+    assert.deepEqual(running(planOf(["server/api/src/board.ts"])), ["server", "client", "contract"]);
+    assert.deepEqual(running(planOf(["server/api/test/jobs.test.ts"])), ["server"]);
 });
 
 test("the dashboard runs the dashboard alone", () => {
-    assert.deepEqual(running(planOf(["npm/dashboard/src/app.tsx"])), ["dashboard"]);
+    assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx"])), ["dashboard"]);
 });
 
 test("the npm client runs the npm client alone", () => {
-    assert.deepEqual(running(planOf(["npm/client/src/client.ts", "npm/client/test/contract/jobs.test.ts", "npm/client/package.json"])), ["client"]);
+    assert.deepEqual(running(planOf(["clients/npm/src/client.ts", "clients/npm/test/contract/jobs.test.ts", "clients/npm/package.json"])), ["client"]);
 });
 
 test(".NET's code runs .NET and the contract tests; each set of tests runs itself", () => {
-    assert.deepEqual(running(planOf(["dotnet/src/Taiverns.Client/Api.cs"])), ["dotnet", "contract"]);
-    assert.deepEqual(running(planOf(["dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs"])), ["dotnet"]);
-    assert.deepEqual(running(planOf(["dotnet/tests/Taiverns.ContractTests/JobLoopTests.cs"])), ["contract"]);
+    for (const file of ["clients/dotnet/Taiverns.Client/Api.cs", "workers/dotnet/Taiverns.Worker/Program.cs", "Taiverns.slnx", "Directory.Build.props"]) assert.deepEqual(running(planOf([file])), ["dotnet", "contract"]);
+    assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs"])), ["dotnet"]);
+    assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/JobLoopTests.cs"])), ["contract"]);
 });
 
 test("changes add up", () => {
-    assert.deepEqual(running(planOf(["npm/dashboard/src/app.tsx", "dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs", "README.md"])), ["dashboard", "dotnet"]);
+    assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx", "workers/dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs", "README.md"])), ["dashboard", "dotnet"]);
 });
 
 test("what the checks read runs everything", () => {
@@ -58,5 +58,5 @@ test("a file no rule knows runs everything", () => {
 });
 
 test("the plan says why", () => {
-    for (const changed of [[], ["server/src/board.ts"], ["somewhere/new.txt"]]) assert.notEqual(planOf(changed).why, "");
+    for (const changed of [[], ["server/api/src/board.ts"], ["somewhere/new.txt"]]) assert.notEqual(planOf(changed).why, "");
 });

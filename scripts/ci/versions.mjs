@@ -1,7 +1,8 @@
 // What a release of the branch live publishes, and as which versions (.github/workflows/release.yml). npm and .NET are released apart, each
 // when something of its own changed since its last release:
-//   - npm: @taiverns/client, from npm/client and the wire types it bundles (npm/shared);
-//   - .NET: the NuGet packages, and the worker as a .NET tool and as executables, from dotnet;
+//   - npm: @taiverns/client, from clients/npm and the wire types it bundles (server/shared);
+//   - .NET: the NuGet packages, and the worker as a .NET tool and as executables, from clients/dotnet and workers/dotnet, with the solution
+//     and the build's settings at the top;
 // their tests apart. Each side's version is the two numbers of its version.txt and the next patch after its last release that has them.
 // Its releases are the tags the release makes, npm-v1.2.3 and dotnet-v1.2.3, and the v1.2.3 of before, which both sides had.
 //
@@ -14,8 +15,12 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 /** The sides released apart: where each one's version.txt is, the prefix of its tags, and which changed files it publishes. */
 export const SIDES = {
-    npm: { versionFile: "npm/client/version.txt", tagPrefix: "npm-v", publishes: path => /^npm\/(client|shared)\//.test(path) && !/^npm\/[^/]+\/test\//.test(path) },
-    dotnet: { versionFile: "dotnet/version.txt", tagPrefix: "dotnet-v", publishes: path => path.startsWith("dotnet/") && !path.startsWith("dotnet/tests/") },
+    npm: { versionFile: "clients/npm/version.txt", tagPrefix: "npm-v", publishes: path => /^(clients\/npm|server\/shared)\/(?!test\/)/.test(path) },
+    dotnet: {
+        versionFile: "clients/dotnet/version.txt",
+        tagPrefix: "dotnet-v",
+        publishes: path => /^(clients|workers)\/dotnet\/(?!tests\/)|^Taiverns\.slnx$|^Directory\.Build\.props$/.test(path),
+    },
 };
 
 const number = "(0|[1-9]\\d*)";

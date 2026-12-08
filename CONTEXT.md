@@ -172,7 +172,7 @@ Each was met in practice before tAIverns was thought of:
 20. **No separate protocol spec.** The server's code is the reference for the protocol.
     - **It replaces** an OpenAPI document with the WebSocket messages beside it, which DESIGN.md had planned.
     - **Why:** we own all the code, no third party needs the spec, and anyone who does has the source. A spec written by hand drifts from the code, and generating one (from zod schemas, say) is tooling to keep running for no reader.
-    - **What keeps the sides in step:** the server and `@taiverns/client` share their TypeScript types through `npm/shared`, which isn't published; the client's build bundles them into its own types. The contract tests run the .NET client and worker against the real server under `wrangler dev`, and the npm client's run it against the same, with a peon of their own in TypeScript, so that the npm part of CI needs no .NET.
+    - **What keeps the sides in step:** the server and `@taiverns/client` share their TypeScript types through `server/shared`, which isn't published; the client's build bundles them into its own types. The contract tests run the .NET client and worker against the real server under `wrangler dev`, and the npm client's run it against the same, with a peon of their own in TypeScript, so that the npm part of CI needs no .NET.
     - **Kinds work the same way.** A kind's .NET package (`Taiverns.Kinds.Image`) is the reference, since plugins run in the .NET worker. An npm twin is written by hand when a Node project first needs one, with a contract test that a job posted from npm runs on the .NET plugin. Generating one language's types from the other was turned down: tooling for a handful of records that rarely change.
 21. **Plugins are built into the worker**, not loaded at run time.
     - **It replaces** plugins as separate assemblies loaded at run time and written against a published `Taiverns.Plugins` package, which peons on our own machines could pull, signed, from the server.
@@ -210,7 +210,7 @@ Each was met in practice before tAIverns was thought of:
       - **A queued quest says why it waits,** and its place in line, by the innkeeper's own matching: no peon online; none that runs its kind; none that meets its needs; or all busy. The quest giver sees it too.
       - **Each peon's activity:** working, idle, busy, connecting or offline. Also how its attempts ended, and their average time.
     - **How it is built:**
-      - Preact, built with Vite, in `npm/dashboard`.
+      - Preact, built with Vite, in `server/dashboard`.
       - It is served as the Cloudflare Worker's static files, and addressed after `#`, so one page serves every address and no address clashes with the API's.
       - It asks for the board every few seconds while it is in view, since a browser's WebSocket can't carry a key in a header.
     - **Weighed:**
@@ -443,6 +443,22 @@ Each was met in practice before tAIverns was thought of:
         - SkiaSharp: a native library for each platform, beside the engine's, for two calls;
         - ImageSharp: its licence asks bigger companies for a paid one, which tAIverns, MIT for anyone, shouldn't pass on to those who use it;
         - StbImageWriteSharp, to write: its package carries no licence.
+43. **The repository is laid out by role, then by language: `server/`, `clients/` and `workers/`** (DESIGN.md, "The repository"). Settled with the maintainer.
+    - **The layout:** `server/` holds what runs on Cloudflare: `api/`, the Cloudflare Worker; `dashboard/`, which it serves; and `shared/`, the TypeScript types of its API. `clients/` holds what quest givers use (`npm/`, `dotnet/`), and `workers/` what peons run (`dotnet/`, with its tests). The .NET solution and `Directory.Build.props` stay at the top, since one build covers the .NET client and the worker.
+    - **It replaces** one folder per toolchain: `server/`; `dotnet/`, with the client, the worker and their tests; and `npm/`, with the shared types, the client and the dashboard.
+    - **Why:**
+      - a part is found by what it is, not by what builds it: in `npm/`, the dashboard, which is deployed with the server, sat beside the client, which is published, and nothing in the folders said which was which;
+      - each role can gain a language without moving the others: a peon in another language goes in `workers/`, a client in another language in `clients/`;
+      - CI's rules and the release's filters follow the roles (`scripts/ci/plan.mjs`, `scripts/ci/versions.mjs`): a change in `server/` publishes no client, unless it is to the shared types the npm client bundles.
+    - **The shared types belong to the server** (`server/shared`), since the server's code is the reference for the protocol (decision 20). The npm client's build bundles them, and a change to them releases it.
+    - **.NET stays one side of the release** (decision 40): the client and the worker are released together, with one version, kept in `clients/dotnet/version.txt`, since the worker is built on the client.
+    - **Workers Builds' deploy command names the server's workspace,** `npm run deploy -w @taiverns/server`, rather than its folder, so that moving the folder doesn't break the deploy.
+    - **Weighed:**
+      - `workers/rust/` ahead of time: an empty folder for a peon nobody is writing; it comes with the first code in it;
+      - the dashboard at the top: it is part of the server, served by the same Cloudflare Worker and deployed with it;
+      - the shared types at the top, or in `clients/npm/`: neither owns the protocol, and the server's code and the dashboard use them too;
+      - the .NET client and the worker in one folder, as before: the client is what quest givers take and the worker what peons run; they share the solution at the top, not a folder;
+      - a release of its own for each of the .NET client and the worker: two versions to keep in step for packages built from one solution, the one built on the other.
 
 ## Research: what exists (December 2026)
 

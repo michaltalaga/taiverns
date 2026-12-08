@@ -1,0 +1,63 @@
+{
+  "name": "@taiverns/client",
+  "version": "0.0.0",
+  "description": "Post AI jobs to a tAIvern, follow them and collect their results: the Node client of tAIverns, one queue for every AI job of every project.",
+  "keywords": [
+    "ai",
+    "gpu",
+    "queue",
+    "jobs",
+    "workers",
+    "taiverns"
+  ],
+  "license": "MIT",
+  "author": "the tAIverns contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/michaltalaga/taiverns.git",
+    "directory": "clients/npm"
+  },
+  "homepage": "https://github.com/michaltalaga/taiverns/tree/main/clients/npm#readme",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.cts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=26"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --project unit",
+    "test:contract": "vitest run --project contract",
+    "check:package": "node scripts/check-package.mjs"
+  },
+  "devDependencies": {
+    "@taiverns/shared": "0.0.0",
+    "@types/node": "26.6.11",
+    "tsdown": "0.23.8",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,17 @@
+{
+    "compilerOptions": {
+        "target": "es2023",
+        "lib": ["es2024"],
+        "module": "es2022",
+        "moduleResolution": "bundler",
+        "types": ["node"],
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "noImplicitOverride": true,
+        "verbatimModuleSyntax": true,
+        "isolatedModules": true,
+        "skipLibCheck": true,
+        "noEmit": true
+    },
+    "include": ["src", "test", "tsdown.config.ts", "vitest.config.ts", "../../server/shared/src"]
+}

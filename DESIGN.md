@@ -255,7 +255,7 @@ The form is for someone who knows only where a model is. It starts from what the
 
 - The store is an S3-compatible bucket the tAIvern's owner connects: the endpoint, the bucket's name, an access key and its region, kept with the board (CONTEXT.md, decision 36). R2's endpoint is `https://{account id}.r2.cloudflarestorage.com`; MinIO on the owner's own network, or any store with an S3 API, connects the same way. A user may give each of their tAIverns a bucket from a different account, or none, and the host's tAIverns connect theirs like anyone's.
 - **Connecting** is the owner's, on the tAIvern's Storage page in the dashboard, or `PUT /pools/{pool}/store` with their account key. The owner makes an API token for the one bucket (for R2, with Object Read & Write) and pastes its key. The server puts one object in the bucket and deletes it again before it saves anything, and says what the bucket answered when it refuses. The secret is kept with the board and never returned.
-- **One interface, two stores** (`server/src/file-store.ts`): the owner's bucket, reached over its S3 API with signed `fetch` and nothing else; and, for a tAIvern with none, the server's own bound bucket (`FILES`), which signs no links, so the bytes are streamed through the Cloudflare Worker. Clients and peons do the same either way: they follow the plan and the links they are given. Under `wrangler dev` the bound bucket is a local one.
+- **One interface, two stores** (`server/api/src/file-store.ts`): the owner's bucket, reached over its S3 API with signed `fetch` and nothing else; and, for a tAIvern with none, the server's own bound bucket (`FILES`), which signs no links, so the bytes are streamed through the Cloudflare Worker. Clients and peons do the same either way: they follow the plan and the links they are given. Under `wrangler dev` the bound bucket is a local one.
 - The server hands out presigned links, signed with the connected bucket's key, so bytes don't pass through it (CONTEXT.md, decision 31).
 - R2 charges nothing for downloads, which matters when model files of tens of GB go out to every machine.
 - To upload, the client asks whether its tAIvern has a hash. If not, it gets a plan: one request for a file up to 5 GiB (100 MB through the Cloudflare Worker), or parts for a bigger one; then, unless the one request went through the Cloudflare Worker, a call that completes it.
@@ -401,7 +401,7 @@ The server runs on Cloudflare (CONTEXT.md, decisions 4 and 22):
   - Its logic sits behind a small storage interface, so that a build on Node and PostgreSQL stays possible if Cloudflare ever stops fitting.
 - **The directory** is one more Durable Object. It holds the accounts and keys, the list of tAIverns, and which peons and quest givers have joined which. Each tAIvern's models are on its board.
 - **Files** travel peer to peer, or sit in the bucket a tAIvern's owner connected; the server's own bound bucket (`FILES`) holds those of tAIverns that connected none (see "Files").
-- **The dashboard** is static files served by the same Cloudflare Worker (`npm/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Users will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a user opens it with their account key, which the browser keeps.
+- **The dashboard** is static files served by the same Cloudflare Worker (`server/dashboard`), ahead of the API: Cloudflare serves them, and the API's paths match none of them. Users will sign in to it; how is an open question (CONTEXT.md, decision 23). Until then, a user opens it with their account key, which the browser keeps.
 - **Running a server:** anyone deploys it from the repository to their own Cloudflare account (`wrangler deploy`), with one R2 bucket, `taiverns-files`, for the tAIverns whose owners connect none; it goes with direct transfer (plan, step 4). Each tAIvern's own store is the bucket its owner connects (CONTEXT.md, decision 36), so the server needs no keys of its own to sign links. `wrangler dev` runs all of it on one machine, the Durable Objects and a local bucket included, for development and for the contract tests.
 
 The API, in outline. Everything a quest giver or a peon does with quests, models and files is under its tAIvern, `/pools/{pool}`; accounts are not.
@@ -448,7 +448,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   What isn't someone's to see, the dashboard hides rather than explains: a user is shown no admin's page, and a member no tab that is only the owner's. To them, such an address is a page that doesn't exist. The server refuses those calls anyway.
 - **No separate spec.** The server's code is the reference for the protocol: we own all the code, and anyone else has the source (CONTEXT.md, decision 20).
   - Both client packages are written by hand (the protocol is small).
-  - The server and `@taiverns/client` share their TypeScript types through `npm/shared`, a workspace package that isn't published.
+  - The server and `@taiverns/client` share their TypeScript types through `server/shared`, a workspace package that isn't published.
   - Contract tests, run against the real server under `wrangler dev`, hold each client to it: the .NET client's, with the .NET worker, and the npm client's, with a peon of their own in TypeScript.
 
 ## The clients
@@ -474,7 +474,7 @@ What a project and its plugin share is a kind, with its input and result types: 
 
 `Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
 
-`@taiverns/client` mirrors `Taiverns.Client`, in TypeScript's ways: promises and async iterators, an `AbortSignal` where .NET takes a `CancellationToken`, and a file given as a path, a `Blob` or bytes. It runs on Node 26 and newer, the Node the whole repository runs on, with nothing but Node's own `fetch`, `WebSocket` and streams, and no dependencies (CONTEXT.md, decision 40). A file on disk is hashed and sent a slice at a time, so that a model of tens of GB is never held in memory. It is a package for Node, not for browsers: a browser's `WebSocket` can't send the key as a header, and files on disk are read through Node's modules. It is ESM and CommonJS, each with its types; its build bundles the wire types from `npm/shared` into them.
+`@taiverns/client` mirrors `Taiverns.Client`, in TypeScript's ways: promises and async iterators, an `AbortSignal` where .NET takes a `CancellationToken`, and a file given as a path, a `Blob` or bytes. It runs on Node 26 and newer, the Node the whole repository runs on, with nothing but Node's own `fetch`, `WebSocket` and streams, and no dependencies (CONTEXT.md, decision 40). A file on disk is hashed and sent a slice at a time, so that a model of tens of GB is never held in memory. It is a package for Node, not for browsers: a browser's `WebSocket` can't send the key as a header, and files on disk are read through Node's modules. It is ESM and CommonJS, each with its types; its build bundles the wire types from `server/shared` into them.
 
 ## How a project moves over
 
@@ -537,37 +537,39 @@ Two things exist from the first version and carry all of this: the record of eve
 
 ## The repository
 
-One folder per toolchain:
+One folder per role, then one per language (CONTEXT.md, decision 43): the server, what quest givers use, and what peons run.
 
 ```
-server/           the Cloudflare Worker, and the Durable Objects for the boards and the directory (TypeScript)
-dotnet/
-  src/            Taiverns.Client, Taiverns.Worker (its plugins in Plugins/, its page in Page/), Taiverns.Kinds.Image
-  tests/          Taiverns.Worker.Tests, Taiverns.ContractTests, and Taiverns.TestPlugin, the test plugin they hand to the worker
-  Taiverns.slnx
-npm/
-  shared/         TypeScript types shared by the server and the client; not published
-  client/         @taiverns/client, whose build bundles the shared types
+server/
+  api/            the Cloudflare Worker, and the Durable Objects for the boards and the directory (TypeScript)
   dashboard/      the dashboard (Preact, built with Vite), which the Cloudflare Worker serves; not published
-package.json      npm workspaces: server, npm/*
-scripts/ci/       what CI checks of a change (plan.mjs), and its tests
+  shared/         TypeScript types shared by the server and the npm client; not published
+clients/
+  npm/            @taiverns/client, whose build bundles the shared types, and its version.txt
+  dotnet/         Taiverns.Client, Taiverns.Kinds.Image, and the version.txt of everything .NET publishes
+workers/
+  dotnet/         Taiverns.Worker (its plugins in Plugins/, its page in Page/)
+    tests/        Taiverns.Worker.Tests, Taiverns.ContractTests, and Taiverns.TestPlugin, the test plugin they hand to the worker
+Taiverns.slnx     every .NET project, and Directory.Build.props, the settings they share
+package.json      npm workspaces: server/*, clients/npm
+scripts/ci/       what CI checks of a change (plan.mjs) and what a release publishes (versions.mjs), and their tests
 .github/          CI's workflows, and the setup its jobs share
 ```
 
-- `dotnet build` and `dotnet test` in `dotnet/` cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
+- `dotnet build` and `dotnet test` at the top cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
 - `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for .NET Standard 2.0 alone, so the worker and the contract tests run on that build. Run it as well as the plain `dotnet test`.
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY` to run them against a server already running.
 - One contract test runs on a GPU: an `image.edit` quest that the `stable-diffusion-cpp` plugin brings back with the edited image. It is skipped unless `TAIVERNS_SD_ENGINE` names a folder with the plugin's engine and `TAIVERNS_SD_MODEL` a model's files on the machine, as `role=path;role=path`; `TAIVERNS_SD_DEFAULTS` may give the version's defaults, as JSON. The peon finds the files by hash in their folders, as with `--models`, so nothing goes up to the server.
 - `npm run test:contract -w @taiverns/client` runs the npm client's contract tests the same way. `npm run check:package -w @taiverns/client` packs the package as it would be published, installs it in a scratch project outside the repository, and uses it there as ESM, as CommonJS and through its types.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.
-- `npm run walkthrough -w server` runs one quest against a server under `wrangler dev`, and `npm run demo -w server` fills one with users, fake peons and quests to look at in the dashboard.
+- `npm run walkthrough -w @taiverns/server` runs one quest against a server under `wrangler dev`, and `npm run demo -w @taiverns/server` fills one with users, fake peons and quests to look at in the dashboard.
 
 ## CI
 
 GitHub Actions checks every push to `main` and every pull request, and moves the branch `live` to what passed (CONTEXT.md, decision 26).
 
 - **The parts,** each a job of its own:
-  - the shared types (`npm/shared`), type-checked;
+  - the shared types (`server/shared`), type-checked;
   - the server, type-checked and tested;
   - the dashboard, type-checked, tested and built;
   - the npm client, type-checked and tested, packed and tried as installed, and its contract tests run;
@@ -590,8 +592,8 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
 - **.NET 11.** CI builds with the .NET 11 SDK, so the client's net11.0 is built and checked; the .NET 10 runtime runs the rest.
 - **Node 26.** Every job runs on Node 26, the Node `@taiverns/client` asks of its users (CONTEXT.md, decision 40). The cache of the npm packages keeps each workspace's own `node_modules` as well as the top one: npm puts a package there when a workspace needs another version of it than the others, and without it the workspace would quietly get theirs.
 - **Releasing** (CONTEXT.md, decision 40). Every move of `live` releases what changed of it, and nothing is done by hand. Once CI's last job has moved `live`, it starts `release.yml` on `live` (by hand too: Actions → Release → Run workflow, on `live`). npm and .NET are released apart, each side only when its own files changed since its last release (`scripts/ci/versions.mjs`), so a change to the dashboard, the server, the docs or the tests publishes nothing:
-  - **npm:** `@taiverns/client`, when `npm/client` changed, or `npm/shared`, whose wire types it bundles, not their tests. Its numbers are in `npm/client/version.txt`, and its tags are `npm-v1.2.3`.
-  - **.NET:** the NuGet packages, the worker tool and the worker's executables, when `dotnet` changed, not `dotnet/tests`. Its numbers are in `dotnet/version.txt`, and its tags are `dotnet-v1.2.3`.
+  - **npm:** `@taiverns/client`, when `clients/npm` changed, or `server/shared`, whose wire types it bundles, not their tests. Its numbers are in `clients/npm/version.txt`, and its tags are `npm-v1.2.3`.
+  - **.NET:** the NuGet packages, the worker tool and the worker's executables, when `clients/dotnet` or `workers/dotnet` changed, not the tests, or the solution or `Directory.Build.props` at the top. Its numbers are in `clients/dotnet/version.txt`, and its tags are `dotnet-v1.2.3`.
 
   A side's version is the two numbers in its `version.txt` and the next patch after its last release, which its tags say: `0.1` gives 0.1.1, then 0.1.2, and so on. A change that breaks the side's users raises those numbers in the same commit, `0.1` to `0.2` before 1.0 and `1.4` to `2.0` after, and is released as `0.2.0`. The tags `v1.2.3` of before count as both sides' releases. A release:
   1. checks everything (`full.yml`);
@@ -601,14 +603,14 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   5. .NET, last, once all of that is out: makes the tag's release on GitHub, with the executables and their `SHA256SUMS`.
 
   Only .NET makes releases on GitHub, so that the latest one always holds the executables, which keep their names from one release to the next: `…/releases/latest/download/<file>` always gives the newest, which the dashboard's Peons tab and the README link to. Publishing is trusted: nuget.org and npm take GitHub's word for the repository and the workflow, and hand the run a key that lasts minutes, so CI holds no key to either. A job that failed can be run again on its own (Re-run failed jobs): a version a registry has already is skipped. A run started anew finds the commit tagged, and releases nothing; the next move of `live` takes the next version.
-  - `.NET`: `dotnet pack Taiverns.slnx -c Release -p:Version=1.2.3 -o <folder>` packs what a release publishes, and `dotnet publish src/Taiverns.Worker -c Release -r <rid>` makes one executable, as the workflow does.
+  - `.NET`: `dotnet pack Taiverns.slnx -c Release -p:Version=1.2.3 -o <folder>` packs what a release publishes, and `dotnet publish workers/dotnet/Taiverns.Worker -c Release -r <rid>` makes one executable, as the workflow does.
 
 What the maintainer sets up, outside the repository:
 
 - **Deploying.** Connect the Cloudflare Worker `taiverns` to the repository through Cloudflare's Workers Builds, make the R2 bucket `taiverns-files` that `FILES` names, and give the Cloudflare Worker its `ADMIN_KEY` secret. CI deploys nothing itself, and holds no Cloudflare key. Workers Builds' settings:
   - **production branch** `live`;
   - **path** `/`, the top of the repository, where the lock file is, so that Workers Builds' own install covers every npm workspace; no build command;
-  - **deploy command** `npm run deploy -w server`, which runs wrangler in `server/`. At the top, `npx wrangler deploy` finds no config; with `-c server/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`..`) from the folder it was started in;
+  - **deploy command** `npm run deploy -w @taiverns/server`, which runs wrangler in the workspace's folder, `server/api/`. It names the workspace rather than its folder, so that moving the folder doesn't break the deploy. At the top, `npx wrangler deploy` finds no config; with `-c server/api/wrangler.jsonc`, the dashboard's build runs above the repository, since wrangler resolves its `cwd` (`../..`) from the folder it was started in;
   - **preview builds** off: a preview of another branch runs on the live Cloudflare Worker's Durable Objects and bucket, so code that hasn't passed CI would run on live data.
 - **Publishing,** once, before the first release ("Releasing", above). On each registry, the maintainer claims the names, and tells it that this repository's `release.yml` may publish.
   - **nuget.org:**

@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/clients/">
+    <Project Path="clients/dotnet/Taiverns.Client/Taiverns.Client.csproj" />
+  </Folder>
+  <Folder Name="/workers/">
+    <Project Path="workers/dotnet/Taiverns.Worker/Taiverns.Worker.csproj" />
+  </Folder>
+  <Folder Name="/workers/tests/">
+    <Project Path="workers/dotnet/tests/Taiverns.TestPlugin/Taiverns.TestPlugin.csproj" />
+    <Project Path="workers/dotnet/tests/Taiverns.Worker.Tests/Taiverns.Worker.Tests.csproj" />
+    <Project Path="workers/dotnet/tests/Taiverns.ContractTests/Taiverns.ContractTests.csproj" />
+  </Folder>
+</Solution>

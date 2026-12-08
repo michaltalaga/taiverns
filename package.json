@@ -3,12 +3,12 @@
   "private": true,
   "license": "MIT",
   "workspaces": [
-    "npm/*",
-    "server"
+    "server/*",
+    "clients/npm"
   ],
   "scripts": {
     "test": "npm run typecheck --workspaces --if-present && npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "dev": "npm run dev -w server"
+    "dev": "npm run dev -w @taiverns/server"
   }
 }

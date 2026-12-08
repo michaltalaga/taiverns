@@ -132,9 +132,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    defaults:
-      run:
-        working-directory: dotnet
     env:
       VERSION: ${{ needs.versions.outputs.dotnet }}
     steps:
@@ -202,7 +199,7 @@ jobs:
       # relative to the checkout, which bash reads the same way on every system.
       - name: Publish
         run: |
-          dotnet publish dotnet/src/Taiverns.Worker -c Release -r "${{ matrix.rid }}" -p:Version="$VERSION" -o publish
+          dotnet publish workers/dotnet/Taiverns.Worker -c Release -r "${{ matrix.rid }}" -p:Version="$VERSION" -o publish
           extension=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           mkdir release
           mv "publish/Taiverns.Worker$extension" "release/taiverns-${{ matrix.rid }}$extension"
