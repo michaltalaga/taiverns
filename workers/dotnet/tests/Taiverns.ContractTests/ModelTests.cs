@@ -26,10 +26,12 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
         files.Delete(recursive: true);
     }
 
+    /// <summary>A user's pool, with the server's bucket as its store for the models' files, and a client of it.</summary>
     private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name)
     {
         var user = await server.NewUserAsync($"{name}'s owner");
         var pool = await user.OpenPoolAsync(name);
+        await user.ConnectStoreAsync(pool);
         return (user, pool, await user.NewClientAsync(pool));
     }
 

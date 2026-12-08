@@ -2,7 +2,10 @@ using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using Taiverns.Client;
+using Taiverns.Client.Transfer;
 using Taiverns.Worker.Engines;
 
 namespace Taiverns.Worker;
@@ -27,6 +30,12 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 
     /// <summary>Folders of model files already on the machine, used in place of downloading a file of the same sha256 (<see cref="LocalModelFiles"/>).</summary>
     public IReadOnlyList<DirectoryInfo> ModelFolders { get; init; } = [];
+
+    /// <summary>How long the worker keeps a job's loot for a quest giver that is away, when the pool has no store to leave it in.</summary>
+    public TimeSpan KeepLoot { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How the worker connects directly to a job's quest giver; null never to, and to go through the pool's store.</summary>
+    internal DirectOptions? Direct { get; init; } = DirectOptions.Default;
 }
 
 /// <summary>
@@ -165,6 +174,12 @@ public sealed class TaivernsWorker
         finally { gate.Release(); }
     }
 
+    /// <summary>What the server passes on for the running job: its client's signals, and word that the client is away.</summary>
+    private void Heard(PoolConnection connection, string jobId, int attempt, ServerMessage message)
+    {
+        if (current is { } running && running.Connection == connection && running.Offer.Id == jobId && running.Offer.Attempt == attempt) running.Heard.Writer.TryWrite(message);
+    }
+
     private HeartbeatMessage Heartbeat(PoolConnection connection)
     {
         HeartbeatJob? job = null;
@@ -247,18 +262,16 @@ public sealed class TaivernsWorker
         ModelFiles? model = null;
         EndedJob? ended = null;
         var work = new DirectoryInfo(Path.Combine(options.Cache.FullName, "work", $"{offer.Id}-{offer.Attempt}"));
+        var transfer = new JobTransfer(api, (signal, sending) => running.Connection.TrySendAsync(new SignalMessage(offer.Id, offer.Attempt, signal), sending), running.Heard.Reader, options.Direct, options.KeepLoot, log);
+        TransferPath? inputs = null, outputs = null;
         try
         {
             plugin = PluginFor(offer) ?? throw new PluginException(offer.Model is { } wanted ? $"This worker has no plugin {wanted.Plugin} at {wanted.PluginVersion ?? "any version"} for {offer.Kind}." : $"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
             if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, running, cancellation);
 
-            var files = new List<FileInfo>();
-            foreach (var sha256 in offer.Files)
-            {
-                var file = new FileInfo(Path.Combine(options.Cache.FullName, "files", sha256));
-                if (!file.Exists) await api.DownloadAsync(sha256, file, cancellation, bytes => running.Downloading(sha256, null, bytes, null));
-                files.Add(file);
-            }
+            var folder = new DirectoryInfo(Path.Combine(options.Cache.FullName, "files"));
+            inputs = await transfer.FetchInputsAsync(offer.Files, folder, (sha256, bytes) => running.Downloading(sha256, null, bytes, null), cancellation);
+            var files = offer.Files.Select(sha256 => new FileInfo(Path.Combine(folder.FullName, sha256))).ToList();
             timings["download"] = Lap(clock);
 
             running.Enter(JobPhase.Loading);
@@ -272,13 +285,13 @@ public sealed class TaivernsWorker
             timings["run"] = Lap(clock);
 
             running.Enter(JobPhase.Uploading);
-            var outputs = new List<string>();
-            foreach (var file in result.Files) outputs.Add(await api.UploadAsync(file, cancellation));
+            var (loot, path) = await transfer.HandOverAsync(result.Files, cancellation);
+            outputs = path;
             timings["upload"] = Lap(clock);
 
             running.Enter(JobPhase.Reporting);
-            var record = Record(plugin, model, result.Seed, result.Parameters, timings);
-            var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(result.Output, outputs), record), cancellation);
+            var record = Record(plugin, model, result.Seed, result.Parameters, timings, inputs, outputs);
+            var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(result.Output, loot), record), cancellation);
             if (refused is null) log($"{api.Pool}: job {offer.Id} done.");
             ended = refused is null ? running.Ended(JobOutcome.Done, null, timings) : running.Ended(JobOutcome.Stopped, refused, timings);
         }
@@ -291,7 +304,7 @@ public sealed class TaivernsWorker
         {
             var failure = error as PluginException;
             log($"{api.Pool}: job {offer.Id} failed: {error.Message}");
-            var record = plugin is null ? null : Record(plugin, model, null, null, timings);
+            var record = plugin is null ? null : Record(plugin, model, null, null, timings, inputs, outputs);
             running.Enter(JobPhase.Reporting);
             try
             {
@@ -329,8 +342,8 @@ public sealed class TaivernsWorker
         loaded = new Holding(plugin, model);
     }
 
-    private static RunRecord Record(IPlugin plugin, ModelFiles? model, long? seed, System.Text.Json.Nodes.JsonNode? parameters, IReadOnlyDictionary<string, long> timings) =>
-        new(PluginNames.Of(plugin), plugin.Version, Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), seed, parameters, timings);
+    private static RunRecord Record(IPlugin plugin, ModelFiles? model, long? seed, JsonNode? parameters, IReadOnlyDictionary<string, long> timings, TransferPath? inputs, TransferPath? outputs) =>
+        new(PluginNames.Of(plugin), plugin.Version, Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), seed, parameters, timings, inputs is null && outputs is null ? null : new TransferRecord(inputs, outputs));
 
     /// <summary>
     /// Reports an outcome, again and again until the server accepts it, or says the attempt isn't this worker's any more.
@@ -385,6 +398,9 @@ public sealed class TaivernsWorker
         public JobOffer Offer { get; } = offer;
         public CancellationTokenSource Cancellation { get; } = cancellation;
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+
+        /// <summary>What the server passed on for this attempt, for its <see cref="JobTransfer"/>.</summary>
+        public Channel<ServerMessage> Heard { get; } = Channel.CreateUnbounded<ServerMessage>();
 
         /// <summary>Why the server stopped the job, once it has.</summary>
         public string? StopReason { get; set; }
@@ -483,6 +499,12 @@ public sealed class TaivernsWorker
                                 case ServerErrorMessage error:
                                     worker.log($"{Api.Pool}: the server says {error.Code}: {error.Message}");
                                     break;
+                                case ClientSignalMessage signal:
+                                    worker.Heard(this, signal.JobId, signal.Attempt, signal);
+                                    break;
+                                case ClientAwayMessage away:
+                                    worker.Heard(this, away.JobId, away.Attempt, away);
+                                    break;
                             }
                         }
                         worker.log($"{Api.Pool}: the connection closed: {opened.CloseStatusDescription}");
@@ -508,15 +530,19 @@ public sealed class TaivernsWorker
         }
 
         /// <summary>Sends a message if the connection is open; a message to a closed connection is dropped, since the worker registers afresh when it reconnects.</summary>
-        public async Task SendAsync(WorkerMessage message, CancellationToken stop)
+        public Task SendAsync(WorkerMessage message, CancellationToken stop) => TrySendAsync(message, stop);
+
+        /// <summary>Sends a message if the connection is open; false when it isn't, and the message was dropped.</summary>
+        public async Task<bool> TrySendAsync(WorkerMessage message, CancellationToken stop)
         {
             await sending.WaitAsync(stop);
             try
             {
-                if (socket is not { State: WebSocketState.Open } open) return;
-                await open.SendTextAsync(JsonSerializer.Serialize(message, Wire.Json), stop);
+                if (socket is not { State: WebSocketState.Open } open) return false;
+                await open.SendTextAsync(JsonSerializer.Serialize<WorkerMessage>(message, Wire.Json), stop);
+                return true;
             }
-            catch (WebSocketException) { }
+            catch (WebSocketException) { return false; }
             finally { sending.Release(); }
         }
 

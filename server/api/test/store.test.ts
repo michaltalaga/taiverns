@@ -73,22 +73,21 @@ describe("a pool's store", () => {
         await expectJson<PoolStore>(200, "GET", store, adminKey);
     });
 
-    it("is where the pool's files go once connected, and the server's own bucket once disconnected", async () => {
+    it("is where the pool's files go once connected, and none go once disconnected", async () => {
         const owner = await newUser();
         const fake = new FakeS3();
         await useStoreFetch(owner.pool.id, fake.fetch);
         const store = `/pools/${owner.pool.id}/store`;
         const body = new TextEncoder().encode("a small file");
-        const ask = async () => (await expectJson<UploadResponse>(200, "POST", `/pools/${owner.pool.id}/files`, owner.client.secret, { sha256: await sha256Of(body), size: body.length })).upload!.parts[0]!.url;
+        const ask = async () => callJson<UploadResponse | ErrorResponse>("POST", `/pools/${owner.pool.id}/files`, owner.client.secret, { sha256: await sha256Of(body), size: body.length });
 
-        const before = new URL(await ask());
+        const before = await ask();
         await expectJson<PoolStore>(201, "PUT", store, owner.key.secret, connection(fake));
-        const connected = new URL(await ask());
+        const connected = new URL((await expectJson<UploadResponse>(200, "POST", `/pools/${owner.pool.id}/files`, owner.client.secret, { sha256: await sha256Of(body), size: body.length })).upload!.parts[0]!.url);
         await expectJson<PoolStore>(200, "DELETE", store, owner.key.secret);
-        const after = new URL(await ask());
+        const after = await ask();
 
         expect([connected.origin, connected.pathname.split("/")[1]]).toEqual([fake.credentials.endpoint, fake.credentials.bucket]);
-        expect([after.origin, after.pathname]).toEqual([before.origin, before.pathname]);
-        expect(before.origin).not.toBe(fake.credentials.endpoint);
+        for (const refused of [before, after]) expect([refused.status, (refused.body as ErrorResponse).error.code]).toEqual([409, "noStore"]);
     });
 });

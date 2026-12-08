@@ -1,6 +1,7 @@
 // A bucket in memory that answers the S3 API's calls the way S3Store makes them: objects with their checksums, uploads
 // in parts, Range. It checks which access key signed a request, but not the signature itself, which presign.test.ts
-// checks against AWS's own example. Tests hand its fetch to S3Store, or to a pool's Durable Object in place of the network.
+// checks against AWS's own example. Tests hand its fetch to S3Store, or to a pool's Durable Object in place of the network;
+// the contract tests reach it over HTTP (fake-s3-server.mjs), so it is TypeScript that Node runs as it is.
 
 import type { FetchLike } from "../src/s3-store";
 import type { S3Credentials } from "../src/presign";
@@ -21,8 +22,11 @@ export class FakeS3 {
     unreachable: string | null = null;
     private readonly uploads = new Map<string, { key: string; parts: Map<number, { bytes: Uint8Array; etag: string }> }>();
     private uploadCount = 0;
+    readonly credentials: S3Credentials;
 
-    constructor(readonly credentials: S3Credentials = { endpoint: "https://my-store.test", bucket: "my-bucket", accessKeyId: "my-access-key-id", secretAccessKey: "my-secret-access-key", region: "auto" }) {}
+    constructor(credentials: S3Credentials = { endpoint: "https://my-store.test", bucket: "my-bucket", accessKeyId: "my-access-key-id", secretAccessKey: "my-secret-access-key", region: "auto" }) {
+        this.credentials = credentials;
+    }
 
     readonly fetch: FetchLike = async (request) => {
         const url = new URL(request.url);
@@ -66,7 +70,7 @@ export class FakeS3 {
             const sent = request.headers.get("x-amz-checksum-sha256");
             if (sent !== null && sent !== (await checksum(bytes))) return error(400, "BadDigest", "The checksum doesn't match the bytes.");
             this.objects.set(key, { bytes, checksum: await checksum(bytes) });
-            return new Response(null);
+            return new Response(null, { headers: { ETag: `"${(await checksum(bytes)).slice(0, 8)}"` } });
         }
         const object = this.objects.get(key);
         if (request.method === "DELETE") {

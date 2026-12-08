@@ -1,13 +1,14 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AddModelVersionRequest, CreatedKey, Job, JobEvent, JobOffer, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, WorkerMessage } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, CreatedKey, Job, JobOffer, Json, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServedEvent, ServerMessage, UploadResponse, WorkerMessage } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import type { Clock } from "../src/board";
 import type { PoolObject } from "../src/pool-object";
 import type { FetchLike } from "../src/s3-store";
+import { FakeS3 } from "./fake-s3";
 
 export const adminKey = "test-admin-key";
 export const origin = "http://taiverns.test";
@@ -129,6 +130,44 @@ export async function useStoreFetch(poolId: string, fetch: FetchLike): Promise<v
     });
 }
 
+/** The buckets in memory connected as stores in this test, by endpoint. The Cloudflare Worker reaches a store with its own `fetch`, which goes to them. */
+const stores = new Map<string, FakeS3>();
+
+/** Connects a bucket in memory, of its own, as the user's pool's store, and returns it. */
+export async function connectStore(user: User): Promise<FakeS3> {
+    const fake = new FakeS3({ endpoint: `https://store-${stores.size + 1}.test`, bucket: "my-bucket", accessKeyId: "my-access-key-id", secretAccessKey: "my-secret-access-key", region: "auto" });
+    if (stores.size === 0) {
+        vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+            const request = new Request(input, init);
+            const store = stores.get(new URL(request.url).origin);
+            if (store === undefined) throw new TypeError(`No store at ${new URL(request.url).origin}.`);
+            return store.fetch(request);
+        });
+    }
+    stores.set(fake.credentials.endpoint, fake);
+    await useStoreFetch(user.pool.id, fake.fetch);
+    const { endpoint, bucket, accessKeyId, secretAccessKey, region } = fake.credentials;
+    await expectJson(201, "PUT", `/pools/${user.pool.id}/store`, user.key.secret, { endpoint, bucket, accessKeyId, secretAccessKey, region });
+    return fake;
+}
+
+/** Forgets the stores connected in a test, once it is over. */
+export function forgetStores(): void {
+    stores.clear();
+}
+
+/** Uploads the bytes to the user's pool, as a client would: asks for a plan, sends them to its store, and completes it. Returns their sha256. */
+export async function uploadTo(user: User, bytes: Uint8Array): Promise<string> {
+    const sha256 = await sha256Of(bytes);
+    const asked = await expectJson<UploadResponse>(200, "POST", `/pools/${user.pool.id}/files`, user.client.secret, { sha256, size: bytes.length });
+    if (asked.upload === null) return sha256;
+    const [part] = asked.upload.parts;
+    expect((await fetch(new Request(part!.url, { method: part!.method, headers: part!.headers, body: bytes }))).ok).toBe(true);
+    const completed = await exports.default.fetch(new Request(asked.upload.complete!.url, { method: "POST", headers: asked.upload.complete!.headers }));
+    expect(completed.status, await completed.clone().text()).toBe(201);
+    return sha256;
+}
+
 /** Runs the pool's alarm now, and says whether one was set. */
 export function runAlarm(poolId: string): Promise<boolean> {
     return runDurableObjectAlarm(poolObject(poolId));
@@ -177,7 +216,7 @@ export const machine: Machine = { gpus: [{ name: "a test GPU", backends: ["cuda"
 
 export const workerVersion = "0.1.0";
 
-export const record: RunRecord = { plugin: "test", pluginVersion: "1.2.0", workerVersion, model: null, seed: 42, parameters: { steps: 3 }, timings: { run: 1500 } };
+export const record: RunRecord = { plugin: "test", pluginVersion: "1.2.0", workerVersion, model: null, seed: 42, parameters: { steps: 3 }, timings: { run: 1500 }, transfer: null };
 
 /** A fake peon on the other end of `GET /pools/{pool}/workers/connect`. */
 export class TestWorker {
@@ -251,26 +290,43 @@ export class TestWorker {
     }
 }
 
-/** A quest giver following a job over `GET /pools/{pool}/jobs/{id}/events`. */
+/** A quest giver following a job over `GET /pools/{pool}/jobs/{id}/events`; with `serving`, serving its files too (`?serve=1`), which brings the worker's signals. */
 export class JobWatcher {
-    private readonly inbox: Inbox<JobEvent>;
+    private readonly inbox: Inbox<ServedEvent>;
 
     private constructor(socket: WebSocket) {
         this.inbox = new Inbox(socket);
     }
 
-    static async open(poolId: string, key: string, jobId: string): Promise<JobWatcher> {
-        return new JobWatcher(await openSocket(`/pools/${poolId}/jobs/${jobId}/events`, key));
+    static async open(poolId: string, key: string, jobId: string, serving = false): Promise<JobWatcher> {
+        return new JobWatcher(await openSocket(`/pools/${poolId}/jobs/${jobId}/events${serving ? "?serve=1" : ""}`, key));
     }
 
-    next(): Promise<JobEvent> {
+    next(): Promise<ServedEvent> {
         return this.inbox.next();
     }
 
-    async expect<T extends JobEvent["type"]>(type: T): Promise<Extract<JobEvent, { type: T }>> {
+    async expect<T extends ServedEvent["type"]>(type: T): Promise<Extract<ServedEvent, { type: T }>> {
         const event = await this.next();
         expect(event.type, JSON.stringify(event)).toBe(type);
-        return event as Extract<JobEvent, { type: T }>;
+        return event as Extract<ServedEvent, { type: T }>;
+    }
+
+    /** Sends a signal to the worker holding the job. */
+    signal(jobId: string, attempt: number, signal: Json): void {
+        this.inbox.socket.send(JSON.stringify({ type: "signal", jobId, attempt, signal }));
+    }
+
+    get unread(): readonly ServedEvent[] {
+        return this.inbox.unread;
+    }
+
+    get closed(): Promise<{ code: number; reason: string }> {
+        return this.inbox.closed;
+    }
+
+    close(): void {
+        this.inbox.socket.close(1000, "The test is done.");
     }
 }
 

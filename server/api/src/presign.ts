@@ -1,7 +1,7 @@
 // Presigned links to an S3-compatible bucket (DESIGN.md, "Files"): a link carries its own signature (AWS Signature
 // Version 4, in the query), so that the bytes of a big file go between the client and the bucket without passing through
 // the Cloudflare Worker. Signing needs the access key of the bucket a pool's owner connected (s3-store.ts); a pool with
-// none has its bytes streamed through the Cloudflare Worker instead (file-store.ts).
+// none holds no files (file-store.ts).
 
 const encoder = new TextEncoder();
 

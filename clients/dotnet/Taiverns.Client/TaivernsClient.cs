@@ -1,6 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+#if NET
+using Taiverns.Client.Transfer;
+#endif
 
 namespace Taiverns.Client;
 
@@ -11,10 +14,17 @@ public sealed record JobOptions(string? Model = null, Requirements? Requirements
 /// A quest giver: posts jobs to one pool (a tAIvern) with a client key of that pool, follows them, and collects their results.
 /// The core is untyped, a kind and its JSON; a kind's package of contracts puts typed jobs on top.
 /// </summary>
+/// <remarks>
+/// A job's files go directly between this client and the worker that runs it, on .NET 10 and up (DESIGN.md, "Files"): the
+/// client keeps a job's input files and follows the job until it ends, so keep it, and the files, until then. The loot
+/// arrives in <see cref="LootFolder"/>. The pool's store, when its owner connected one, takes the files only when no direct
+/// path can be made. On .NET Standard the files always go through the store, so the pool needs one for jobs with files.
+/// </remarks>
 public sealed class TaivernsClient : IDisposable
 {
     private readonly Api api;
     private readonly HttpClient? ownHttp;
+    private readonly CancellationTokenSource stopping = new();
 
     public TaivernsClient(Uri server, string pool, string key, HttpClient? http = null)
     {
@@ -24,20 +34,53 @@ public sealed class TaivernsClient : IDisposable
 
     public string Pool => api.Pool;
 
-    /// <summary>Posts a job: uploads <paramref name="files"/> that the pool lacks, then posts the kind with its input (any value that serializes to the kind's JSON).</summary>
+    /// <summary>Where the loot of this client's jobs arrives when it comes directly from the worker, by sha256: by default a folder in the system's temporary folder. <see cref="DownloadAsync"/> looks there first.</summary>
+    public DirectoryInfo LootFolder { get; init; } = new(Path.Combine(Path.GetTempPath(), "taiverns", "loot"));
+
+#if NET
+    /// <summary>How the client connects directly to a worker.</summary>
+    internal DirectOptions Direct { get; init; } = DirectOptions.Default;
+#endif
+
+    /// <summary>
+    /// Posts a job: the kind with its input (any value that serializes to the kind's JSON), and its input files. On .NET 10 and
+    /// up the files stay here, and go to the worker directly (see the remarks on <see cref="TaivernsClient"/>); on .NET Standard
+    /// they are uploaded to the pool's store first, unless it holds them already.
+    /// </summary>
     public async Task<PostedJob> PostAsync(string kind, object? input = null, IEnumerable<FileInfo>? files = null, JobOptions? options = null, CancellationToken cancellation = default)
     {
         var hashes = new List<string>();
-        foreach (var file in files ?? []) hashes.Add(await UploadAsync(file, cancellation));
-        return await PostUploadedAsync(kind, input, hashes, options, cancellation);
+        var inputs = new Dictionary<string, FileInfo>();
+        foreach (var file in files ?? [])
+        {
+#if NET
+            var sha256 = await Api.Sha256Async(file, cancellation);
+#else
+            var sha256 = await UploadAsync(file, cancellation);
+#endif
+            hashes.Add(sha256);
+            inputs[sha256] = file;
+        }
+        return await PostAsync(kind, input, hashes, inputs, options, cancellation);
     }
 
-    /// <summary>Posts a job whose input files the pool already holds, by sha256 (<see cref="UploadAsync"/>).</summary>
-    public async Task<PostedJob> PostUploadedAsync(string kind, object? input, IReadOnlyList<string> files, JobOptions? options = null, CancellationToken cancellation = default)
+    /// <summary>Posts a job whose input files the pool's store already holds, by sha256 (<see cref="UploadAsync"/>).</summary>
+    public Task<PostedJob> PostUploadedAsync(string kind, object? input, IReadOnlyList<string> files, JobOptions? options = null, CancellationToken cancellation = default) => PostAsync(kind, input, files, new Dictionary<string, FileInfo>(), options, cancellation);
+
+    private async Task<PostedJob> PostAsync(string kind, object? input, IReadOnlyList<string> files, IReadOnlyDictionary<string, FileInfo> inputs, JobOptions? options, CancellationToken cancellation)
     {
         options ??= new();
         var request = new PostJobRequest(kind, input is null ? null : JsonSerializer.SerializeToNode(input, input.GetType(), Wire.Json), files, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey);
-        return new PostedJob(this, await api.SendAsync<Job>(HttpMethod.Post, api.PoolPath("/jobs"), request, cancellation));
+        var job = await api.SendAsync<Job>(HttpMethod.Post, api.PoolPath("/jobs"), request, cancellation);
+#if NET
+        // Until the job ends, the client serves it: its input files, and its loot.
+        if (!job.Ended)
+        {
+            var server = new JobServer(api, job.Id, inputs, LootFolder, Direct);
+            _ = Task.Run(() => server.ServeAsync(stopping.Token), CancellationToken.None);
+        }
+#endif
+        return new PostedJob(this, job);
     }
 
     /// <summary>A job of this key's account, as the server holds it now.</summary>
@@ -48,11 +91,22 @@ public sealed class TaivernsClient : IDisposable
 
     public Task<Job> CancelAsync(string jobId, CancellationToken cancellation = default) => api.SendAsync<Job>(HttpMethod.Post, api.PoolPath($"/jobs/{Uri.EscapeDataString(jobId)}/cancel"), null, cancellation);
 
-    /// <summary>Uploads a file to the pool, unless it holds it already, and returns its sha256.</summary>
+    /// <summary>Uploads a file to the pool's store, unless it holds it already, and returns its sha256. A pool with no store refuses it (<c>noStore</c>).</summary>
     public Task<string> UploadAsync(FileInfo file, CancellationToken cancellation = default) => api.UploadAsync(file, cancellation);
 
-    /// <summary>Downloads a file the pool holds, such as a job's output, and checks its sha256.</summary>
-    public Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation = default) => api.DownloadAsync(sha256, destination, cancellation);
+    /// <summary>Downloads a file, such as a job's output: from the <see cref="LootFolder"/> if it arrived there directly, else from the pool's store; either way it checks its sha256.</summary>
+    public async Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation = default)
+    {
+        var arrived = new FileInfo(Path.Combine(LootFolder.FullName, sha256));
+        if (IsSha256(sha256) && arrived.Exists)
+        {
+            await Downloads.FetchAsync(arrived, sha256, destination, cancellation);
+            return;
+        }
+        await api.DownloadAsync(sha256, destination, cancellation);
+    }
+
+    private static bool IsSha256(string text) => text.Length == 64 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     // -----------------------------------------------------------------------------------------------------------------
     // The pool's models. Any key of the pool's members reads and adds them: an agent finds it needs a model and adds it.
@@ -84,8 +138,9 @@ public sealed class TaivernsClient : IDisposable
     }
 
     /// <summary>
-    /// Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its file store
-    /// (in parts when big), and adds the version. <paramref name="filesByRole"/> names them, such as { "diffusion": file }.
+    /// Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its store (in parts
+    /// when big), and adds the version. <paramref name="filesByRole"/> names them, such as { "diffusion": file }. The pool
+    /// needs a store for this: a model's files go there, for any worker to download.
     /// </summary>
     public async Task<ModelVersion> AddLocalModelAsync(string name, IReadOnlyDictionary<string, FileInfo> filesByRole, NewModelVersion version, Action<string>? log = null, CancellationToken cancellation = default)
     {
@@ -123,7 +178,12 @@ public sealed class TaivernsClient : IDisposable
         }
     }
 
-    public void Dispose() => ownHttp?.Dispose();
+    /// <summary>Stops serving the jobs this client posted, and lets go of its connections.</summary>
+    public void Dispose()
+    {
+        stopping.Cancel();
+        ownHttp?.Dispose();
+    }
 }
 
 /// <summary>A job this client posted or found: its id and the last state seen of it.</summary>

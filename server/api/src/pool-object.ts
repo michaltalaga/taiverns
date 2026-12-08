@@ -3,7 +3,7 @@
 // SQLite storage, the hibernating WebSockets and the alarm, and answers the Cloudflare Worker's calls for the file routes
 // and the directory's to close workers' connections.
 
-import type { JobEvent, ServerMessage, Sha256 } from "@taiverns/shared";
+import type { JobEvent, ServerMessage, Sha256, Signal } from "@taiverns/shared";
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
@@ -13,13 +13,15 @@ import { BoardError } from "./errors";
 import { handlePoolRequest, type WebSocketAcceptor } from "./pool-routes";
 import { type FetchLike, probeStore } from "./s3-store";
 import { SqliteBoardStore } from "./sqlite-board-store";
-import { parseWorkerMessage } from "./validate";
+import { parseServingMessage, parseWorkerMessage } from "./validate";
 
-type Attachment = { kind: "worker"; workerId: string; connectionId: string } | { kind: "watcher"; jobId: string };
+/** A worker's connection, or a quest giver's following a job; `serving` when it serves the job's files too (`?serve=1`). */
+type Attachment = { kind: "worker"; workerId: string; connectionId: string } | { kind: "watcher"; jobId: string; serving: boolean };
 
 const open = 1;
 const workerTag = (workerId: string) => `worker:${workerId}`;
 const watcherTag = (jobId: string) => `job:${jobId}`;
+const servingTag = (jobId: string) => `serving:${jobId}`;
 
 export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor {
     /** The board's clock. Tests swap it for one they move by hand. */
@@ -52,21 +54,32 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         return new Response(null, { status: 101, webSocket: client });
     }
 
-    async acceptWatcher(principal: Principal, jobId: string): Promise<Response> {
+    async acceptWatcher(principal: Principal, jobId: string, serving: boolean): Promise<Response> {
         const first = await this.board.firstEvent(principal, jobId);
         const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
-        this.ctx.acceptWebSocket(server, [watcherTag(jobId)]);
-        server.serializeAttachment({ kind: "watcher", jobId } satisfies Attachment);
+        this.ctx.acceptWebSocket(server, serving ? [watcherTag(jobId), servingTag(jobId)] : [watcherTag(jobId)]);
+        server.serializeAttachment({ kind: "watcher", jobId, serving } satisfies Attachment);
         server.send(JSON.stringify(first));
         if (first.type === "end") close(server, 1000, "The job ended.");
+        else if (serving) await this.board.clientServing(jobId);
         return new Response(null, { status: 101, webSocket: client });
     }
 
     override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
         const attachment = socket.deserializeAttachment() as Attachment;
-        if (attachment.kind !== "worker") return;
+        const text = typeof message === "string" ? message : new TextDecoder().decode(message);
+        if (attachment.kind === "watcher") {
+            // A client serving the job's files sends signals for its worker; one that doesn't parse is dropped, as is anything a mere watcher sends.
+            if (!attachment.serving) return;
+            try {
+                await this.board.signalFromClient(attachment.jobId, parseServingMessage(text));
+            } catch (error) {
+                if (!(error instanceof BoardError)) throw error;
+            }
+            return;
+        }
         try {
-            await this.board.workerMessage(attachment.workerId, attachment.connectionId, parseWorkerMessage(typeof message === "string" ? message : new TextDecoder().decode(message)));
+            await this.board.workerMessage(attachment.workerId, attachment.connectionId, parseWorkerMessage(text));
         } catch (error) {
             if (!(error instanceof BoardError)) throw error;
             socket.send(JSON.stringify({ type: "error", code: error.code, message: error.message } satisfies ServerMessage));
@@ -118,6 +131,8 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         const attachment = socket.deserializeAttachment() as Attachment;
         if (attachment.kind === "worker") await this.board.disconnectWorker(attachment.workerId, attachment.connectionId);
         close(socket, 1000, "Closed.");
+        // Closed first, so that it no longer counts among the job's serving sockets.
+        if (attachment.kind === "watcher" && attachment.serving) await this.board.clientGone(attachment.jobId);
     }
 }
 
@@ -150,6 +165,16 @@ class SocketConnections implements Connections {
         for (const socket of this.ctx.getWebSockets(watcherTag(jobId))) close(socket, 1000, "The job ended.");
     }
 
+    isServing(jobId: string): boolean {
+        return this.open(servingTag(jobId)).length > 0;
+    }
+
+    sendToServing(jobId: string, signal: Signal): boolean {
+        const sockets = this.open(servingTag(jobId));
+        for (const socket of sockets) send(socket, signal);
+        return sockets.length > 0;
+    }
+
     private open(tag: string): WebSocket[] {
         return this.ctx.getWebSockets(tag).filter((socket) => socket.readyState === open);
     }
@@ -168,7 +193,7 @@ class StorageAlarm implements AlarmScheduler {
     }
 }
 
-function send(socket: WebSocket, message: ServerMessage | JobEvent): void {
+function send(socket: WebSocket, message: ServerMessage | JobEvent | Signal): void {
     try {
         socket.send(JSON.stringify(message));
     } catch {

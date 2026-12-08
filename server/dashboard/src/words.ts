@@ -60,6 +60,8 @@ export function waitingReason(reason: WaitingReason, kind: string, needs: Requir
             return `Peons that run ${kind} are online, but none has ${requirements(needs) ?? "what it needs"}.`;
         case "busy":
             return "Waiting for a free peon.";
+        case "clientAway":
+            return "Its files are with its quest giver, which isn't online to hand them to a peon.";
     }
 }
 

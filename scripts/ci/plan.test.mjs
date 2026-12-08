@@ -35,8 +35,9 @@ test("the dashboard runs the dashboard alone", () => {
     assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx"])), ["dashboard"]);
 });
 
-test("the npm client runs the npm client alone", () => {
-    assert.deepEqual(running(planOf(["clients/npm/src/client.ts", "clients/npm/test/contract/jobs.test.ts", "clients/npm/package.json"])), ["client"]);
+test("the npm client runs itself and the .NET contract tests, which run a quest giver on it; its tests run the npm client alone", () => {
+    for (const file of ["clients/npm/src/client.ts", "clients/npm/package.json", "clients/npm/tsdown.config.ts"]) assert.deepEqual(running(planOf([file])), ["client", "contract"]);
+    assert.deepEqual(running(planOf(["clients/npm/test/contract/jobs.test.ts", "clients/npm/test/client.test.ts"])), ["client"]);
 });
 
 test(".NET's code runs .NET and the contract tests; each set of tests runs itself", () => {

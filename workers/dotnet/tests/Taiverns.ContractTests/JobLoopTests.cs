@@ -30,14 +30,34 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         return worker;
     }
 
-    private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name)
+    /// <summary>A user's pool, and a client of it. <paramref name="store"/>: with the server's bucket connected as its store.</summary>
+    private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name, bool store = false)
     {
         var user = await server.NewUserAsync($"{name}'s owner");
         var pool = await user.OpenPoolAsync(name);
+        if (store) await user.ConnectStoreAsync(pool);
         return (user, pool, await user.NewClientAsync(pool));
     }
 
-    /// <summary>A model of the pool for the test plugin, with one small made-up file uploaded to the pool's store.</summary>
+    private async Task<FileInfo> TempFileAsync(byte[] bytes)
+    {
+        var file = new FileInfo(Path.GetTempFileName());
+        await File.WriteAllBytesAsync(file.FullName, bytes, Cancellation);
+        return file;
+    }
+
+    /// <summary>The bytes of a file a client downloads, as it would a job's loot.</summary>
+    private async Task<byte[]> DownloadAsync(TaivernsClient client, string sha256)
+    {
+        var file = new FileInfo(Path.GetTempFileName());
+        await client.DownloadAsync(sha256, file, Cancellation);
+        return await File.ReadAllBytesAsync(file.FullName, Cancellation);
+    }
+
+    /// <summary>How the files of a job that went as it should went: directly within this machine, or through the store for a client that can't connect directly.</summary>
+    private static TransferRecord DirectOrStore { get; } = Server.ClientConnectsDirectly ? new(TransferPath.Local, TransferPath.Local) : new(TransferPath.Store, TransferPath.Store);
+
+    /// <summary>A model of the pool for the test plugin, with one small made-up file uploaded to the pool's store, which the pool must have.</summary>
     private async Task<ModelVersion> AddTestModelAsync(TaivernsClient client)
     {
         var weights = new FileInfo(Path.GetTempFileName());
@@ -50,7 +70,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_job_goes_to_the_worker_and_its_loot_comes_back()
     {
-        var (user, pool, client) = await NewPoolAsync("one job");
+        var (user, pool, client) = await NewPoolAsync("one job", store: true);
         var worker = await StartWorkerAsync(user, pool);
         var bytes = "an input picture, in bytes"u8.ToArray();
         var picture = new FileInfo(Path.GetTempFileName());
@@ -76,13 +96,86 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal(AttemptOutcome.Succeeded, attempt.Outcome);
         Assert.Equal((PluginNames.Of(worker.Plugin), worker.Plugin.Version, seed, ModelId(model)), (attempt.Record!.Plugin, attempt.Record.PluginVersion, attempt.Record.Seed, attempt.Record.Model!.Id));
         Assert.Equal(steps, attempt.Record.Parameters!["steps"]!.GetValue<int>());
+        Assert.Equal(DirectOrStore, attempt.Record.Transfer);
         Assert.Equal([ModelId(model)], worker.Plugin.Loaded);
+    }
+
+    [Fact]
+    public async Task A_jobs_files_go_directly_between_quest_giver_and_peon_with_no_store()
+    {
+        var (user, pool, client) = await NewPoolAsync("no store");
+        await StartWorkerAsync(user, pool);
+        var bytes = "an input picture that stays on this machine, but for the peon"u8.ToArray();
+        var picture = await TempFileAsync(bytes);
+        if (!Server.ClientConnectsDirectly)
+        {
+            // The .NET Standard client can only upload, and a pool with no store takes nothing.
+            var refused = await Assert.ThrowsAsync<TaivernsException>(() => client.PostAsync(TestPlugin.Kind, new { text = "direct" }, [picture], null, Cancellation));
+            Assert.Equal((HttpStatusCode.Conflict, "noStore"), (refused.Status, refused.Code));
+            return;
+        }
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = "direct" }, [picture], null, Cancellation);
+        var loot = Assert.Single((await job.ResultAsync(Cancellation)).Files);
+        using var elsewhere = await user.NewClientAsync(pool);
+        var notStored = await Assert.ThrowsAsync<TaivernsException>(() => elsewhere.DownloadAsync(loot, new FileInfo(Path.GetTempFileName()), Cancellation));
+
+        Assert.Equal(bytes, await DownloadAsync(client, loot));
+        Assert.Equal(new TransferRecord(TransferPath.Local, TransferPath.Local), Assert.Single(job.Job.Attempts).Record!.Transfer);
+        Assert.Equal(HttpStatusCode.NotFound, notStored.Status);
+    }
+
+    [Fact]
+    public async Task With_no_direct_path_a_jobs_files_go_through_the_store()
+    {
+        var (user, pool, client) = await NewPoolAsync("no direct path", store: true);
+        workers.Add(await user.StartWorkerWithNoDirectPathAsync(pool));
+        var bytes = "an input picture that goes the long way round"u8.ToArray();
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = "through the store" }, [await TempFileAsync(bytes)], null, Cancellation);
+        var loot = Assert.Single((await job.ResultAsync(Cancellation)).Files);
+
+        Assert.Equal(bytes, await DownloadAsync(client, loot));
+        Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Job.Attempts).Record!.Transfer);
+    }
+
+    [Fact]
+    public async Task With_no_direct_path_and_no_store_the_attempt_fails_to_be_tried_again()
+    {
+        // The .NET Standard client can't post files to a pool with no store at all (above).
+        if (!Server.ClientConnectsDirectly) return;
+        var (user, pool, client) = await NewPoolAsync("nowhere to go");
+        workers.Add(await user.StartWorkerWithNoDirectPathAsync(pool));
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = "stuck" }, [await TempFileAsync("an input picture with no way to go"u8.ToArray())], new JobOptions(MaxAttempts: 1), Cancellation);
+        var failure = await Assert.ThrowsAsync<JobFailedException>(() => job.ResultAsync(Cancellation));
+
+        var error = Assert.Single(failure.Job.Attempts).Error!;
+        Assert.Equal(("noDirectPath", true), (error.Code, error.Retryable));
+    }
+
+    [Fact]
+    public async Task The_loot_of_a_quest_giver_that_has_gone_waits_in_the_store()
+    {
+        var (user, pool, client) = await NewPoolAsync("gone", store: true);
+        var bytes = "an input picture left in the store"u8.ToArray();
+        var sha256 = await client.UploadAsync(await TempFileAsync(bytes), Cancellation);
+        var posted = await client.PostUploadedAsync(TestPlugin.Kind, new { text = "left behind" }, [sha256], null, Cancellation);
+        client.Dispose();
+        await StartWorkerAsync(user, pool);
+
+        using var later = await user.NewClientAsync(pool);
+        var job = await later.FindAsync(posted.Id, Cancellation);
+        var loot = Assert.Single((await job.ResultAsync(Cancellation)).Files);
+
+        Assert.Equal(bytes, await DownloadAsync(later, loot));
+        Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Job.Attempts).Record!.Transfer);
     }
 
     [Fact]
     public async Task A_worker_shows_the_job_in_hand_and_its_progress_then_how_it_ended()
     {
-        var (user, pool, client) = await NewPoolAsync("status");
+        var (user, pool, client) = await NewPoolAsync("status", store: true);
         var heard = new RecordingSink();
         var worker = await user.StartWorkerWithStatusAsync(heard, pool);
         workers.Add(worker);
@@ -141,7 +234,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_model_already_loaded_is_not_loaded_again()
     {
-        var (user, pool, client) = await NewPoolAsync("one model");
+        var (user, pool, client) = await NewPoolAsync("one model", store: true);
         var worker = await StartWorkerAsync(user, pool);
         var model = await AddTestModelAsync(client);
 
@@ -246,7 +339,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_key_cannot_reach_another_pools_jobs_or_files()
     {
-        var (user, pool, client) = await NewPoolAsync("kept to itself");
+        var (user, pool, client) = await NewPoolAsync("kept to itself", store: true);
         var (stranger, strangersPool, strangersClient) = await NewPoolAsync("the stranger's");
         var picture = new FileInfo(Path.GetTempFileName());
         await File.WriteAllBytesAsync(picture.FullName, "a private picture"u8.ToArray(), Cancellation);

@@ -46,7 +46,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "tsdown && node scripts/notices.mjs",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run --project unit",
@@ -58,6 +58,9 @@
     "@types/node": "26.6.11",
     "tsdown": "0.23.8",
     "typescript": "5.9.3",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "werift-dtls": "0.6.0",
+    "werift-ice": "0.2.3",
+    "werift-sctp": "0.0.11"
   }
 }

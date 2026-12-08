@@ -1,12 +1,12 @@
 // tAIverns' server: the Cloudflare Worker named taiverns. A pool's jobs, workers' connections, models and store go to
 // the pool's own Durable Object, once the directory has authorized the key for the pool; its files are served here, from
-// the pool's store; accounts and the managing of pools go to the directory. The dashboard's static files are served ahead
-// of all of it, by Cloudflare (wrangler.jsonc, "assets"), from server/dashboard's build.
+// the bucket its owner connected as its store; accounts and the managing of pools go to the directory. The dashboard's
+// static files are served ahead of all of it, by Cloudflare (wrangler.jsonc, "assets"), from server/dashboard's build.
 
 import { bearer, principalHeader } from "./auth";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
-import { BindingStore, type FileStore } from "./file-store";
+import type { FileStore } from "./file-store";
 import { handleFiles, uploadOverrides } from "./files";
 import type { PoolObject } from "./pool-object";
 import { S3Store } from "./s3-store";
@@ -23,7 +23,7 @@ export default {
         if (pools !== "pools" || poolId === undefined) return directory.fetch(request);
         const pool = env.POOLS.get(env.POOLS.idFromName(poolId));
 
-        if (collection === "files" && rest.length <= 2) return handleFiles(request, poolId, sha256 ?? null, rest, { store: storeOf(env, pool), directory, pool, overrides: uploadOverrides(env), now: () => new Date() });
+        if (collection === "files" && rest.length <= 1) return handleFiles(request, poolId, sha256 ?? null, rest, { store: storeOf(pool), directory, pool, overrides: uploadOverrides(env), now: () => new Date() });
 
         if (collection === "jobs" || collection === "workers" || collection === "board" || collection === "models" || collection === "store") {
             const authorization = await directory.authorize(bearer(request), poolId);
@@ -37,10 +37,10 @@ export default {
     },
 } satisfies ExportedHandler<Env>;
 
-/** The pool's store, asked of its board once, when first needed: the bucket its owner connected, or the server's own. */
-function storeOf(env: Env, pool: DurableObjectStub<PoolObject>): () => Promise<FileStore> {
-    let store: Promise<FileStore> | null = null;
-    return () => (store ??= pool.storeConfig().then((config) => (config === null ? new BindingStore(env.FILES) : new S3Store(config, (request) => fetch(request), () => new Date()))));
+/** The pool's store, asked of its board once, when first needed: the bucket its owner connected; null when it has none. */
+function storeOf(pool: DurableObjectStub<PoolObject>): () => Promise<FileStore | null> {
+    let store: Promise<FileStore | null> | null = null;
+    return () => (store ??= pool.storeConfig().then((config) => (config === null ? null : new S3Store(config, (request) => fetch(request), () => new Date()))));
 }
 
 /** The path's segments, decoded; null when one has a malformed %-escape. The Durable Objects decode the same path again, which then can't fail. */

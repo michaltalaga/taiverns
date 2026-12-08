@@ -37,7 +37,7 @@ export function StorageTab({ pool }: { pool: Pool }) {
             )}
             {store.data === null ? (
                 <>
-                    <Empty title="No bucket is connected.">For now, its files are kept in the server's own store.</Empty>
+                    <Empty title="No bucket is connected.">Its quests' files go directly between quest giver and peon, and aren't kept: their pictures can't be shown here, and a model's own files must come from a URL.</Empty>
                     <ConnectForm
                         pool={pool}
                         onConnected={async (made) => {
@@ -66,7 +66,7 @@ export function StorageTab({ pool }: { pool: Pool }) {
                             type="button"
                             class="button button-danger"
                             disabled={disconnect.busy}
-                            onClick={() => window.confirm(`Disconnect ${store.data!.bucket} from ${pool.name}? Its files stay in the bucket, but the tAIvern stops using them: new files go to the server's own store, and files it needs are uploaded again.`) && disconnect.run()}
+                            onClick={() => window.confirm(`Disconnect ${store.data!.bucket} from ${pool.name}? Its files stay in the bucket, but the tAIvern stops using them: its quests' files then go directly between quest giver and peon, and files it needs from a store are uploaded again once one is connected.`) && disconnect.run()}
                         >
                             Disconnect
                         </button>

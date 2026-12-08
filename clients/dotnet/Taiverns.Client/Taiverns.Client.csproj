@@ -16,11 +16,21 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Taiverns.Worker" />
+    <InternalsVisibleTo Include="Taiverns.Worker.Tests" />
+    <InternalsVisibleTo Include="Taiverns.ContractTests" />
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="System.Text.Json" Version="10.0.15" />
     <PackageReference Include="System.Net.Http.Json" Version="10.0.15" />
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
+    <!-- The direct transfer stands on Keryx, which is for net10.0 and up: .NET Standard has none, and files go through the store. -->
+    <Compile Remove="Transfer/**" />
+  </ItemGroup>
+  <!-- WebRTC's layers for the direct transfer, data only: ICE, DTLS and SCTP, without Keryx's media or SDP. -->
+  <ItemGroup Condition="'$(TargetFramework)' != 'netstandard2.0'">
+    <PackageReference Include="Proxeno.Keryx.Ice" Version="0.7.0" />
+    <PackageReference Include="Proxeno.Keryx.Dtls" Version="0.7.0" />
+    <PackageReference Include="Proxeno.Keryx.Sctp" Version="0.7.0" />
   </ItemGroup>
 </Project>

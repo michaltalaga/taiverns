@@ -25,11 +25,12 @@ export type ErrorCode =
     | "invalid" // 400: the request doesn't fit its type; the message names the field
     | "conflict" // 409: the job already ended in another way
     | "notLeased" // 409: the job (or this attempt of it) isn't leased to the calling worker any more; stop repeating the call
-    | "missingFiles" // 400: files named in the request aren't in the file store
+    | "missingFiles" // 400: files named in the request aren't in the pool's store
     | "hashMismatch" // 400: an upload's bytes don't have the sha256 it was named by
     | "tooLarge" // 413: a request or a file too big
     | "lengthRequired" // 411: an upload without a Content-Length
     | "storeUnreachable" // 400: a bucket being connected to a pool couldn't be written to and cleaned up; the message says what it answered
+    | "noStore" // 409: the call needs the pool's store, and its owner connected none: files then go directly between client and worker
     | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -246,7 +247,10 @@ export interface PostJobRequest {
     kind: string;
     /** The kind's own input. Default null. */
     input?: Json;
-    /** Input files, by sha256, uploaded to the pool beforehand. Default []. */
+    /**
+     * Input files, by sha256. A worker fetches each from the pool's store when the pool holds it, and otherwise directly
+     * from the client, which follows the job with `?serve=1` while it is open (DESIGN.md, "Files"). Default [].
+     */
     files?: Sha256[];
     /**
      * A model of the pool, by name: the server resolves it to the version the name points at now, or to version N when
@@ -279,7 +283,7 @@ export interface Progress {
 export interface JobResult {
     /** The kind's own output. */
     output: Json;
-    /** Output files, by sha256, uploaded to the pool before the job is reported done. */
+    /** Output files, by sha256: handed to the client directly, or uploaded to the pool's store, before the job is reported done. */
     files: Sha256[];
 }
 
@@ -305,6 +309,22 @@ export interface RunRecord {
     parameters: Json;
     /** Milliseconds by phase, such as { "load": 61000, "run": 120000 }. */
     timings: Record<string, number>;
+    /** How the attempt's files moved; null in records made before files moved directly. */
+    transfer: TransferRecord | null;
+}
+
+/**
+ * How files moved between a job's client and its worker (DESIGN.md, "Files"):
+ * - local: directly, the two on one network;
+ * - internet: directly, across the internet, each side's address found through STUN;
+ * - store: through the pool's store, which held them already, or because no direct path could be made.
+ */
+export type TransferPath = "local" | "internet" | "store";
+
+/** How an attempt's files moved: its input files, to the worker, and its output files, back. Null where none moved: there were none, or all were in the worker's cache. */
+export interface TransferRecord {
+    inputs: TransferPath | null;
+    outputs: TransferPath | null;
 }
 
 /** succeeded, failed (by its plugin), lost (its lease expired, or its worker came back free), timedOut, or cancelled. */
@@ -393,9 +413,10 @@ export interface JobSummary {
  * - noWorkers: no registered worker is connected to the pool;
  * - noPlugin: none of the connected workers has a plugin for the job's kind (the plugin its model version names, at that version or newer);
  * - requirements: some have the plugin, but none of their machines meets the job's requirements;
- * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken.
+ * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken;
+ * - clientAway: its input files are with its client, which isn't following the job with `?serve=1`, and the pool's store doesn't hold them.
  */
-export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy";
+export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy" | "clientAway";
 
 export interface Waiting {
     reason: WaitingReason;
@@ -479,6 +500,25 @@ export type JobEvent =
     | { type: "state"; job: Job }
     | { type: "progress"; jobId: string; attempt: number; progress: Progress }
     | { type: "end"; job: Job };
+
+// Direct transfer (DESIGN.md, "Files"). The client that posted a job follows it with `?serve=1` while it is open:
+// `GET /pools/{pool}/jobs/{id}/events?serve=1`, a WebSocket, with a client key of the job's account. That socket gets the
+// job's events, and carries signals both ways between the client and the worker holding the job's lease, with which the
+// two connect to each other and the files go between them. The server reads nothing of a signal: it passes it on, or
+// answers the worker `clientAway` when no client follows the job that way. It also tells the worker `clientAway` when the
+// last client serving its job goes, so that it stops waiting for an answer.
+
+/** A signal between a job's client and the worker holding its lease. What it says is theirs, at most 64 KB of JSON, and the server never reads it. */
+export interface Signal {
+    type: "signal";
+    jobId: string;
+    /** The attempt it belongs to: one for an attempt that isn't the job's current one is dropped. */
+    attempt: number;
+    signal: Json;
+}
+
+/** What a client following its job with `?serve=1` gets: the job's events, and the worker's signals. It sends signals back. */
+export type ServedEvent = JobEvent | Signal;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Workers (peons). A worker opens `GET /pools/{pool}/workers/connect`, a WebSocket, with its worker key, to each pool it
@@ -584,7 +624,7 @@ export interface DeclineMessage {
     attempt: number;
 }
 
-export type WorkerMessage = RegisterMessage | ReadyMessage | HeartbeatMessage | BusyMessage | DeclineMessage;
+export type WorkerMessage = RegisterMessage | ReadyMessage | HeartbeatMessage | BusyMessage | DeclineMessage | Signal;
 
 /** The model version a job runs with, as a worker gets it: the plugin it needs, and the files to fetch by hash. */
 export interface OfferedModel {
@@ -622,6 +662,10 @@ export type ServerMessage =
     | { type: "busyAck" }
     | { type: "declineAck" }
     | { type: "cancel"; jobId: string; attempt: number; reason: CancelReason }
+    /** A signal from the job's client, for the attempt the worker holds. */
+    | Signal
+    /** No client follows the job with `?serve=1`: a signal the worker sent for it went nowhere. */
+    | { type: "clientAway"; jobId: string; attempt: number }
     | { type: "error"; code: ErrorCode; message: string };
 
 /** `POST /pools/{pool}/jobs/{id}/done`, with the worker key. 200 with the job, also on a repeat; 409 notLeased when the attempt isn't the worker's any more. */
@@ -720,8 +764,8 @@ export interface SetCurrentVersionRequest {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Files, by sha256, held per pool (DESIGN.md, "Files"). A pool's files sit in the bucket its owner connected (PoolStore),
-// or, while it has none, in the server's own; a pool holds a file only once it was uploaded to that pool, and only that
+// Files, by sha256, held per pool (DESIGN.md, "Files"), in the bucket its owner connected (PoolStore); a pool with none
+// holds no files, and they go directly between client and worker. A pool holds a file only once it was uploaded to it, and only that
 // pool's keys can learn that it holds it or read it: `HEAD /pools/{pool}/files/{sha256}` and
 // `GET /pools/{pool}/files/{sha256}`. The GET takes a Range, to resume a download; with `?redirect=1` it may answer with
 // a redirect to a presigned link to the bucket instead of the bytes.

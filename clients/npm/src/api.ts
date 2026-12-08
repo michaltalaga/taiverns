@@ -33,6 +33,7 @@ export interface CallOptions {
 export interface WebSocketLike {
     binaryType: string;
     addEventListener(type: "open" | "close" | "error" | "message", listener: (event: { data?: unknown }) => void, options?: { once?: boolean }): void;
+    send(data: string): void;
     close(code?: number, reason?: string): void;
 }
 

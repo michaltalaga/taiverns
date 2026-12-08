@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TaivernsError } from "../../src/api";
 import { TaivernsClient } from "../../src/client";
 import { HuggingFace } from "../../src/hugging-face";
-import { type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
+import { closeClients, type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
 import { singleUploadMaxBytes } from "./server";
 
 let folder: string;
@@ -25,6 +25,7 @@ afterAll(async () => {
 
 afterEach(() => {
     for (const peon of peons.splice(0)) peon.stop();
+    closeClients();
 });
 
 /** A fake model file of made-up bytes, different for each name, on disk. */
@@ -41,7 +42,7 @@ const forTestPlugin = { plugin: testPlugin.name, kinds: [testKind] };
 
 describe("a model of local files", () => {
     it("goes up, in parts when big, and a job runs with its files", async () => {
-        const { user, pool, client } = await newPool("a model of our own");
+        const { user, pool, client } = await newPool("a model of our own", { store: true });
         const big = await fakeFile("diffusion weights", singleUploadMaxBytes + 1024 * 1024);
         const small = await fakeFile("vae weights", 4096);
         const heard: string[] = [];
@@ -64,7 +65,7 @@ describe("a model of local files", () => {
     });
 
     it("isn't added with a peon's key, which only runs what it is given", async () => {
-        const { user, pool } = await newPool("no models from peons");
+        const { user, pool } = await newPool("no models from peons", { store: true });
         const peonsKey = new TaivernsClient(serverUrl, pool, await user.newKey("worker", "a peon that may not add models"));
         const small = await fakeFile("weights a peon has", 1024);
 
@@ -77,7 +78,7 @@ describe("a model of local files", () => {
 
 describe("versions", () => {
     it("move the name, can be named in a job, and the name can be pointed back", async () => {
-        const { client } = await newPool("versions");
+        const { client } = await newPool("versions", { store: true });
         const first = await client.addLocalModel("my-image-model", { weights: (await fakeFile("first weights", 2048)).path }, forTestPlugin);
         const second = await client.addLocalModel("my-image-model", { weights: (await fakeFile("second weights", 2048)).path }, forTestPlugin);
 
@@ -95,7 +96,7 @@ describe("versions", () => {
     });
 
     it("added again as they are change nothing, so that an agent can repeat itself", async () => {
-        const { client } = await newPool("repeated");
+        const { client } = await newPool("repeated", { store: true });
         const weights = await fakeFile("the same weights", 2048);
 
         const first = await client.addLocalModel("my-image-model", { weights: weights.path }, forTestPlugin);

@@ -4,7 +4,7 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Signal, Waiting, WaitingReason, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { queuedShown, recentShown } from "@taiverns/shared";
 import { accountOf, type Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
@@ -22,7 +22,7 @@ export interface Clock {
 
 export const systemClock: Clock = { now: () => Date.now() };
 
-/** The board's open connections: each worker's, and those of quest givers following a job. */
+/** The board's open connections: each worker's, and those of quest givers following a job, some of them serving its files (`?serve=1`). */
 export interface Connections {
     isWorkerConnected(workerId: string): boolean;
     /** Sends to the worker's open connection; false when it has none. */
@@ -31,6 +31,10 @@ export interface Connections {
     hasWatchers(jobId: string): boolean;
     sendToWatchers(jobId: string, event: JobEvent): void;
     closeWatchers(jobId: string): void;
+    /** Whether a client follows the job with `?serve=1`. */
+    isServing(jobId: string): boolean;
+    /** Sends to the clients following the job with `?serve=1`; false when there are none. */
+    sendToServing(jobId: string, signal: Signal): boolean;
 }
 
 export interface AlarmScheduler {
@@ -74,8 +78,6 @@ export class Board {
             if (existing !== null) return { job: await this.view(existing), created: false };
         }
         const now = this.clock.now();
-        const missing = await this.store.missingFiles(request.files);
-        if (missing.length > 0) throw missingFiles(missing);
         const modelVersion = request.model === null ? null : await this.models.resolve(request.model);
         if (modelVersion !== null && !modelVersion.kinds.includes(request.kind)) throw new BoardError("invalid", `The model ${modelVersion.name}, version ${modelVersion.version}, is for ${modelVersion.kinds.join(", ")}, not ${request.kind}.`);
         const resolved = { model: modelVersion?.name ?? null, modelVersion, requirements: { ...modelVersion?.requirements, ...request.requirements } };
@@ -117,12 +119,14 @@ export class Board {
         const activeByWorker = new Map(active.map((job) => [job.workerId, job]));
         const versions = await this.models.allVersions();
         const statuses = workers.map((worker) => this.workerStatus(worker, activeByWorker.get(worker.id) ?? null, stats.get(worker.id) ?? null, versions)).sort(byActivity);
+        const shown = queued.slice(0, queuedShown);
+        const away = await this.waitingForClient(shown);
         return {
             counts: { queued: 0, leased: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, ...counts },
             lastDay: { succeeded: lastDay.succeeded ?? 0, failed: lastDay.failed ?? 0, cancelled: lastDay.cancelled ?? 0 },
             workers: statuses,
             active: active.map((job) => summary(job, null)),
-            queued: queued.slice(0, queuedShown).map((job, index) => summary(job, { reason: waitingReason(connected, job), position: index + 1 })),
+            queued: shown.map((job, index) => summary(job, { reason: reasonOf(connected, away, job), position: index + 1 })),
             recent: (await this.store.listJobs({ states: endedStates, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
         };
     }
@@ -145,7 +149,22 @@ export class Board {
     private async waitingOf(): Promise<Map<string, Waiting>> {
         const connected = (await this.store.listWorkers()).filter((worker) => this.isConnected(worker));
         const queued = (await this.store.listQueuedJobs()).sort(lineOrder);
-        return new Map(queued.map((job, index) => [job.id, { reason: waitingReason(connected, job), position: index + 1 }]));
+        const away = await this.waitingForClient(queued);
+        return new Map(queued.map((job, index) => [job.id, { reason: reasonOf(connected, away, job), position: index + 1 }]));
+    }
+
+    /**
+     * The jobs that can't go to a worker yet for want of their client: they have input files the pool's store doesn't
+     * hold, which only their client has, and no client follows them with `?serve=1` to hand them over.
+     */
+    private async waitingForClient(jobs: readonly JobRow[]): Promise<Set<JobRow>> {
+        const away = new Set<JobRow>();
+        const hasStore = (await this.store.getStoreConfig()) !== null;
+        for (const job of jobs) {
+            if (job.files.length === 0 || this.connections.isServing(job.id)) continue;
+            if (!hasStore || (await this.store.missingFiles(job.files)).length > 0) away.add(job);
+        }
+        return away;
     }
 
     private workerStatus(worker: WorkerRow, job: JobRow | null, stats: WorkerStatsRow | null, versions: readonly ModelVersionRow[]): WorkerStatus {
@@ -172,12 +191,14 @@ export class Board {
     // -----------------------------------------------------------------------------------------------------------------
     // Jobs, for workers. Both reports are idempotent: a worker repeats them until they are accepted.
 
+    /** Output files go to the client directly, or to the pool's store, before the job is reported done: the record says which, and the pool must hold those it says went to the store. */
     async done(workerId: string, jobId: string, attempt: number, result: JobResult, record: RunRecord): Promise<Job> {
         const { job, current } = await this.reportedAttempt(workerId, jobId, attempt);
         if (current.outcome === "succeeded") return this.view(job);
         if (current.outcome !== null) throw notLeased(job, attempt, current.outcome);
-        const missing = await this.store.missingFiles(result.files);
-        if (missing.length > 0) throw missingFiles(missing);
+        const direct = record.transfer?.outputs === "local" || record.transfer?.outputs === "internet";
+        const missing = direct ? [] : await this.store.missingFiles(result.files);
+        if (missing.length > 0) throw new BoardError("missingFiles", `Upload these files to the pool's store first, or hand them to the client directly and say so in the record's transfer: ${missing.join(", ")}.`);
         await this.endAttempt(job, "succeeded", null, record);
         return this.view(await this.finish(job, "succeeded", result, null));
     }
@@ -225,7 +246,40 @@ export class Board {
                 return this.busy(worker);
             case "decline":
                 return this.decline(worker, message.jobId, message.attempt);
+            case "signal":
+                return this.signalFromWorker(worker, message);
         }
+    }
+
+    /** A worker's signal goes to the clients following the job with `?serve=1`; the worker hears `clientAway` when there are none. */
+    private async signalFromWorker(worker: WorkerRow, signal: Signal): Promise<void> {
+        const job = await this.store.getJob(signal.jobId);
+        if (job === null || job.workerId !== worker.id || job.attempts !== signal.attempt) {
+            this.send(worker.id, { type: "error", code: "notLeased", message: `Attempt ${signal.attempt} of job ${signal.jobId} isn't this worker's: its signal went nowhere.` });
+            return;
+        }
+        if (!this.connections.sendToServing(job.id, signal)) this.send(worker.id, { type: "clientAway", jobId: job.id, attempt: signal.attempt });
+    }
+
+    /** A client's signal, from its socket following the job with `?serve=1`, goes to the worker holding the attempt it names. One for another attempt, or a job no worker holds, is dropped: the worker that sent what it answers has gone. */
+    async signalFromClient(jobId: string, signal: Signal): Promise<void> {
+        const job = await this.store.getJob(jobId);
+        if (job === null || signal.jobId !== jobId || job.workerId === null || job.attempts !== signal.attempt) return;
+        this.connections.sendToWorker(job.workerId, signal);
+    }
+
+    /** The last client serving the job has gone: the worker holding it hears `clientAway`, so that it stops waiting for an answer. */
+    async clientGone(jobId: string): Promise<void> {
+        if (this.connections.isServing(jobId)) return;
+        const job = await this.store.getJob(jobId);
+        if (job?.workerId == null || (job.state !== "leased" && job.state !== "running")) return;
+        this.send(job.workerId, { type: "clientAway", jobId, attempt: job.attempts });
+    }
+
+    /** A client follows the job with `?serve=1` now: if the job waited for it, it can go to a worker. */
+    async clientServing(jobId: string): Promise<void> {
+        const job = await this.store.getJob(jobId);
+        if (job?.state === "queued") await this.dispatch();
     }
 
     /** Closes workers' connections, when their key was revoked or their account left the pool. */
@@ -318,7 +372,7 @@ export class Board {
     // -----------------------------------------------------------------------------------------------------------------
     // The pool's store, files the pool holds, and upload links, which the Cloudflare Worker checks before it takes bytes
 
-    /** The bucket the pool's owner connected; null while it has none, and its files are in the server's own. */
+    /** The bucket the pool's owner connected; null while it has none, and holds no files. */
     async storeConfig(): Promise<StoreConfigRow | null> {
         return this.store.getStoreConfig();
     }
@@ -338,6 +392,7 @@ export class Board {
         return store;
     }
 
+    /** Whether the file was uploaded to the pool. One its store lacks, as after its owner connected another, or none, is found missing when read. */
     async holdsFile(sha256: Sha256): Promise<boolean> {
         return (await this.store.missingFiles([sha256])).length === 0;
     }
@@ -375,7 +430,9 @@ export class Board {
     private async dispatch(): Promise<Set<string>> {
         const workers = (await this.store.listReadyWorkers()).filter((worker) => this.connections.isWorkerConnected(worker.id));
         if (workers.length === 0) return new Set();
-        const offers = assign(workers, await this.store.listQueuedJobs());
+        const queued = await this.store.listQueuedJobs();
+        const away = await this.waitingForClient(queued);
+        const offers = assign(workers, queued.filter((job) => !away.has(job)));
         for (const { worker, job } of offers) await this.lease(job, worker);
         if (offers.length > 0) await this.alarm.wakeAt(await this.store.nextDue(), false);
         return new Set(offers.map((offer) => offer.worker.id));
@@ -469,8 +526,9 @@ export class Board {
     }
 }
 
-function missingFiles(missing: Sha256[]): BoardError {
-    return new BoardError("missingFiles", `Upload these files to the pool first: ${missing.join(", ")}.`);
+/** Why a queued job waits: for its client, or for a worker that can run it. */
+function reasonOf(connected: readonly WorkerRow[], away: ReadonlySet<JobRow>, job: JobRow): WaitingReason {
+    return away.has(job) ? "clientAway" : waitingReason(connected, job);
 }
 
 function notLeased(job: JobRow, attempt: number, outcome: AttemptOutcome): BoardError {

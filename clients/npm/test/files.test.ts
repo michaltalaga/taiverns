@@ -88,14 +88,6 @@ describe("uploads", () => {
         expect(completed.parts).toEqual(parts.map((request, index) => ({ partNumber: index + 1, etag: etagOfPart(request.url) })));
     });
 
-    it("takes a part's ETag from the server's JSON when no header shows it", async () => {
-        const asked = planOf(10, 10, true);
-        const { fetch, seen } = serving(asked, (request) => json({ etag: etagOfPart(request.url) }));
-
-        await uploadFile(apiWith(fetch), new Blob([bytesOf(10)]), "x");
-
-        expect((JSON.parse(new TextDecoder().decode(seen.at(-1)!.body)) as CompleteUploadRequest).parts).toEqual([{ partNumber: 1, etag: etagOfPart(new URL(asked.upload!.parts[0]!.url)) }]);
-    });
 
     it("ends a plan with no call to complete it at its one request, which needs no ETag", async () => {
         const { fetch, seen } = serving(planOf(10, 10, false), () => json({}, 201));

@@ -7,7 +7,7 @@ import type { Progress } from "@taiverns/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { JobFailedError, TaivernsError } from "../../src/api";
 import { TaivernsClient } from "../../src/client";
-import { type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
+import { closeClients, type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
 
 let folder: string;
 const peons: Peon[] = [];
@@ -22,6 +22,7 @@ afterAll(async () => {
 
 afterEach(() => {
     for (const peon of peons.splice(0)) peon.stop();
+    closeClients();
 });
 
 const started = (peon: Peon) => (peons.push(peon), peon);
@@ -51,6 +52,33 @@ describe("a job", () => {
         expect(new Uint8Array(await readFile(output))).toEqual(bytes);
         expect(await client.readFile(result.files[0]!)).toEqual(bytes);
         expect(job.job.attempts.map((attempt) => [attempt.outcome, attempt.record?.plugin, attempt.record?.seed])).toEqual([["succeeded", testPlugin.name, input.seed]]);
+        // With no store, the file and the loot went directly between client and peon, both on this machine.
+        expect(job.job.attempts[0]!.record?.transfer).toEqual({ inputs: "local", outputs: "local" });
+        const elsewhere = await user.newClient(pool);
+        expect(await elsewhere.readFile(result.files[0]!).catch((error: unknown) => (error as TaivernsError).status)).toBe(404);
+    });
+
+    it("with no direct path goes through the pool's store, file and loot", async () => {
+        const { user, pool, client } = await newPool("no direct path", { store: true });
+        started(await user.startPeon(pool, { direct: false }));
+        const bytes = new TextEncoder().encode("an input picture that goes the long way round");
+
+        const job = await client.post(testKind, { text: "through the store" }, { files: [bytes] });
+        const result = await job.result();
+
+        expect(await client.readFile(result.files[0]!)).toEqual(bytes);
+        expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
+    });
+
+    it("with no direct path and no store fails, to be tried again", async () => {
+        const { user, pool, client } = await newPool("nowhere to go");
+        started(await user.startPeon(pool, { direct: false }));
+
+        const job = await client.post(testKind, { text: "stuck" }, { files: [new TextEncoder().encode("an input picture with no way to go")], maxAttempts: 1 });
+        const failure = await job.result().catch((error: unknown) => error);
+
+        expect(failure).toBeInstanceOf(JobFailedError);
+        expect(job.job.attempts.map((attempt) => [attempt.error?.code, attempt.error?.retryable])).toEqual([["noDirectPath", true]]);
     });
 
     it("that fails in its plugin throws the error the plugin raised", async () => {
@@ -106,7 +134,7 @@ describe("a job", () => {
 
 describe("keys", () => {
     it("can't reach another pool's jobs or files, and the server says so", async () => {
-        const { client } = await newPool("kept to itself");
+        const { client } = await newPool("kept to itself", { store: true });
         const { user: stranger, pool: strangersPool, client: strangersClient } = await newPool("the stranger's");
         const sha256 = await client.upload(new TextEncoder().encode("a private picture"));
         const job = await client.postUploaded(testKind, { text: "private" }, [sha256]);

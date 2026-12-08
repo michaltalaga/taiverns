@@ -104,8 +104,8 @@ export interface UploadRow {
     size: number;
     accountId: string | null;
     expiresAt: number;
-    /** How the bytes go: in one request through the Cloudflare Worker, which adds the file as it stores it; in one request straight to the store, presigned; or in parts. The last two end with a call to complete. */
-    method: "single" | "presigned" | "multipart";
+    /** How the bytes go to the store: in one request, presigned, or in parts. Both end with a call to complete. */
+    method: "presigned" | "multipart";
     /** Where the bytes go in the pool's store. */
     objectKey: string;
     /** The store's id for a multipart upload. */
