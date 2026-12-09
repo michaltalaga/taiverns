@@ -201,7 +201,7 @@ Each was met in practice before tAIverns was thought of:
     - **Open:** whether gold and XP count across tAIverns or in each one (DESIGN.md, open questions). Whether a tAIvern can keep a model to itself was open too, until decision 27 gave every tAIvern only its own.
 23. **The dashboard comes before the worker and the client**, as part of finishing the server's side. It was step 6 of the plan, after the first projects had moved over.
     - **Why:** the maintainer wants the server finished first, with a friendly dashboard that makes clear what is going on: a tAIvern, its peons, what waits and why. In their words: "dashboards first, so make it user-friendly".
-    - **Accounts from the start, signing in later:** "consider there will be users that log in, so you have to have an account. But don't implement the logging in." The dashboard opens as a user (an account), never as a bare tAIvern. Until users sign in, it opens with the user's account key, which the browser keeps. One module, `session.ts`, holds it, so signing in replaces only that. How users sign in is open (DESIGN.md, open questions). Cloudflare Access, which DESIGN.md had in front of the dashboard, is one way, but it needs the maintainer's Cloudflare account for every user.
+    - **Accounts from the start, signing in later:** "consider there will be users that log in, so you have to have an account. But don't implement the logging in." The dashboard opens as a user (an account), never as a bare tAIvern. Until users sign in, it opens with the user's account key, which the browser keeps. One module, `session.ts`, holds it, so signing in replaces only that. How users sign in was left open; decision 45 settled a first way, an email with an account key as the password. Cloudflare Access, which DESIGN.md had in front of the dashboard, is one way, but it needs the maintainer's Cloudflare account for every user.
     - **What came with it:**
       - **Reads for users:**
         - an account key reads its tAIverns' boards, pages of their quests and any of their quests;
@@ -499,17 +499,26 @@ Each was met in practice before tAIverns was thought of:
       - handing a deleted owner's tAIverns to another user: a tAIvern would stay connected to the old owner's bucket, with their key (decision 36);
       - admins alone deleting users, with a user deleting their own account left for signing in: the maintainer chose to let users delete their own too.
     - **Costs accepted:** a deleted user's data stays on the server, and others' tAIverns go on listing them as members until their owners remove them. Erasing a user for good is open (DESIGN.md, open questions).
-45. **Admin is a user's role, not a kind of key: an admin is a user, who owns tAIverns, keys and peons like anyone else** (DESIGN.md, "The API"). The maintainer settled that users have roles and that an admin is one of them; the details below follow from it.
-    - **Each user has one role,** `user` or `admin`, which an admin sets. An admin's own account key acts for their account, as any user's does, and also does what an admin does: makes users and sets their roles, and does what an owner can in every tAIvern. Opening a tAIvern, an admin owns it unless they name another user.
-    - **Only the account key carries it.** An admin's quest givers' and peons' keys stay a user's: a project's key or a machine's reaches no further because its owner is an admin.
-    - **The admin key stays,** the Cloudflare Worker's secret `ADMIN_KEY`, which belongs to no user: it is how a new server gets its first admin, and a way back in. A tAIvern it opens names its owner.
-    - **It replaces** admin as a role of keys: the admin key, and admin keys made in accounts, which acted for no account. An admin owned nothing and had no keys or peons of their own, so owning a tAIvern took a second, ordinary user. A key made with the admin role before this became its account's key, and its user an admin.
-    - **A deleted admin is deleted like any user** (decision 44): their key stops working, and another admin, or the admin key, restores them.
-    - **Why:** whoever runs a server uses it too. One person is one user, with one key to open the dashboard, rather than an overseer apart from the users.
+45. **Users sign in with their email and a password, an admin is a user with the admin role, and the first admin is whoever sets a new server up** (DESIGN.md, "The API"). The maintainer asked for "normal users with roles", as in any other app: an admin shown in the list of users, users with emails, and signing in with an email and a password. The details below follow from that.
+    - **Each user has a name, an email and one role,** `user` or `admin`. The email is theirs alone, kept in lower case, and is what they sign in with. An admin sets roles, and an admin or the user changes their name and email.
+    - **The password is one of the user's account keys.** In the maintainer's words, "user key is essentially password": signing in (`POST /sign-in`) checks that the key is an account key of the user with that email, and the dashboard then calls with it, as before. A user made by an admin gets their first account key, shown once, to be given to them; a user makes a new one on their Keys page to change it, and revokes the old.
+    - **An admin's account key also does what an admin does:** makes users and sets their roles, and does what an owner can in every tAIvern. Opening a tAIvern, an admin owns it unless they name another user. An admin's quest givers' and peons' keys stay a user's: a project's key or a machine's reaches no further because its owner is an admin.
+    - **The first admin is whoever sets a new server up** (`POST /setup`), with a name and an email, and gets their password then: "whoever types the email first gets to be the admin". It is open while no admin can sign in (none who isn't deleted, with an email and an account key not revoked), and the server refuses whatever would leave none: making the last such admin a user, deleting them, or revoking their last account key. Otherwise anyone could set the server up again.
+    - **A deleted admin is deleted like any user** (decision 44), and another admin restores them.
+    - **It replaces** the admin key, the Cloudflare Worker's secret `ADMIN_KEY`, which belonged to no user, and signing in with a key alone. Before that, admin was a role of keys, and admin keys made in accounts acted for no account.
+      - Signing in with the admin key, the maintainer still couldn't open a tAIvern of their own: it owned nothing, and making themselves a second user, an admin, and signing in again with that user's key was a step too many.
+      - From an older directory: a key made with the admin role became its account's account key, and its user an admin. Users made before emails have none, and sign in once an admin gives them one; a server whose admins have no email waits to be set up.
+    - **Why:** whoever runs a server uses it too. One person is one user, who signs in the way every other app has them do, rather than an overseer apart from the users with a key of the server's.
     - **Weighed:**
-      - the admin key as a user itself, made on first use: everyone who holds the secret would share that one user;
+      - the admin key kept, as the account key of an admin user made on its first use: still a secret to set on every server, for what setting the server up does, and the maintainer chose to drop it;
+      - an `ADMIN_EMAIL` secret naming the first admin: one more secret to set before anyone signs in; the maintainer chose whoever comes first;
+      - passwords users choose: the server finds a key by a fast hash of its secret, which suits only long random keys, and two users choosing one password would collide. A chosen password needs a slow hash and sessions of its own, which are left for later (DESIGN.md, open questions);
       - an admin key made in an admin's account, beside their account key: two keys for one person, and every check would ask both what the key is and whose it is;
       - a set of roles, for roles to come: one role covers user and admin, and a set can replace it when a role comes that isn't a step up from another.
+    - **Costs accepted:**
+      - a new server can be set up by whoever finds it first, so its owner sets it up as soon as it is deployed;
+      - the password is a long key, which a browser or a password manager keeps rather than a person remembering it;
+      - the dashboard sends it with every call, as it did the key, and the server doesn't limit wrong guesses, which a random key of that length makes hopeless anyway.
 
 ## Research: what exists (December 2026)
 

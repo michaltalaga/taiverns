@@ -2,26 +2,29 @@
 // over the WebSocket, gets offered the job, sends a heartbeat, reports it done, and reads the result. It also connects
 // a bucket as the pool's store, uploads an input and an output file by hash to it, and follows the job as its quest giver.
 //
-//   npx wrangler dev                          (in server/api/, with ADMIN_KEY=… in server/api/.dev.vars)
+//   npx wrangler dev                          (in server/api/)
 //   npm run walkthrough -w @taiverns/server   (from the repository's root)
 //
-// TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY (default: the one in server/api/.dev.vars) say where and how.
+// TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets a fresh server
+// up), say where and how.
 // The bucket is S3's API in memory (server/api/test/fake-s3-server.mjs), which the script starts on 127.0.0.1 and stops
 // when it ends: the server must reach it there, as one under `wrangler dev` on the same machine does.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const server = process.env.TAIVERNS_URL ?? "http://localhost:8787";
-const adminKey = process.env.ADMIN_KEY ?? devVar("ADMIN_KEY");
+const adminKey = process.env.ADMIN_KEY ?? (await setUp());
 
-function devVar(name) {
-    const text = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8");
-    const line = text.split(/\r?\n/).find((candidate) => candidate.startsWith(`${name}=`));
-    if (line === undefined) throw new Error(`Set ${name}, or put ${name}=… in server/api/.dev.vars.`);
-    return line.slice(name.length + 1).trim();
+/** Sets a fresh server up, as its first admin does, and gives that admin's account key, which is their password. */
+async function setUp() {
+    const response = await fetch(`${server}/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Admin", email: "admin@example.test" }) });
+    if (response.status === 409) throw new Error("The server is set up already: set ADMIN_KEY to an admin's account key.");
+    if (!response.ok) throw new Error(`POST /setup: ${response.status} ${await response.text()}`);
+    const { key } = await response.json();
+    console.log(`Set the server up: sign in as admin@example.test, with the password ${key.secret}`);
+    return key.secret;
 }
 
 function step(text) {
@@ -95,7 +98,7 @@ async function expectMessage(connection, type) {
 }
 
 step(`An admin makes a user's account and its own key (${server})`);
-const account = await call("POST", "/accounts", adminKey, { name: "walk-through user" });
+const account = await call("POST", "/accounts", adminKey, { name: "walk-through user", email: `walk-through-${crypto.randomUUID().slice(0, 8)}@example.test` });
 const own = await call("POST", `/accounts/${account.id}/keys`, adminKey, { role: "account", name: "walk-through user's own key" });
 console.log(`account ${account.id}, its own key ${own.id}`);
 
@@ -162,7 +165,7 @@ const downloaded = await fetch(`${server}${pool}/files/${result.result.files[0]}
 console.log(`output file: ${JSON.stringify(await downloaded.text())}`);
 
 step("Another user's key can't see the pool's job");
-const stranger = await call("POST", "/accounts", adminKey, { name: "walk-through stranger" });
+const stranger = await call("POST", "/accounts", adminKey, { name: "walk-through stranger", email: `stranger-${crypto.randomUUID().slice(0, 8)}@example.test` });
 const strangerOwn = await call("POST", `/accounts/${stranger.id}/keys`, adminKey, { role: "account", name: "the stranger's own key" });
 const hidden = await fetch(`${server}${pool}/jobs/${posted.id}`, { headers: { Authorization: `Bearer ${strangerOwn.secret}` } });
 console.log(`GET ${pool}/jobs/${posted.id} with the stranger's key: ${hidden.status}`);

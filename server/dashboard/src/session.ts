@@ -1,6 +1,5 @@
-// Who is using the dashboard. Users will sign in one day (DESIGN.md, open questions); until then the user pastes
-// an account key, which this browser keeps. Signing in will replace what is kept here, not the calls that use it:
-// everything else asks this module for the Authorization header.
+// Who is using the dashboard: the password a user signed in with, which is one of their account keys (CONTEXT.md,
+// decision 45), kept by this browser. Everything else asks this module for the Authorization header.
 
 const storageKey = "taiverns.key";
 

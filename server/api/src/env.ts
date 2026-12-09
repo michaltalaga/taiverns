@@ -8,8 +8,6 @@ export interface Env {
     /** The directory: one object, named "directory". */
     DIRECTORY: DurableObjectNamespace<DirectoryObject>;
 
-    /** The admin key: a Cloudflare Worker secret (`wrangler secret put ADMIN_KEY`), or `.dev.vars` under `wrangler dev`. */
-    ADMIN_KEY?: string;
     /** How long a lease lasts without a heartbeat, in seconds. Default 60. */
     LEASE_SECONDS?: string;
     /** A file up to this many bytes is uploaded to a pool's store in one request; a bigger one in parts. Default 5 GiB. */

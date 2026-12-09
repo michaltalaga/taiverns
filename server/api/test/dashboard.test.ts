@@ -12,7 +12,8 @@ describe("the dashboard's reads", () => {
         const me = await expectJson<Me>(200, "GET", "/me", user.key.secret);
         expect([me.role, me.admin, me.account, me.key?.id, me.key?.role, me.pools]).toEqual(["account", false, user.account, user.key.id, "account", [user.pool.id]]);
         expect((await expectJson<Me>(200, "GET", "/me", user.worker.secret)).key?.id).toBe(user.worker.id);
-        expect(await expectJson<Me>(200, "GET", "/me", adminKey)).toEqual({ role: "admin", admin: true, account: null, key: null, pools: [] });
+        const admin = await expectJson<Me>(200, "GET", "/me", adminKey);
+        expect([admin.role, admin.admin, admin.account.role, admin.key.role, admin.pools]).toEqual(["account", true, "admin", "account", []]);
         expect((await call("GET", "/me", null)).status).toBe(401);
     });
 

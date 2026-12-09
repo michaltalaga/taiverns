@@ -1,33 +1,27 @@
 // The directory: accounts and their keys, the pools (tAIverns) and who belongs to which (CONTEXT.md, decision 22).
 // Every call that reaches a pool is first authorized here. Like the board, it knows nothing of Cloudflare.
 
-import type { Account, ApprovePairingRequest, CreateAccountRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, SetAccountRoleRequest, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
+import type { Account, ApprovePairingRequest, CreateAccountRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, Role, SetAccountRoleRequest, SetupRequest, SetupResponse, SetupStatus, SignInRequest, UpdateAccountRequest, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
 import { joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
-import { accountOf, allow, allowAdmin, type Principal } from "./auth";
+import { allow, allowAdmin, type Principal } from "./auth";
 import type { Clock } from "./board";
 import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolRow } from "./directory-store";
 import { BoardError } from "./errors";
-import { newSecret, sameSecret, sha256Hex } from "./secrets";
+import { newSecret, sha256Hex } from "./secrets";
 
 /** Reaches the pools' boards, to drop the connections of workers that may no longer serve them. */
 export interface PoolBoards {
     closeWorkers(poolId: string, workerIds: string[], reason: string): Promise<void>;
 }
 
-export interface DirectorySettings {
-    /** The admin key, from the Cloudflare Worker's secret ADMIN_KEY; null when none is set. */
-    adminKey: string | null;
-}
-
 export type Authorization = { principal: Principal; refusal: null } | { principal: null; refusal: { code: ErrorCode; message: string } };
 
 export class Directory {
-    constructor(private readonly store: DirectoryStore, private readonly clock: Clock, private readonly boards: PoolBoards, private readonly settings: DirectorySettings) {}
+    constructor(private readonly store: DirectoryStore, private readonly clock: Clock, private readonly boards: PoolBoards) {}
 
     /** Who a key is. A user's admin role goes with their account key alone: their quest givers and peons are a user's. */
     async authenticate(secret: string | null): Promise<Principal | null> {
         if (secret === null) return null;
-        if (this.settings.adminKey !== null && (await sameSecret(secret, this.settings.adminKey))) return { role: "admin", accountId: null, keyId: null, admin: true };
         const key = await this.store.getKeyByHash(await sha256Hex(secret));
         if (key === null || key.revokedAt !== null) return null;
         const account = await this.store.getAccount(key.accountId);
@@ -48,8 +42,8 @@ export class Directory {
         if (pool === null) return notFound;
         if (principal.admin) return { principal: { ...principal, ownsPool: principal.accountId === pool.ownerAccountId }, refusal: null };
         if (await this.closed(pool)) return notFound;
-        if (principal.accountId === null || (await this.store.getMember(poolId, principal.accountId)) === null) return notFound;
-        if (principal.role === "client" && (await this.store.getKey(principal.keyId!))?.poolId !== poolId) return refuse("forbidden", "This client key posts to another pool.");
+        if ((await this.store.getMember(poolId, principal.accountId)) === null) return notFound;
+        if (principal.role === "client" && (await this.store.getKey(principal.keyId))?.poolId !== poolId) return refuse("forbidden", "This client key posts to another pool.");
         return { principal: { ...principal, ownsPool: principal.accountId === pool.ownerAccountId }, refusal: null };
     }
 
@@ -63,7 +57,6 @@ export class Directory {
 
     /** Who a key is: its role, whether it does what an admin does, its account, and the open pools the account belongs to. */
     async me(principal: Principal): Promise<Me> {
-        if (principal.accountId === null || principal.keyId === null) return { role: principal.role, admin: principal.admin, account: null, key: null, pools: [] };
         const account = await this.store.getAccount(principal.accountId);
         const key = await this.store.getKey(principal.keyId);
         if (account === null || key === null) throw new Error(`The key ${principal.keyId} or its account is gone.`);
@@ -72,11 +65,43 @@ export class Directory {
         return { role: principal.role, admin: principal.admin, account: accountView(account), key: keyView(key), pools };
     }
 
+    /** Whether the server waits for its first admin: while no admin can sign in, whoever sets it up first is one (CONTEXT.md, decision 45). */
+    async setupStatus(): Promise<SetupStatus> {
+        return { open: !(await this.adminCanSignIn()) };
+    }
+
+    /** Makes the first admin, with their first account key, which is their password; refused once an admin can sign in. */
+    async setup(request: SetupRequest): Promise<SetupResponse> {
+        if (await this.adminCanSignIn()) throw new BoardError("conflict", "The server is set up already: sign in, or ask an admin to make you a user.");
+        await this.freeEmail(request.email, null);
+        const account: AccountRow = { id: crypto.randomUUID(), name: request.name, email: request.email, role: "admin", createdAt: this.clock.now(), deletedAt: null };
+        await this.store.insertAccount(account);
+        return { account: accountView(account), key: await this.newKey(account.id, "account", "Password", null) };
+    }
+
+    /** Signs a user in: their email, and one of their account keys as the password. */
+    async signIn(request: SignInRequest): Promise<Me> {
+        const account = await this.store.getAccountByEmail(request.email);
+        const principal = await this.authenticate(request.password);
+        if (account === null || principal === null || principal.role !== "account" || principal.accountId !== account.id) throw new BoardError("unauthorized", "The email or the password is wrong.");
+        return this.me(principal);
+    }
+
     async createAccount(principal: Principal, request: CreateAccountRequest): Promise<Account> {
         allowAdmin(principal);
-        const account: AccountRow = { id: crypto.randomUUID(), name: request.name, role: request.role ?? "user", createdAt: this.clock.now(), deletedAt: null };
+        await this.freeEmail(request.email, null);
+        const account: AccountRow = { id: crypto.randomUUID(), name: request.name, email: request.email, role: request.role ?? "user", createdAt: this.clock.now(), deletedAt: null };
         await this.store.insertAccount(account);
         return accountView(account);
+    }
+
+    /** An admin, or the user with their account key, changes the user's name or email. */
+    async updateAccount(principal: Principal, accountId: string, request: UpdateAccountRequest): Promise<Account> {
+        const account = await this.actFor(principal, accountId);
+        if (request.email !== undefined) await this.freeEmail(request.email, accountId);
+        const changed = { ...account, name: request.name ?? account.name, email: request.email ?? account.email };
+        await this.store.updateAccount(changed);
+        return accountView(changed);
     }
 
     /** Every account, deleted ones too, so that an admin can restore them. */
@@ -90,6 +115,7 @@ export class Directory {
         allowAdmin(principal);
         const account = await this.store.getAccount(accountId);
         if (account === null) throw new BoardError("notFound", `There is no account ${accountId}.`);
+        if (account.role === "admin" && request.role !== "admin") await this.keepAnAdmin(accountId, null);
         const changed = { ...account, role: request.role };
         await this.store.updateAccount(changed);
         return accountView(changed);
@@ -103,6 +129,7 @@ export class Directory {
     async deleteAccount(principal: Principal, accountId: string): Promise<Account> {
         const account = await this.actFor(principal, accountId);
         if (account.deletedAt !== null) return accountView(account);
+        if (account.role === "admin") await this.keepAnAdmin(accountId, null);
         const deleted = { ...account, deletedAt: this.clock.now() };
         await this.store.updateAccount(deleted);
         for (const membership of await this.store.listMemberships(accountId)) {
@@ -132,10 +159,7 @@ export class Directory {
         if (request.role === "client" && request.pool === undefined) throw new BoardError("invalid", "pool must be given for a client key: the pool it posts to.");
         if (request.role !== "client" && request.pool !== undefined) throw new BoardError("invalid", "pool is only for client keys.");
         if (request.pool !== undefined && !(await this.inOpenPool(request.pool, accountId))) throw new BoardError("notFound", `Account ${accountId} doesn't belong to a pool ${request.pool}.`);
-        const secret = newSecret("taiverns_");
-        const key: KeyRow = { id: crypto.randomUUID(), accountId, role: request.role, name: request.name, poolId: request.pool ?? null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null };
-        await this.store.insertKey(key);
-        return { ...keyView(key), secret };
+        return this.newKey(accountId, request.role, request.name, request.pool ?? null);
     }
 
     async listKeys(principal: Principal, accountId: string): Promise<Key[]> {
@@ -149,6 +173,7 @@ export class Directory {
         const key = await this.store.getKey(keyId);
         if (key === null || key.accountId !== accountId) throw new BoardError("notFound", `Account ${accountId} has no key ${keyId}.`);
         if (key.revokedAt !== null) return keyView(key);
+        if (key.role === "account") await this.keepAnAdmin(accountId, key.id);
         const revoked = { ...key, revokedAt: this.clock.now() };
         await this.store.updateKey(revoked);
         if (key.role === "worker") for (const membership of await this.store.listMemberships(accountId)) await this.boards.closeWorkers(membership.poolId, [key.id], "The worker's key was revoked.");
@@ -159,13 +184,12 @@ export class Directory {
     // Pools and members
 
     /**
-     * Opens a pool, private unless asked otherwise. An account key opens one for its own account, an admin's too; an
-     * admin may name another owner, and the admin key, which has no account, must. The owner is its first member.
+     * Opens a pool, private unless asked otherwise. An account key opens one for its own account, an admin's too, unless
+     * the admin names another owner. The owner is its first member.
      */
     async createPool(principal: Principal, request: CreatePoolRequest): Promise<Pool> {
-        allow(principal, "account", "admin");
+        allow(principal, "account");
         const ownerAccountId = request.ownerAccountId ?? principal.accountId;
-        if (ownerAccountId === null) throw new BoardError("invalid", "ownerAccountId must be given when the admin key opens a pool: it belongs to no account.");
         if (!principal.admin && ownerAccountId !== principal.accountId) throw new BoardError("forbidden", "An account key opens pools for its own account.");
         const owner = await this.store.getAccount(ownerAccountId);
         if (owner === null) throw new BoardError("notFound", `There is no account ${ownerAccountId}.`);
@@ -228,7 +252,7 @@ export class Directory {
 
     /** An account key joins a public pool. */
     async join(principal: Principal, poolId: string): Promise<Member[]> {
-        const { accountId } = accountOf(allow(principal, "account"));
+        const { accountId } = allow(principal, "account");
         const pool = await this.store.getPool(poolId);
         if (pool === null || !(await this.reaches(principal, pool)) || !(pool.public || (await this.isMember(principal, pool)))) throw new BoardError("notFound", `There is no public pool ${poolId}.`);
         await this.store.insertMember({ poolId: pool.id, accountId, joinedAt: this.clock.now() });
@@ -320,13 +344,13 @@ export class Directory {
 
     /** What a user sees of the machine that shows a code, before approving it. */
     async findPairing(principal: Principal, request: FindPairingRequest): Promise<Pairing> {
-        accountOf(allow(principal, "account"));
+        allow(principal, "account");
         return pairingView(await this.pairingByCode(request.code));
     }
 
     /** A user approves the machine that shows a code: its key goes into their account, to serve pools the account belongs to. */
     async approvePairing(principal: Principal, request: ApprovePairingRequest): Promise<Pairing> {
-        const { accountId } = accountOf(allow(principal, "account"));
+        const { accountId } = allow(principal, "account");
         for (const poolId of request.pools) {
             if (!(await this.inOpenPool(poolId, accountId))) throw new BoardError("notFound", `You belong to no pool ${poolId}: a peon is paired to serve your tAIverns.`);
         }
@@ -351,7 +375,7 @@ export class Directory {
 
     /** The account, for an admin or the account's own account key; refuses anyone else. */
     private async actFor(principal: Principal, accountId: string): Promise<AccountRow> {
-        allow(principal, "account", "admin");
+        allow(principal, "account");
         if (!principal.admin && principal.accountId !== accountId) throw new BoardError("forbidden", "An account key acts only for its own account.");
         const account = await this.store.getAccount(accountId);
         if (account === null) throw new BoardError("notFound", `There is no account ${accountId}.`);
@@ -389,7 +413,7 @@ export class Directory {
 
     private async isMember(principal: Principal, pool: PoolRow): Promise<boolean> {
         if (principal.admin) return true;
-        return principal.accountId !== null && (await this.store.getMember(pool.id, principal.accountId)) !== null;
+        return (await this.store.getMember(pool.id, principal.accountId)) !== null;
     }
 
     private async memberPool(principal: Principal, poolId: string): Promise<PoolRow> {
@@ -399,10 +423,41 @@ export class Directory {
     }
 
     private async ownedPool(principal: Principal, poolId: string, what = "manages its members"): Promise<PoolRow> {
-        allow(principal, "account", "admin");
+        allow(principal, "account");
         const pool = await this.memberPool(principal, poolId);
         if (!principal.admin && principal.accountId !== pool.ownerAccountId) throw new BoardError("forbidden", `Only the pool's owner ${what}.`);
         return pool;
+    }
+
+    /** A new key for the account, with its secret, which is shown this once. */
+    private async newKey(accountId: string, role: Role, name: string, poolId: string | null): Promise<CreatedKey> {
+        const secret = newSecret("taiverns_");
+        const key: KeyRow = { id: crypto.randomUUID(), accountId, role, name, poolId, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null };
+        await this.store.insertKey(key);
+        return { ...keyView(key), secret };
+    }
+
+    /** Refuses an email another user has. */
+    private async freeEmail(email: string, accountId: string | null): Promise<void> {
+        const holder = await this.store.getAccountByEmail(email);
+        if (holder !== null && holder.id !== accountId) throw new BoardError("conflict", `Another user has the email ${email}.`);
+    }
+
+    /**
+     * Whether an admin can sign in: an admin who isn't deleted, with an email and an account key that isn't revoked;
+     * leaving out an account that is losing its role or being deleted (`keyId` null), or one of its keys being revoked.
+     */
+    private async adminCanSignIn(accountId: string | null = null, keyId: string | null = null): Promise<boolean> {
+        for (const account of await this.store.listAccounts()) {
+            if (account.role !== "admin" || account.deletedAt !== null || account.email === null || (account.id === accountId && keyId === null)) continue;
+            if ((await this.store.listKeys(account.id)).some((key) => key.role === "account" && key.revokedAt === null && key.id !== keyId)) return true;
+        }
+        return false;
+    }
+
+    /** Refuses a change that would leave no admin who can sign in: the server would wait for a first admin again, whom anyone could become. */
+    private async keepAnAdmin(accountId: string, keyId: string | null): Promise<void> {
+        if (!(await this.adminCanSignIn(accountId, keyId))) throw new BoardError("conflict", "That would leave no admin who can sign in, and the server open for anyone to set up: make another admin first.");
     }
 
     /** A worker key, and its secret, for the account: a machine's own, named after it. */
@@ -428,7 +483,7 @@ function instant(milliseconds: number): string {
 }
 
 function accountView(account: AccountRow): Account {
-    return { id: account.id, name: account.name, role: account.role, createdAt: instant(account.createdAt), deletedAt: account.deletedAt === null ? null : instant(account.deletedAt) };
+    return { id: account.id, name: account.name, email: account.email, role: account.role, createdAt: instant(account.createdAt), deletedAt: account.deletedAt === null ? null : instant(account.deletedAt) };
 }
 
 function keyView(key: KeyRow): Key {

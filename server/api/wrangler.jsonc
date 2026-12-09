@@ -1,7 +1,7 @@
 // The Cloudflare Worker named taiverns: the API, a Durable Object for each pool's board and one for the directory, and
 // the dashboard's static files. A pool's files go to the bucket its owner connects, or directly between its clients and
-// workers; the server has no bucket of its own. `wrangler dev` runs all of it on one machine. Set the admin key in
-// .dev.vars (ADMIN_KEY=…) for it, and with `wrangler secret put ADMIN_KEY` before `wrangler deploy`. Both build the
+// workers; the server has no bucket of its own. `wrangler dev` runs all of it on one machine. Whoever sets a fresh
+// server up, from its dashboard, is its first admin: it needs no secret. `wrangler dev` and `wrangler deploy` build the
 // dashboard first (server/dashboard), and Cloudflare serves its files ahead of the API, whose paths none of them take.
 {
     "$schema": "../../node_modules/wrangler/config-schema.json",

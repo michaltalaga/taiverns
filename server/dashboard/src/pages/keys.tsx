@@ -1,50 +1,39 @@
 // The user's own keys: their peons', their quest givers' and their own, made and revoked here, and the user's account,
 // deleted here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way.
 
-import type { Account, CreatedKey, Key, Pool } from "@taiverns/shared";
+import type { Account, CreatedKey, Key, Pool, Role } from "@taiverns/shared";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
-import { keyRequest, type OwnRole } from "../key-form";
+import { keyRequest } from "../key-form";
 import { href } from "../router";
 import { session } from "../session";
 import { roles } from "../words";
 
-const kinds: OwnRole[] = ["worker", "client", "account"];
+const kinds: Role[] = ["worker", "client", "account"];
 
-export function KeysPage() {
+export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise<void> }) {
     const me = useMe();
     const now = useNow();
     const account = me.account;
-    const keys = useLoad(() => (account === null ? Promise.resolve([]) : api.keys(account.id)), [account?.id]);
+    const keys = useLoad(() => api.keys(account.id), [account.id]);
     const pools = useLoad(() => api.pools(), [me.pools.join(",")]);
     const [created, setCreated] = useState<CreatedKey | null>(null);
 
-    if (account === null) {
-        return (
-            <main class="page">
-                <PageHeader title="Keys" />
-                <Empty title="The admin key belongs to no user.">
-                    <p>
-                        Make users, and their first keys, on <a href={href({ page: "accounts" })}>Users</a>. Make yourself one too, an admin, and open the dashboard with your own key: your tAIverns, keys and peons are then yours.
-                    </p>
-                </Empty>
-            </main>
-        );
-    }
     const poolNames = new Map((pools.data ?? []).map((pool) => [pool.id, pool.name]));
     return (
         <main class="page">
             <PageHeader title="Your keys">
-                <p class="lead">Each peon and each quest giver has a key of its own, so that you can revoke one without touching the others.</p>
+                <p class="lead">Each peon and each quest giver has a key of its own, so that you can revoke one without touching the others. Your account keys are your passwords.</p>
             </PageHeader>
 
             <Section title={account.name}>
                 <IdLine label="Your account id" id={account.id} />
                 <p class="muted small">Give it to a tAIvern's owner, so that they can add you to it.</p>
+                <AccountDetails account={account} onChanged={onAccountChanged} />
             </Section>
 
             {created !== null && <CreatedNotice created={created} poolName={created.pool === null ? null : (poolNames.get(created.pool) ?? created.pool)} onDone={() => setCreated(null)} />}
@@ -78,6 +67,37 @@ export function KeysPage() {
 
             {me.role === "account" && <DeleteAccount account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} />}
         </main>
+    );
+}
+
+/** A user's name and email, which they sign in with, as they or an admin change them. */
+export function AccountDetails({ account, onChanged }: { account: Account; onChanged: () => Promise<void> }) {
+    const [name, setName] = useState(account.name);
+    const [email, setEmail] = useState(account.email ?? "");
+    const save = useAction(async () => {
+        await api.updateAccount(account.id, { name: name.trim(), email: email.trim() });
+        await onChanged();
+    });
+    const unchanged = name.trim() === account.name && email.trim() === (account.email ?? "");
+    return (
+        <form
+            class="form account-details"
+            onSubmit={(event) => {
+                event.preventDefault();
+                void save.run();
+            }}
+        >
+            <label for={`name-${account.id}`}>Name</label>
+            <input id={`name-${account.id}`} value={name} maxLength={200} onInput={(event) => setName((event.target as HTMLInputElement).value)} />
+            <label for={`email-${account.id}`}>Email, to sign in with</label>
+            <input id={`email-${account.id}`} type="email" value={email} placeholder="None yet: they can't sign in" onInput={(event) => setEmail((event.target as HTMLInputElement).value)} />
+            <ErrorNote error={save.error} />
+            <div class="form-actions">
+                <button type="submit" class="button button-small" disabled={save.busy || unchanged || name.trim() === "" || email.trim() === ""}>
+                    Save
+                </button>
+            </div>
+        </form>
     );
 }
 
@@ -136,9 +156,9 @@ function KeyRow({ keyRow, poolName, own, now, onRevoked }: { keyRow: Key; poolNa
  * The form for a new key of the user's own. The keys page offers every kind, and a quest giver key's tAIvern to choose;
  * a tAIvern's page offers only a quest giver key, with that tAIvern already chosen.
  */
-export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [], pool: chosen }: { accountId: string; onCreated: (key: CreatedKey) => Promise<void>; kinds?: OwnRole[]; pools?: Pool[]; pool?: Pool }) {
+export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [], pool: chosen }: { accountId: string; onCreated: (key: CreatedKey) => Promise<void>; kinds?: Role[]; pools?: Pool[]; pool?: Pool }) {
     const [open, setOpen] = useState(false);
-    const [role, setRole] = useState<OwnRole>(offered[0]!);
+    const [role, setRole] = useState<Role>(offered[0]!);
     const [name, setName] = useState("");
     const [pool, setPool] = useState("");
     const request = keyRequest({ role, name, pool: chosen?.id ?? pool });
@@ -238,7 +258,7 @@ export function CreatedNotice({ created, poolName, onDone }: { created: CreatedK
                     The project posts quests to {poolName} with it: through <code>Taiverns.Client</code>, given this server, <code>{window.location.origin}</code>, and the tAIvern's id, <code>{created.pool}</code>; or over HTTP, sending it as <code>Authorization: Bearer &lt;this key&gt;</code>.
                 </p>
             )}
-            {created.role === "account" && <p class="muted small">It opens this dashboard as you, and manages your keys and tAIverns.</p>}
+            {created.role === "account" && <p class="muted small">It is a password: with its user's email, it signs in to this dashboard. It also manages their keys and tAIverns.</p>}
             <button type="button" class="button" onClick={onDone}>
                 I have copied it
             </button>

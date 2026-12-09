@@ -1,5 +1,5 @@
 // The user's tAIverns at a glance, the public ones they may join, and opening a new one. An admin also sees every other
-// tAIvern, and may open one for another user. The admin key, which belongs to no user, sees them all as one.
+// tAIvern, and may open one for another user.
 
 import type { Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
@@ -15,7 +15,7 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
     const pools = useLoad(() => api.pools(), [me.pools.join(",")], 30_000);
     const [opening, setOpening] = useState(false);
     const all = pools.data ?? [];
-    const mine = all.filter((pool) => me.account === null || me.pools.includes(pool.id));
+    const mine = all.filter((pool) => me.pools.includes(pool.id));
     const others = all.filter((pool) => !mine.includes(pool));
     const changed = async () => {
         await onPoolsChanged();
@@ -24,13 +24,13 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
 
     return (
         <main class="page">
-            <PageHeader title={me.account === null ? "All tAIverns" : "Your tAIverns"}>
+            <PageHeader title="Your tAIverns">
                 <p class="lead">A tAIvern is a group of users who share a queue of quests and the peons that run them.</p>
             </PageHeader>
             <ErrorNote error={pools.error} />
             {pools.data === null && pools.error === null && <Loading />}
 
-            {(me.role === "account" || me.role === "admin") && (
+            {me.role === "account" && (
                 <div class="toolbar">
                     {!opening && (
                         <button type="button" class="button button-primary" onClick={() => setOpening(true)}>
@@ -42,8 +42,8 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
             {opening && <OpenPool onDone={() => setOpening(false)} onOpened={changed} />}
 
             {pools.data !== null && mine.length === 0 && (
-                <Empty title={me.account === null ? "No tAIvern has been opened yet." : "You don't belong to any tAIvern yet."}>
-                    {me.role === "account" && me.account !== null && (
+                <Empty title="You don't belong to any tAIvern yet.">
+                    {me.role === "account" && (
                         <>
                             <p>Open one of your own, or ask a tAIvern's owner to add you. They need your account id:</p>
                             <p class="id-line">
@@ -94,7 +94,7 @@ function PoolCard({ pool }: { pool: Pool }) {
                 <h2>{pool.name}</h2>
                 <div class="chips">
                     <Chip tone="quiet">{pool.public ? "Public" : "Private"}</Chip>
-                    {pool.ownerAccountId === me.account?.id && <Chip tone="good">Yours</Chip>}
+                    {pool.ownerAccountId === me.account.id && <Chip tone="good">Yours</Chip>}
                 </div>
             </header>
             {view === null ? (
@@ -153,16 +153,13 @@ function JoinRow({ pool, onJoined }: { pool: Pool; onJoined: () => Promise<void>
     );
 }
 
-/**
- * The form for a new tAIvern. A user's is their own. An admin's is too, unless they choose another user to own it; the
- * admin key, which belongs to no user, must choose one.
- */
+/** The form for a new tAIvern. A user's is their own. An admin's is too, unless they choose another user to own it. */
 function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Promise<void> }) {
     const me = useMe();
-    const own = me.account?.id ?? null;
+    const own = me.account.id;
     const [name, setName] = useState("");
     const [isPublic, setPublic] = useState(false);
-    const [owner, setOwner] = useState(own ?? "");
+    const [owner, setOwner] = useState(own);
     const request = poolRequest({ name, public: isPublic, owner }, own);
     const open = useAction(async () => {
         const pool = await api.openPool(request!);
@@ -200,29 +197,21 @@ function OpenPool({ onDone, onOpened }: { onDone: () => void; onOpened: () => Pr
 }
 
 /** For an admin: the user who owns the new tAIvern, themselves first, from the server's users. */
-function OwnerChoice({ owner, own, onChoose }: { owner: string; own: string | null; onChoose: (accountId: string) => void }) {
+function OwnerChoice({ owner, own, onChoose }: { owner: string; own: string; onChoose: (accountId: string) => void }) {
     const accounts = useLoad(() => api.accounts(), []);
     // A deleted user owns nothing new until an admin restores them (CONTEXT.md, decision 44).
     const others = (accounts.data ?? []).filter((account) => account.id !== own && account.deletedAt === null);
     return (
         <>
-            {own === null && accounts.data !== null && others.length === 0 ? (
-                <p class="muted small">
-                    A user owns it, and there is none yet. <a href={href({ page: "accounts" })}>Make a user</a> first.
-                </p>
-            ) : (
-                <>
-                    <label for="pool-owner">Its owner</label>
-                    <select id="pool-owner" value={owner} onChange={(event) => onChoose((event.target as HTMLSelectElement).value)}>
-                        {own === null ? <option value="">{accounts.data === null ? "Loading the users…" : "Choose a user"}</option> : <option value={own}>You</option>}
-                        {others.map((account) => (
-                            <option key={account.id} value={account.id}>
-                                {account.name}
-                            </option>
-                        ))}
-                    </select>
-                </>
-            )}
+            <label for="pool-owner">Its owner</label>
+            <select id="pool-owner" value={owner} onChange={(event) => onChoose((event.target as HTMLSelectElement).value)}>
+                <option value={own}>You</option>
+                {others.map((account) => (
+                    <option key={account.id} value={account.id}>
+                        {account.name}
+                    </option>
+                ))}
+            </select>
             <ErrorNote error={accounts.error} />
         </>
     );

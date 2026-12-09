@@ -139,7 +139,7 @@ describe("pairing", () => {
         expect((await status(pairing, owner.key.secret)).status).toBe(404);
         expect((await approve(owner.key.secret, [other.pool.id])).status).toBe(404);
         expect((await approve(owner.key.secret, [])).status).toBe(400);
-        for (const key of [owner.worker.secret, owner.client.secret, adminKey]) expect((await approve(key, [owner.pool.id])).status).toBe(403);
+        for (const key of [owner.worker.secret, owner.client.secret]) expect((await approve(key, [owner.pool.id])).status).toBe(403);
         expect((await call("POST", "/pairings/find", owner.worker.secret, { code: pairing.code })).status).toBe(403);
         expect((await approve(owner.key.secret, [owner.pool.id])).status).toBe(200);
         expect((await approve(other.key.secret, [other.pool.id])).status).toBe(409);

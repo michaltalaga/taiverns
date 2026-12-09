@@ -7,6 +7,8 @@ import type { AccountRole, Role } from "@taiverns/shared";
 export interface AccountRow {
     id: string;
     name: string;
+    /** In lower case, one account's alone; null for an account made before users had emails. */
+    email: string | null;
     role: AccountRole;
     createdAt: number;
     /** When the user was deleted; null while they aren't (CONTEXT.md, decision 44). */
@@ -79,6 +81,7 @@ export interface DirectoryStore {
     insertAccount(account: AccountRow): Promise<void>;
     updateAccount(account: AccountRow): Promise<void>;
     getAccount(id: string): Promise<AccountRow | null>;
+    getAccountByEmail(email: string): Promise<AccountRow | null>;
     listAccounts(): Promise<AccountRow[]>;
 
     insertKey(key: KeyRow): Promise<void>;

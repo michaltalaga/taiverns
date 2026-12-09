@@ -154,7 +154,7 @@ export function PairPage() {
             </p>
         </PageHeader>
     );
-    if (me.role !== "account" || me.account === null) {
+    if (me.role !== "account") {
         return (
             <main class="page">
                 {header}
@@ -219,7 +219,7 @@ export function PairPage() {
                                     <input type="checkbox" checked={picked.includes(pool.id)} onChange={(event) => setPicked((event.target as HTMLInputElement).checked ? [...picked, pool.id] : picked.filter((id) => id !== pool.id))} />
                                     <span>
                                         {pool.name}
-                                        {pool.ownerAccountId !== me.account?.id && <span class="muted small"> · you are a member</span>}
+                                        {pool.ownerAccountId !== me.account.id && <span class="muted small"> · you are a member</span>}
                                     </span>
                                 </label>
                             ))}

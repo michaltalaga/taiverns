@@ -20,7 +20,7 @@
 //   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
 //   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
 //
-// "admin" is the admin key, or an admin's own account key.
+// "admin" is an admin's own account key.
 
 import type { PoolStore } from "@taiverns/shared";
 import { allow, type Principal, principalHeader } from "./auth";
@@ -60,7 +60,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     if (collection === "store" && id === undefined) return store(request, board, principal, probe);
 
     if (collection === "board" && id === undefined && method === "GET") {
-        allow(principal, "account", "admin");
+        allow(principal, "account");
         return json(await board.boardView());
     }
 
@@ -70,29 +70,29 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
             return json(posted.job, posted.created ? 201 : 200);
         }
         if (id === undefined && method === "GET") {
-            allow(principal, "account", "admin");
+            allow(principal, "account");
             const query = parseJobListQuery(new URL(request.url).searchParams);
             return json(await board.listJobs(query.states, query.before, query.limit));
         }
         if (id !== undefined) {
-            if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account", "admin"), id));
-            if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account", "admin"), id));
+            if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account"), id));
+            if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account"), id));
             if (action === "events" && method === "GET") {
                 const serving = new URL(request.url).searchParams.get("serve") === "1";
-                // Only a quest giver serves a job's files; an admin, with the admin key or their own account key, may watch any job too.
+                // Only a quest giver serves a job's files; an admin may watch any job too.
                 return sockets.acceptWatcher(webSocket(request, serving || !principal.admin ? allow(principal, "client") : principal), id, serving);
             }
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));
-                return json(await board.done(workerId(allow(principal, "worker")), id, report.attempt, report.result, report.record));
+                return json(await board.done(allow(principal, "worker").keyId, id, report.attempt, report.result, report.record));
             }
-            if (action === "failed" && method === "POST") return json(await board.failed(workerId(allow(principal, "worker")), id, parseFailed(await readJson(request))));
+            if (action === "failed" && method === "POST") return json(await board.failed(allow(principal, "worker").keyId, id, parseFailed(await readJson(request))));
         }
     }
 
     if (collection === "workers" && id === "connect" && action === undefined && method === "GET") {
         const worker = webSocket(request, allow(principal, "worker"));
-        return sockets.acceptWorker(workerId(worker), worker.accountId!);
+        return sockets.acceptWorker(worker.keyId, worker.accountId);
     }
 
     return notFound(request);
@@ -167,11 +167,6 @@ function storeView(store: StoreConfigRow): PoolStore {
 
 function notFound(request: Request): Response {
     return errorResponse("notFound", `There is no ${request.method} ${new URL(request.url).pathname}.`);
-}
-
-function workerId(principal: Principal): string {
-    if (principal.keyId === null || principal.accountId === null) throw new BoardError("forbidden", "Only a worker key that belongs to an account may run jobs.");
-    return principal.keyId;
 }
 
 function webSocket(request: Request, principal: Principal): Principal {

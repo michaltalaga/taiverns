@@ -40,13 +40,13 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
     if (pool.data === null) {
         return <main class="page">{pool.error === null ? <Loading /> : <Empty title="This tAIvern can't be shown.">{pool.error.message}</Empty>}</main>;
     }
-    const owns = me.admin || pool.data.ownerAccountId === me.account?.id;
+    const owns = me.admin || pool.data.ownerAccountId === me.account.id;
     // A tab that isn't listed for this key is no page at all to it, like an admin's page to a user.
     const listed = tabs.filter((entry) => owns || entry.ownerOnly !== true);
     if (!listed.some((entry) => entry.tab === tab)) return <NotFound />;
     // Its owner makes quest givers' keys here, in their own account. An admin's key belongs to no account to make them in.
     const newQuestGiver =
-        me.role === "account" && me.account !== null && me.account.id === pool.data.ownerAccountId ? (
+        me.role === "account" && me.account.id === pool.data.ownerAccountId ? (
             <NewKey
                 accountId={me.account.id}
                 kinds={["client"]}
@@ -303,7 +303,7 @@ function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; 
 
 function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: PoolNames; now: number; newQuestGiver: ComponentChildren }) {
     const me = useMe();
-    const owns = me.admin || pool.ownerAccountId === me.account?.id;
+    const owns = me.admin || pool.ownerAccountId === me.account.id;
     const [accountId, setAccountId] = useState("");
     const add = useAction(async () => {
         await api.addMember(pool.id, accountId.trim());
@@ -326,7 +326,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                                 <div class="row-title">
                                     {member.name}
                                     {member.accountId === pool.ownerAccountId && <Chip tone="good">Owner</Chip>}
-                                    {member.accountId === me.account?.id && <Chip tone="quiet">You</Chip>}
+                                    {member.accountId === me.account.id && <Chip tone="quiet">You</Chip>}
                                     {member.deletedAt !== null && <Chip tone="bad">Deleted</Chip>}
                                 </div>
                                 <div class="row-meta">

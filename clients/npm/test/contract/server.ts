@@ -1,10 +1,10 @@
-// The contract tests' global setup: the real server, under `wrangler dev`, with a fresh state, a made-up admin key and a
-// lease of 3 seconds, as the .NET contract tests start it (workers/dotnet/tests/Taiverns.ContractTests/Server.cs). Set
-// TAIVERNS_URL and ADMIN_KEY to run against a server already running instead; its lease should be as short. A bucket
+// The contract tests' global setup: the real server, under `wrangler dev`, with a fresh state, set up by a first admin,
+// and a lease of 3 seconds, as the .NET contract tests start it (workers/dotnet/tests/Taiverns.ContractTests/Server.cs).
+// Set TAIVERNS_URL and ADMIN_KEY, an admin's account key, to run against a server already running instead; its lease
+// should be as short. A bucket
 // for pools' stores runs beside it: S3's API in memory (server/api/test/fake-s3-server.mjs).
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -22,7 +22,7 @@ export const uploadPartBytes = 5 * 1024 * 1024;
 
 declare module "vitest" {
     export interface ProvidedContext {
-        /** The server, its admin key, and the credentials of the bucket in memory, as `PUT /pools/{pool}/store` takes them. */
+        /** The server, an admin's account key, and the credentials of the bucket in memory, as `PUT /pools/{pool}/store` takes them. */
         taiverns: { url: string; adminKey: string; bucket: Record<string, string> };
     }
 }
@@ -48,9 +48,8 @@ export default async function setup(project: TestProject): Promise<() => Promise
     const server = join(repositoryRoot(), "server", "api");
     const [port, inspectorPort] = [await freePort(), await freePort()];
     const url = `http://127.0.0.1:${port}`;
-    const adminKey = `admin_${randomBytes(16).toString("hex")}`;
     const state = await mkdtemp(join(tmpdir(), "taiverns-npm-contract-"));
-    const vars = { ADMIN_KEY: adminKey, LEASE_SECONDS: leaseSeconds, UPLOAD_SINGLE_MAX_BYTES: singleUploadMaxBytes, UPLOAD_PART_BYTES: uploadPartBytes };
+    const vars = { LEASE_SECONDS: leaseSeconds, UPLOAD_SINGLE_MAX_BYTES: singleUploadMaxBytes, UPLOAD_PART_BYTES: uploadPartBytes };
     // wrangler's own script, started with node: no shell on any system, so killing the tree stops workerd too.
     const args = [wranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`]), "--persist-to", state, "--log-level", "warn", "--show-interactive-dev-session", "false"];
     const wrangler = spawn(process.execPath, args, { cwd: server, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
@@ -76,7 +75,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     while (Date.now() < deadline && wrangler.exitCode === null) {
         try {
             if ((await fetch(`${url}/me`)).status === 401) {
-                project.provide("taiverns", { url, adminKey, bucket });
+                project.provide("taiverns", { url, adminKey: await setUp(url), bucket });
                 return stop;
             }
         } catch {
@@ -86,6 +85,13 @@ export default async function setup(project: TestProject): Promise<() => Promise
     }
     await stop();
     throw new Error(`wrangler dev didn't start:\n${said}`);
+}
+
+/** Sets the fresh server up, as its first admin does, and gives that admin's account key. */
+async function setUp(url: string): Promise<string> {
+    const response = await fetch(`${url}/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "the contract tests' admin", email: "admin@example.test" }) });
+    if (response.status !== 201) throw new Error(`The server wasn't set up: ${response.status} ${await response.text()}`);
+    return ((await response.json()) as { key: { secret: string } }).key.secret;
 }
 
 function killTree(child: ChildProcess): void {

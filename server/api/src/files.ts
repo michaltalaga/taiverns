@@ -86,7 +86,7 @@ async function plan(request: Request, poolId: string, services: FileServices): P
     const { directory, pool, overrides } = services;
     const authorization = await directory.authorize(bearer(request), poolId);
     if (authorization.principal === null) return errorResponse(authorization.refusal.code, authorization.refusal.message);
-    const principal = allow(authorization.principal, "client", "worker", "account", "admin");
+    const principal = allow(authorization.principal, "client", "worker", "account");
     const { sha256, size } = parseUpload(await readJson(request));
     const store = await connectedStore(services);
     // A pool holds the file only while its store has the bytes: after its owner connects another store, it is uploaded again.

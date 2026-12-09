@@ -6,7 +6,7 @@
 
 import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Signal, Waiting, WaitingReason, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { queuedShown, recentShown } from "@taiverns/shared";
-import { accountOf, type Principal } from "./auth";
+import type { Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel } from "./models";
@@ -73,7 +73,7 @@ export class Board {
 
     /** Posts a job to this pool, or returns the one already posted under the same idempotency key, with whether it is new. */
     async postJob(principal: Principal, poolId: string, request: NewJob): Promise<{ job: Job; created: boolean }> {
-        const { accountId, keyId } = accountOf(principal);
+        const { accountId, keyId } = principal;
         if (request.idempotencyKey !== null) {
             const existing = await this.store.getJobByIdempotencyKey(accountId, request.idempotencyKey);
             if (existing !== null) return { job: await this.view(existing), created: false };

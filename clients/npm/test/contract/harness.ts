@@ -48,7 +48,7 @@ export class User {
     private constructor(readonly accountId: string, readonly accountKey: string) {}
 
     static async create(name: string): Promise<User> {
-        const account = await call<{ id: string }>("POST", "/accounts", adminKey, { name });
+        const account = await call<{ id: string }>("POST", "/accounts", adminKey, { name, email: `${crypto.randomUUID()}@example.test` });
         const own = await call<{ secret: string }>("POST", `/accounts/${account.id}/keys`, adminKey, { role: "account", name: `${name}'s own key` });
         return new User(account.id, own.secret);
     }

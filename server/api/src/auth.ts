@@ -3,12 +3,12 @@
 import type { Role } from "@taiverns/shared";
 import { BoardError } from "./errors";
 
-/** A key's account and role. The admin key from the Cloudflare Worker's secret belongs to no account. */
+/** A key's account and role. */
 export interface Principal {
     role: Role;
-    accountId: string | null;
-    keyId: string | null;
-    /** Whether the key does what an admin does: the admin key, or the account key of a user whose role is admin. */
+    accountId: string;
+    keyId: string;
+    /** Whether the key does what an admin does: whether it is the account key of a user whose role is admin. */
     admin: boolean;
     /** Whether the key's account owns the pool it calls: set when the directory authorizes a call to a pool. */
     ownsPool?: boolean;
@@ -30,14 +30,8 @@ export function allow(principal: Principal, ...roles: Role[]): Principal {
     return principal;
 }
 
-/** Refuses anyone but an admin: the admin key, or an admin's own account key. */
+/** Refuses anyone but an admin, with their own account key. */
 export function allowAdmin(principal: Principal): Principal {
     if (!principal.admin) throw new BoardError("forbidden", "This call is for admins.");
     return principal;
-}
-
-/** The account a key acts for; refuses the admin secret, which has none. */
-export function accountOf(principal: Principal): { accountId: string; keyId: string } {
-    if (principal.accountId === null || principal.keyId === null) throw new BoardError("forbidden", "This call needs a key that belongs to an account.");
-    return { accountId: principal.accountId, keyId: principal.keyId };
 }
