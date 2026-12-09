@@ -201,6 +201,7 @@ internal sealed class DirectConnection : IAsyncDisposable
         // A name that isn't a sha256 is no file name either: its bytes are read to the end all the same, then the put refused.
         var named = IsSha256(sha256);
         var partial = System.IO.Path.Combine(lootFolder, $"{(named ? sha256 : "put")}.{Guid.NewGuid():N}.partial");
+        string? refusal;
         try
         {
             FileStream? file = null;
@@ -219,13 +220,14 @@ internal sealed class DirectConnection : IAsyncDisposable
             (string Sha256, Exception? WriteError) arrived;
             await using (file) arrived = await ReceiveBytesAsync(file, size, cancellation);
             failure ??= arrived.WriteError;
-            var refusal = !named ? $"{sha256} is not a sha256." : failure is not null ? $"The file {sha256} couldn't be written: {failure.Message}" : arrived.Sha256 != sha256 ? $"The file {sha256} arrived with the sha256 {arrived.Sha256}." : Keep(partial, sha256, lootFolder);
-            Send(refusal is null ? new Message(Ok: true) : new Message(Error: refusal));
+            refusal = !named ? $"{sha256} is not a sha256." : failure is not null ? $"The file {sha256} couldn't be written: {failure.Message}" : arrived.Sha256 != sha256 ? $"The file {sha256} arrived with the sha256 {arrived.Sha256}." : Keep(partial, sha256, lootFolder);
         }
         finally
         {
             Delete(partial);
         }
+        // Answered once the partial file is gone: a worker told of a refused put finds nothing of it in the loot folder.
+        Send(refusal is null ? new Message(Ok: true) : new Message(Error: refusal));
     }
 
     private static void Delete(string partial)
