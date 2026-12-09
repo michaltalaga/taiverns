@@ -44,21 +44,29 @@ jobs:
         run: |
           echo "::error::A release is of the branch live alone: run it on live."
           exit 1
-      # Only a commit CI passed is released. Started by CI's last job, the release finds that run still finishing, and waits for its end.
+      # Only a commit CI passed is released. Started by CI's last job, the release finds that run still finishing, and waits for its end. Only
+      # the run's own end decides: GitHub's API fails now and then (a 502), and a question it didn't answer is asked again 10 seconds later,
+      # within the job's timeout.
       - name: Passed by CI
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          run=$(gh run list --repo "$REPO" --workflow ci.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -z "$run" ]; then
-            echo "::error::CI never ran on $GITHUB_SHA, and only a commit CI passed is released."
-            exit 1
-          fi
-          if ! gh run watch "$run" --repo "$REPO" --exit-status --interval 10 > /dev/null; then
-            echo "::error::CI didn't pass on $GITHUB_SHA: https://github.com/$REPO/actions/runs/$run"
-            exit 1
-          fi
+          while true; do
+            if found=$(gh run list --repo "$REPO" --workflow ci.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty | "\(.databaseId) \(.status) \(.conclusion)"'); then
+              if [ -z "$found" ]; then
+                echo "::error::CI never ran on $GITHUB_SHA, and only a commit CI passed is released."
+                exit 1
+              fi
+              read -r run status conclusion <<< "$found"
+              if [ "$status" = completed ]; then
+                if [ "$conclusion" = success ]; then break; fi
+                echo "::error::CI didn't pass on $GITHUB_SHA ($conclusion): https://github.com/$REPO/actions/runs/$run"
+                exit 1
+              fi
+            fi
+            sleep 10
+          done
           echo "CI passed on $GITHUB_SHA: https://github.com/$REPO/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
       # The whole history and every tag: each side's last release, and what changed since.
       - uses: actions/checkout@v7
