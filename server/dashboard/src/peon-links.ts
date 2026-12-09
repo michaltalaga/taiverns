@@ -1,5 +1,6 @@
 // Join links and pairing, as the dashboard shows them: how a machine gets a peon key of its own, with no key copied to
-// it (CONTEXT.md, decision 38). And the peon itself, downloaded for the machine's system (CONTEXT.md, decision 40).
+// it (CONTEXT.md, decision 38). And the peon itself, downloaded for the machine's system or as the .NET tool (CONTEXT.md,
+// decision 40).
 
 import type { JoinLink } from "@taiverns/shared";
 
@@ -29,6 +30,25 @@ export const DOWNLOADS = {
 /** Every download, in the order a person picks among them. */
 export const ALL_DOWNLOADS: readonly WorkerDownload[] = Object.values(DOWNLOADS);
 
+/**
+ * The .NET tool, the same peon for a machine with the .NET SDK 10 or newer: installed once as the command `taiverns`, or
+ * fetched and run by `dnx` each time, with nothing installed.
+ */
+export interface DotnetTool {
+    readonly installed: boolean;
+}
+
+export const DOTNET_TOOLS = { install: { installed: true }, run: { installed: false } } as const satisfies Record<string, DotnetTool>;
+
+/** The .NET tool's package on NuGet. */
+export const TOOL_PACKAGE = "Taiverns.Worker";
+
+export const toolInstallCommand = `dotnet tool install -g ${TOOL_PACKAGE}`;
+export const toolUpdateCommand = `dotnet tool update -g ${TOOL_PACKAGE}`;
+
+/** How a machine gets the peon: one of the executables, or the .NET tool. */
+export type PeonWay = WorkerDownload | DotnetTool;
+
 /** Where the newest release's file is. */
 export function downloadUrl(download: WorkerDownload): string {
     return `${RELEASES}/latest/download/${download.file}`;
@@ -49,18 +69,21 @@ export function downloadFor(platform: string | undefined, userAgent: string): Wo
 
 /**
  * What to run on the machine: the worker with these arguments. With a download, from the file in the Downloads folder,
- * allowed to run first where the system asks for that; with none, as `taiverns`, the command of the .NET tool.
+ * allowed to run first where the system asks for that; with the .NET tool installed, or no way given, as `taiverns`, its
+ * command; with the tool run by `dnx`, after `--`, without which dnx takes the worker's options as its own.
  */
-export function peonCommand(args: string, download?: WorkerDownload | null): string {
-    if (download == null) return `taiverns ${args}`;
+export function peonCommand(args: string, way?: PeonWay | null): string {
+    if (way == null) return `taiverns ${args}`;
+    if (!("file" in way)) return way.installed ? `taiverns ${args}` : `dnx ${TOOL_PACKAGE} -- ${args}`;
+    const download = way;
     if (download.windows) return `cd ~\\Downloads; .\\${download.file} ${args}`;
     const allowed = [`chmod +x ${download.file}`, ...(download.quarantined ? [`xattr -c ${download.file}`] : [])];
     return ["cd ~/Downloads", ...allowed, `./${download.file} ${args}`].join(" && ");
 }
 
 /** Where to type the command, for the person who has never opened one. */
-export function terminalOf(download?: WorkerDownload | null): string {
-    return download?.windows ? "PowerShell" : "a terminal";
+export function terminalOf(way?: PeonWay | null): string {
+    return way != null && "file" in way && way.windows ? "PowerShell" : "a terminal";
 }
 
 /** A join link: the server's address, with the code after the #, so that a browser that opens it never sends the code to the server. */
@@ -69,13 +92,13 @@ export function joinLink(origin: string, code: string): string {
 }
 
 /** What to run on the machine that joins with a link. */
-export function joinCommand(link: string, download?: WorkerDownload | null): string {
-    return peonCommand(`worker join ${link}`, download);
+export function joinCommand(link: string, way?: PeonWay | null): string {
+    return peonCommand(`worker join ${link}`, way);
 }
 
 /** What to run on a machine to pair it: with no key, the peon asks the server for a pairing and shows its code. */
-export function pairCommand(origin: string, download?: WorkerDownload | null): string {
-    return peonCommand(`worker --server ${origin}`, download);
+export function pairCommand(origin: string, way?: PeonWay | null): string {
+    return peonCommand(`worker --server ${origin}`, way);
 }
 
 export type JoinLinkState = "unused" | "used" | "expired";
