@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
 import { type KeyForm, keyRequest } from "../src/key-form";
-import { ALL_DOWNLOADS, DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand } from "../src/peon-links";
+import { ALL_DOWNLOADS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
@@ -185,6 +185,38 @@ describe("the peon's download", () => {
                 expect(command).toContain(download.file);
                 expect(command.endsWith(` ${ending}`)).toBe(true);
             }
+        }
+    });
+});
+
+describe("the peon as the .NET tool", () => {
+    const origin = "https://taiverns.example";
+    const link = joinLink(origin, "a code");
+
+    it("runs the commands with the join link or the server whole, either way", () => {
+        for (const tool of Object.values(DOTNET_TOOLS)) {
+            expect(joinCommand(link, tool).endsWith(` ${link}`)).toBe(true);
+            expect(pairCommand(origin, tool).endsWith(` ${origin}`)).toBe(true);
+        }
+    });
+
+    it("installed, is the command the dashboard names when it knows no way", () => {
+        expect(joinCommand(link, DOTNET_TOOLS.install)).toBe(joinCommand(link));
+        expect(pairCommand(origin, DOTNET_TOOLS.install)).toBe(pairCommand(origin));
+        expect(toolInstallCommand).toContain(TOOL_PACKAGE);
+    });
+
+    it("run by dnx, is fetched by its package, and gets the worker's arguments after --, which dnx would otherwise take as its own", () => {
+        for (const [run, installed] of [
+            [joinCommand(link, DOTNET_TOOLS.run), joinCommand(link, DOTNET_TOOLS.install)],
+            [pairCommand(origin, DOTNET_TOOLS.run), pairCommand(origin, DOTNET_TOOLS.install)],
+        ]) {
+            const words = run!.split(" ");
+            const separator = words.indexOf("--");
+            expect(words.indexOf(TOOL_PACKAGE)).toBeGreaterThanOrEqual(0);
+            expect(separator).toBeGreaterThan(words.indexOf(TOOL_PACKAGE));
+            // The installed tool's command is the program, then the worker's arguments: the same arguments follow the --.
+            expect(words.slice(separator + 1)).toEqual(installed!.split(" ").slice(1));
         }
     });
 });

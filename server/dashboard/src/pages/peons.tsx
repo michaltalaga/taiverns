@@ -9,7 +9,7 @@ import { Chip, Copy, Empty, ErrorNote, Fact, Facts, Loading, PageHeader, Section
 import { type PoolNames, reaches, useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
-import { ALL_DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand, terminalOf, type WorkerDownload } from "../peon-links";
+import { ALL_DOWNLOADS, DOTNET_TOOLS, type DotnetTool, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand, type PeonWay, terminalOf, toolInstallCommand, toolUpdateCommand, type WorkerDownload } from "../peon-links";
 import { href } from "../router";
 import { Logo } from "./sign-in";
 
@@ -28,12 +28,13 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
         await links.refresh();
     });
     const origin = window.location.origin;
-    const [download, choose] = useDownload();
+    const [choice, choose] = usePeonChoice();
+    const way = wayOf(choice);
     return (
         <Section title="Invite a peon" id="invite">
             <p class="muted small section-note">A peon is a machine with a GPU that takes this tAIvern's quests. It gets a key of its own, so that no key is copied to it.</p>
-            <h3 class="invite-step">1. Download the peon, on that machine</h3>
-            <DownloadPeon download={download} onChoose={choose} />
+            <h3 class="invite-step">1. Get the peon, on that machine</h3>
+            <GetPeon choice={choice} onChoose={choose} />
             <h3 class="invite-step">2. Start it, in one of two ways</h3>
             <div class="invite-ways">
                 <div class="card invite-way">
@@ -48,17 +49,17 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
                             </button>
                         </div>
                     ) : (
-                        <MadeLink made={made} download={download} onDone={() => setMade(null)} />
+                        <MadeLink made={made} way={way} onDone={() => setMade(null)} />
                     )}
                     <ErrorNote error={make.error} />
                 </div>
                 <div class="card invite-way">
                     <h3>Pairing, for any machine</h3>
                     <p class="small">
-                        Open {terminalOf(download)} on the machine and run this. It shows a code: enter it on <a href={href({ page: "pair" })}>Pair a peon</a>, signed in as the peon's owner, and pick the tAIverns it serves.
+                        Open {terminalOf(way)} on the machine and run this. It shows a code: enter it on <a href={href({ page: "pair" })}>Pair a peon</a>, signed in as the peon's owner, and pick the tAIverns it serves.
                     </p>
-                    <pre class="command">{pairCommand(origin, download)}</pre>
-                    <Copy text={pairCommand(origin, download)} label="Copy the command" />
+                    <pre class="command">{pairCommand(origin, way)}</pre>
+                    <Copy text={pairCommand(origin, way)} label="Copy the command" />
                 </div>
             </div>
             <ErrorNote error={links.error} />
@@ -71,20 +72,17 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
             )}
             <ErrorNote error={revoke.error} />
             <p class="muted small">
-                Have .NET 10 or newer? <code>dotnet tool install -g Taiverns.Worker</code> installs the same peon as the command <code>taiverns</code>, to run in place of the download.
-            </p>
-            <p class="muted small">
                 For Docker and scripts, a peon still starts with a peon key from <a href={href({ page: "keys" })}>your keys</a>: <code>taiverns worker --server {origin} --key &lt;the peon key&gt; --pool {pool.id}</code>.
             </p>
         </Section>
     );
 }
 
-function MadeLink({ made, download, onDone }: { made: CreatedJoinLink; download: WorkerDownload | null; onDone: () => void }) {
-    const command = joinCommand(joinLink(window.location.origin, made.code), download);
+function MadeLink({ made, way, onDone }: { made: CreatedJoinLink; way: PeonWay | null; onDone: () => void }) {
+    const command = joinCommand(joinLink(window.location.origin, made.code), way);
     return (
         <div class="callout callout-good" role="status">
-            <p class="small">Open {terminalOf(download)} on the machine and run this. Copy it now: the link is shown only this once.</p>
+            <p class="small">Open {terminalOf(way)} on the machine and run this. Copy it now: the link is shown only this once.</p>
             <pre class="command">{command}</pre>
             <div class="form-actions">
                 <Copy text={command} label="Copy the command" />
@@ -252,16 +250,17 @@ export function PairPage() {
  * sends: opening the link used nothing up, and the page only says what to run on the machine.
  */
 export function JoinLinkPage({ code }: { code: string }) {
-    const [download, choose] = useDownload();
-    const command = joinCommand(joinLink(window.location.origin, code), download);
+    const [choice, choose] = usePeonChoice();
+    const way = wayOf(choice);
+    const command = joinCommand(joinLink(window.location.origin, code), way);
     return (
         <main class="sign-in">
             <div class="sign-in-card card join-card">
                 <Logo large />
                 <h1>A join link for a peon</h1>
-                <p>It makes a machine with a GPU a peon of a tAIvern. On that machine, first download the peon:</p>
-                <DownloadPeon download={download} onChoose={choose} />
-                <p>Then open {terminalOf(download)} and run this:</p>
+                <p>It makes a machine with a GPU a peon of a tAIvern. On that machine, first get the peon:</p>
+                <GetPeon choice={choice} onChoose={choose} />
+                <p>Then open {terminalOf(way)} and run this:</p>
                 <pre class="command">{command}</pre>
                 <Copy text={command} label="Copy the command" />
                 <p class="muted small">It works once, within an hour of being made. Opening it here used nothing up.</p>
@@ -273,10 +272,67 @@ export function JoinLinkPage({ code }: { code: string }) {
     );
 }
 
-/** The download for the machine that becomes the peon: the browser's own system to start with, which the person can change. */
-function useDownload(): [WorkerDownload | null, (download: WorkerDownload) => void] {
-    const [download, choose] = useState<WorkerDownload | null>(() => downloadFor((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform, navigator.userAgent));
-    return [download, choose];
+/**
+ * How the machine that becomes the peon gets it: the .NET tool where one is picked, else the download, which is for the
+ * browser's own system to start with and is kept while the tool is picked, so that going back to it finds it again.
+ */
+interface PeonChoice {
+    readonly download: WorkerDownload | null;
+    readonly tool: DotnetTool | null;
+}
+
+function usePeonChoice(): [PeonChoice, (choice: PeonChoice) => void] {
+    return useState<PeonChoice>(() => ({ download: downloadFor((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform, navigator.userAgent), tool: null }));
+}
+
+function wayOf(choice: PeonChoice): PeonWay | null {
+    return choice.tool ?? choice.download;
+}
+
+/** Every way to get the peon, side by side: the download for the machine's system, or the .NET tool, installed or run by dnx. */
+function GetPeon({ choice, onChoose }: { choice: PeonChoice; onChoose: (choice: PeonChoice) => void }) {
+    const ways: { label: string; tool: DotnetTool | null }[] = [
+        { label: "Download it", tool: null },
+        { label: "Install it with .NET", tool: DOTNET_TOOLS.install },
+        { label: "Run it with .NET", tool: DOTNET_TOOLS.run },
+    ];
+    return (
+        <div class="get-peon">
+            <div class="filters" role="group" aria-label="How to get the peon">
+                {ways.map((entry) => (
+                    <button key={entry.label} type="button" class={entry.tool === choice.tool ? "filter filter-current" : "filter"} aria-pressed={entry.tool === choice.tool} onClick={() => onChoose({ ...choice, tool: entry.tool })}>
+                        {entry.label}
+                    </button>
+                ))}
+            </div>
+            {choice.tool === null ? <DownloadPeon download={choice.download} onChoose={(download) => onChoose({ ...choice, download })} /> : <DotnetPeon tool={choice.tool} />}
+        </div>
+    );
+}
+
+/** The .NET tool: what installs it, or, run by dnx, nothing to do before the command. */
+function DotnetPeon({ tool }: { tool: DotnetTool }) {
+    if (!tool.installed) {
+        return (
+            <div class="download-peon">
+                <p class="small">
+                    For a machine with the .NET SDK 10 or newer, and nothing to install: <code>dnx</code> fetches the peon from NuGet the first time, once you say yes, and runs it. The command below starts with it, and so does starting the peon again later.
+                </p>
+            </div>
+        );
+    }
+    return (
+        <div class="download-peon">
+            <p class="small">
+                For a machine with the .NET SDK 10 or newer. Open a terminal there and install the peon, as the command <code>taiverns</code>:
+            </p>
+            <pre class="command">{toolInstallCommand}</pre>
+            <Copy text={toolInstallCommand} label="Copy the command" />
+            <p class="small muted">
+                Later, <code>{toolUpdateCommand}</code> gets the newest.
+            </p>
+        </div>
+    );
 }
 
 /** The peon to download: one file for the system chosen, and the others to choose instead. */

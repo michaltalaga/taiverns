@@ -1303,9 +1303,26 @@ a:focus-visible,
     margin: 0;
 }
 
+.download-peon .command {
+    align-self: stretch;
+    margin: 0;
+}
+
+.get-peon .filters {
+    margin-bottom: 0.6rem;
+}
+
+.join-card .get-peon {
+    margin: 0.75rem 0;
+}
+
+.join-card .get-peon .filters {
+    justify-content: center;
+}
+
 .join-card .download-peon {
     align-items: center;
-    margin: 0.75rem 0;
+    margin: 0;
 }
 
 .invite-ways {
