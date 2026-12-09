@@ -32,7 +32,7 @@ export function App() {
         } catch (error) {
             if (error instanceof ApiError && error.status === 401) {
                 session.signOut();
-                setWho({ state: "signedOut", refusal: "The server doesn't know that key, or it was revoked, or its user was deleted." });
+                setWho({ state: "signedOut", refusal: "Your password no longer works: it was revoked, or your user was deleted. Sign in again." });
             } else {
                 setWho({ state: "unreachable", message: error instanceof Error ? error.message : String(error) });
             }
@@ -70,7 +70,7 @@ export function App() {
     return (
         <MeContext.Provider value={who.me}>
             <TopBar me={who.me} route={page} />
-            <Page route={page} onPoolsChanged={refreshMe} />
+            <Page route={page} onMeChanged={refreshMe} />
         </MeContext.Provider>
     );
 }
@@ -86,11 +86,9 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                 <a href="#/" aria-current={route.page === "home" || route.page === "pool" || route.page === "job" ? "page" : undefined}>
                     tAIverns
                 </a>
-                {me.account !== null && (
-                    <a href={href({ page: "keys" })} aria-current={current("keys")}>
-                        Keys
-                    </a>
-                )}
+                <a href={href({ page: "keys" })} aria-current={current("keys")}>
+                    Keys
+                </a>
                 {opens(me, { page: "accounts" }) && (
                     <a href={href({ page: "accounts" })} aria-current={current("accounts")}>
                         Users
@@ -98,10 +96,10 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                 )}
             </nav>
             <div class="top-who">
-                <span class="top-name" title={me.account === null ? roles[me.role].label : `${accountRoles[me.account.role].label}, with an ${roles[me.role].label.toLowerCase()}`}>
-                    {me.account?.name ?? "Admin key"}
+                <span class="top-name" title={`${me.account.email ?? me.account.name}: ${accountRoles[me.account.role].label.toLowerCase()}, with an ${roles[me.role].label.toLowerCase()}`}>
+                    {me.account.name}
                 </span>
-                {me.account !== null && me.admin && <Chip tone="good">Admin</Chip>}
+                {me.admin && <Chip tone="good">Admin</Chip>}
                 <button type="button" class="button button-small" onClick={() => session.signOut()}>
                     Sign out
                 </button>
@@ -110,16 +108,17 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
     );
 }
 
-function Page({ route, onPoolsChanged }: { route: Route; onPoolsChanged: () => Promise<void> }) {
+/** `onMeChanged` reads who is signed in again, once their tAIverns or their account changed. */
+function Page({ route, onMeChanged }: { route: Route; onMeChanged: () => Promise<void> }) {
     switch (route.page) {
         case "home":
-            return <Home onPoolsChanged={onPoolsChanged} />;
+            return <Home onPoolsChanged={onMeChanged} />;
         case "pool":
             return <PoolPage poolId={route.poolId} tab={route.tab} />;
         case "job":
             return <JobPage poolId={route.poolId} jobId={route.jobId} />;
         case "keys":
-            return <KeysPage />;
+            return <KeysPage onAccountChanged={onMeChanged} />;
         case "accounts":
             return <AccountsPage />;
         case "pair":

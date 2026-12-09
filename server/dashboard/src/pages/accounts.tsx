@@ -1,6 +1,6 @@
-// For admins: the server's users and their roles, making a new one with a first key to open the dashboard with, making
-// a user an admin or an admin a user again (CONTEXT.md, decision 45), and deleting and restoring them (decision 44). No
-// one else is shown this page (`opens`, in router.ts).
+// For admins: the server's users, with their emails and roles; making a new one, with a first account key that is their
+// password; changing their name and email; making a user an admin or an admin a user again (CONTEXT.md, decision 45);
+// and deleting and restoring them (decision 44). No one else is shown this page (`opens`, in router.ts).
 
 import type { Account, AccountRole, CreatedKey, Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
@@ -11,7 +11,7 @@ import { ago, shortId } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { session } from "../session";
 import { accountRoles } from "../words";
-import { CreatedNotice } from "./keys";
+import { AccountDetails, CreatedNotice } from "./keys";
 
 export function AccountsPage() {
     const me = useMe();
@@ -19,12 +19,14 @@ export function AccountsPage() {
     const accounts = useLoad(() => api.accounts(), []);
     const pools = useLoad(() => api.pools(), []);
     const [name, setName] = useState("");
+    const [email, setEmail] = useState("");
     const [role, setRole] = useState<AccountRole>("user");
     const [created, setCreated] = useState<CreatedKey | null>(null);
     const create = useAction(async () => {
-        const account = await api.createAccount(name.trim(), role);
-        const key = await api.createKey(account.id, { role: "account", name: `${account.name}'s first key` });
+        const account = await api.createAccount(name.trim(), email.trim(), role);
+        const key = await api.createKey(account.id, { role: "account", name: `${account.name}'s password` });
         setName("");
+        setEmail("");
         setRole("user");
         setCreated(key);
         await accounts.refresh();
@@ -36,11 +38,11 @@ export function AccountsPage() {
     const all = accounts.data ?? [];
     const users = all.filter((account) => account.deletedAt === null);
     const deleted = all.filter((account) => account.deletedAt !== null);
-    const row = (account: Account) => <AccountRow key={account.id} account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} own={account.id === me.account?.id} now={now} onChanged={changed} />;
+    const row = (account: Account) => <AccountRow key={account.id} account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} own={account.id === me.account.id} now={now} onChanged={changed} />;
     return (
         <main class="page">
             <PageHeader title="Users">
-                <p class="lead">Everyone who uses this server is a user, with an account. An admin is a user too, who also manages the others. Until signing in comes, a user opens the dashboard with their account key.</p>
+                <p class="lead">Everyone who uses this server is a user, who signs in with their email and a password. An admin is a user too, who also manages the others.</p>
             </PageHeader>
 
             {created !== null && <CreatedNotice created={created} poolName={null} onDone={() => setCreated(null)} />}
@@ -53,9 +55,11 @@ export function AccountsPage() {
                 }}
             >
                 <label for="account-name">A new user's name</label>
+                <input id="account-name" value={name} maxLength={200} placeholder="Their name" onInput={(event) => setName((event.target as HTMLInputElement).value)} />
+                <label for="account-email">Their email, to sign in with</label>
                 <div class="input-row">
-                    <input id="account-name" value={name} maxLength={200} placeholder="Their name" onInput={(event) => setName((event.target as HTMLInputElement).value)} />
-                    <button type="submit" class="button button-primary" disabled={create.busy || name.trim() === ""}>
+                    <input id="account-email" type="email" value={email} placeholder="name@example.com" onInput={(event) => setEmail((event.target as HTMLInputElement).value)} />
+                    <button type="submit" class="button button-primary" disabled={create.busy || name.trim() === "" || email.trim() === ""}>
                         Make a user
                     </button>
                 </div>
@@ -63,7 +67,7 @@ export function AccountsPage() {
                     <input type="checkbox" checked={role === "admin"} onChange={(event) => setRole((event.target as HTMLInputElement).checked ? "admin" : "user")} />
                     An admin: {accountRoles.admin.meaning}
                 </label>
-                <p class="muted small">They get an account key, shown once, to open the dashboard with.</p>
+                <p class="muted small">They get a password, an account key shown once: give it to them, with their email.</p>
                 <ErrorNote error={create.error} />
             </form>
 
@@ -100,6 +104,7 @@ function AccountRow({ account, owned, own, now, onChanged }: { account: Account;
         await api.restoreAccount(account.id);
         await onChanged();
     });
+    const [editing, setEditing] = useState(false);
     const deleted = account.deletedAt !== null;
     const ownedNames = owned.map((pool) => pool.name).join(", ");
     const warning = [
@@ -117,11 +122,20 @@ function AccountRow({ account, owned, own, now, onChanged }: { account: Account;
                     {deleted && <Chip tone="bad">Deleted</Chip>}
                 </div>
                 <div class="row-meta">
-                    <code title={account.id}>{shortId(account.id)}</code> · joined {ago(account.createdAt, now)}
+                    {account.email ?? <span class="error-text">no email: they can't sign in</span>} · <code title={account.id}>{shortId(account.id)}</code> · joined {ago(account.createdAt, now)}
                     {deleted && <> · deleted {ago(account.deletedAt!, now)}</>}
                     {owned.length > 0 && <> · owns {ownedNames}</>}
                 </div>
                 <ErrorNote error={change.error ?? remove.error ?? restore.error} />
+                {editing && (
+                    <AccountDetails
+                        account={account}
+                        onChanged={async () => {
+                            setEditing(false);
+                            await onChanged();
+                        }}
+                    />
+                )}
             </div>
             {deleted ? (
                 <button type="button" class="button button-small" disabled={restore.busy} onClick={() => void restore.run()}>
@@ -129,6 +143,9 @@ function AccountRow({ account, owned, own, now, onChanged }: { account: Account;
                 </button>
             ) : (
                 <div class="row-actions">
+                    <button type="button" class="button button-small" onClick={() => setEditing(!editing)}>
+                        {editing ? "Close" : "Edit"}
+                    </button>
                     {!own && (
                         <button type="button" class="button button-small" disabled={change.busy} onClick={() => void change.run()}>
                             {other === "admin" ? "Make an admin" : "Make a user again"}

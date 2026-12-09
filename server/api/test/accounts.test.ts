@@ -121,12 +121,13 @@ describe("deleting users", () => {
         expect((await expectJson<PairingStatus>(200, "GET", `/pairings/${pairing.id}`, pairing.secret)).state).toBe("expired");
     });
 
-    it("keeps the accounts of a directory made before users could be deleted or had roles, none of them deleted, each a user", async () => {
-        const older: AccountRow = { id: "an-older-account", name: "a user", role: "user", createdAt: 1, deletedAt: null };
+    it("keeps the accounts of a directory made before users could be deleted or had roles or emails, none of them deleted, each a user, with no email", async () => {
+        const older: AccountRow = { id: "an-older-account", name: "a user", email: null, role: "user", createdAt: 1, deletedAt: null };
         const directory = env.DIRECTORY.get(env.DIRECTORY.idFromName("a directory made before"));
         const kept = await runInDurableObject(directory, async (_, state) => {
             const sql = state.storage.sql;
-            dropColumns(sql, "accounts", ["deleted_at", "role"]);
+            sql.exec("drop index accounts_by_email");
+            dropColumns(sql, "accounts", ["deleted_at", "role", "email"]);
             sql.exec("insert into accounts (id, name, created_at) values (?, ?, ?)", older.id, older.name, older.createdAt);
             return new SqliteDirectoryStore(sql).getAccount(older.id);
         });

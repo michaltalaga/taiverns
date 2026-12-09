@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, Sha256, Signal, TransferPath, TransferRecord, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, TransferPath, TransferRecord, UpdateAccountRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -81,9 +81,34 @@ const accountRoles = ["user", "admin"] as const satisfies readonly AccountRole[]
 
 export function parseCreateAccount(body: unknown): CreateAccountRequest {
     const fields = object(body, "the account");
-    const account: CreateAccountRequest = { name: string(fields.name, "name") };
+    const account: CreateAccountRequest = { name: string(fields.name, "name"), email: email(fields.email, "email") };
     if (fields.role !== undefined && fields.role !== null) account.role = oneOf(fields.role, "role", accountRoles);
     return account;
+}
+
+export function parseUpdateAccount(body: unknown): UpdateAccountRequest {
+    const fields = object(body, "the changes");
+    const changes: UpdateAccountRequest = {};
+    if (fields.name !== undefined && fields.name !== null) changes.name = string(fields.name, "name");
+    if (fields.email !== undefined && fields.email !== null) changes.email = email(fields.email, "email");
+    return changes;
+}
+
+export function parseSetup(body: unknown): SetupRequest {
+    const fields = object(body, "the first admin");
+    return { name: string(fields.name, "name"), email: email(fields.email, "email") };
+}
+
+export function parseSignIn(body: unknown): SignInRequest {
+    const fields = object(body, "the sign-in");
+    return { email: email(fields.email, "email"), password: string(fields.password, "password", 1000) };
+}
+
+/** An email, trimmed and in lower case, so that one user's can be found however it is typed. Only its shape is checked. */
+function email(value: unknown, path: string): string {
+    const trimmed = string(value, path, 254).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+$/.test(trimmed)) throw new BoardError("invalid", `${path} must be an email address.`);
+    return trimmed;
 }
 
 export function parseSetAccountRole(body: unknown): SetAccountRoleRequest {

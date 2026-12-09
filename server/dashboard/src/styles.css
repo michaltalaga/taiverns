@@ -393,6 +393,11 @@ a.row:hover {
 }
 
 /* A row's buttons, side by side. */
+.account-details {
+    max-width: 28rem;
+    margin-top: 0.75rem;
+}
+
 .row-actions {
     display: flex;
     gap: 0.5rem;

@@ -35,16 +35,9 @@ npx wrangler login
 npm run deploy -w @taiverns/server
 ```
 
-The last command prints the server's address. Then make up an admin key, a long random password, and give it to the server:
+The last command prints the server's address. Open it straight away and set the server up with your name and email: whoever does it first is its admin, so don't leave a new server waiting. The server makes your password and shows it once, for your browser or password manager to keep. You then sign in with your email and that password, and make the other users under **Users**.
 
-```sh
-cd server/api
-npx wrangler secret put ADMIN_KEY
-```
-
-Open the address, sign in with the admin key, make a user for yourself under **Users** with **An admin** ticked, sign out, and sign in again with your user's key. You are then a user like any other, who also manages the others.
-
-To try it on one Windows computer instead, `.\dev.ps1` runs it at http://localhost:8787 and prints its admin key.
+To try it on one Windows computer instead, `.\dev.ps1` runs it at http://localhost:8787.
 
 ## More
 

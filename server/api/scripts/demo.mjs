@@ -2,24 +2,26 @@
 // peons, finished quests with loot, a failed and a cancelled one, quests that wait for different reasons, and a peon
 // that keeps working through the queue while a quest giver keeps posting. Fake peons and fake loot: no GPU needed.
 //
-//   npx wrangler dev                   (in server/api/, with ADMIN_KEY=… in server/api/.dev.vars)
+//   npx wrangler dev                   (in server/api/)
 //   npm run demo -w @taiverns/server   (from the repository's root), then open the address it prints
 //
-// It runs until stopped (Ctrl+C). TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY (default: the one in
-// server/api/.dev.vars) say where and how. Each run adds new users: restart `wrangler dev` with a clean .wrangler/ to start over.
+// It runs until stopped (Ctrl+C). TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets
+// a fresh server up), say where and how. Each run adds new users: restart `wrangler dev` with a clean .wrangler/ to start over.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { crc32, deflateSync } from "node:zlib";
 
 const server = process.env.TAIVERNS_URL ?? "http://localhost:8787";
-const adminKey = process.env.ADMIN_KEY ?? devVar("ADMIN_KEY");
+const adminKey = process.env.ADMIN_KEY ?? (await setUp());
 
-function devVar(name) {
-    const text = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8");
-    const line = text.split(/\r?\n/).find((candidate) => candidate.startsWith(`${name}=`));
-    if (line === undefined) throw new Error(`Set ${name}, or put ${name}=… in server/api/.dev.vars.`);
-    return line.slice(name.length + 1).trim();
+/** Sets a fresh server up, as its first admin does, and gives that admin's account key, which is their password. */
+async function setUp() {
+    const response = await fetch(`${server}/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Admin", email: "admin@example.test" }) });
+    if (response.status === 409) throw new Error("The server is set up already: set ADMIN_KEY to an admin's account key.");
+    if (!response.ok) throw new Error(`POST /setup: ${response.status} ${await response.text()}`);
+    const { key } = await response.json();
+    console.log(`Set the server up: sign in as admin@example.test, with the password ${key.secret}`);
+    return key.secret;
 }
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -223,9 +225,9 @@ const embedPlugin = { name: "onnx", version: "1.0.0", kinds: ["image.embed"], ro
 // ---------------------------------------------------------------------------------------------------------------------
 
 console.log(`Filling ${server} with a demo…`);
-const ada = await call("POST", "/accounts", adminKey, { name: "Ada" });
+const ada = await call("POST", "/accounts", adminKey, { name: "Ada", email: `ada-${crypto.randomUUID().slice(0, 8)}@example.test` });
 const adaKey = await call("POST", `/accounts/${ada.id}/keys`, adminKey, { role: "account", name: "Ada's browser" });
-const bram = await call("POST", "/accounts", adminKey, { name: "Bram" });
+const bram = await call("POST", "/accounts", adminKey, { name: "Bram", email: `bram-${crypto.randomUUID().slice(0, 8)}@example.test` });
 const bramKey = await call("POST", `/accounts/${bram.id}/keys`, adminKey, { role: "account", name: "Bram's browser" });
 
 const lab = await call("POST", "/pools", adaKey.secret, { name: "Home lab" });

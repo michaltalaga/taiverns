@@ -1,19 +1,23 @@
 // The directory's Durable Object: one for the whole server. It holds the Directory, gives it SQLite storage, answers the
 // account and pool routes, and authorizes every call that reaches a pool for the Cloudflare Worker.
 //
+//   GET    /setup                                 no key: whether the server waits for its first admin
+//   POST   /setup                                 no key, while it waits: whoever sends it first is the first admin
+//   POST   /sign-in                               no key: a user's email, and one of their account keys as the password
 //   GET    /me                                    any key: who it is
 //
-// "admin" is the admin key, or the account key of a user whose role is admin.
+// "admin" is the account key of a user whose role is admin.
 //
 //   POST   /accounts                              admin
 //   GET    /accounts                              admin: deleted users too
+//   PATCH  /accounts/{id}                         admin, or the account's own account key: its name or email
 //   PUT    /accounts/{id}/role                    admin: makes a user an admin, or an admin a user again
 //   DELETE /accounts/{id}                         admin, or the account's own account key: deletes the user, to be restored
 //   POST   /accounts/{id}/restore                 admin
 //   POST   /accounts/{id}/keys                    admin, or the account's own account key
 //   GET    /accounts/{id}/keys                    admin, or the account's own account key
 //   DELETE /accounts/{id}/keys/{keyId}            admin, or the account's own account key
-//   POST   /pools                                 account key (opens it for its account), admin (may name another owner; the admin key must)
+//   POST   /pools                                 account key (opens it for its account), admin (may name another owner)
 //   GET    /pools                                 any key: the pools its account belongs to and the public ones; all for an admin
 //   GET    /pools/{pool}                          any key of a member, or any key for a public pool
 //   GET    /pools/{pool}/members                  any key of a member
@@ -38,7 +42,7 @@ import { type Authorization, Directory, type PoolBoards } from "./directory";
 import type { Env } from "./env";
 import { errorResponse, json, refusal } from "./errors";
 import { SqliteDirectoryStore } from "./sqlite-directory-store";
-import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseSetAccountRole, parseUseJoinLink, readJson } from "./validate";
+import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseSetAccountRole, parseSetup, parseSignIn, parseUpdateAccount, parseUseJoinLink, readJson } from "./validate";
 
 export class DirectoryObject extends DurableObject<Env> {
     /** The directory's clock. Tests swap it for one they move by hand. */
@@ -48,7 +52,7 @@ export class DirectoryObject extends DurableObject<Env> {
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
         const boards: PoolBoards = { closeWorkers: (poolId, workerIds, reason) => env.POOLS.get(env.POOLS.idFromName(poolId)).closeWorkers(workerIds, reason) };
-        this.directory = new Directory(new SqliteDirectoryStore(ctx.storage.sql), { now: () => this.clock.now() }, boards, { adminKey: env.ADMIN_KEY ?? null });
+        this.directory = new Directory(new SqliteDirectoryStore(ctx.storage.sql), { now: () => this.clock.now() }, boards);
     }
 
     override async fetch(request: Request): Promise<Response> {
@@ -73,11 +77,14 @@ export class DirectoryObject extends DurableObject<Env> {
         return this.directory.poolExists(poolId);
     }
 
-    /** The calls a machine makes before it has a key: using a join link, and asking to be paired. Null for any other. */
+    /** The calls made before there is a key: setting the server up, signing in, using a join link, and asking to be paired. Null for any other. */
     private async routeWithoutKey(request: Request): Promise<Response | null> {
         const method = request.method;
         const [collection, id, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
         if (rest.length > 0) return null;
+        if (collection === "setup" && id === undefined && method === "GET") return json(await this.directory.setupStatus());
+        if (collection === "setup" && id === undefined && method === "POST") return json(await this.directory.setup(parseSetup(await readJson(request))), 201);
+        if (collection === "sign-in" && id === undefined && method === "POST") return json(await this.directory.signIn(parseSignIn(await readJson(request))));
         if (collection === "join-links" && id === "use" && method === "POST") return json(await this.directory.useJoinLink(parseUseJoinLink(await readJson(request))), 201);
         if (collection !== "pairings") return null;
         if (id === undefined && method === "POST") return json(await this.directory.startPairing(parsePairingRequest(await readJson(request)), seenFrom(request)), 201);
@@ -98,6 +105,7 @@ export class DirectoryObject extends DurableObject<Env> {
                 if (method === "GET") return json(await this.directory.listAccounts(principal));
             }
             if (id !== undefined && part === "role" && partId === undefined && method === "PUT") return json(await this.directory.setAccountRole(principal, id, parseSetAccountRole(await readJson(request))));
+            if (id !== undefined && part === undefined && method === "PATCH") return json(await this.directory.updateAccount(principal, id, parseUpdateAccount(await readJson(request))));
             if (id !== undefined && part === undefined && method === "DELETE") return json(await this.directory.deleteAccount(principal, id));
             if (id !== undefined && part === "restore" && partId === undefined && method === "POST") return json(await this.directory.restoreAccount(principal, id));
             if (id !== undefined && part === "keys") {

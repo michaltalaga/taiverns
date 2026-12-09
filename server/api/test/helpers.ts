@@ -1,7 +1,7 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AddModelVersionRequest, CreatedKey, Job, JobOffer, Json, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServedEvent, ServerMessage, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, CreatedKey, Job, JobOffer, Json, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServedEvent, ServerMessage, SetupResponse, UploadResponse, WorkerMessage } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { expect, vi } from "vitest";
@@ -10,8 +10,20 @@ import type { PoolObject } from "../src/pool-object";
 import type { FetchLike } from "../src/s3-store";
 import { FakeS3 } from "./fake-s3";
 
-export const adminKey = "test-admin-key";
 export const origin = "http://taiverns.test";
+
+/** The account key of the server's first admin, who set it up before the test began (setup.ts). */
+export let adminKey = "";
+
+/** Sets the server up, as its first admin does. */
+export async function setUpServer(): Promise<void> {
+    adminKey = (await expectJson<SetupResponse>(201, "POST", "/setup", null, { name: "the admin", email: "admin@example.test" })).key.secret;
+}
+
+/** An email no other user has. */
+export function newEmail(name = "a user"): string {
+    return `${name.replace(/[^a-z0-9]+/gi, "-")}-${crypto.randomUUID().slice(0, 8)}@example.test`.toLowerCase();
+}
 
 export function call(method: string, path: string, key: string | null, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
     const allHeaders: Record<string, string> = { ...headers };
@@ -51,7 +63,7 @@ export async function newKey(accountId: string, role: Role, name: string, pool?:
 
 /** An account, with its own key, a private pool it opened, and a client key for the pool and a worker key. */
 export async function newUser(name = "a user"): Promise<User> {
-    const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name });
+    const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name, email: newEmail(name) });
     const key = await newKey(account.id, "account", "the user's own key");
     const pool = await newPool(key.secret, "a pool");
     const client = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "client", name: "a quest giver", pool: pool.id });

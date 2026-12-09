@@ -2,11 +2,8 @@
 
 import type { CreateKeyRequest, Role } from "@taiverns/shared";
 
-/** The kinds of key a user makes for themselves. Only an admin makes admin keys. */
-export type OwnRole = Exclude<Role, "admin">;
-
 export interface KeyForm {
-    role: OwnRole;
+    role: Role;
     name: string;
     /** The tAIvern a quest giver key posts to, by id, or "" while none is chosen. Other keys post to none. */
     pool: string;

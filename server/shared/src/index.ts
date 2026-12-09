@@ -34,33 +34,35 @@ export type ErrorCode =
     | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Accounts, keys and pools. Every user has an account, with a role; every key belongs to an account and has a role of
-// its own. The admin key from the Cloudflare Worker's secret ADMIN_KEY belongs to none.
+// Accounts, keys and pools. Every user has an account, with an email they sign in with and a role; every key belongs to
+// an account and has a role of its own. A user's password is one of their account keys (CONTEXT.md, decision 45).
 
 /**
  * What a key may do:
  * - client: post and follow jobs in its one pool (a quest giver);
  * - worker: run jobs in the pools its account belongs to (a peon), connecting to each pool it serves;
- * - account: act for its account (a user): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs. An admin's account key also does all an admin does;
- * - admin: the Cloudflare Worker's secret ADMIN_KEY, which belongs to no account: all of that, for any account. It makes the first admin; no key is made with this role.
+ * - account: act for its account (a user): open pools, add members to the pools it owns, join public ones, make its own client and worker keys, read the boards of its pools and cancel its own jobs. An admin's account key also does all an admin does. It is also the user's password.
  */
-export type Role = "client" | "worker" | "account" | "admin";
+export type Role = "client" | "worker" | "account";
 
 /**
  * What a user may do, whichever key they use (CONTEXT.md, decision 45):
  * - user: act for their own account;
  * - admin: also make users and set their roles, and do anything in any pool, for any account. Only through their own account key: their projects' client keys and their peons' worker keys stay those of a user.
+ * The first admin is whoever sets the server up (`POST /setup`); the server keeps at least one admin who can sign in.
  */
 export type AccountRole = "user" | "admin";
 
 /**
- * A user's account. `POST /accounts` and `GET /accounts`, for admins. `DELETE /accounts/{id}`, by an admin or the
- * account's own account key, deletes the user; `POST /accounts/{id}/restore`, by an admin, brings them back
- * (CONTEXT.md, decision 44).
+ * A user's account. `POST /accounts` and `GET /accounts`, for admins; `PATCH /accounts/{id}`, by an admin or the
+ * account's own account key, changes its name or email. `DELETE /accounts/{id}`, by an admin or the account's own
+ * account key, deletes the user; `POST /accounts/{id}/restore`, by an admin, brings them back (CONTEXT.md, decision 44).
  */
 export interface Account {
     id: string;
     name: string;
+    /** What the user signs in with, in lower case, one user's alone; null for a user made before users had emails, who can't sign in until one is given. */
+    email: string | null;
     role: AccountRole;
     createdAt: Instant;
     /** When the user was deleted; null while they aren't. A deleted user's keys don't work, and the pools they own are closed to all but admins, until an admin restores them. */
@@ -69,8 +71,38 @@ export interface Account {
 
 export interface CreateAccountRequest {
     name: string;
+    email: string;
     /** Default user. */
     role?: AccountRole;
+}
+
+/** `PATCH /accounts/{id}`: what is left out stays. */
+export interface UpdateAccountRequest {
+    name?: string;
+    email?: string;
+}
+
+/** `GET /setup`, with no key: whether the server waits for its first admin, as it does while no admin can sign in. */
+export interface SetupStatus {
+    open: boolean;
+}
+
+/** `POST /setup`, with no key, while the server waits for its first admin: whoever sends it first is that admin. */
+export interface SetupRequest {
+    name: string;
+    email: string;
+}
+
+/** What `POST /setup` gives: the first admin, and their first account key, which is their password. */
+export interface SetupResponse {
+    account: Account;
+    key: CreatedKey;
+}
+
+/** `POST /sign-in`, with no key: a user's email, and one of their account keys as the password. It answers with `Me` for that key. */
+export interface SignInRequest {
+    email: string;
+    password: string;
 }
 
 /** `PUT /accounts/{id}/role`, by an admin: makes a user an admin, or an admin a user again. */
@@ -90,9 +122,9 @@ export interface Key {
     revokedAt: Instant | null;
 }
 
-/** `POST /accounts/{id}/keys`, by an admin, or by the account's own account key. Admin is a user's role, not a key's: no key is made with it. */
+/** `POST /accounts/{id}/keys`, by an admin, or by the account's own account key. A new account key is a new password, beside the old until it is revoked. */
 export interface CreateKeyRequest {
-    role: Exclude<Role, "admin">;
+    role: Role;
     name: string;
     /** Required for a client key: a pool the account belongs to. */
     pool?: string;
@@ -117,7 +149,7 @@ export interface CreatePoolRequest {
     name: string;
     /** Default false. */
     public?: boolean;
-    /** For admins only: the account that owns the pool, if not their own. The admin key, which has no account, must give it. */
+    /** For admins only: the account that owns the pool, if not their own. */
     ownerAccountId?: string;
 }
 
@@ -137,13 +169,12 @@ export interface Member {
  */
 export interface Me {
     role: Role;
-    /** Whether the key does what an admin does: the admin key, or an admin's own account key. */
+    /** Whether the key does what an admin does: whether it is an admin's own account key. */
     admin: boolean;
-    /** The key's account; null for the admin key, which belongs to none. */
-    account: Account | null;
-    /** The key, without its secret; null for the admin key. */
-    key: Key | null;
-    /** The pools the account belongs to, by id; empty for the admin key, which reaches them all. */
+    account: Account;
+    /** The key, without its secret. */
+    key: Key;
+    /** The open pools the account belongs to, by id. */
     pools: string[];
 }
 

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Taiverns.Client;
 using Taiverns.Testing;
@@ -11,9 +10,9 @@ using Taiverns.Worker;
 namespace Taiverns.ContractTests;
 
 /// <summary>
-/// The real server, under <c>wrangler dev</c>, with a fresh state, a made-up admin key and a lease of 3 seconds, so that
-/// a lost job comes back quickly. Set TAIVERNS_URL and ADMIN_KEY to run against a server already running instead; its
-/// lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs).
+/// The real server, under <c>wrangler dev</c>, with a fresh state, set up by a first admin, and a lease of 3 seconds, so
+/// that a lost job comes back quickly. Set TAIVERNS_URL and ADMIN_KEY, an admin's account key, to run against a server
+/// already running instead; its lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs).
 /// </summary>
 public sealed class Server : IAsyncLifetime
 {
@@ -27,6 +26,7 @@ public sealed class Server : IAsyncLifetime
     private DirectoryInfo? state;
 
     public Uri Url { get; private set; } = null!;
+    /// <summary>An admin's account key: the first admin's, who set the server up.</summary>
     public string AdminKey { get; private set; } = null!;
     public HttpClient Http { get; } = new();
 
@@ -48,10 +48,9 @@ public sealed class Server : IAsyncLifetime
         }
         var port = FreePort();
         Url = new Uri($"http://127.0.0.1:{port}");
-        AdminKey = $"admin_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))}";
         state = Directory.CreateTempSubdirectory("taiverns-contract-");
         var server = new DirectoryInfo(Path.Combine(RepositoryRoot().FullName, "server", "api"));
-        var start = new ProcessStartInfo("node", [WranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"ADMIN_KEY:{AdminKey}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--var", $"UPLOAD_SINGLE_MAX_BYTES:{SingleUploadMaxBytes}", "--var", $"UPLOAD_PART_BYTES:{UploadPartBytes}", "--persist-to", state.FullName, "--log-level", "warn"])
+        var start = new ProcessStartInfo("node", [WranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--var", $"UPLOAD_SINGLE_MAX_BYTES:{SingleUploadMaxBytes}", "--var", $"UPLOAD_PART_BYTES:{UploadPartBytes}", "--persist-to", state.FullName, "--log-level", "warn"])
         {
             WorkingDirectory = server.FullName,
             RedirectStandardOutput = true,
@@ -70,7 +69,12 @@ public sealed class Server : IAsyncLifetime
             try
             {
                 using var response = await Http.GetAsync(new Uri(Url, "/me"));
-                if (response.StatusCode == HttpStatusCode.Unauthorized) return;
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    var setup = await CallAsync<JsonElement>(HttpMethod.Post, "/setup", null, new { name = "the contract tests' admin", email = "admin@example.test" });
+                    AdminKey = setup.GetProperty("key").GetProperty("secret").GetString()!;
+                    return;
+                }
             }
             catch (HttpRequestException) { }
             await Task.Delay(500);
@@ -98,16 +102,16 @@ public sealed class Server : IAsyncLifetime
 
     public async Task<User> NewUserAsync(string name)
     {
-        var account = await CallAsync<JsonElement>(HttpMethod.Post, "/accounts", AdminKey, new { name });
+        var account = await CallAsync<JsonElement>(HttpMethod.Post, "/accounts", AdminKey, new { name, email = $"{Guid.NewGuid():N}@example.test" });
         var accountId = account.GetProperty("id").GetString()!;
         var own = await CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{accountId}/keys", AdminKey, new { role = "account", name = $"{name}'s own key" });
         return new User(this, accountId, own.GetProperty("secret").GetString()!);
     }
 
-    internal async Task<T> CallAsync<T>(HttpMethod method, string path, string key, object? body)
+    internal async Task<T> CallAsync<T>(HttpMethod method, string path, string? key, object? body)
     {
         using var request = new HttpRequestMessage(method, new Uri(Url, path));
-        request.Headers.Authorization = new("Bearer", key);
+        if (key is not null) request.Headers.Authorization = new("Bearer", key);
         if (body is not null) request.Content = JsonContent.Create(body, options: Wire.Json);
         using var response = await Http.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();

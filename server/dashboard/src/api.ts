@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, Sha256, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -41,6 +41,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const pool = (id: string) => `/pools/${encodeURIComponent(id)}`;
 
 export const api = {
+    setupStatus: () => call<SetupStatus>("GET", "/setup"),
+    setup: (name: string, email: string) => call<SetupResponse>("POST", "/setup", { name, email }),
+    /** Checks an email and password, before the dashboard keeps the password; the server answers 401 for a wrong one. */
+    signIn: (email: string, password: string) => call<Me>("POST", "/sign-in", { email, password }),
     me: () => call<Me>("GET", "/me"),
 
     pools: () => call<Pool[]>("GET", "/pools"),
@@ -124,7 +128,8 @@ export const api = {
     revokeKey: (accountId: string, keyId: string) => call<Key>("DELETE", `/accounts/${encodeURIComponent(accountId)}/keys/${encodeURIComponent(keyId)}`),
 
     accounts: () => call<Account[]>("GET", "/accounts"),
-    createAccount: (name: string, role: AccountRole) => call<Account>("POST", "/accounts", { name, role }),
+    createAccount: (name: string, email: string, role: AccountRole) => call<Account>("POST", "/accounts", { name, email, role }),
+    updateAccount: (accountId: string, changes: UpdateAccountRequest) => call<Account>("PATCH", `/accounts/${encodeURIComponent(accountId)}`, changes),
     setAccountRole: (accountId: string, role: AccountRole) => call<Account>("PUT", `/accounts/${encodeURIComponent(accountId)}/role`, { role }),
     deleteAccount: (accountId: string) => call<Account>("DELETE", `/accounts/${encodeURIComponent(accountId)}`),
     restoreAccount: (accountId: string) => call<Account>("POST", `/accounts/${encodeURIComponent(accountId)}/restore`),
