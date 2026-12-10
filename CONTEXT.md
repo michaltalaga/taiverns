@@ -788,6 +788,31 @@ Each was met in practice before tAIverns was thought of:
       - one picture a run, so between a quest's small pictures the GPU waits;
       - when a quest's last todo fails before it runs the network, the arena keeps what it holds until the model's next run.
 
+57. **`image.detect` is a kind of the `onnx` plugin: a todo's one picture, letterboxed into a detection network's input as YOLO's own code does it, comes back as the objects found in it, each with its box, its score, its class and its keypoints where the network gives them, in the picture's pixels; and what the network gives is read by a decoder that the model version's `layout` setting chooses among those the plugin knows** (DESIGN.md, "The first plugins"). The maintainer asked for detection, with keypoints for faces among others, kept generic.
+    - **Decoders, a typed extension point chosen by `layout`.** Detection networks differ most in what they give, and a layout is one shape of outputs, never a named network: each is a class (`IDetectionLayout`), with its own settings, beside the others. Two come first:
+      - `anchorFree`: one output, `[1, 4 + classes + keypoints × 3, anchors]`, a box's centre and size, a score for each class and three values for each keypoint at each anchor, as YOLO's networks from v8 on give it, pose networks among them;
+      - `anchorBased`: for each stride, an output of scores, one of boxes and one of keypoints, at the places of a grid with anchors side by side, each box and keypoint as distances in strides, as SCRFD's face detectors give them, with five keypoints to a face.
+      - **Checked** with three public networks of the two layouts, a general detector of 80 classes, a pose detector of 17 keypoints and a face detector of five, on CUDA against ONNX Runtime's CPU provider: each box overlapped its twin by 0.9997 or more, scores agreed within 0.0005 and keypoints within 0.2 pixels. None needed code of its own.
+      - **Weighed:**
+        - a decoder for each family of models, named after it: the plugin would name models, and every export of a family that changed its outputs would need code;
+        - handing the network's raw outputs back for the quest giver to decode: some 2.8 MB of floats for a general detector's one picture, near the 4 MiB a document may hold once in base64, and every project would write the suppression of overlapping boxes and the way back from the letterbox again;
+        - a layout of settings alone, outputs by name and values by position: open, until the layouts that need code are known (DESIGN.md, "Open questions").
+    - **The letterbox as YOLO's own code makes it:** scaled to fit, the shape kept, the fitted size rounded; resized as OpenCV resizes, bilinear, without antialiasing, its colours premultiplied by their alpha; padded with the fill, YOLO's grey (114) when not given, around the picture in the middle, or past it from its top left corner, as face detectors' code pads. Detection networks are trained and served through OpenCV, so a peon's objects are close to those of the network's own code; the plugin writes the resize itself, as it writes the other kinds'.
+      - **Checked:** a picture halved before it is posted gives each object scored 0.5 or more again, its box overlapping the whole picture's, scaled, by 0.95 or more.
+      - **Weighed:**
+        - `image.embed`'s resize, PIL's antialiased bicubic, and `image.matte`'s, Skia's Mitchell: neither is what these networks were trained through, and a small change in their input moves a score near the threshold in or out;
+        - OpenCV itself: a native library of tens of MB, for one resize.
+    - **Boxes and keypoints in the picture's pixels,** within it, a box by its top left corner and its size: the quest giver needs to know nothing of the letterbox, nor of the network's size.
+    - **Overlapping boxes are suppressed as YOLO's code suppresses them:** each class apart, the highest scored first, each anchor of the class it scores best, at most 30,000 weighed; then the limit.
+    - **The settings, by who knows them,** as for the other kinds (decisions 52 and 56). What a network was trained with is its model version's, in the defaults: the layout and its own settings, the size, the letterbox, the fill, the normalisation, the order of the channels, and the classes' names. A todo may give any of them over its version's, for its own picture, such as a higher score or a lower limit. Another layout's setting, and names that aren't one for each of the network's classes, are invalid input.
+    - **One picture a todo, and one picture a run of the network,** as for `image.embed`. Since the letterbox gives every picture one shape, the arena keeps what it holds between a quest's runs (decision 56).
+    - **Costs accepted:**
+      - a network the two layouts can't read needs a layout of its own, in code, before its quests run;
+      - the suppression is per class, each anchor of one class: a network whose own code suppresses across classes, or gives one box several labels, comes back with other objects than its code keeps;
+      - scores are taken as the network gives them, from 0 to 1, and an `anchorFree` keypoint is three values: a network that gives scores before their sigmoid, or keypoints of two values, needs another layout or a setting;
+      - the resize is OpenCV's arithmetic in floats, not its fixed point: a pixel may differ from OpenCV's by a level;
+      - pictures are read as the other kinds read them: AVIF and WebP not at all, which the quest giver converts, and a photo's EXIF orientation not applied.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
