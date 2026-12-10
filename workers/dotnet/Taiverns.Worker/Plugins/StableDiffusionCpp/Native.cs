@@ -29,6 +29,15 @@ internal static unsafe class Native
         public long Completed, Total;
     }
 
+    /// <summary>sd_lora_t: a LoRA file and how strongly it applies. The setter copies the path. <c>IsHighNoise</c> is for the high-noise stage of video models.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LoraEntry
+    {
+        public byte IsHighNoise;
+        public float Multiplier;
+        public byte* Path;
+    }
+
     // C's bool is one byte, passed and returned as such.
     public static delegate* unmanaged[Cdecl]<byte*> sd_get_last_error;
     public static delegate* unmanaged[Cdecl]<nint> sd_ctx_opt_create;
@@ -40,6 +49,7 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<nint, byte*, byte*, Status> sd_opt_set_string;
     public static delegate* unmanaged[Cdecl]<nint, byte*, nint, Status> sd_opt_set_tensor;
     public static delegate* unmanaged[Cdecl]<nint, byte*, nint*, nuint, Status> sd_opt_set_tensors;
+    public static delegate* unmanaged[Cdecl]<nint, byte*, LoraEntry*, nuint, Status> sd_opt_set_loras;
     public static delegate* unmanaged[Cdecl]<nint, nint*, Status> sd_ctx_create;
     public static delegate* unmanaged[Cdecl]<nint, void> sd_ctx_free;
     public static delegate* unmanaged[Cdecl]<nint, byte> sd_ctx_supports_image_generation;
@@ -63,7 +73,7 @@ internal static unsafe class Native
     public static IReadOnlyList<string> Functions { get; } =
     [
         "sd_get_last_error", "sd_ctx_opt_create", "sd_img_gen_opt_create", "sd_opt_free", "sd_opt_set_bool", "sd_opt_set_int", "sd_opt_set_float", "sd_opt_set_string",
-        "sd_opt_set_tensor", "sd_opt_set_tensors", "sd_ctx_create", "sd_ctx_free", "sd_ctx_supports_image_generation", "sd_get_model_version_name", "sd_generate_image",
+        "sd_opt_set_tensor", "sd_opt_set_tensors", "sd_opt_set_loras", "sd_ctx_create", "sd_ctx_free", "sd_ctx_supports_image_generation", "sd_get_model_version_name", "sd_generate_image",
         "sd_cancel_generation", "sd_result_get_image_count", "sd_result_get_image", "sd_result_get_generation_info", "sd_result_free", "sd_tensor_create", "sd_tensor_free",
         "sd_tensor_dim", "sd_tensor_byte_size", "sd_tensor_data", "sd_get_metadata_chunk", "sd_set_progress_callback", "sd_set_generation_progress_callback",
     ];
@@ -85,6 +95,7 @@ internal static unsafe class Native
         sd_opt_set_string = (delegate* unmanaged[Cdecl]<nint, byte*, byte*, Status>)Get(nameof(sd_opt_set_string));
         sd_opt_set_tensor = (delegate* unmanaged[Cdecl]<nint, byte*, nint, Status>)Get(nameof(sd_opt_set_tensor));
         sd_opt_set_tensors = (delegate* unmanaged[Cdecl]<nint, byte*, nint*, nuint, Status>)Get(nameof(sd_opt_set_tensors));
+        sd_opt_set_loras = (delegate* unmanaged[Cdecl]<nint, byte*, LoraEntry*, nuint, Status>)Get(nameof(sd_opt_set_loras));
         sd_ctx_create = (delegate* unmanaged[Cdecl]<nint, nint*, Status>)Get(nameof(sd_ctx_create));
         sd_ctx_free = (delegate* unmanaged[Cdecl]<nint, void>)Get(nameof(sd_ctx_free));
         sd_ctx_supports_image_generation = (delegate* unmanaged[Cdecl]<nint, byte>)Get(nameof(sd_ctx_supports_image_generation));

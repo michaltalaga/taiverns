@@ -1,5 +1,5 @@
 // A tAIvern's settings, for its owner: how long a quest waits for a quest giver that went with the only copy of its input
-// files, before it is cancelled (CONTEXT.md, decision 50). A quest giver may give its own quests another time.
+// files, before it is cancelled (CONTEXT.md, decision 51). A quest giver may give its own quests another time.
 
 import { clientAwayDefaultSeconds, clientAwayMaxSeconds, type Pool, type PoolSettings } from "@taiverns/shared";
 import { useState } from "preact/hooks";
