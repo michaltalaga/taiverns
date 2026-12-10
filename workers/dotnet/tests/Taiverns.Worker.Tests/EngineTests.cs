@@ -157,6 +157,17 @@ public sealed class EngineChooserTests
     }
 
     [Fact]
+    public void A_Mac_gets_the_Core_ML_build_where_the_release_has_no_Metal_one()
+    {
+        var coreMl = new EngineBuild("coreml", "Core ML", Engines.Mac, EngineBackend.CoreMl, [Engines.Zip("coreml", "libengine.dylib", "coreml").Archive]);
+        var withoutMetal = release with { Builds = [.. release.Builds.Where(build => build.Backend != EngineBackend.Metal), coreMl] };
+        var withBoth = release with { Builds = [.. release.Builds, coreMl] };
+
+        Assert.Same(coreMl, EngineChooser.Choose(withoutMetal, Engines.Mac, []).Build);
+        Assert.Same(withBoth.Build(Engines.Mac, "metal"), EngineChooser.Choose(withBoth, Engines.Mac, []).Build);
+    }
+
+    [Fact]
     public void A_build_asked_for_is_taken_over_the_one_the_GPU_would_get()
     {
         Assert.Same(release.Build(Engines.Windows, "cpu"), EngineChooser.Choose(release, Engines.Windows, [Engines.Nvidia], asked: "cpu").Build);
