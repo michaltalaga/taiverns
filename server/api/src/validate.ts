@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
+import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -330,8 +330,8 @@ export function parseWorkerMessage(text: string): WorkerMessage {
     }
 }
 
-/** What a client following its job with `?serve=1` sends: a signal for the worker holding the job. */
-export function parseServingMessage(text: string): Signal {
+/** What a client sends over its connection to the pool (`GET /pools/{pool}/events`): the jobs it follows, and signals for the workers of those it serves. */
+export function parseClientMessage(text: string): ClientMessage {
     let body: unknown;
     try {
         body = JSON.parse(text);
@@ -339,8 +339,16 @@ export function parseServingMessage(text: string): Signal {
         throw new BoardError("invalid", "A message must be JSON.");
     }
     const fields = object(body, "the message");
-    if (fields.type !== "signal") throw new BoardError("invalid", "type must be signal.");
-    return signal(fields);
+    switch (fields.type) {
+        case "follow":
+            return { type: "follow", jobs: array(fields.jobs, "jobs", string, maxFollowedAtOnce), serve: optional(fields.serve, "serve", false, boolean) };
+        case "unfollow":
+            return { type: "unfollow", jobs: array(fields.jobs, "jobs", string, maxFollowedAtOnce) };
+        case "signal":
+            return signal(fields);
+        default:
+            throw new BoardError("invalid", "type must be follow, unfollow or signal.");
+    }
 }
 
 /** The most a signal's own JSON may weigh: enough for a connection's description, with its candidates. */

@@ -134,9 +134,10 @@ step("The quest giver posts a job of one todo, whose input and files the board k
 const posted = await call("POST", `${pool}/jobs`, client.secret, { kind: "test.echo", todos: [{ input: inputDocument, files: [input] }], model: "my-image-model", priority: { class: "interactive", value: 0 } });
 console.log(`job ${posted.id}: ${posted.state}`);
 
-step("The quest giver follows the job");
-const events = openSocket(`${pool}/jobs/${posted.id}/events`, client.secret);
+step("The quest giver connects to the pool, once for all its jobs, and follows this one");
+const events = openSocket(`${pool}/events`, client.secret);
 await events.opened;
+events.send({ type: "follow", jobs: [posted.id] });
 await expectMessage(events, "state");
 
 step("A fake peon connects over the WebSocket and registers");
@@ -165,8 +166,8 @@ await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 console.log("done, reported twice: both accepted");
 await expectMessage(events, "end");
-// Having read the end, the quest giver closes its connection.
-events.socket.close(1000, "The quest giver read the end.");
+// It follows no other job: it closes its connection.
+events.socket.close(1000, "The quest giver follows nothing more.");
 
 step("The quest giver reads the result, and downloads its todo's output and output file");
 const result = await call("GET", `${pool}/jobs/${posted.id}`, client.secret);

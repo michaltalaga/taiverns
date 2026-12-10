@@ -3,7 +3,7 @@
 
 import type { ErrorResponse, Job, RunRecord, ServerMessage } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { adminKey, callJson, connectStore, expectJson, getJob, JobWatcher, newUser, postJob, record, sha256Of, TestWorker, uploadTo, useManualClock } from "./helpers";
+import { addMember, adminKey, callJson, connectStore, expectJson, getJob, JobWatcher, newKey, newUser, postJob, record, sha256Of, TestWorker, uploadTo, useManualClock } from "./helpers";
 
 const photo = await sha256Of("the bytes of an input image, which only the client has");
 
@@ -71,12 +71,77 @@ describe("direct transfer", () => {
     it("lets only a client of the job's account serve it", async () => {
         const user = await newUser();
         const stranger = await newUser("a stranger");
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
-        const serve = `/pools/${user.pool.id}/jobs/${job.id}/events?serve=1`;
+        const fellow = await newUser("a fellow user");
+        await addMember(user, user.pool.id, fellow);
+        const fellowClient = await newKey(fellow.account.id, "client", "the fellow's quest giver", user.pool.id);
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
+        const events = `/pools/${user.pool.id}/events`;
         for (const [key, status] of [[adminKey, 403], [user.key.secret, 403], [user.worker.secret, 403], [stranger.client.secret, 404]] as const) {
-            const refused = await callJson<ErrorResponse>("GET", serve, key);
+            const refused = await callJson<ErrorResponse>("GET", events, key);
             expect([key, refused.status]).toEqual([key, status]);
         }
+
+        const notTheirs = await JobWatcher.open(user.pool.id, fellowClient.secret, job.id, true);
+        expect(await notTheirs.expect("error")).toEqual({ type: "error", jobId: job.id, code: "notFound", message: expect.any(String) });
+        expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting?.reason).toBe("clientAway");
+        notTheirs.close();
+    });
+
+    it("passes on the signals of several jobs over one client's connection, and none for a job it follows but doesn't serve", async () => {
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const served = [];
+        for (let i = 0; i < 2; i++) served.push(await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] }));
+        const watched = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const client = await JobWatcher.connect(user.pool.id, user.client.secret);
+        await client.follow(served.map((job) => job.id), true);
+        await client.follow([watched.id]);
+        const workers = [];
+        for (const job of [...served, watched]) {
+            const worker = await TestWorker.start(user.pool.id, (await newKey(user.account.id, "worker", `the peon for ${job.id}`)).secret);
+            const offer = (await worker.ready())!;
+            workers.push({ worker, offer });
+        }
+        expect(workers.map(({ offer }) => offer.id).sort()).toEqual([...served, watched].map((job) => job.id).sort());
+
+        for (const { worker, offer } of workers) worker.send({ type: "signal", jobId: offer.id, attempt: offer.attempt, signal: { type: "offer", session: offer.id } });
+        const signals = [];
+        while (signals.length < served.length) {
+            const event = await client.next();
+            if (event.type === "signal") signals.push(event);
+        }
+        expect(signals.map((signal) => signal.jobId).sort()).toEqual(served.map((job) => job.id).sort());
+        const forWatched = workers.find(({ offer }) => offer.id === watched.id)!;
+        expect(await forWatched.worker.expect("clientAway")).toEqual({ type: "clientAway", jobId: watched.id, attempt: forWatched.offer.attempt } satisfies ServerMessage);
+
+        // Its answer for the job it only follows goes nowhere.
+        client.signal(watched.id, forWatched.offer.attempt, { type: "answer" });
+        for (const { worker, offer } of workers.filter(({ offer }) => offer.id !== watched.id)) {
+            client.signal(offer.id, offer.attempt, { type: "answer", session: offer.id });
+            expect(await worker.expect("signal")).toEqual({ type: "signal", jobId: offer.id, attempt: offer.attempt, signal: { type: "answer", session: offer.id } });
+        }
+        await client.follow([watched.id]);
+        expect(forWatched.worker.unread).toEqual([]);
+        for (const { worker } of workers) worker.close();
+        client.close();
+    });
+
+    it("tells the worker when the client stops serving its job but goes on following it", async () => {
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
+        const client = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
+        const offer = (await worker.ready())!;
+
+        await client.follow([job.id]);
+        expect(await worker.expect("clientAway")).toEqual({ type: "clientAway", jobId: job.id, attempt: offer.attempt } satisfies ServerMessage);
+        worker.send({ type: "signal", jobId: job.id, attempt: offer.attempt, signal: { type: "offer" } });
+        expect(await worker.expect("clientAway")).toEqual({ type: "clientAway", jobId: job.id, attempt: offer.attempt } satisfies ServerMessage);
+        // Its answer to the follow is the job as it is now, as at the start.
+        expect([(await client.expect("state")).job.state, (await client.expect("state")).job.state, (await client.expect("state")).job.state]).toEqual(["queued", "leased", "leased"]);
+        worker.close();
+        client.close();
     });
 
     it("keeps a job whose input files only its client has until the client serves it", async () => {

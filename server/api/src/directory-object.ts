@@ -51,7 +51,7 @@ export class DirectoryObject extends DurableObject<Env> {
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
-        const boards: PoolBoards = { closeWorkers: (poolId, workerIds, reason) => env.POOLS.get(env.POOLS.idFromName(poolId)).closeWorkers(workerIds, reason) };
+        const boards: PoolBoards = { closeConnections: (poolId, keyIds, reason) => env.POOLS.get(env.POOLS.idFromName(poolId)).closeConnections(keyIds, reason) };
         this.directory = new Directory(new SqliteDirectoryStore(ctx.storage.sql), { now: () => this.clock.now() }, boards);
     }
 

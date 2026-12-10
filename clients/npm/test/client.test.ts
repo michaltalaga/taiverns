@@ -1,7 +1,8 @@
-import type { JobEvent, JobSummary, JsonFile, OutputDocument, PostJobRequest, Progress, TodoResult } from "@taiverns/shared";
+import type { ClientEvent, ClientMessage, JobEvent, JobSummary, JsonFile, OutputDocument, PostJobRequest, Progress, TodoResult } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { JobFailedError, TaivernsError } from "../src/api";
-import { openStates, parseJobEvent, TaivernsClient } from "../src/client";
+import { openStates, TaivernsClient } from "../src/client";
+import { parseClientEvent } from "../src/following";
 import { fakeFetch, jobIn, json, ScriptedSockets, type Seen, summaryIn, webCryptoSha256 } from "./fakes";
 
 const progressOf = (step: number): Progress => ({ stage: "run", step, steps: 3, message: null, preview: null, todo: 1, todos: 1 });
@@ -19,11 +20,12 @@ const serving = (job: ReturnType<typeof jobIn>, files: Map<string, Uint8Array<Ar
     const bytes = files.get(sha256);
     return bytes === undefined ? json({ error: { code: "notFound", message: "no such file" } }, 404) : new Response(bytes);
 };
-const progressEvent = (step: number): JobEvent => ({ type: "progress", jobId: "job-1", attempt: 1, progress: progressOf(step) });
+const progressEvent = (step: number, jobId = "job-1"): JobEvent => ({ type: "progress", jobId, attempt: 1, progress: progressOf(step) });
+const following = (jobs: string[], serve = false): ClientMessage => ({ type: "follow", jobs, serve });
 
-/** A client whose server answers GETs of the job with `job`, and whose WebSockets play `scripts`. */
-function clientWith(scripts: (JobEvent[] | null | "error only")[], job = jobIn("running"), handle = (_: Request) => json(job)) {
-    const sockets = new ScriptedSockets(scripts);
+/** A client whose server answers GETs of the job with `job`, and whose WebSockets play `scripts`, staying open with `keepOpen`. */
+function clientWith(scripts: (ClientEvent[] | null | "error only")[], job = jobIn("running"), handle = (_: Request) => json(job), keepOpen = false) {
+    const sockets = new ScriptedSockets(scripts, keepOpen);
     const { fetch, seen } = fakeFetch((request) => handle(new Request(request.url, { method: request.method })));
     return { client: new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch, WebSocket: sockets.WebSocket }), sockets, seen };
 }
@@ -35,14 +37,15 @@ async function all<T>(events: AsyncIterable<T>): Promise<T[]> {
 }
 
 describe("events", () => {
-    it("reads the job's events in order, until its end, over a WebSocket with the key", async () => {
+    it("reads the job's events in order, until its end, over the pool's WebSocket with the key, having said it follows the job", async () => {
         const script: JobEvent[] = [{ type: "state", job: jobIn("running") }, progressEvent(1), progressEvent(2), { type: "end", job: jobIn("succeeded") }];
         const { client, sockets } = clientWith([script]);
 
         const events = await all(client.events("job-1"));
 
         expect(events).toEqual(script);
-        expect(sockets.opened).toEqual([{ url: "ws://taiverns.test/pools/my-pool/jobs/job-1/events", headers: { Authorization: "Bearer my-key" } }]);
+        expect(sockets.opened).toEqual([{ url: "ws://taiverns.test/pools/my-pool/events", headers: { Authorization: "Bearer my-key" } }]);
+        expect(sockets.sent).toEqual([[following(["job-1"])]]);
     });
 
     it("follows the job again when the connection drops before its end", async () => {
@@ -53,20 +56,55 @@ describe("events", () => {
         const events = await all(client.events("job-1"));
 
         expect(events).toEqual([...first, ...second]);
-        expect(sockets.opened).toHaveLength(2);
+        expect(sockets.sent).toEqual([[following(["job-1"])], [following(["job-1"])]]);
     });
 
-    it("ends with the job as the server holds it when the connection drops after the job ended", async () => {
+    it("ends with the job as the server holds it, when the job ended while the connection was down", async () => {
         const ended = jobIn("failed", { error: { code: "lost", message: "the worker went away", retryable: false } });
-        const { client, sockets } = clientWith([[{ type: "state", job: jobIn("running") }]], ended);
+        const { client, sockets } = clientWith([[{ type: "state", job: jobIn("running") }], [{ type: "end", job: ended }]]);
 
         const events = await all(client.events("job-1"));
 
-        expect(events.at(-1)).toEqual({ type: "end", job: ended });
-        expect(sockets.opened).toHaveLength(1);
+        expect(events).toEqual([{ type: "state", job: jobIn("running") }, { type: "end", job: ended }]);
+        expect(sockets.opened).toHaveLength(2);
     });
 
-    it.each([null, "error only" as const])("says why the server refused to follow the job, when the job says it (socket: %s)", async (script) => {
+    it("follows all the jobs over one connection, giving each its own events, and closes it once it follows nothing", async () => {
+        const [one, two] = [jobIn("running", { id: "job-1" }), jobIn("queued", { id: "job-2" })];
+        const script: ClientEvent[] = [{ type: "state", job: one }, { type: "state", job: two }, progressEvent(1, "job-1"), { type: "end", job: { ...two, state: "cancelled" } }, progressEvent(2, "job-1"), { type: "end", job: { ...one, state: "succeeded" } }];
+        const { client, sockets } = clientWith([script], one, undefined, true);
+
+        const [first, second] = await Promise.all([all(client.events("job-1")), all(client.events("job-2"))]);
+
+        expect(first).toEqual([script[0], script[2], script[4], script[5]]);
+        expect(second).toEqual([script[1], script[3]]);
+        expect(sockets.sent).toEqual([[following(["job-1", "job-2"])]]);
+        expect(sockets.closedByClient).toBe(1);
+    });
+
+    it("says it no longer follows a job its caller stopped following, and closes the connection once it follows nothing", async () => {
+        const { client, sockets } = clientWith([[{ type: "state", job: jobIn("running", { id: "job-1" }) }, { type: "state", job: jobIn("running", { id: "job-2" }) }]], jobIn("running"), undefined, true);
+        const stops = [new AbortController(), new AbortController()];
+        const followed = ["job-1", "job-2"].map((jobId, index) => all(client.events(jobId, { signal: stops[index]!.signal })).catch(() => {}));
+        await expect.poll(() => sockets.sent[0]?.length).toBe(1);
+
+        stops[1]!.abort();
+        await followed[1];
+        expect(sockets.sent[0]).toEqual([following(["job-1", "job-2"]), { type: "unfollow", jobs: ["job-2"] }]);
+        expect(sockets.closedByClient).toBe(0);
+        stops[0]!.abort();
+        await followed[0];
+        await expect.poll(() => sockets.closedByClient).toBe(1);
+    });
+
+    it("says why the server refused to follow the job, when the job says it", async () => {
+        const refused = { error: { code: "notFound", message: "There is no such job." } };
+        const { client } = clientWith([[{ type: "error", jobId: "job-1", code: "notFound", message: "There is no job job-1." }]], jobIn("running"), () => json(refused, 404));
+
+        await expect(all(client.events("job-1"))).rejects.toMatchObject({ status: 404, ...refused.error });
+    });
+
+    it.each([null, "error only" as const])("says why the server refused the connection, when the job says it (socket: %s)", async (script) => {
         const refused = { error: { code: "notFound", message: "There is no such job." } };
         const { client } = clientWith([script], jobIn("running"), () => json(refused, 404));
 
@@ -84,11 +122,11 @@ describe("events", () => {
         await expect(following).rejects.toBe(reason);
     });
 
-    it("reads only the server's kinds of event", () => {
-        const event = progressEvent(1);
+    it("reads only the server's kinds of event, each of a job but for a refusal of a message", () => {
+        const events: ClientEvent[] = [progressEvent(1), { type: "end", job: jobIn("succeeded") }, { type: "signal", jobId: "job-1", attempt: 1, signal: { type: "offer" } }, { type: "error", jobId: null, code: "invalid", message: "A message must be JSON." }];
 
-        expect(parseJobEvent(JSON.stringify(event))).toEqual(event);
-        expect(() => parseJobEvent(JSON.stringify({ type: "offer" }))).toThrow();
+        for (const event of events) expect(parseClientEvent(JSON.stringify(event))).toEqual(event);
+        for (const text of [JSON.stringify({ type: "offer" }), JSON.stringify({ type: "progress" }), JSON.stringify({ type: "state", job: null }), "not JSON"]) expect(parseClientEvent(text)).toBeNull();
     });
 });
 
@@ -198,6 +236,23 @@ describe("posting", () => {
         const document = new TextEncoder().encode(JSON.stringify(shared));
         const input = { sha256: await webCryptoSha256(document), size: document.length };
         expect(posted.todos).toEqual([{ input, files: [] }, { input, files: [await webCryptoSha256(picture)] }, { input: null, files: [] }]);
+    });
+
+    it("serves the jobs it posts over its one connection, and closes it once it serves and follows nothing", async () => {
+        const sockets = new ScriptedSockets([[]], true);
+        let posted = 0;
+        const { fetch } = fakeFetch(() => json(jobIn("queued", { id: `job-${++posted}` }), 201));
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch, WebSocket: sockets.WebSocket });
+
+        await client.post("image.edit", { prompt: "a watercolour" }, { files: [new Uint8Array([1, 2, 3])] });
+        await client.post("image.edit", { prompt: "an oil painting" });
+        // Said in one message or two, as the jobs came before the connection opened or after.
+        const served = () => (sockets.sent[0] ?? []).flatMap((message) => ((message as ClientMessage).type === "follow" && (message as { serve: boolean }).serve ? (message as { jobs: string[] }).jobs : []));
+        await expect.poll(served).toEqual(["job-1", "job-2"]);
+        client.close();
+
+        expect(sockets.opened).toHaveLength(1);
+        await expect.poll(() => sockets.closedByClient).toBe(1);
     });
 
     it("throws the server's refusal", async () => {
