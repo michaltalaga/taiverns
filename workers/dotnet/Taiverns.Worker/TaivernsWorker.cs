@@ -201,7 +201,7 @@ public sealed class TaivernsWorker
         try
         {
             if (current is null) await connection.SendAsync(draining ? new BusyMessage() : new ReadyMessage(), stop);
-            else if (current.Connection == connection) await connection.SendAsync(Heartbeat(connection), stop);
+            else if (current.Connection == connection) await SendHeartbeatUnderGateAsync(connection, stop);
         }
         finally { gate.Release(); }
     }
@@ -219,7 +219,7 @@ public sealed class TaivernsWorker
             current = new RunningJob(connection, offer, CancellationTokenSource.CreateLinkedTokenSource(stop));
             log($"{connection.Api.Pool}: took job {offer.Id} ({offer.Kind}), attempt {offer.Attempt}.");
             foreach (var other in connections.Where(other => other != connection)) await other.SendAsync(new BusyMessage(), stop);
-            await connection.SendAsync(Heartbeat(connection), stop);
+            await SendHeartbeatUnderGateAsync(connection, stop);
             var running = current;
             _ = Task.Run(() => RunJobAsync(running, stop), CancellationToken.None);
         }
@@ -247,23 +247,62 @@ public sealed class TaivernsWorker
         if (current is { } running && running.Connection == connection && running.Offer.Id == jobId && running.Offer.Attempt == attempt) running.Heard.Writer.TryWrite(message);
     }
 
-    private HeartbeatMessage Heartbeat(PoolConnection connection)
+    private HeartbeatMessage Heartbeat(RunningJob? running, Progress? progress) => new(running is null ? null : new HeartbeatJob(running.Offer.Id, running.Offer.Attempt, progress), LoadedFiles(), probe.Free());
+
+    /// <summary>
+    /// The connection's heartbeat, under the gate. With its job, a heartbeat for each progress waiting, oldest first, so that
+    /// every stage reaches the pool in order (<see cref="ProgressOutbox"/>).
+    /// </summary>
+    private async Task SendHeartbeatUnderGateAsync(PoolConnection connection, CancellationToken stop)
     {
-        HeartbeatJob? job = null;
-        if (current is { } running && running.Connection == connection)
+        if (current is not { } running || running.Connection != connection)
         {
-            var progress = running.TakeProgress();
-            job = new HeartbeatJob(running.Offer.Id, running.Offer.Attempt, progress);
+            await connection.SendAsync(Heartbeat(null, null), stop);
+            return;
         }
-        return new HeartbeatMessage(job, LoadedFiles(), probe.Free());
+        var progress = running.Outbox.Take();
+        if (progress.Count == 0) await connection.SendAsync(Heartbeat(running, null), stop);
+        else await SendProgressUnderGateAsync(running, progress, stop);
+    }
+
+    /// <summary>Each progress in a heartbeat of its own, in order, under the gate. What a closed connection didn't take goes back to the outbox, for when it opens again.</summary>
+    private async Task SendProgressUnderGateAsync(RunningJob running, IReadOnlyList<Progress> progress, CancellationToken stop)
+    {
+        for (var sent = 0; sent < progress.Count; sent++)
+            if (!await running.Connection.TrySendAsync(Heartbeat(running, progress[sent]), stop))
+            {
+                running.Outbox.PutBack(progress.Skip(sent));
+                return;
+            }
     }
 
     private async Task SendHeartbeatAsync(PoolConnection connection, CancellationToken stop)
     {
         await gate.WaitAsync(stop);
-        try { await connection.SendAsync(Heartbeat(connection), stop); }
+        try { await SendHeartbeatUnderGateAsync(connection, stop); }
         finally { gate.Release(); }
     }
+
+    /// <summary>
+    /// Sends the job's progress now, rather than with the next heartbeat: a change of stage, which a heartbeat every few
+    /// seconds could miss, or the last progress before the job's outcome, which goes over HTTP. Nothing, once the job is over.
+    /// </summary>
+    private async Task SendProgressAsync(RunningJob running, CancellationToken stop)
+    {
+        await gate.WaitAsync(stop);
+        try
+        {
+            if (current == running) await SendProgressUnderGateAsync(running, running.Outbox.Take(), stop);
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>Sends the job's progress soon, off the plugin's thread, which may be an engine's own.</summary>
+    private void SendProgressSoon(RunningJob running, CancellationToken stop) => _ = Task.Run(async () =>
+    {
+        try { await SendProgressAsync(running, stop); }
+        catch (OperationCanceledException) { }
+    }, CancellationToken.None);
 
     /// <summary>What the worker declares: its plugins, its machine, and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
     private RegisterMessage Registration()
@@ -353,7 +392,10 @@ public sealed class TaivernsWorker
             if (work.Exists) work.Delete(recursive: true);
             work.Create();
             running.Enter(JobPhase.Running);
-            var result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, offer.Input, files, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work));
+            JobResult result;
+            try { result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, offer.Input, files, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work, () => SendProgressSoon(running, stop))); }
+            // What the plugin reported last goes before the outcome, which goes over HTTP, not the WebSocket.
+            finally { if (!cancellation.IsCancellationRequested) await SendProgressAsync(running, stop); }
             timings["run"] = Lap(clock);
 
             running.Enter(JobPhase.Uploading);
@@ -463,8 +505,6 @@ public sealed class TaivernsWorker
     private sealed class RunningJob(PoolConnection connection, JobOffer offer, CancellationTokenSource cancellation)
     {
         private readonly Lock progressLock = new();
-        private Progress? unsent;
-        private Progress? latest;
         private JobPhase phase = JobPhase.Downloading;
         private DateTimeOffset phaseStartedAt = DateTimeOffset.UtcNow;
         private DownloadStatus? download;
@@ -480,23 +520,10 @@ public sealed class TaivernsWorker
         /// <summary>Why the server stopped the job, once it has.</summary>
         public string? StopReason { get; set; }
 
+        /// <summary>The plugin's progress, on its way to the pool.</summary>
+        public ProgressOutbox Outbox { get; } = new();
+
         private string? ModelId => Offer.Model is { } model ? ModelFiles.IdOf(model.Name, model.Version) : null;
-
-        public void Report(Progress progress)
-        {
-            lock (progressLock) unsent = latest = progress;
-        }
-
-        /// <summary>The progress reported since the last heartbeat, or null.</summary>
-        public Progress? TakeProgress()
-        {
-            lock (progressLock)
-            {
-                var progress = unsent;
-                unsent = null;
-                return progress;
-            }
-        }
 
         public void Enter(JobPhase next)
         {
@@ -515,17 +542,22 @@ public sealed class TaivernsWorker
 
         public JobStatus Status()
         {
-            lock (progressLock) return new(Connection.Api.Pool, Offer.Id, Offer.Kind, Offer.Attempt, ModelId, StartedAt, phase, phaseStartedAt, latest, download);
+            lock (progressLock) return new(Connection.Api.Pool, Offer.Id, Offer.Kind, Offer.Attempt, ModelId, StartedAt, phase, phaseStartedAt, Outbox.Latest, download);
         }
 
         public EndedJob Ended(JobOutcome outcome, string? reason, IReadOnlyDictionary<string, long> timings) => new(Connection.Api.Pool, Offer.Id, Offer.Kind, Offer.Attempt, ModelId, StartedAt, DateTimeOffset.UtcNow, outcome, reason, timings);
     }
 
-    private sealed class JobContext(RunningJob running, DirectoryInfo work) : IJobContext
+    /// <summary>A job's surroundings for its plugin. A report that begins another stage goes to the pool at once; the others, with the next heartbeat.</summary>
+    private sealed class JobContext(RunningJob running, DirectoryInfo work, Action sendNow) : IJobContext
     {
         public CancellationToken Cancellation => running.Cancellation.Token;
         public DirectoryInfo WorkDirectory => work;
-        public void Report(Progress progress) => running.Report(progress);
+
+        public void Report(Progress progress)
+        {
+            if (running.Outbox.Report(progress)) sendNow();
+        }
     }
 
     /// <summary>The worker's WebSocket to one pool, opened again whenever it drops.</summary>
