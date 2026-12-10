@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type Json, type Model, type ModelVersion, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest } from "@taiverns/shared";
 import { Api, type CallOptions, JobFailedError, type WebSocketConstructor } from "./api";
-import { copyFile, downloadFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
+import { copyFile, type DownloadRequest, downloadFile, fetchFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
 import { HuggingFace } from "./hugging-face";
 import { serveJob } from "./serving";
 import { defaultDirectOptions } from "./transfer";
@@ -199,17 +199,26 @@ export class TaivernsClient {
         return sha256;
     }
 
-    /** Downloads a file, such as a job's output, to `destination`: from the loot folder if it came there directly, else from the pool's store, resuming an earlier try. Either way it checks its sha256. */
+    /**
+     * Downloads a file, such as a job's output, to `destination`: from the loot folder if it came there directly, else from
+     * the pool's store, going on from where a broken connection, or an earlier try, stopped. Either way it checks its sha256.
+     */
     async download(sha256: Sha256, destination: string, options: CallOptions & { onProgress?: (bytes: number) => void } = {}): Promise<void> {
         const arrived = await this.arrived(sha256);
         if (arrived !== null) return copyFile(arrived, sha256, destination, options.signal);
-        return downloadFile(this.api.fetch, (headers) => [this.fileUrl(sha256), { headers: { ...this.api.authorization(), ...headers } }], sha256, destination, options);
+        return downloadFile(this.api.fetch, this.fileRequest(sha256), sha256, destination, options);
     }
 
-    /** Reads a file into memory, such as a small output, from the loot folder or the pool's store, and checks its sha256. */
+    /** Reads a file into memory, such as a small output, from the loot folder or the pool's store, as `download` does, and checks its sha256. */
     async readFile(sha256: Sha256, options: CallOptions = {}): Promise<Uint8Array> {
         const arrived = await this.arrived(sha256);
-        return readFile(arrived ?? (await this.api.fetch(this.fileUrl(sha256), { headers: this.api.authorization(), signal: options.signal })), sha256);
+        if (arrived !== null) return readFile(arrived, sha256);
+        return fetchFile(this.api.fetch, this.fileRequest(sha256), sha256, { signal: options.signal });
+    }
+
+    /** The request for a file in the pool's store, with a Range when given. */
+    private fileRequest(sha256: Sha256): DownloadRequest {
+        return (headers) => [this.fileUrl(sha256), { headers: { ...this.api.authorization(), ...headers } }];
     }
 
     /** The file in the loot folder, if it came there directly from a worker. */

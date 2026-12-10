@@ -125,6 +125,9 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         return views;
     }
 
+    /// <summary>Whether the peon this setup is for downloads the model of a quest it takes by itself, as with --yes; the view says so.</summary>
+    public bool DownloadsModels { get; init; }
+
     /// <summary>The view, with what the server said, asked again once it is older than <see cref="Fresh"/>.</summary>
     public async Task<SetupView> ViewAsync(IReadOnlySet<string>? running, SetupApplies applies, CancellationToken cancellation)
     {
@@ -132,7 +135,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         var choices = saved ?? PluginChoices.None;
         var pools = await ReadPoolsAsync(cancellation);
         var files = cache.Files().ToHashSet();
-        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies);
+        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels };
     }
 
     /// <summary>The plugins alone, as the view has them, without asking the server.</summary>

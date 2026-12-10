@@ -43,7 +43,7 @@ public static class SetupText
             if (pool.Needs.Count > 0)
             {
                 yield return "  What they need:";
-                foreach (var need in pool.Needs) yield return $"    {Need(pool.Pool, need)}";
+                foreach (var need in pool.Needs) yield return $"    {Need(pool.Pool, need, view.DownloadsModels)}";
             }
             if (pool.Models.Count == 0) yield return "  It has no models.";
             else
@@ -54,14 +54,18 @@ public static class SetupText
         }
     }
 
-    /// <summary>A need, in words: how many quests, what they ask for, and what this peon lacks to take them.</summary>
-    public static string Need(string pool, NeedView need)
+    /// <summary>
+    /// A need, in words: how many quests, what they ask for, and what this peon lacks to take them. <paramref name="downloads"/>:
+    /// whether the peon downloads a quest's model by itself, as with --yes.
+    /// </summary>
+    public static string Need(string pool, NeedView need, bool downloads = false)
     {
         var what = $"{Count(need.Quests, "quest")} of {need.Kind}{(need.Model is { } model ? $" with {model}" : "")}{Requires(need.Requirements)}";
         var lack = need.Lack switch
         {
             Lack.PluginOff => $"turn on {need.Plugin}",
-            Lack.ModelNotCached => $"{need.Model?.Name} isn't all in the cache: {Words.Bytes(Math.Max(0, (need.ModelSize ?? 0) - (need.ModelInCache ?? 0)))} to fetch, which the peon does as it takes one, or ahead with taiverns worker model fetch {need.Model} --pool {pool}",
+            Lack.ModelNotCached => downloads ? $"{need.Model?.Name} isn't all in the cache: {Words.Bytes(Left(need))} to fetch, which the peon does as it takes one, or ahead with taiverns worker model fetch {need.Model} --pool {pool}"
+                : $"{need.Model?.Name} isn't all in the cache, and the peon takes them once it is: {Words.Bytes(Left(need))} to fetch, with taiverns worker model fetch {need.Model} --pool {pool}, or on the peon's page",
             Lack.PluginTooOld => $"it needs {need.Plugin} {need.PluginVersion} or newer: a newer taiverns worker has it",
             Lack.NoPlugin => need.Plugin is null ? $"no plugin built in runs {need.Kind}" : $"{need.Plugin} isn't built in, or doesn't run {need.Kind}",
             Lack.CantRunHere => $"{need.Plugin} can't run on this machine",
@@ -122,6 +126,29 @@ public static class SetupText
         }
     }
 
+    /// <summary>
+    /// The models of waiting quests that one of <paramref name="plugins"/> runs, and whose files aren't all in the cache: one
+    /// for each model version of each tAIvern, with how much of it is left to download and how many quests wait for it.
+    /// </summary>
+    public static List<ModelToFetch> ModelsToFetch(SetupView? view, IReadOnlyCollection<string> plugins) =>
+        view is null ? [] : view.Pools.SelectMany(pool => pool.Needs
+            .Where(need => need is { Lack: Lack.ModelNotCached, Model: not null, Plugin: { } plugin } && plugins.Contains(plugin))
+            .GroupBy(need => need.Model!)
+            .Select(same => new ModelToFetch(pool.Pool, same.Key, Left(same.First()), same.Sum(need => need.Quests)))).ToList();
+
+    /// <summary>What a start says of the models waiting quests need that aren't in the cache, which this peon takes once they are.</summary>
+    public static IEnumerable<string> ModelsWanted(IReadOnlyList<ModelToFetch> models)
+    {
+        yield return "Quests waiting in your tAIverns need models that aren't in the cache. This peon takes them once their model is here, and downloads a model only when you say so:";
+        foreach (var model in models) yield return $"  {model.Model}, {Words.Bytes(model.Left)} to download, for {Count(model.Quests, "quest")}, in {model.Pool}";
+    }
+
+    /// <summary>The question that fetches a model ahead: how many waiting quests need it. The yes says its size.</summary>
+    public static string FetchQuestion(ModelToFetch model) => $"Fetch {model.Model} now? {Count(model.Quests, "waiting quest")} {(model.Quests == 1 ? "needs" : "need")} it.";
+
+    /// <summary>How much of a need's model is left to download.</summary>
+    private static long Left(NeedView need) => Math.Max(0, (need.ModelSize ?? 0) - (need.ModelInCache ?? 0));
+
     /// <summary>The needs of waiting quests that one of <paramref name="plugins"/> would meet once on, each with its tAIvern.</summary>
     public static List<(string Pool, NeedView Need)> Wanted(SetupView? view, IReadOnlyList<PluginView> plugins) =>
         view is null ? [] : view.Pools.SelectMany(pool => pool.Needs.Where(need => need.Lack == Lack.PluginOff && plugins.Any(plugin => plugin.Name == need.Plugin)).Select(need => (pool.Pool, need))).ToList();
@@ -167,3 +194,6 @@ public static class SetupText
 
 /// <summary>A yes that installs a plugin: the build of its engine it downloads, or null where it downloads none.</summary>
 public sealed record Install(string? Build, MenuOption Option);
+
+/// <summary>A model that waiting quests need, not all in the cache: its tAIvern, how much of it is left to download, and how many quests wait for it.</summary>
+public sealed record ModelToFetch(string Pool, ModelRef Model, long Left, int Quests);

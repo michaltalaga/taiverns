@@ -11,7 +11,8 @@ namespace Taiverns.Worker.Setup;
 /// </summary>
 /// <param name="Chosen">Whether the plugins turned on were ever chosen: false on a first start, when nobody has yet.</param>
 /// <param name="Applies">When a change of the plugins turned on reaches the running peon.</param>
-public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies);
+/// <param name="DownloadsModels">Whether the peon downloads the model of a quest it takes by itself, as with --yes; if not, a quest whose model isn't in the cache waits until someone fetches it.</param>
+public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false);
 
 /// <summary>When a change of the plugins turned on reaches the peon.</summary>
 public enum SetupApplies
@@ -59,7 +60,7 @@ public enum Lack
 {
     /// <summary>A plugin built in runs it, but it is off: turn it on.</summary>
     PluginOff,
-    /// <summary>The plugin is on, and the model's files aren't all in the cache yet: the peon downloads them when it takes the quest, or ahead.</summary>
+    /// <summary>The plugin is on, and the model's files aren't all in the cache yet: fetch them ahead, or the peon downloads them as it takes the quest where it does so by itself.</summary>
     ModelNotCached,
     /// <summary>The model needs a newer version of the plugin than this worker has built in: a newer worker has it.</summary>
     PluginTooOld,

@@ -39,6 +39,9 @@
 // own risk. taiverns engine check loads a folder's engine as the plugin would, and says what it found.
 // --models names a folder of model files already on the machine, once for each: the peon uses a file there in place of
 // downloading one of the same sha256, hashing those of the size it needs once (CONTEXT.md, decision 42).
+// A model, too, is downloaded once someone says yes (CONTEXT.md, decision 48): the peon takes a quest whose model isn't in
+// the cache once it is fetched ahead, which each start offers at the terminal for the models waiting quests need, the page
+// offers, and taiverns worker model fetch does. With --yes the peon downloads the models of the quests it takes by itself.
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -78,6 +81,9 @@ var usage = $"""
     The peon's page is at http://localhost:<ui port>, 8790 unless --ui-port gives another; --no-ui turns it off.
     --ui-address, or TAIVERNS_UI_ADDRESS, gives it another address to listen on than localhost, such as 0.0.0.0 in a
     container whose port is published to the host's localhost: it answers only requests addressed to localhost.
+    A model is downloaded once someone says yes too: the peon takes a quest whose model isn't in the cache once it is
+    fetched, which each start offers here, the peon's page offers, and taiverns worker model fetch does; with --yes the peon
+    downloads the models of the quests it takes by itself.
     A plugin's engine is downloaded once someone says yes: here, on the peon's page, or with --yes. --engine-build asks
     for another build than the one chosen for this machine's GPU; --engine, or TAIVERNS_ENGINE, gives a build of your own,
     at your own risk. taiverns engine check loads a folder's engine, and says what it found.
@@ -253,6 +259,7 @@ async Task<int> WorkerAsync(string? joinLink)
     {
         UrlAuthorization = urlAuthorization,
         ModelFolders = modelFolders,
+        DownloadsModels = yes,
     };
     if (cache.BudgetBytes is { } budget) workerOptions = workerOptions with { CacheBudgetBytes = budget };
     // Log lines go to the console and, once there is one, to the page's board or the watchdog's pipe.
@@ -284,7 +291,7 @@ async Task<int> WorkerAsync(string? joinLink)
         Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM.")));
     }
     // The page's setup view and its changes, in the process that serves the page.
-    PeonSetup SetupOf(Machine machine, HttpClient http) => new(builtIn, machine, EngineStore.Default, choicesFile, identity, TaivernsWorker.CacheIn(workerOptions.Cache, workerOptions.CacheBudgetBytes, workerOptions.ModelFolders, Log), http, urlAuthorization);
+    PeonSetup SetupOf(Machine machine, HttpClient http) => new(builtIn, machine, EngineStore.Default, choicesFile, identity, TaivernsWorker.CacheIn(workerOptions.Cache, workerOptions.CacheBudgetBytes, workerOptions.ModelFolders, Log), http, urlAuthorization) { DownloadsModels = yes };
     PageSetup PageSetupOf(PeonSetup setup, StatusBoard board, SetupApplies applies, HttpClient http) => new(setup, board, () => RunningOf(board), applies, EngineSetupOf(board, null, http), Log, stop.Token);
 
     if (watchdog)
@@ -302,7 +309,9 @@ async Task<int> WorkerAsync(string? joinLink)
         using (var gpus = new SystemMachineProbe(Log)) machine = gpus.Describe();
         using var http = new HttpClient();
         var setup = SetupOf(machine, http);
-        await using var watchdogPage = board is null ? null : await OpenPageAsync(board, PageSetupOf(setup, board, SetupApplies.OnceIdle, http));
+        // The page's setup, which also fetches the models asked for at the terminal: with no page, on a board shown nowhere.
+        var pageSetup = PageSetupOf(setup, board ?? new StatusBoard(watched: true), SetupApplies.OnceIdle, http);
+        await using var watchdogPage = board is null ? null : await OpenPageAsync(board, pageSetup);
         Introduce(machine);
         try { choices ??= await ChooseAsync(setup, board, watchdogPage?.Url, http); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
@@ -312,6 +321,8 @@ async Task<int> WorkerAsync(string? joinLink)
         var plan = turnedOn.Where(plugin => plugin is not IEnginePlugin engine || engines.ContainsKey(engine)).Select(plugin => new Planned(plugin, plugin is IEnginePlugin engine ? engines[engine] : null)).ToList();
         if (named && plan.Count == 0) return NothingToRun();
         if (plan.Count == 0) NothingOn(watchdogPage?.Url, follows: true);
+        try { await FetchModelsAsync(setup, pageSetup, plan.Select(planned => PluginNames.Of(planned.Plugin)).ToHashSet(), watchdogPage?.Url); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
         var peon = new Watchdog(async (token, drain) =>
         {
             board?.PeonStarted();
@@ -351,7 +362,8 @@ async Task<int> WorkerAsync(string? joinLink)
     var found = probe.Describe();
     using var ownHttp = new HttpClient();
     var ownSetup = watched ? null : SetupOf(found, ownHttp);
-    await using var ownPage = ownBoard is null ? null : await OpenPageAsync(ownBoard, PageSetupOf(ownSetup!, ownBoard, SetupApplies.NextStart, ownHttp));
+    var ownPageSetup = ownSetup is null ? null : PageSetupOf(ownSetup, ownBoard ?? new StatusBoard(watched: false), SetupApplies.NextStart, ownHttp);
+    await using var ownPage = ownBoard is null ? null : await OpenPageAsync(ownBoard, ownPageSetup);
 
     // Watched, the watchdog has said who the peon is, chosen its plugins and got their engines; the peon only finds them.
     if (!watched)
@@ -364,6 +376,11 @@ async Task<int> WorkerAsync(string? joinLink)
     if (await ReadyEnginesAsync(found, plugins, choices, ownBoard, ownPage?.Url, watchedPeon: watched) is not { } ready) return 1;
     if (!watched && named && plugins.Count > 0 && plugins.All(plugin => plugin is IEnginePlugin engine && !ready.ContainsKey(engine))) return NothingToRun();
     if (!watched && !plugins.Any(plugin => plugin is not IEnginePlugin engine || ready.ContainsKey(engine))) NothingOn(ownPage?.Url, follows: false);
+    if (!watched)
+    {
+        try { await FetchModelsAsync(ownSetup!, ownPageSetup!, plugins.Where(plugin => plugin is not IEnginePlugin engine || ready.ContainsKey(engine)).Select(PluginNames.Of).ToHashSet(), ownPage?.Url); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
+    }
     // Each engine is loaded once, here, into the peon's process: a plugin whose engine doesn't load stays off.
     var loads = new List<EngineLoad>();
     var running = new List<IPlugin>();
@@ -507,6 +524,53 @@ async Task<int> WorkerAsync(string? joinLink)
         return setup.Saved();
     }
 
+    // At each start: the models that waiting quests need, for the plugins the peon runs, which aren't in the cache; the peon
+    // takes those quests once they are. At a terminal it asks whether to fetch them now: all of them, some, or none. They
+    // download while the peon runs, shown on its page, and the peon hears of them as its cache changes. With --yes the peon
+    // downloads them itself as it takes their quests, so there is nothing to ask.
+    async Task FetchModelsAsync(PeonSetup setup, PageSetup fetcher, IReadOnlySet<string> running, Uri? pageUrl)
+    {
+        if (yes || running.Count == 0) return;
+        SetupView? view = null;
+        using (var reading = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+        {
+            reading.CancelAfter(TimeSpan.FromSeconds(10));
+            try { view = await setup.ViewAsync(null, SetupApplies.NextStart, reading.Token); }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+        }
+        var models = SetupText.ModelsToFetch(view, running);
+        if (models.Count == 0) return;
+        Log(string.Join("\n", SetupText.ModelsWanted(models)));
+        var page = $"on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker model fetch <name>";
+        if (!terminal.CanAsk)
+        {
+            Log($"Fetch {(models.Count == 1 ? "it" : "them")} {page}; or start taiverns worker with --yes, and it downloads the models of the quests it takes by itself.");
+            return;
+        }
+        var later = $"fetch {(models.Count == 1 ? "it" : "them")} later {page}";
+        var all = false;
+        if (models.Count > 1)
+        {
+            var how = await Menu.AskAsync(terminal.AskAsync, "Fetch them now? They download while the peon runs, and its page shows how it goes.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], stop.Token, no: 2);
+            if (how == 2)
+            {
+                Log($"Skipped: {later}.");
+                return;
+            }
+            all = how == 0;
+        }
+        foreach (var model in models)
+        {
+            if (!all && await Menu.AskAsync(terminal.AskAsync, SetupText.FetchQuestion(model), [new($"Yes: {Words.Bytes(model.Left)} to download"), new(models.Count == 1 ? $"Skip: {later}" : $"Skip {model.Model}")], stop.Token, no: 1) == 1)
+            {
+                if (models.Count == 1) Log($"Skipped: {later}.");
+                continue;
+            }
+            try { await fetcher.FetchAsync(model.Pool, model.Model.Name, model.Model.Version, "as asked at the terminal", stop.Token); }
+            catch (Exception error) when (error is SetupException or TaivernsException or HttpRequestException) { Log($"{model.Pool}: {model.Model} didn't come: {error.Message}"); }
+        }
+    }
+
     // The watchdog's follower: each second it reads the plugins kept, and when they change, it plans the peon's next start
     // with those whose engines are on the machine, and has the peon start again if that differs from the plan it runs.
     async Task FollowAsync(PluginChoices? started, PeonSetup setup, Func<List<Planned>> current, Action<List<Planned>> restart, CancellationToken token)
@@ -543,7 +607,7 @@ async Task<int> WorkerAsync(string? joinLink)
         .Concat(options.Where(option => option.Key is not ("--plugin" or "--engine" or "--engine-build")).SelectMany(option => option.Value.SelectMany(value => new[] { option.Key, value })))
         .Concat(plan.SelectMany(planned => new[] { "--plugin", PluginNames.Of(planned.Plugin) }))
         .Concat(plan.Where(planned => planned.Engine is not null).SelectMany(planned => planned.Engine!.Build is { } build ? new[] { "--engine-build", $"{PluginNames.Of(planned.Plugin)}={build.Name}" } : ["--engine", $"{PluginNames.Of(planned.Plugin)}={planned.Engine.Folder.FullName}"]))
-        .Concat(noUi ? ["--no-ui"] : []).Append("--watched").ToList();
+        .Concat(noUi ? ["--no-ui"] : []).Concat(yes ? ["--yes"] : []).Append("--watched").ToList();
 
     // Gets engines ready, showing how it goes on the board, if there is one, and the terminal.
     EngineSetup EngineSetupOf(StatusBoard? board, Uri? pageUrl, HttpClient http)

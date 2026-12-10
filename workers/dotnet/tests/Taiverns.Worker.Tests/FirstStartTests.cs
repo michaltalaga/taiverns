@@ -109,3 +109,50 @@ public sealed class FirstStartTests
         Assert.Empty(SetupText.Wanted(null, [test]));
     }
 }
+
+public sealed class ModelsToFetchTests
+{
+    private static NeedView Need(Lack lack, string model, string plugin, int quests, string kind = "image.edit", long size = 100, long inCache = 0) =>
+        new(lack, quests, kind, new ModelRef(model, 1), plugin, null, new Requirements(), size, inCache);
+
+    private static SetupView View(params PoolView[] pools) => new([], pools, Chosen: true, SetupApplies.OnceIdle);
+
+    [Fact]
+    public void Each_model_version_of_a_tAIvern_comes_once_with_what_is_left_and_all_its_quests_whatever_their_kinds()
+    {
+        var view = View(new PoolView("a tAIvern", [], 6, [
+            Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 2, "image.edit", size: 100, inCache: 30),
+            Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 1, "image.generate", size: 100, inCache: 30),
+            Need(Lack.ModelNotCached, "another-model", "another-plugin", 1),
+            Need(Lack.PluginOff, "an-off-model", "my-plugin", 1),
+            Need(Lack.Nothing, "a-cached-model", "my-plugin", 1)]));
+
+        var models = SetupText.ModelsToFetch(view, new HashSet<string> { "my-plugin" });
+
+        Assert.Equal([new ModelToFetch("a tAIvern", new ModelRef("my-image-model", 1), 70, 3)], models);
+    }
+
+    [Fact]
+    public void A_model_of_another_tAIvern_comes_on_its_own_and_none_comes_without_a_view_or_a_plugin()
+    {
+        var view = View(new PoolView("one", [], 1, [Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 1)]), new PoolView("two", [], 1, [Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 1)]));
+
+        Assert.Equal(["one", "two"], SetupText.ModelsToFetch(view, new HashSet<string> { "my-plugin" }).Select(model => model.Pool));
+        Assert.Empty(SetupText.ModelsToFetch(view, new HashSet<string>()));
+        Assert.Empty(SetupText.ModelsToFetch(null, new HashSet<string> { "my-plugin" }));
+    }
+}
+
+public sealed class WaitingReasonTests
+{
+    [Fact]
+    public void A_reason_this_client_knows_is_read_as_it_and_one_it_doesnt_as_other()
+    {
+        Waiting Read(string reason) => System.Text.Json.JsonSerializer.Deserialize<Waiting>($$"""{"reason":"{{reason}}","position":2}""", Wire.Json)!;
+
+        Assert.Equal(new Waiting(WaitingReason.ClientAway, 2), Read("clientAway"));
+        Assert.Equal(new Waiting(WaitingReason.Other, 2), Read("aReasonFromANewerServer"));
+        Assert.Equal(new Waiting(WaitingReason.Other, 2), Read("3"));
+        Assert.Equal(new Waiting(WaitingReason.NoWorkers, 2), Read(System.Text.Json.JsonSerializer.Serialize(new Waiting(WaitingReason.NoWorkers, 2), Wire.Json).Split('"')[3]));
+    }
+}

@@ -81,6 +81,23 @@ describe("matching, through the server", () => {
         expect([offer.id, offer.model]).toEqual([posted.id, { name: model.name, version: model.version, plugin: model.plugin, pluginVersion: model.pluginVersion, files: model.files, defaults: model.defaults }]);
         for (const worker of [withOther, withOlder, withNewer]) worker.close();
     });
+
+    it("keeps a job whose model a worker would have to download from a worker that downloads none, which says why it waits as for a busy one", async () => {
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const model = await addModel(user.pool.id, user.client.secret, "my-image-model");
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret, { downloadsModels: false });
+        expect(await worker.ready()).toBeNull();
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: model.name });
+        expect(worker.unread).toEqual([]);
+        expect((await getJob(user.pool.id, user.client.secret, posted.id)).waiting?.reason).toBe("busy");
+
+        // Once the model is fetched ahead, the worker says its files again, and gets the job.
+        await worker.register({ filesOnDisk: filesOf(model), downloadsModels: false });
+        expect((await worker.ready())?.id).toBe(posted.id);
+        expect(worker.unread).toEqual([]);
+        worker.close();
+    });
 });
 
 describe("compareVersions", () => {
@@ -92,7 +109,7 @@ describe("compareVersions", () => {
 describe("assign", () => {
     const version = (name: string): ModelVersionRow => ({ name, version: 1, plugin: testPlugin.name, pluginVersion: null, kinds: testPlugin.kinds, files: [{ role: "weights", sha256: name.repeat(64).slice(0, 64), size: 1, url: null }], requirements: {}, licence: null, defaults: null, source: null, accountId: null, keyId: null, createdAt: 0 });
     const worker = (id: string, loaded: ModelVersionRow | null = null): WorkerRow => ({
-        id, accountId: "an account", connectionId: `connection of ${id}`, version: "0.1.0", plugins: [testPlugin], machine, loadedFiles: loaded?.files.map((file) => file.sha256) ?? [], filesOnDisk: [], cache: null, readySince: 0, lastSeenAt: 0,
+        id, accountId: "an account", connectionId: `connection of ${id}`, version: "0.1.0", plugins: [testPlugin], machine, loadedFiles: loaded?.files.map((file) => file.sha256) ?? [], filesOnDisk: [], cache: null, downloadsModels: true, readySince: 0, lastSeenAt: 0,
     });
     const job = (id: string, seq: number, changes: Partial<JobRow> = {}): JobRow => ({
         id, seq, poolId: "a pool", accountId: "an account", keyId: "a key", kind: "test.echo", input: null, files: [], model: null, modelVersion: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, idempotencyKey: null,
@@ -110,6 +127,16 @@ describe("assign", () => {
         const [x, y] = [version("a"), version("b")];
         const jobs = [job("for x", 1, { model: x.name, modelVersion: x }), job("for y", 2, { model: y.name, modelVersion: y })];
         expect(pairs(assign([worker("has y", y), worker("has x", x)], jobs))).toEqual([["has x", "for x"], ["has y", "for y"]]);
+    });
+
+    it("gives a worker that downloads no model only the jobs whose model files it has", () => {
+        const [x, y] = [version("a"), version("b")];
+        const [forX, forY, withNone] = [job("for x", 1, { model: x.name, modelVersion: x }), job("for y", 2, { model: y.name, modelVersion: y }), job("with none", 3)];
+        const asked = { ...worker("asked"), downloadsModels: false, filesOnDisk: x.files.map((file) => file.sha256) };
+        expect(pairs(assign([asked], [forY, forX]))).toEqual([["asked", "for x"]]);
+        expect(pairs(assign([asked], [forY]))).toEqual([]);
+        expect(pairs(assign([asked], [forY, withNone]))).toEqual([["asked", "with none"]]);
+        expect(pairs(assign([{ ...asked, downloadsModels: true }], [forY]))).toEqual([["asked", "for y"]]);
     });
 
     it("leaves out workers that haven't registered", () => {

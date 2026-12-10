@@ -37,6 +37,40 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_peon_that_downloads_no_model_leaves_its_quest_waiting_until_the_model_is_fetched_ahead()
+    {
+        var user = await server.NewUserAsync("a careful peon's owner");
+        var pool = await user.OpenPoolAsync("a careful peon's tAIvern");
+        await user.ConnectStoreAsync(pool);
+        using var client = await user.NewClientAsync(pool);
+        var model = await AddTestModelAsync(client);
+        var key = await user.NewKeyAsync("worker", "a careful peon");
+        var plugin = new TestPlugin();
+        var options = new WorkerOptions(server.Url, key, [pool], CacheFolder) { DownloadsModels = false, CacheCheckInterval = TimeSpan.FromMilliseconds(200) };
+        var worker = new TaivernsWorker(options, [plugin], new FixedMachineProbe(Machine), server.Http);
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => worker.RunAsync(stop.Token));
+        try
+        {
+            var job = await client.PostAsync(TestPlugin.Kind, new { text = "waiting for its model" }, null, new JobOptions(Model: model.Name), Cancellation);
+            while ((await job.RefreshAsync(Cancellation)).Waiting?.Reason == WaitingReason.NoWorkers) await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation);
+            await Task.Delay(TimeSpan.FromSeconds(1), Cancellation);
+            Assert.Equal((JobState.Queued, WaitingReason.Busy), ((await job.RefreshAsync(Cancellation)).State, job.Job.Waiting?.Reason));
+
+            // Fetched ahead into the peon's cache, as its page does: the peon tells its tAIvern, and takes the quest.
+            var setup = new PeonSetup([plugin], Machine, new EngineStore([]), new FileInfo(Path.Combine(home.FullName, "plugins.json")), new SavedWorker(server.Url, key, [pool]), TaivernsWorker.CacheIn(CacheFolder, 1L << 30, []), server.Http);
+            await setup.FetchAsync(pool, await setup.FindVersionAsync(pool, model.Name, null, Cancellation), _ => { }, Cancellation);
+            await job.ResultAsync(Cancellation);
+            Assert.Equal(JobState.Succeeded, job.Job.State);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task A_peon_with_no_plugin_on_sees_what_a_quest_lacks_gets_it_and_takes_the_quest()
     {
         var user = await server.NewUserAsync("a fresh peon's owner");

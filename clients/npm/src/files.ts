@@ -1,11 +1,13 @@
 // Files by sha256 (DESIGN.md, "Files"): hashed as they are read, never held whole; uploaded by the server's plan, in one
-// request or in parts, straight to the pool's store; downloaded with a Range to resume, and checked against their hash
-// before they take their name, as is a file that came directly from a worker into the loot folder.
+// request or in parts, straight to the pool's store; downloaded a try at a time, each going on from where the last broke
+// off with a Range, and checked against their hash before they take their name, as is a file that came directly from a
+// worker into the loot folder.
 
 import { createHash } from "node:crypto";
 import { openAsBlob } from "node:fs";
-import { copyFile as copy, mkdir, open, readFile as readBytes, rename, rm, stat } from "node:fs/promises";
+import { copyFile as copy, type FileHandle, mkdir, open, readFile as readBytes, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { CompleteUploadRequest, Sha256, UploadPart, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { type Api, refusal, TaivernsError, throwIfRefused } from "./api";
@@ -89,39 +91,190 @@ async function withAttempts<T>(send: () => Promise<T>, signal: AbortSignal | und
     }
 }
 
-/** What a download asks for: its request, made anew for each try, with a Range to resume from when given. */
+/** What a download asks for: its request, made anew for each try, with a Range to resume from when given. A link that has expired since the last try is so asked for again. */
 export type DownloadRequest = (headers: Record<string, string>) => [URL | string, RequestInit];
 
 /**
- * Downloads a file by its sha256 into `destination`: into "name.partial" beside it first, resumed from where an earlier try
- * broke off with a Range (a server that ignores it starts it over), and checked against the hash before it takes its name.
- * Bytes that don't have the hash are deleted. `onProgress` hears how many bytes are on disk as they come.
+ * How a download outlasts a network that breaks, as the .NET client's `DownloadRetries` does. Each try goes on from the
+ * bytes already held. A try that brings nothing for `stallAfterMs` is taken as broken, as is one whose connection fails or
+ * whose server answers 5xx, 408 or 429. Another try follows a broken one after a wait that doubles from `firstWaitMs` up
+ * to `longestWaitMs`, and the download is given up after `tries` tries in a row that brought nothing: a try that brought
+ * bytes starts the count again. Any other refusal, a disk that fails, or bytes without the hash end it at once.
  */
-export async function downloadFile(fetch: typeof globalThis.fetch, request: DownloadRequest, sha256: Sha256, destination: string, options: { signal?: AbortSignal; onProgress?: (bytes: number) => void } = {}): Promise<void> {
+export interface DownloadRetries {
+    readonly tries: number;
+    readonly stallAfterMs: number;
+    readonly firstWaitMs: number;
+    readonly longestWaitMs: number;
+}
+
+/** Ten tries, with about two and a half minutes of waits between them in all, and a minute of silence taken as a break. */
+export const defaultDownloadRetries: DownloadRetries = { tries: 10, stallAfterMs: 60_000, firstWaitMs: 1000, longestWaitMs: 30_000 };
+
+/** The wait before the next try, in milliseconds, after `silent` tries in a row that brought nothing (at least 1). */
+export function waitAfter(retries: DownloadRetries, silent: number): number {
+    return Math.min(retries.longestWaitMs, retries.firstWaitMs * 2 ** (Math.max(silent, 1) - 1));
+}
+
+/** A download's options: the signal that stops it, who hears how many bytes are held as they come, and how it is tried again. */
+export interface DownloadOptions {
+    signal?: AbortSignal;
+    onProgress?: (bytes: number) => void;
+    retries?: DownloadRetries;
+}
+
+/** Where a download's bytes go, a try at a time: a partial file, memory, or a hash. */
+interface Sink {
+    /** How many bytes it holds, which the next try goes on from. */
+    held(): Promise<number> | number;
+    /** Readies it for a try: to go on from what it holds when `resumed`, else to start over. */
+    begin(resumed: boolean): Promise<void> | void;
+    write(chunk: Uint8Array): Promise<void> | void;
+    /** Ends a try, whole or broken. */
+    end(): Promise<void> | void;
+}
+
+/** Fetches what `request` asks for into `sink`, a try at a time, as `options.retries` says (`defaultDownloadRetries` when left out). A server that ignores the Range starts it over. */
+async function fetchInto(fetch: typeof globalThis.fetch, request: DownloadRequest, sink: Sink, options: DownloadOptions): Promise<void> {
     const { signal, onProgress } = options;
-    await mkdir(dirname(destination), { recursive: true });
-    const partial = `${destination}.partial`;
-    const from = (await stat(partial).catch(() => null))?.size ?? 0;
-    const [url, init] = request(from > 0 ? { Range: `bytes=${from}-` } : {});
-    const response = await fetch(url, { ...init, signal });
-    // A Range past the end: the partial file holds all there is, and its hash says whether it is right.
-    if (response.status === 416) await response.body?.cancel();
-    else {
-        await throwIfRefused(response);
-        const resumed = from > 0 && response.status === 206;
-        const target = await open(partial, resumed ? "a" : "w");
+    const retries = options.retries ?? defaultDownloadRetries;
+    for (let silent = 0; ; ) {
+        const before = await sink.held();
+        const stall = new AbortController();
+        let timer = setTimeout(() => stall.abort(), retries.stallAfterMs);
+        // Whether the try waits on the network, where a failure is a broken connection, worth another try, and not on the disk.
+        let network = true;
         try {
-            let written = resumed ? from : 0;
-            for await (const chunk of response.body ?? []) {
-                await target.write(chunk);
-                written += chunk.length;
-                onProgress?.(written);
+            const [url, init] = request(before > 0 ? { Range: `bytes=${before}-` } : {});
+            const response = await fetch(url, { ...init, signal: signal === undefined ? stall.signal : AbortSignal.any([signal, stall.signal]) });
+            // A Range past the end: the sink holds all there is, and the hash says whether it is right.
+            if (response.status === 416) {
+                await response.body?.cancel();
+                return;
             }
+            await throwIfRefused(response);
+            const resumed = before > 0 && response.status === 206;
+            const reader = response.body?.getReader();
+            network = false;
+            await sink.begin(resumed);
+            try {
+                let written = resumed ? before : 0;
+                for (;;) {
+                    network = true;
+                    const next = await read(reader);
+                    network = false;
+                    if (next === null) break;
+                    clearTimeout(timer);
+                    timer = setTimeout(() => stall.abort(), retries.stallAfterMs);
+                    await sink.write(next);
+                    written += next.length;
+                    onProgress?.(written);
+                }
+            } finally {
+                await sink.end();
+            }
+            return;
+        } catch (error) {
+            const broken = stall.signal.aborted || (network && error instanceof TypeError) || (error instanceof TaivernsError && (error.status >= 500 || error.status === 408 || error.status === 429));
+            if (signal?.aborted === true || !broken) throw error;
+            silent = (await sink.held()) > before ? 0 : silent + 1;
+            if (silent >= retries.tries) throw stall.signal.aborted ? new Error(`The download stalled: nothing came for ${retries.stallAfterMs / 1000} s, ${retries.tries} tries in a row.`) : error;
+            await sleep(waitAfter(retries, silent), undefined, { signal });
         } finally {
-            await target.close();
+            clearTimeout(timer);
         }
     }
-    await takeName(partial, sha256, destination, signal);
+}
+
+/** The next chunk of a body, or null at its end or with no body. */
+async function read(reader: ReadableStreamDefaultReader<Uint8Array> | undefined): Promise<Uint8Array | null> {
+    if (reader === undefined) return null;
+    const next = await reader.read();
+    return next.done ? null : next.value;
+}
+
+/** A partial file on disk, added to when a try goes on from it. */
+function fileSink(partial: string): Sink {
+    let file: FileHandle | null = null;
+    return {
+        held: async () => (await stat(partial).catch(() => null))?.size ?? 0,
+        begin: async (resumed) => {
+            file = await open(partial, resumed ? "a" : "w");
+        },
+        write: async (chunk) => {
+            await file?.write(chunk);
+        },
+        end: async () => {
+            await file?.close();
+            file = null;
+        },
+    };
+}
+
+/** Bytes held in memory. */
+function memorySink(): Sink & { bytes(): Uint8Array } {
+    let chunks: Uint8Array[] = [];
+    let size = 0;
+    return {
+        held: () => size,
+        begin: (resumed) => {
+            if (resumed) return;
+            chunks = [];
+            size = 0;
+        },
+        write: (chunk) => {
+            chunks.push(chunk);
+            size += chunk.length;
+        },
+        end: () => {},
+        bytes: () => new Uint8Array(Buffer.concat(chunks)),
+    };
+}
+
+/** The sha256 of the bytes, which keeps none of them. */
+function hashSink(): Sink & { digest(): Sha256 } {
+    let hash = createHash("sha256");
+    let size = 0;
+    return {
+        held: () => size,
+        begin: (resumed) => {
+            if (resumed) return;
+            hash = createHash("sha256");
+            size = 0;
+        },
+        write: (chunk) => {
+            hash.update(chunk);
+            size += chunk.length;
+        },
+        end: () => {},
+        digest: () => hash.digest("hex"),
+    };
+}
+
+/**
+ * Downloads a file by its sha256 into `destination`: into "name.partial" beside it first, a try at a time, each going on
+ * from where an earlier one broke off with a Range (`DownloadRetries`), even in an earlier run; and checked against the
+ * hash before it takes its name. Bytes that don't have the hash are deleted. `onProgress` hears how many bytes are on disk.
+ */
+export async function downloadFile(fetch: typeof globalThis.fetch, request: DownloadRequest, sha256: Sha256, destination: string, options: DownloadOptions = {}): Promise<void> {
+    await mkdir(dirname(destination), { recursive: true });
+    const partial = `${destination}.partial`;
+    await fetchInto(fetch, request, fileSink(partial), options);
+    await takeName(partial, sha256, destination, options.signal);
+}
+
+/** Fetches a whole file by its sha256 into memory, a try at a time as `downloadFile` does, and checks its hash. For small files: a big one goes to disk with `downloadFile`. */
+export async function fetchFile(fetch: typeof globalThis.fetch, request: DownloadRequest, sha256: Sha256, options: DownloadOptions = {}): Promise<Uint8Array> {
+    const sink = memorySink();
+    await fetchInto(fetch, request, sink, options);
+    return checked(sink.bytes(), sha256);
+}
+
+/** The sha256 of what `request` asks for, hashed as it comes, a try at a time as `downloadFile` does, and none of it kept. */
+export async function fetchSha256(fetch: typeof globalThis.fetch, request: DownloadRequest, options: DownloadOptions = {}): Promise<Sha256> {
+    const sink = hashSink();
+    await fetchInto(fetch, request, sink, options);
+    return sink.digest();
 }
 
 /** Copies a file on this machine, such as one that came into the loot folder, into `destination`, and checks its sha256 before it takes its name. */
@@ -142,14 +295,13 @@ async function takeName(partial: string, sha256: Sha256, destination: string, si
     await rename(partial, destination);
 }
 
-/** Reads a whole file by its sha256 into memory, from a response or from disk, and checks its hash. For small files: a big one goes to disk with `downloadFile`. */
-export async function readFile(from: Response | string, sha256: Sha256): Promise<Uint8Array> {
-    let bytes: Uint8Array;
-    if (typeof from === "string") bytes = new Uint8Array(await readBytes(from));
-    else {
-        await throwIfRefused(from);
-        bytes = new Uint8Array(await from.arrayBuffer());
-    }
+/** Reads a whole file by its sha256 from disk into memory, such as one that came into the loot folder, and checks its hash. */
+export async function readFile(path: string, sha256: Sha256): Promise<Uint8Array> {
+    return checked(new Uint8Array(await readBytes(path)), sha256);
+}
+
+/** The bytes, if they have the sha256. */
+function checked(bytes: Uint8Array, sha256: Sha256): Uint8Array {
     const actual = createHash("sha256").update(bytes).digest("hex");
     if (actual !== sha256) throw new Error(`The file read as ${sha256} has the sha256 ${actual}.`);
     return bytes;

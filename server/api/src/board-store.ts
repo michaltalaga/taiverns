@@ -71,6 +71,8 @@ export interface WorkerRow {
     /** The model files in its cache. */
     filesOnDisk: Sha256[];
     cache: CacheUse | null;
+    /** Whether it downloads the files of a job's model that it lacks: if not, it takes only jobs whose model files it has. */
+    downloadsModels: boolean;
     /** When it last said it was free; null while it is busy, here or in another pool, or hasn't said so. */
     readySince: number | null;
     lastSeenAt: number;

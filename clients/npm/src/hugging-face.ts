@@ -3,8 +3,8 @@
 // small file kept in Git has only a Git hash, so it is downloaded and hashed, which costs little.
 
 import type { ModelFile, Sha256 } from "@taiverns/shared";
-import type { CallOptions } from "./api";
-import { sha256OfStream } from "./files";
+import { type CallOptions, TaivernsError } from "./api";
+import { fetchSha256 } from "./files";
 
 /** A model repository on the hub, at one commit. */
 export interface HubModel {
@@ -92,15 +92,19 @@ export class HuggingFace {
 
     private async hash(url: URL, file: HubFile, signal: AbortSignal | undefined): Promise<Sha256> {
         if (file.size > HuggingFace.maxHashedBytes) throw new Error(`${file.path} is kept in Git, not LFS, so the hub has no sha256 of it, and it is too big to download just to hash it.`);
-        const response = await this.get(url, signal);
-        if (!response.ok || response.body === null) {
-            await response.body?.cancel();
-            throw new Error(`The hub refused ${file.path}: ${response.status}.`);
+        try {
+            return await fetchSha256(this.fetch, (headers) => [url, { headers: { ...this.authorization(), ...headers } }], { signal });
+        } catch (error) {
+            if (error instanceof TaivernsError) throw new Error(`The hub refused ${file.path}: ${error.status}.`);
+            throw error;
         }
-        return sha256OfStream(response.body, signal);
     }
 
     private get(url: URL, signal: AbortSignal | undefined): Promise<Response> {
-        return this.fetch(url, { headers: this.token === null ? {} : { Authorization: `Bearer ${this.token}` }, signal });
+        return this.fetch(url, { headers: this.authorization(), signal });
+    }
+
+    private authorization(): Record<string, string> {
+        return this.token === null ? {} : { Authorization: `Bearer ${this.token}` };
     }
 }

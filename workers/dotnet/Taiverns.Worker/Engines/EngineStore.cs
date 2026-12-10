@@ -48,9 +48,10 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
     /// <summary>
     /// Downloads the build's archives, checks each against its sha256, and unpacks them into the build's folder, in the first
     /// root that can be written. <paramref name="progress"/> hears how many of the build's bytes are on disk, and
-    /// <paramref name="unpacking"/> when they all are. A download that breaks off is tried again from where it stopped.
+    /// <paramref name="unpacking"/> when they all are. A download that breaks off is tried again from where it stopped, as
+    /// <paramref name="retries"/> says (<see cref="DownloadRetries.Default"/> when null).
     /// </summary>
-    public async Task<DirectoryInfo> InstallAsync(string plugin, EngineRelease release, EngineBuild build, HttpClient http, Action<long> progress, Action unpacking, CancellationToken cancellation, int tries = 3)
+    public async Task<DirectoryInfo> InstallAsync(string plugin, EngineRelease release, EngineBuild build, HttpClient http, Action<long> progress, Action unpacking, CancellationToken cancellation, DownloadRetries? retries = null)
     {
         var home = new DirectoryInfo(Path.Combine(WritableRoot().FullName, plugin));
         home.Create();
@@ -65,18 +66,13 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
             {
                 var partial = new FileInfo(file.FullName + ".partial");
                 progress(done + (partial.Exists ? partial.Length : 0));
-                for (var attempt = 1; ; attempt++)
+                try
                 {
-                    try
-                    {
-                        var before = done;
-                        await Client.Downloads.FetchAsync(http, () => Request(archive.Url), archive.Sha256, file, cancellation, bytes => progress(before + bytes));
-                        break;
-                    }
-                    catch (InvalidDataException) { throw new EngineException($"{archive.Url} didn't have the sha256 the plugin names for it: it may have been replaced. The bytes were thrown away."); }
-                    catch (Exception error) when (attempt < tries && (error is HttpRequestException or IOException || error is TaivernsException { Status: >= System.Net.HttpStatusCode.InternalServerError }) && !cancellation.IsCancellationRequested) { }
-                    catch (TaivernsException refused) { throw new EngineException($"{archive.Url} answered {(int)refused.Status} ({refused.Status})."); }
+                    var before = done;
+                    await Client.Downloads.FetchAsync(http, () => Request(archive.Url), archive.Sha256, file, cancellation, bytes => progress(before + bytes), retries);
                 }
+                catch (InvalidDataException) { throw new EngineException($"{archive.Url} didn't have the sha256 the plugin names for it: it may have been replaced. The bytes were thrown away."); }
+                catch (TaivernsException refused) { throw new EngineException($"{archive.Url} answered {(int)refused.Status} ({refused.Status})."); }
                 file.Refresh();
             }
             files.Add(file);

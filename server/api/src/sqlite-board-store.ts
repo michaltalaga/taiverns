@@ -59,6 +59,7 @@ create table if not exists workers (
     loaded_files text not null default '[]',
     files_on_disk text not null default '[]',
     cache text,
+    downloads_models integer not null default 1,
     ready_since integer,
     last_seen_at integer not null
 );
@@ -119,6 +120,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "jobs", { model_version: "text" });
         addMissingColumns(sql, "workers", { loaded_files: "text not null default '[]'", files_on_disk: "text not null default '[]'", cache: "text" });
         dropColumns(sql, "workers", ["loaded_model", "models_on_disk"]);
+        // Tables made before a peon could leave its models to a person's yes.
+        addMissingColumns(sql, "workers", { downloads_models: "integer not null default 1" });
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
     }
 
@@ -228,10 +231,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async putWorker(worker: WorkerRow): Promise<void> {
         this.sql.exec(
-            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_files, files_on_disk, cache, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_files, files_on_disk, cache, downloads_models, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              on conflict (id) do update set account_id = excluded.account_id, connection_id = excluded.connection_id, version = excluded.version, plugins = excluded.plugins, machine = excluded.machine,
-             loaded_files = excluded.loaded_files, files_on_disk = excluded.files_on_disk, cache = excluded.cache, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
-            worker.id, worker.accountId, worker.connectionId, worker.version, toJson(worker.plugins), toJson(worker.machine), JSON.stringify(worker.loadedFiles), JSON.stringify(worker.filesOnDisk), toJson(worker.cache), worker.readySince, worker.lastSeenAt,
+             loaded_files = excluded.loaded_files, files_on_disk = excluded.files_on_disk, cache = excluded.cache, downloads_models = excluded.downloads_models, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
+            worker.id, worker.accountId, worker.connectionId, worker.version, toJson(worker.plugins), toJson(worker.machine), JSON.stringify(worker.loadedFiles), JSON.stringify(worker.filesOnDisk), toJson(worker.cache), worker.downloadsModels ? 1 : 0, worker.readySince, worker.lastSeenAt,
         );
     }
 
@@ -360,7 +363,7 @@ function toAttempt(row: Row): AttemptRow {
 function toWorker(row: Row): WorkerRow {
     return {
         id: text(row.id), accountId: text(row.account_id), connectionId: nullableText(row.connection_id), version: nullableText(row.version), plugins: fromNullableJson(row.plugins), machine: fromNullableJson(row.machine),
-        loadedFiles: fromJson(row.loaded_files), filesOnDisk: fromJson(row.files_on_disk), cache: fromNullableJson(row.cache), readySince: nullableInteger(row.ready_since), lastSeenAt: integer(row.last_seen_at),
+        loadedFiles: fromJson(row.loaded_files), filesOnDisk: fromJson(row.files_on_disk), cache: fromNullableJson(row.cache), downloadsModels: integer(row.downloads_models) !== 0, readySince: nullableInteger(row.ready_since), lastSeenAt: integer(row.last_seen_at),
     };
 }
 

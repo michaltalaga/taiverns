@@ -31,6 +31,13 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
     /// <summary>How often the worker's status goes to its <see cref="IStatusSink"/>, when it has one.</summary>
     public TimeSpan StatusInterval { get; init; } = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>
+    /// Whether the worker downloads the files of a job's model that it lacks. When false, the pools offer it only jobs whose
+    /// model files are all in its cache or among the machine's own: a model comes once a person fetches it ahead, on the
+    /// peon's page or with <c>taiverns worker model fetch</c> (DESIGN.md, "The innkeeper"). The command line sets it with --yes.
+    /// </summary>
+    public bool DownloadsModels { get; init; } = true;
+
     /// <summary>Folders of model files already on the machine, used in place of downloading a file of the same sha256 (<see cref="LocalModelFiles"/>).</summary>
     public IReadOnlyList<DirectoryInfo> ModelFolders { get; init; } = [];
 
@@ -263,7 +270,7 @@ public sealed class TaivernsWorker
     {
         var files = cache.Files();
         declared = files;
-        return new(Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes));
+        return new(Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels);
     }
 
     private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();

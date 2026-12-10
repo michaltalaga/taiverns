@@ -20,7 +20,7 @@ public sealed record PluginDeclaration(string Name, string Version, IReadOnlyLis
 
 public sealed record CacheUse(long UsedBytes, long BudgetBytes);
 
-internal sealed record RegisterMessage(string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache) : WorkerMessage;
+internal sealed record RegisterMessage(string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache, bool DownloadsModels) : WorkerMessage;
 
 internal sealed record ReadyMessage : WorkerMessage;
 
