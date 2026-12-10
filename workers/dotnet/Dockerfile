@@ -43,14 +43,10 @@ RUN apt-get update \
 
 COPY --from=executable --chmod=755 /taiverns /app/taiverns
 
-# Everything the peon keeps goes in the volume /data:
-#   its local application data is /data, so its key is in /data/taiverns/worker.json, the plugins it turns on in
-#   /data/taiverns/plugins.json, and its model cache in /data/taiverns/worker;
-#   its plugins' engines go beside its executable, in /app/engines, which leads to /data/taiverns/engines.
-# A named volume starts with what the image has at /data; a folder of the host's, mounted there, starts empty, and the peon then makes
-# /data/taiverns/engines itself, as the local application data's folder for engines.
+# Everything the peon keeps goes in the volume /data: its local application data is /data, which holds the peon's home, so its key is
+# in /data/taiverns/worker.json, the plugins it turns on in /data/taiverns/plugins.json, its model cache in /data/taiverns/worker, and
+# its plugins' engines in /data/taiverns/engines. A named volume and a folder of the host's mounted there hold them alike.
 ENV XDG_DATA_HOME=/data
-RUN mkdir -p /data/taiverns/engines && ln -s /data/taiverns/engines /app/engines
 VOLUME /data
 
 # The NVIDIA Container Toolkit brings in the host's driver for what is listed: NVML (utility), CUDA (compute), and Vulkan (graphics).

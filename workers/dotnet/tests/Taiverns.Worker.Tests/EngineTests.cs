@@ -218,17 +218,49 @@ public sealed class EngineStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task A_new_release_takes_the_old_ones_away()
+    public async Task A_new_release_leaves_the_old_ones_for_the_copies_that_still_load_them()
     {
         var store = Store();
         var old = served.Release.Build(Engines.Windows, "cpu");
         var oldFolder = await InstallAsync(store, old, FakeServer.Files(served.Files));
         var (release, files) = Engines.Release("v2");
+        var newer = release.Build(Engines.Windows, "cpu");
 
-        await InstallAsync(store, release.Build(Engines.Windows, "cpu"), FakeServer.Files(files), release: release);
+        await InstallAsync(store, newer, FakeServer.Files(files), release: release);
 
-        Assert.False(Directory.Exists(oldFolder.FullName));
-        Assert.Null(store.Find("my-plugin", served.Release, old));
+        Assert.Equal(oldFolder.FullName, store.Find("my-plugin", served.Release, old)?.FullName);
+        Assert.NotNull(store.Find("my-plugin", release, newer));
+    }
+
+    [Fact]
+    public async Task An_engine_one_copy_of_the_worker_downloads_is_found_by_another_that_shares_its_home()
+    {
+        var home = new DirectoryInfo(Path.Combine(folder.FullName, "home"));
+        var one = EngineStore.Of(home, new DirectoryInfo(Path.Combine(folder.FullName, "one")));
+        var another = EngineStore.Of(home, new DirectoryInfo(Path.Combine(folder.FullName, "another")));
+        var build = served.Release.Build(Engines.Windows, "vulkan");
+
+        var installed = await InstallAsync(one, build, FakeServer.Files(served.Files));
+
+        Assert.Equal(installed.FullName, another.Find("my-plugin", served.Release, build)?.FullName);
+        Assert.StartsWith(home.FullName + Path.DirectorySeparatorChar, installed.FullName, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_engine_beside_the_executable_is_still_found_and_the_next_goes_into_the_home()
+    {
+        var home = new DirectoryInfo(Path.Combine(folder.FullName, "home"));
+        var executable = new DirectoryInfo(Path.Combine(folder.FullName, "executable"));
+        var store = EngineStore.Of(home, executable);
+        var beside = served.Release.Build(Engines.Windows, "cpu");
+        var besideFolder = await InstallAsync(new EngineStore([store.Roots[1]]), beside, FakeServer.Files(served.Files));
+        var next = served.Release.Build(Engines.Windows, "vulkan");
+
+        var installed = await InstallAsync(store, next, FakeServer.Files(served.Files));
+
+        Assert.StartsWith(executable.FullName + Path.DirectorySeparatorChar, besideFolder.FullName, StringComparison.Ordinal);
+        Assert.Equal(besideFolder.FullName, store.Find("my-plugin", served.Release, beside)?.FullName);
+        Assert.StartsWith(home.FullName + Path.DirectorySeparatorChar, installed.FullName, StringComparison.Ordinal);
     }
 }
 
