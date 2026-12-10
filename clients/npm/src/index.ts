@@ -1,5 +1,6 @@
 // @taiverns/client: post AI jobs to a tAIvern, follow them and collect their results (DESIGN.md, "The clients").
 
+export { connectionStringVariable } from "@taiverns/shared";
 export { type CallOptions, JobFailedError, TaivernsError, type WebSocketConstructor, type WebSocketLike } from "./api";
 export { hasEnded, type JobOptions, type NewModelVersion, type PostOptions, PostedJob, TaivernsClient, type TaivernsClientOptions } from "./client";
 export { type FileInput, sha256Of } from "./files";

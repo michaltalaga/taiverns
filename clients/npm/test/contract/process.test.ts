@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { connectionString, connectionStringVariable } from "@taiverns/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { closeClients, type Peon, newPool, serverUrl } from "./harness";
 
@@ -39,7 +40,7 @@ describe("a quest giver's process", () => {
         await writeFile(picture, bytes);
         const key = await user.newKey("client", "a quest giver in a process of its own", pool);
 
-        const ran = await run(fileURLToPath(new URL("quest-giver.mjs", import.meta.url)), builtClient(), serverUrl, pool, key, picture, await mkdtemp(join(folder, "loot-")));
+        const ran = await run(fileURLToPath(new URL("quest-giver.mjs", import.meta.url)), connectionString(serverUrl, pool, key), builtClient(), picture, await mkdtemp(join(folder, "loot-")));
 
         expect(ran.ended, `The quest giver didn't end by itself within ${allowedMs} ms:\n${ran.errors}\n${ran.output}`).toBe(true);
         expect(ran.code, ran.errors).toBe(0);
@@ -56,9 +57,9 @@ function builtClient(): string {
     return built;
 }
 
-/** Runs a script with node until it ends, or stops it after `allowedMs`: whether it ended by itself, its exit code, and what it said. */
-function run(script: string, ...args: string[]): Promise<{ ended: boolean; code: number | null; output: string; errors: string }> {
-    const child = spawn(process.execPath, [script, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+/** Runs a script with node, with a connection string in the variable the client reads it from, until it ends, or stops it after `allowedMs`: whether it ended by itself, its exit code, and what it said. */
+function run(script: string, connection: string, ...args: string[]): Promise<{ ended: boolean; code: number | null; output: string; errors: string }> {
+    const child = spawn(process.execPath, [script, ...args], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, [connectionStringVariable]: connection } });
     let output = "";
     let errors = "";
     child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));

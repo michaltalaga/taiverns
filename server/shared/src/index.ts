@@ -4,6 +4,8 @@
 // Jobs, models, files and workers' connections are under their pool: /pools/{pool}/jobs, /pools/{pool}/models,
 // /pools/{pool}/files, /pools/{pool}/workers/connect.
 
+export * from "./connection-string";
+
 /** Any JSON value. A job's input and output are the kind's own JSON, which the server never reads. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 

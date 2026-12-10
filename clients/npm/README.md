@@ -14,14 +14,14 @@ npm install @taiverns/client
 
 It needs Node 26 or newer, and nothing else: no dependencies. It is ESM with types, and CommonJS too. Direct transfer's WebRTC layers (werift's, pure TypeScript) are bundled in, with their licences in `dist/THIRD-PARTY-NOTICES.md`.
 
-You need the address of the server, the id of a pool, and a key of that pool for a quest giver (a client key). The owner of the pool makes one on the pool's page in the dashboard.
+You need a pool's connection string, which the dashboard shows when the pool's owner makes a key for a quest giver (a client key) on the pool's page: `https://<key>@<server>/pools/<pool id>`, the server, the pool and the key in one value. Set it as the environment variable `TAIVERNS_URL`, and the client reads it from there. It holds the key, so keep it where you keep secrets.
 
 ## Post a quest
 
 ```ts
 import { TaivernsClient } from "@taiverns/client";
 
-const taiverns = new TaivernsClient("https://taiverns.example", "my-pool", process.env.TAIVERNS_KEY!);
+const taiverns = new TaivernsClient(); // reads TAIVERNS_URL; or new TaivernsClient("https://<key>@taiverns.example/pools/<pool id>")
 
 const job = await taiverns.post("image.edit", { prompt: "turn it into a watercolour", seed: 42 }, { model: "my-image-model", files: ["./photo.webp"] });
 
@@ -33,6 +33,7 @@ await taiverns.download(files[0]!, "./watercolour.webp");
 taiverns.close(); // once its quests have ended
 ```
 
+- `new TaivernsClient(connectionString?, options?)` takes the connection string, or reads it from `TAIVERNS_URL` (`connectionStringVariable`) when given none. One that isn't a connection string throws an error that says what is wrong, without repeating it. The options are `lootFolder` (below), and a `fetch` and a `WebSocket` of your own. The server, the pool's id and the key can also be given apart: `new TaivernsClient("https://taiverns.example", "<pool id>", "<key>", options)`.
 - `post(kind, input, options)` hashes the input files and posts the job; the files stay here until a peon takes the job. The input is the kind's own JSON. The options say how to run it, each left to the server's default when left out: `model` (a model of the pool, by name, or `"my-image-model@2"` for one version), `requirements` (`{ gpu: ["cuda"], vramGb: 8 }`), `priority` (`{ class: "interactive", value: 0 }` goes before batch jobs), `timeoutSeconds`, `maxAttempts`, and `idempotencyKey` (posting again with the same key returns the job already posted).
 - `job.progress()` yields the peon's progress until the job ends. `taiverns.events(id)` yields every event: the job's `state` at each change, `progress`, and its `end`. Both follow the job again if the connection drops.
 - `job.result<T>()` waits for the end. It gives the loot, `output` (the kind's JSON, typed as you say) and `files` (by sha256), or throws a `JobFailedError` whose `job` says how it ended.

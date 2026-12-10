@@ -1,14 +1,14 @@
 // The user's own keys: their peons', their quest givers' and their own, made and revoked here, and the user's account,
 // deleted here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way.
 
-import type { Account, CreatedKey, Key, Pool, Role } from "@taiverns/shared";
+import { type Account, type CreatedKey, connectionStringVariable, type Key, type Pool, type Role } from "@taiverns/shared";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
-import { keyRequest } from "../key-form";
+import { keyRequest, questGiverConnection } from "../key-form";
 import { href } from "../router";
 import { session } from "../session";
 import { roles } from "../words";
@@ -238,24 +238,28 @@ export function CreatedNotice({ created, poolName, onDone }: { created: CreatedK
     // that the sticky top bar hides none of it.
     const notice = useRef<HTMLDivElement>(null);
     useEffect(() => notice.current?.scrollIntoView({ block: "center", behavior: "smooth" }), [created.id]);
+    // A quest giver's project needs the server and the tAIvern as well as the key: they go to it as one string.
+    const connection = questGiverConnection(window.location.origin, created);
     return (
         <div ref={notice} class="card callout callout-good created" role="status">
             <h2>{created.name} is ready</h2>
             <p>
-                Copy the key now: it is shown only this once. Lost, it can't be read again; revoke it and make another.
+                {connection === null
+                    ? "Copy the key now: it is shown only this once. Lost, it can't be read again; revoke it and make another."
+                    : "Copy its connection string now: it holds the key, which is shown only this once. Lost, it can't be read again; revoke the key and make another."}
             </p>
             <div class="secret">
-                <code>{created.secret}</code>
-                <Copy text={created.secret} label="Copy the key" />
+                <code>{connection ?? created.secret}</code>
+                <Copy text={connection ?? created.secret} label={connection === null ? "Copy the key" : "Copy the connection string"} />
             </div>
             {created.role === "worker" && (
                 <p class="muted small">
                     Start the peon with it: <code>taiverns worker --server {window.location.origin} --key &lt;this key&gt; --pool &lt;a tAIvern's id&gt;</code>, once for each tAIvern it serves.
                 </p>
             )}
-            {created.role === "client" && (
+            {connection !== null && (
                 <p class="muted small">
-                    The project posts quests to {poolName} with it: through <code>Taiverns.Client</code>, given this server, <code>{window.location.origin}</code>, and the tAIvern's id, <code>{created.pool}</code>; or over HTTP, sending it as <code>Authorization: Bearer &lt;this key&gt;</code>.
+                    Set it as the project's <code>{connectionStringVariable}</code> environment variable, and the project posts quests to {poolName} with it: <code>Taiverns.Client</code> and <code>@taiverns/client</code> read it there, made with <code>new TaivernsClient()</code>. Over HTTP, the key is the part before the <code>@</code>, sent as <code>Authorization: Bearer &lt;the key&gt;</code>.
                 </p>
             )}
             {created.role === "account" && <p class="muted small">It is a password: with its user's email, it signs in to this dashboard. It also manages their keys and tAIverns.</p>}

@@ -6,7 +6,7 @@ import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AddModelVersionRequest, Job, JobEvent, Json, Model, ModelVersion, PostJobRequest, Priority, Progress, Requirements, Sha256, SetCurrentVersionRequest } from "@taiverns/shared";
+import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type Json, type Model, type ModelVersion, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest } from "@taiverns/shared";
 import { Api, type CallOptions, JobFailedError, type WebSocketConstructor } from "./api";
 import { copyFile, downloadFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
 import { HuggingFace } from "./hugging-face";
@@ -53,6 +53,13 @@ export function hasEnded(job: Job): boolean {
     return job.state === "succeeded" || job.state === "failed" || job.state === "cancelled";
 }
 
+/** The connection string in the environment, which a client given none connects with. */
+function fromEnvironment(): string {
+    const text = process.env[connectionStringVariable];
+    if (text === undefined || text === "") throw new Error(`Set ${connectionStringVariable} to the tAIvern's connection string, which the dashboard gives when it makes a quest giver key, or give the client one.`);
+    return text;
+}
+
 /** A job's event, as the server sent it over the WebSocket. */
 export function parseJobEvent(text: string): JobEvent {
     const event = JSON.parse(text) as JobEvent;
@@ -74,11 +81,24 @@ export class TaivernsClient {
     readonly lootFolder: string;
 
     /**
+     * @param connectionString The tAIvern to post to, and the key to post with, as the dashboard gives them when it makes
+     * a quest giver key: `https://<key>@taiverns.example/pools/<pool>`. Left out, it is read from the environment
+     * variable `TAIVERNS_URL` (`connectionStringVariable`).
+     */
+    constructor(connectionString?: string, options?: TaivernsClientOptions);
+    /**
      * @param server The server's address, such as "https://taiverns.example".
      * @param pool The pool (the tAIvern) to post to, by id.
      * @param key A client key of that pool: a quest giver's.
      */
-    constructor(server: string | URL, pool: string, key: string, options: TaivernsClientOptions = {}) {
+    constructor(server: string | URL, pool: string, key: string, options?: TaivernsClientOptions);
+    constructor(first?: string | URL, second?: string | TaivernsClientOptions, third?: string, fourth?: TaivernsClientOptions) {
+        let server: string | URL, pool: string, key: string, options: TaivernsClientOptions;
+        if (typeof second === "string") [server, pool, key, options] = [first!, second, third!, fourth ?? {}];
+        else {
+            ({ server, pool, key } = parseConnectionString(first === undefined ? fromEnvironment() : String(first)));
+            options = second ?? {};
+        }
         this.api = new Api(new URL(server), pool, key, options.fetch ?? globalThis.fetch.bind(globalThis), options.WebSocket);
         this.lootFolder = options.lootFolder ?? join(tmpdir(), "taiverns", "loot");
     }

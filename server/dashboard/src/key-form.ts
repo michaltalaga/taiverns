@@ -1,6 +1,7 @@
-// What the form for a new key sends: the key's role, its name and, for a quest giver's, the tAIvern it posts to.
+// What the form for a new key sends: the key's role, its name and, for a quest giver's, the tAIvern it posts to. And
+// what a new quest giver key is given to its project as: its connection string.
 
-import type { CreateKeyRequest, Role } from "@taiverns/shared";
+import { type CreatedKey, type CreateKeyRequest, connectionString, type Role } from "@taiverns/shared";
 
 export interface KeyForm {
     role: Role;
@@ -15,4 +16,13 @@ export function keyRequest(form: KeyForm): CreateKeyRequest | null {
     if (name === "") return null;
     if (form.role !== "client") return { role: form.role, name };
     return form.pool === "" ? null : { role: form.role, name, pool: form.pool };
+}
+
+/**
+ * The connection string a project posts with, for a new quest giver key: the server, by the dashboard's own origin, the
+ * tAIvern the key posts to, and the key (CONTEXT.md, decision 47). The clients read it from one environment variable.
+ * Null for any other key.
+ */
+export function questGiverConnection(origin: string, key: CreatedKey): string | null {
+    return key.role === "client" && key.pool !== null ? connectionString(origin, key.pool, key.secret) : null;
 }

@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HeartbeatMessage, Job, JobOffer, Json, RegisterMessage, RunRecord, ServerMessage, Sha256, TransferPath, WorkerMessage } from "@taiverns/shared";
+import { connectionString, type HeartbeatMessage, type Job, type JobOffer, type Json, type RegisterMessage, type RunRecord, type ServerMessage, type Sha256, type TransferPath, type WorkerMessage } from "@taiverns/shared";
 import { inject } from "vitest";
 import { TaivernsError } from "../../src/api";
 import { TaivernsClient } from "../../src/client";
@@ -31,9 +31,9 @@ async function call<T>(method: string, path: string, key: string, body?: unknown
 
 const clients: TaivernsClient[] = [];
 
-/** A client of the pool, with a loot folder of its own; `closeClients` stops it serving its jobs. */
+/** A client of the pool, made from its connection string, with a loot folder of its own; `closeClients` stops it serving its jobs. */
 export async function newClient(pool: string, key: string): Promise<TaivernsClient> {
-    const client = new TaivernsClient(url, pool, key, { lootFolder: await mkdtemp(join(tmpdir(), "taiverns-npm-loot-")) });
+    const client = new TaivernsClient(connectionString(url, pool, key), { lootFolder: await mkdtemp(join(tmpdir(), "taiverns-npm-loot-")) });
     clients.push(client);
     return client;
 }
