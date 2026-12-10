@@ -417,12 +417,12 @@ public sealed class MattingTests : IDisposable
         var model = new ModelFiles("my-matting-model", 1, [In(named, "model", files[0]), In(named, "data", files[1])], defaults, Folder: named);
 
         await plugin.LoadAsync(model, CancellationToken.None);
-        var apart = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None));
+        var apart = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync();
         var whole = await LoadAsync(TinyNetworks.Weighing(8, weights).Network, defaults);
-        var inOne = await plugin.RunAsync(Job(whole, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None));
+        var inOne = await plugin.RunAsync(Job(whole, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync();
 
         Assert.Equal(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync(apart.Files[0].FullName));
-        Assert.NotEqual(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync((await plugin.RunAsync(Job(await LoadAsync(TinyNetworks.Weighing(8, [1, 1, 1]).Network, defaults), null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None))).Files[0].FullName));
+        Assert.NotEqual(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync((await plugin.RunAsync(Job(await LoadAsync(TinyNetworks.Weighing(8, [1, 1, 1]).Network, defaults), null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync()).Files[0].FullName));
         // Without its weights beside it, the network doesn't load; nor with them, in a version that names none of its files.
         var alone = await cache.LayOutAsync([files[0]], files.Select(file => file.Sha256).ToHashSet(), CancellationToken.None);
         await Assert.ThrowsAsync<PluginException>(() => plugin.LoadAsync(new ModelFiles("my-matting-model", 2, [In(alone, "model", files[0])], defaults, Folder: alone), CancellationToken.None));

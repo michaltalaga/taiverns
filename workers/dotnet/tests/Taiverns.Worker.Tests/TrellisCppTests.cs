@@ -364,7 +364,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         var model = RequiredModel();
         await plugin.LoadAsync(model, CancellationToken.None);
 
-        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext());
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync();
 
         Assert.Same(gpu, Assert.Single(servers).Start.Gpu);
     }
