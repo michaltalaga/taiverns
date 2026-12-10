@@ -724,6 +724,22 @@ function turnOnButtons(plugin, primary) {
     ];
 }
 
+// The card on top while no plugin is on: what to do next. A plugin whose engine is already on the machine needs nothing
+// downloaded, only turning on, so it gets its button there, and words that don't send the person looking for a download.
+function noPluginCard(where) {
+    const runnable = setup.plugins.filter((plugin) => plugin.canRun);
+    const ready = runnable.filter((plugin) => !downloads(plugin));
+    const names = (plugins) => plugins.map((plugin) => plugin.name).join(", ");
+    const words = runnable.length === 0 ? "No plugin built into this worker can run on this machine."
+        : ready.length === runnable.length ? `Nothing needs downloading: ${ready.length === 1 ? "its engine is" : "their engines are"} on this machine already. Turn ${ready.length === 1 ? "it" : "one"} on, and the peon starts taking quests.`
+        : ready.length > 0 ? `${names(ready)} ${ready.length === 1 ? "needs" : "need"} nothing downloaded: turn ${ready.length === 1 ? "it" : "one"} on here. The others' buttons ${where} say how much each downloads.`
+        : `Install one: each button ${where} says how much it downloads, and turns the plugin on once its engine is here.`;
+    return h("section", { class: "card full lead" },
+        h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
+        h("p", { class: "muted" }, words),
+        ready.length === 0 ? null : h("div", { class: "actions" }, ready.flatMap((plugin) => [turnOnButtons(plugin, true), changeNote(`plugin:${plugin.name}`)])));
+}
+
 // What installing a plugin needs, above its buttons: its engine's download, and which build is the one for this machine.
 function installWords(plugin) {
     const engine = plugin.engine;
@@ -793,13 +809,7 @@ function fetchProgress(pool, name, version) {
 // that can't run here and why.
 function questsCards() {
     const cards = [];
-    if (!setup.plugins.some((plugin) => plugin.on)) {
-        cards.push(h("section", { class: "card full lead" },
-            h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
-            h("p", { class: "muted" }, setup.plugins.some((plugin) => plugin.canRun)
-                ? "Each quest below that a plugin would take has a button to install it, and the Setup tab has them all: each button says how much it downloads."
-                : "No plugin built into this worker can run on this machine.")));
-    }
+    if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("beside the quests below and on the Setup tab"));
     if (setup.pools.length === 0) return [...cards, card("Waiting quests", "full", h("p", { class: "empty" }, "This machine serves no tAIvern yet."))];
     cards.push(...setup.pools.map(poolQuestsCard));
     cards.push(h("p", { class: "muted small note full" }, setup.downloadsModels
@@ -892,13 +902,7 @@ function drawSetup() {
     const failed = setupError ? [h("div", { class: "card full error", role: "alert" }, setupError)] : [];
     document.getElementById("quests").replaceChildren(...failed, ...questsCards());
     const cards = [...failed];
-    if (!setup.plugins.some((plugin) => plugin.on)) {
-        cards.push(h("section", { class: "card full lead" },
-            h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
-            h("p", { class: "muted" }, setup.plugins.some((plugin) => plugin.canRun)
-                ? "Install a plugin below: each button says how much it downloads, and turns the plugin on once its engine is here. The Quests tab says which the waiting quests need."
-                : "No plugin built into this worker can run on this machine.")));
-    }
+    if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("below"));
     cards.push(setupPluginsCard(), ...setup.pools.map(modelsCard));
     document.getElementById("setup").replaceChildren(...cards);
 }
