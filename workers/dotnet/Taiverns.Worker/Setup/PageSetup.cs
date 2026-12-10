@@ -62,7 +62,13 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         return new SetupAnswer(true, turning.IsCompleted ? $"{plugin} is on: {when}." : $"Getting {plugin}'s engine ready; {when}.");
     }
 
-    public async Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation)
+    public Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation) => FetchAsync(pool, model, version, "as asked on the peon's page", cancellation);
+
+    /// <summary>
+    /// Starts fetching a model version ahead, the current one where <paramref name="version"/> is null, and shows it on the
+    /// page as it goes; the log says it was <paramref name="asked"/>.
+    /// </summary>
+    public async Task<SetupAnswer> FetchAsync(string pool, string model, int? version, string asked, CancellationToken cancellation)
     {
         var found = await setup.FindVersionAsync(pool, model, version, cancellation);
         var size = SetupPlanner.SizeOf(found);
@@ -77,8 +83,9 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
             shown = DateTimeOffset.UtcNow;
             Show(bytes, FetchPhase.Fetching);
         }, stopping);
-        if (fetching.IsFaulted) await fetching;
-        log($"{pool}: fetching {found.Name}@{found.Version} ahead, {Words.Bytes(size)}, as asked on the peon's page.");
+        // A refusal is the answer; a download that failed at once is shown as failed, as one that fails later is.
+        if (fetching.IsFaulted && fetching.Exception?.InnerException is SetupException) await fetching;
+        log($"{pool}: fetching {found.Name}@{found.Version} ahead, {Words.Bytes(size)}, {asked}.");
         _ = Task.Run(async () =>
         {
             try

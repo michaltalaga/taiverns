@@ -4,10 +4,14 @@ import type { Machine, Plugin, Requirements, WaitingReason } from "@taiverns/sha
 import type { JobRow, WorkerRow } from "./board-store";
 import { hasExactly, holdsAll, runsVersion } from "./models";
 
-/** Whether a worker can run a job: one of its plugins runs the job's kind (the plugin its model version names, at that version or newer), and its machine meets the job's requirements. */
+/**
+ * Whether a worker can run a job: one of its plugins runs the job's kind (the plugin its model version names, at that
+ * version or newer), its machine meets the job's requirements, and it has the files of the job's model or downloads them.
+ */
 export function canRun(worker: WorkerRow, job: JobRow): boolean {
     if (worker.plugins === null || worker.machine === null) return false;
     if (!hasPluginFor(worker.plugins, job)) return false;
+    if (!worker.downloadsModels && modelCost(worker, job) === 2) return false;
     return meetsRequirements(worker.machine, job.requirements);
 }
 

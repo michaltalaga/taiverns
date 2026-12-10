@@ -443,7 +443,21 @@ function pluginsCard(state) {
 // Engines: a card on top for each that isn't ready, or didn't load, with its download's controls. It is drawn again only
 // when it changes, so that a button isn't swapped under the pointer.
 
-const pageToken = document.querySelector('meta[name="taiverns-page"]').content;
+let pageToken = document.querySelector('meta[name="taiverns-page"]').content;
+
+// A request that changes something, with the page's token. A peon started again since the page was loaded has a new
+// token, and refuses the old one: the page then takes the token of the page the peon serves now, and asks once more.
+async function post(path, body) {
+    const send = () => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken }, body: JSON.stringify(body) });
+    const response = await send();
+    if (response.status !== 403) return response;
+    const served = await fetch("./", { cache: "no-store" }).then((page) => page.text());
+    const token = new DOMParser().parseFromString(served, "text/html").querySelector('meta[name="taiverns-page"]')?.content;
+    if (!token || token === pageToken) return response;
+    pageToken = token;
+    return send();
+}
+
 // The page's own requests, by plugin: whether one is on its way, and why the last one was refused.
 const requests = new Map();
 let enginesDrawn = null;
@@ -453,11 +467,7 @@ async function download(plugin, build) {
     drawEngines();
     let error = null;
     try {
-        const response = await fetch(`engines/${encodeURIComponent(plugin)}/download`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken },
-            body: JSON.stringify({ build }),
-        });
+        const response = await post(`engines/${encodeURIComponent(plugin)}/download`, { build });
         if (!response.ok) error = (await response.text()) || `The peon said no (${response.status}).`;
     } catch {
         error = "The peon didn't answer: is it still running?";
@@ -546,7 +556,9 @@ document.addEventListener("click", (event) => {
 
 const lacks = {
     pluginOff: { tone: "waiting", words: (need) => `They need ${need.plugin}, which is off on this peon.` },
-    modelNotCached: { tone: "waiting", words: (need) => `${need.model.name}@${need.model.version} isn't all in the cache: the peon fetches it as it takes one, or now, ahead.` },
+    modelNotCached: { tone: "waiting", words: (need) => setup?.downloadsModels
+        ? `${need.model.name}@${need.model.version} isn't all in the cache: the peon fetches it as it takes one, or now, ahead.`
+        : `${need.model.name}@${need.model.version} isn't all in the cache, and this peon downloads a model only when asked: they wait until you fetch it.` },
     pluginTooOld: { tone: "bad", words: (need) => `They need ${need.plugin} ${need.pluginVersion} or newer: a newer taiverns worker has it.` },
     noPlugin: { tone: "bad", words: (need) => need.plugin === null ? `No plugin built into this worker runs ${need.kind}.` : `${need.plugin} isn't built into this worker, or doesn't run ${need.kind}.` },
     cantRunHere: { tone: "bad", words: (need) => `${need.plugin} can't run on this machine.` },
@@ -601,11 +613,7 @@ async function change(what, path, body, done) {
     drawSetup();
     let error = null, message = null;
     try {
-        const response = await fetch(path, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken },
-            body: JSON.stringify(body),
-        });
+        const response = await post(path, body);
         if (response.ok) message = (await response.json()).message;
         else error = (await response.text()) || `The peon said no (${response.status}).`;
     } catch {
@@ -720,7 +728,7 @@ function needsCard() {
                 h("div", { class: "muted small" }, look.words(need), need.lack === "requirements" ? "" : requires(need.requirements) === "" ? "" : ` They require${requires(need.requirements)}.`),
                 action.length === 0 ? null : h("div", { class: "actions" }, action, need.lack === "modelNotCached" ? fetchProgress(pool.pool, need.model.name, need.model.version) : changeNote(`plugin:${need.plugin}`)));
         })));
-    })), h("p", { class: "muted small note" }, "First what this peon can do something about. A model's files come by themselves when the peon takes its quest; fetching them ahead saves the wait."));
+    })), h("p", { class: "muted small note" }, "First what this peon can do something about.", setup.downloadsModels ? " A model's files come by themselves when the peon takes its quest, as --yes says; fetching them ahead saves the wait." : " A model comes only once fetched here: the peon takes its quests then. Started with --yes, it downloads the models of the quests it takes by itself."));
 }
 
 function modelsCard(pool) {
@@ -737,7 +745,7 @@ function modelsCard(pool) {
                 h("td", {}, model.plugin, model.pluginVersion === null ? "" : h("span", { class: "muted small" }, ` ≥ ${model.pluginVersion}`),
                     ["pluginOff", "pluginTooOld", "noPlugin", "cantRunHere", "requirements"].includes(model.lack) ? h("div", { class: "muted small" }, model.lack === "pluginOff" ? "Off on this peon." : look.words({ ...model, kind: model.kinds.join(", "), requirements: {} })) : null),
                 h("td", { class: "nowrap" }, bytes(model.size)),
-                h("td", {}, model.here ? pill("All here", "good") : model.inCache > 0 ? `${bytes(model.inCache)} of it` : h("span", { class: "muted" }, "None"), fetchOf(pool.pool, model.name, model.version) === null ? null : fetchProgress(pool.pool, model.name, model.version)),
+                h("td", {}, model.here ? pill("All here", "good") : model.inCache > 0 ? `${bytes(model.inCache)} of it` : h("span", { class: "muted" }, "None"), model.here ? null : fetchProgress(pool.pool, model.name, model.version)),
                 h("td", { class: "nowrap" }, model.waiting === 0 ? h("span", { class: "muted" }, "none") : `${model.waiting} waiting`),
                 h("td", { class: "actions-cell" }, fetchable ? fetchButton(pool.pool, model.name, model.version, remaining) : null));
         })))),

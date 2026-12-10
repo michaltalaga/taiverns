@@ -577,6 +577,12 @@ Each was met in practice before tAIverns was thought of:
         - the board, `GET /pools/{pool}/board`, which the dashboard reads: it is for account keys, and carries the other peons and the latest quests to end, more than a peon needs;
         - the tAIvern's models alone: the person would see every model, but not which ones the waiting quests need, nor that a plugin is off;
         - the server working out what a peon lacks: it knows only the plugins a peon turned on, not those built in but off, nor the engines and the machine as the peon sees them.
+    - **A model, too, comes only with a yes,** changed from a peon downloading the model of a quest it took by itself, where fetching ahead only saved the wait (DESIGN.md, "The innkeeper", "The peon's cache"). A peon says when it registers whether it downloads models by itself (`downloadsModels`); one that doesn't is offered only quests whose model files it has, and takes the others once the model is fetched ahead: on its page, at its start, which asks at the terminal about the models the waiting quests need, each with its size, or with `taiverns worker model fetch`. `--yes` lets it download them as before, for a machine left alone. In the maintainer's words: "cli doesnt ask to download a model". Settled with the maintainer.
+      - **Weighed:**
+        - a peon downloading a quest's model by itself, as before: a model of 16 GB came down unasked;
+        - asking at the start, but downloading a model that was skipped once its quest came: the same, a little later;
+        - a yes kept for each model version, so that a model the cache evicted comes back by itself: more to keep, for a case the cache's budget makes rare.
+      - **Such a quest says it waits as for a busy peon,** for now: a reason of its own would make the .NET clients before 0.3 throw on reading the quest. The clients now read a reason they don't know, so a true one can come once the projects use them (DESIGN.md, "Open questions"). Settled with the maintainer.
     - **A change applies once the peon is idle.** The watchdog follows `plugins.json`. When the plugins on change, it asks the peon to end once its quest in hand is done, with the line `drain` on the peon's standard input, and starts it again with them at once, counting no crash. The peon takes no new quest meanwhile.
       - **Why a restart:** the watchdog names the plugins to the peon as it starts, after getting their engines ready (decision 41), and a native engine, once loaded, stays in the peon's process.
       - **Weighed:**

@@ -471,7 +471,8 @@ export interface JobSummary {
  * - noWorkers: no registered worker is connected to the pool;
  * - noPlugin: none of the connected workers has a plugin for the job's kind (the plugin its model version names, at that version or newer);
  * - requirements: some have the plugin, but none of their machines meets the job's requirements;
- * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken;
+ * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken; or, for a worker
+ *   that downloads no model by itself, once a person fetches the job's model on it (`downloadsModels`);
  * - clientAway: its input files are with its client, which isn't following the job with `?serve=1`, and the pool's store doesn't hold them.
  */
 export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy" | "clientAway";
@@ -666,7 +667,8 @@ export interface FreeMemory {
 }
 
 /**
- * Sent first, and again whenever the plugins or the cache change. Answered with `registered`. A worker keeps no
+ * Sent first, and again whenever the plugins or the cache change. Answered with `registered`, and never with an offer:
+ * the worker then says `ready` (or `busy`, or a heartbeat with its job), and offers follow that. A worker keeps no
  * catalog: it knows models only by their files, and the pool says which of its models those make.
  */
 export interface RegisterMessage {
@@ -679,6 +681,11 @@ export interface RegisterMessage {
     /** The model files in the worker's cache. */
     filesOnDisk: Sha256[];
     cache: CacheUse | null;
+    /**
+     * Whether the worker downloads the files of a job's model that it lacks; true when left out. A worker that doesn't is
+     * offered only jobs whose model files are all on its disk: a person fetches a model ahead first (DESIGN.md, "The innkeeper").
+     */
+    downloadsModels?: boolean;
 }
 
 /**

@@ -3,6 +3,7 @@
 // Plain words throughout: a tAIvern is a pool, a quest is a job, a peon is a worker, a user is an account.
 // Enums go on the wire in camelCase (Wire.Json).
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
@@ -14,7 +15,8 @@ public enum PriorityClass { Interactive, Batch }
 
 public enum AttemptOutcome { Succeeded, Failed, Lost, TimedOut, Cancelled }
 
-public enum WaitingReason { NoWorkers, NoPlugin, Requirements, Busy, ClientAway }
+/// <summary>Why a queued job waits; <see cref="Other"/> for a reason this client doesn't know, from a newer server.</summary>
+public enum WaitingReason { NoWorkers, NoPlugin, Requirements, Busy, ClientAway, Other }
 
 /// <summary>Interactive jobs go before batch ones; within a class, a higher value goes first.</summary>
 public sealed record Priority(PriorityClass Class, int Value)
@@ -52,7 +54,19 @@ public sealed record RecordedModel(string Id, IReadOnlyList<string> Files);
 
 public sealed record Attempt(int Number, string Worker, DateTimeOffset LeasedAt, DateTimeOffset? EndedAt, AttemptOutcome? Outcome, JobError? Error, RunRecord? Record);
 
-public sealed record Waiting(WaitingReason Reason, int Position);
+public sealed record Waiting([property: JsonConverter(typeof(WaitingReasonConverter))] WaitingReason Reason, int Position);
+
+/// <summary>
+/// Reads a waiting reason, and one this client doesn't know as <see cref="WaitingReason.Other"/>: a newer server may give
+/// a new reason, which must not stop an older client from reading its jobs.
+/// </summary>
+internal sealed class WaitingReasonConverter : JsonConverter<WaitingReason>
+{
+    public override WaitingReason Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.GetString() is { } text && !int.TryParse(text, out _) && Enum.TryParse<WaitingReason>(text, ignoreCase: true, out var reason) && reason != WaitingReason.Other ? reason : WaitingReason.Other;
+
+    public override void Write(Utf8JsonWriter writer, WaitingReason value, JsonSerializerOptions options) => writer.WriteStringValue(JsonNamingPolicy.CamelCase.ConvertName(value.ToString()));
+}
 
 /// <summary>A job as the server holds it.</summary>
 public sealed record Job(

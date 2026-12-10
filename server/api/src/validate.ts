@@ -250,6 +250,7 @@ export function parseWorkerMessage(text: string): WorkerMessage {
                 loadedFiles: optional(fields.loadedFiles, "loadedFiles", [], (value, path) => array(value, path, sha256, 100)),
                 filesOnDisk: optional(fields.filesOnDisk, "filesOnDisk", [], (value, path) => array(value, path, sha256, 100_000)),
                 cache: nullable(fields.cache, "cache", cacheUse),
+                downloadsModels: optional(fields.downloadsModels, "downloadsModels", true, boolean),
             };
         case "ready":
             return { type: "ready" };
