@@ -183,7 +183,7 @@ async Task<int> WorkerAsync(string? joinLink)
     if (modelFolders.FirstOrDefault(models => !models.Exists) is { } noModels) return Fail($"No such folder: {noModels.FullName}, given with --models.");
 
     using var stop = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    StopOnCtrlC(stop);
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
 
     // The peon's server, key and pools. The watched peon never joins or pairs: its watchdog did, and saved what it got.
@@ -304,7 +304,8 @@ async Task<int> WorkerAsync(string? joinLink)
         var setup = SetupOf(machine, http);
         await using var watchdogPage = board is null ? null : await OpenPageAsync(board, PageSetupOf(setup, board, SetupApplies.OnceIdle, http));
         Introduce(machine);
-        choices ??= await ChooseAsync(setup, board, watchdogPage?.Url, http);
+        try { choices ??= await ChooseAsync(setup, board, watchdogPage?.Url, http); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
         var turnedOn = TurnedOn(choices);
         // The watchdog gets the engines ready before the peon starts, so that a crash never asks again.
         if (await ReadyEnginesAsync(machine, turnedOn, choices, board, watchdogPage?.Url, watchedPeon: false) is not { } engines) return 1;
@@ -356,7 +357,8 @@ async Task<int> WorkerAsync(string? joinLink)
     if (!watched)
     {
         Introduce(found);
-        choices ??= await ChooseAsync(ownSetup!, ownBoard, ownPage?.Url, ownHttp);
+        try { choices ??= await ChooseAsync(ownSetup!, ownBoard, ownPage?.Url, ownHttp); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
     }
     var plugins = TurnedOn(choices);
     if (await ReadyEnginesAsync(found, plugins, choices, ownBoard, ownPage?.Url, watchedPeon: watched) is not { } ready) return 1;
@@ -630,6 +632,26 @@ async Task<int> WorkerAsync(string? joinLink)
 // The plugins the running peon runs, as it last said; null while no run is going, or it hasn't said.
 static IReadOnlySet<string>? RunningOf(StatusBoard board) => board.Snapshot() is { RunningSince: not null, Worker: { } worker } ? worker.Plugins.Select(plugin => plugin.Name).ToHashSet() : null;
 
+// Ctrl+C asks a command to stop, through stop, and is kept from ending the process; once the command has ended and stop is
+// disposed, Ctrl+C ends the process as it always does.
+static void StopOnCtrlC(CancellationTokenSource stop) => Console.CancelKeyPress += (_, pressed) =>
+{
+    try
+    {
+        stop.Cancel();
+        pressed.Cancel = true;
+    }
+    catch (ObjectDisposedException) { }
+};
+
+// Stopped by Ctrl+C at a question, before the peon ran: the line asked on ends, and the command with it.
+int Stopped()
+{
+    terminal.EndLine();
+    Console.WriteLine("Stopped.");
+    return 1;
+}
+
 // Asks a yes or no at the terminal: yes unless the answer is no.
 async Task<bool> YesAsync(string question, CancellationToken cancellation)
 {
@@ -702,7 +724,7 @@ async Task<int> PluginOnAsync(string name)
 {
     if (options.Keys.Except(["--engine-build", "--engine", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
     using var stop = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    StopOnCtrlC(stop);
     using var http = new HttpClient();
     var setup = CommandSetup(http, null);
     if (setup.Plugin(name) is not { } plugin) return Refuse($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
@@ -720,7 +742,9 @@ async Task<int> PluginOnAsync(string name)
             if (!terminal.CanAsk) return Refuse($"{name}'s engine, {Words.Bytes(chosen.Size)}, isn't on this machine: add --yes to download it.");
             // A yes for each build that runs here, unless --engine-build named one.
             var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, chosen));
-            var picked = await Menu.AskAsync(terminal.AskAsync, $"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token, no: installs.Count);
+            int picked;
+            try { picked = await Menu.AskAsync(terminal.AskAsync, $"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token, no: installs.Count); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
             if (picked == installs.Count) return 1;
             if (picked > 0) engineBuild = installs[picked].Build;
         }
@@ -772,7 +796,7 @@ async Task<int> FetchModelAsync(string named)
     if (CommandIdentity() is not { } identity) return Refuse("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
     if (identity.Pools is not [var pool]) return Refuse(identity.Pools.Count == 0 ? $"This peon doesn't serve {One("--pool")}." : $"Say which tAIvern's model it is: --pool {string.Join(" or --pool ", identity.Pools)}.");
     using var stop = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    StopOnCtrlC(stop);
     using var http = new HttpClient();
     var setup = CommandSetup(http, identity);
     try
