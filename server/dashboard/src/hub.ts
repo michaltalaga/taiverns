@@ -24,6 +24,8 @@ export interface HubModel {
     gated: boolean;
     /** What the model card says the model does, in the hub's words ("text-to-image"); null when it doesn't say. */
     task: string | null;
+    /** The folder of the repository whose files alone were read, as an address named it ("…/tree/main/q4"); absent for the whole repository. */
+    folder?: string;
 }
 
 /** A file of a repository: its path and size, and its sha256 when the hub knows it (a file in LFS). */
@@ -33,8 +35,11 @@ export interface HubFile {
     sha256: Sha256 | null;
 }
 
-/** What someone typed to name a repository: "my-org/my-model", or its page's address, maybe at a revision ("…/tree/v1"). */
-export function parseRepo(typed: string): { repo: string; revision: string | null } | null {
+/**
+ * What someone typed to name a repository: "my-org/my-model", or its page's address, maybe at a revision ("…/tree/v1"),
+ * maybe of one of its folders ("…/tree/main/q4"): a repository may hold the same model several times, a folder for each.
+ */
+export function parseRepo(typed: string): { repo: string; revision: string | null; folder: string | null } | null {
     let text = typed.trim();
     if (/^https?:\/\//i.test(text)) {
         let url: URL;
@@ -49,8 +54,16 @@ export function parseRepo(typed: string): { repo: string; revision: string | nul
     const parts = text.split("/").filter((part) => part !== "");
     if (parts.length < 2 || !parts.slice(0, 2).every((part) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(part))) return null;
     const repo = `${parts[0]}/${parts[1]}`;
-    if (parts.length >= 4 && (parts[2] === "tree" || parts[2] === "blob" || parts[2] === "resolve")) return { repo, revision: decodeURIComponent(parts[3]!) };
-    return parts.length === 2 ? { repo, revision: null } : null;
+    if (parts.length >= 4 && parts[2] === "tree") return { repo, revision: decodeURIComponent(parts[3]!), folder: parts.length > 4 ? parts.slice(4).map(decodeURIComponent).join("/") : null };
+    if (parts.length >= 4 && (parts[2] === "blob" || parts[2] === "resolve")) return { repo, revision: decodeURIComponent(parts[3]!), folder: null };
+    return parts.length === 2 ? { repo, revision: null, folder: null } : null;
+}
+
+/** The repository with only the files in one of its folders, and in the folders within it. */
+export function inFolder(model: HubModel, folder: string): HubModel {
+    const files = model.files.filter((file) => file.path.startsWith(`${folder}/`));
+    if (files.length === 0) throw new Error(`${model.repo} has no folder ${folder} at ${model.revision}, or nothing in it.`);
+    return { ...model, files, folder };
 }
 
 /** Escapes a path segment as .NET's Uri.EscapeDataString does, so that the URLs are the ones `taiverns model add-hf` makes. */

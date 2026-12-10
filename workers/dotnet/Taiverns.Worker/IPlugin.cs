@@ -27,6 +27,9 @@ public interface IPlugin
     /// <summary>Whether this machine can run the plugin at all. A plugin that can't is not reported to the server.</summary>
     bool CanRunOn(Machine machine);
 
+    /// <summary>Why this machine can't run the plugin, in a few words for the person setting the peon up, where <see cref="CanRunOn"/> says it can't.</summary>
+    string WhyNotOn(Machine machine) => "it can't run on this machine";
+
     /// <summary>Loads a model before its first job. The worker unloads the model loaded before, whichever plugin holds it, first.</summary>
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
 
@@ -67,8 +70,12 @@ public interface IJobContext
     void Report(Progress progress);
 }
 
-/// <summary>A model version's files on this machine, by role ("diffusion", "vae", …), and the defaults for the plugin's settings that came with it.</summary>
-public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFile> Files, JsonNode? Defaults = null)
+/// <summary>
+/// A model version's files on this machine, by role ("diffusion", "vae", …), and the defaults for the plugin's settings that
+/// came with it. <see cref="Workspace"/> is a folder of the plugin's own beside the cache, on the same drive, for what it
+/// makes of the files while the model is loaded, such as links to them under other names; null where the worker gives none.
+/// </summary>
+public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFile> Files, JsonNode? Defaults = null, DirectoryInfo? Workspace = null)
 {
     /// <summary>"name@version", as the record has it.</summary>
     public string Id => IdOf(Name, Version);

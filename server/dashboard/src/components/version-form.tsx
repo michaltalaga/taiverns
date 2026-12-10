@@ -96,6 +96,8 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
     const hinted = kindsOfTask(reads[0]?.model.task ?? null);
     const played = (from: VersionDraft) => new Set(from.files.map((row) => row.role.trim()).filter((role) => role !== ""));
     const onForm = (from: VersionDraft, url: string | null) => url !== null && from.files.some((row) => row.origin.from === "hub" && row.origin.file.url === url);
+    /** The paths of a repository's files already on the form, whose folders say which of several files of a role to choose. */
+    const near = (from: VersionDraft, read: HubRead) => from.files.flatMap((row) => (row.origin.from === "hub" && row.origin.model.repo === read.model.repo ? [row.origin.path] : []));
 
     /** The plugin, its kinds and each file's role, as the form guesses them, never over what the person chose; `rechoose` lets it choose the plugin again, as when the model's own files arrive. */
     const settle = (next: VersionDraft, paths: readonly string[], rechoose: boolean, kinds: readonly string[]): VersionDraft => {
@@ -128,7 +130,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
     const propose = (read: HubRead, from: VersionDraft) => {
         const known = choiceOf(from.plugin)?.roles;
         if (known === null || known === undefined) return;
-        void addHubFiles(read, proposal(read.model.files, known, played(from)).chosen.map(({ role, file }) => ({ file, role: role.role })));
+        void addHubFiles(read, proposal(read.model.files, known, played(from), near(from, read)).chosen.map(({ role, file }) => ({ file, role: role.role })));
     };
 
     const onRead = (model: HubModel, token: string) => {
@@ -211,7 +213,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
         roles === null || fetching > 0
             ? []
             : reads.flatMap((read) => {
-                  const offered = proposal(read.model.files, roles, played(draft));
+                  const offered = proposal(read.model.files, roles, played(draft), near(draft, read));
                   return [...offered.choices.map((found) => ({ read, ...found })), ...offered.chosen.map(({ role, file }) => ({ read, role, files: [file] }))];
               })
               // What the model can't do without comes first; what it may do without, after.
@@ -307,7 +309,18 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                     {fetching > 0 && <p class="muted small">Getting the files' hashes from Hugging Face…</p>}
                     <ErrorNote error={fetchFailure} />
                     {offers.map((offer) => (
-                        <RoleOffer key={`${offer.read.model.repo} ${offer.role.role}`} role={offer.role} files={offer.files} explain={offer === explained} busy={busy} onUse={(file) => addHubFiles(offer.read, [{ file, role: offer.role.role }])} />
+                        <RoleOffer
+                            key={`${offer.read.model.repo} ${offer.role.role}`}
+                            role={offer.role}
+                            files={offer.files}
+                            explain={offer === explained}
+                            busy={busy}
+                            onUse={async (file) => {
+                                await addHubFiles(offer.read, [{ file, role: offer.role.role }]);
+                                // The file's folder may settle which of several files the other roles take.
+                                propose(offer.read, latest.current);
+                            }}
+                        />
                     ))}
                     {missing.map((problem) => (
                         <div key={problem.missing!.role} class="missing-role">
@@ -566,6 +579,7 @@ function HubSummary({ model }: { model: HubModel }) {
             <a href={page ?? undefined} target="_blank" rel="noreferrer">
                 {model.repo}
             </a>
+            {model.folder !== undefined && <>, its folder {model.folder}</>}
             {model.revision !== "main" && <> at {model.revision}</>}
             {model.gated && <p class="callout callout-warning small">Hugging Face asks people to accept its terms before they download this model: peons need a Hugging Face token that can read it, in HF_TOKEN.</p>}
         </div>

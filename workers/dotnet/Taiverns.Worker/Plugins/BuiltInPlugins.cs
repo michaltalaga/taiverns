@@ -1,4 +1,5 @@
 using Taiverns.Worker.Plugins.StableDiffusionCpp;
+using Taiverns.Worker.Plugins.TrellisCpp;
 
 namespace Taiverns.Worker.Plugins;
 
@@ -8,5 +9,5 @@ namespace Taiverns.Worker.Plugins;
 /// </summary>
 public static class BuiltInPlugins
 {
-    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin()];
+    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin(), () => new TrellisCppPlugin()];
 }
