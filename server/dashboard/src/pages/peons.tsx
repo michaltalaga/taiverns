@@ -9,7 +9,7 @@ import { Chip, Copy, Empty, ErrorNote, Fact, Facts, Loading, PageHeader, Section
 import { type PoolNames, reaches, useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
-import { ALL_DOWNLOADS, DOTNET_TOOLS, type DotnetTool, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand, type PeonWay, terminalOf, toolInstallCommand, toolUpdateCommand, type WorkerDownload } from "../peon-links";
+import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, type DockerGpu, DOTNET_TOOLS, type DotnetTool, downloadFor, downloadUrl, IMAGE, imagePullCommand, isDotnetTool, isDownload, joinCommand, joinLink, joinLinkState, pairCommand, type PeonWay, terminalOf, toolInstallCommand, toolUpdateCommand, VOLUME, type WorkerDownload } from "../peon-links";
 import { href } from "../router";
 import { Logo } from "./sign-in";
 
@@ -72,7 +72,7 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
             )}
             <ErrorNote error={revoke.error} />
             <p class="muted small">
-                For Docker and scripts, a peon still starts with a peon key from <a href={href({ page: "keys" })}>your keys</a>: <code>taiverns worker --server {origin} --key &lt;the peon key&gt; --pool {pool.id}</code>.
+                For scripts, where nobody is at the machine, a peon still starts with a peon key from <a href={href({ page: "keys" })}>your keys</a>: <code>taiverns worker --server {origin} --key &lt;the peon key&gt; --pool {pool.id}</code>.
             </p>
         </Section>
     );
@@ -272,40 +272,83 @@ export function JoinLinkPage({ code }: { code: string }) {
     );
 }
 
+/** One of the ways to get the peon, as a tab: which way it comes to, given what was chosen within each. */
+interface WayTab {
+    readonly label: string;
+    readonly way: (choice: PeonChoice) => PeonWay | null;
+}
+
+const DOWNLOAD_TAB: WayTab = { label: "Download it", way: (choice) => choice.download };
+const DOCKER_TAB: WayTab = { label: "Run it with Docker", way: (choice) => choice.gpu };
+const TABS: readonly WayTab[] = [DOWNLOAD_TAB, { label: "Install it with .NET", way: () => DOTNET_TOOLS.install }, { label: "Run it with .NET", way: () => DOTNET_TOOLS.run }, DOCKER_TAB];
+
 /**
- * How the machine that becomes the peon gets it: the .NET tool where one is picked, else the download, which is for the
- * browser's own system to start with and is kept while the tool is picked, so that going back to it finds it again.
+ * How the machine that becomes the peon gets it: the tab picked, and what was chosen within the tabs that choose. The
+ * download is for the browser's own system to start with, and the image for an NVIDIA GPU; each is kept while another
+ * tab is picked, so that going back to it finds it again.
  */
 interface PeonChoice {
+    readonly tab: WayTab;
     readonly download: WorkerDownload | null;
-    readonly tool: DotnetTool | null;
+    readonly gpu: DockerGpu;
 }
 
 function usePeonChoice(): [PeonChoice, (choice: PeonChoice) => void] {
-    return useState<PeonChoice>(() => ({ download: downloadFor((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform, navigator.userAgent), tool: null }));
+    return useState<PeonChoice>(() => ({ tab: DOWNLOAD_TAB, download: downloadFor((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform, navigator.userAgent), gpu: DOCKER_GPUS.nvidia }));
 }
 
 function wayOf(choice: PeonChoice): PeonWay | null {
-    return choice.tool ?? choice.download;
+    return choice.tab.way(choice);
 }
 
-/** Every way to get the peon, side by side: the download for the machine's system, or the .NET tool, installed or run by dnx. */
+/** Every way to get the peon, side by side: the download for the machine's system, the .NET tool, installed or run by dnx, or the Docker image. */
 function GetPeon({ choice, onChoose }: { choice: PeonChoice; onChoose: (choice: PeonChoice) => void }) {
-    const ways: { label: string; tool: DotnetTool | null }[] = [
-        { label: "Download it", tool: null },
-        { label: "Install it with .NET", tool: DOTNET_TOOLS.install },
-        { label: "Run it with .NET", tool: DOTNET_TOOLS.run },
-    ];
+    const way = wayOf(choice);
     return (
         <div class="get-peon">
             <div class="filters" role="group" aria-label="How to get the peon">
-                {ways.map((entry) => (
-                    <button key={entry.label} type="button" class={entry.tool === choice.tool ? "filter filter-current" : "filter"} aria-pressed={entry.tool === choice.tool} onClick={() => onChoose({ ...choice, tool: entry.tool })}>
-                        {entry.label}
+                {TABS.map((tab) => (
+                    <button key={tab.label} type="button" class={tab === choice.tab ? "filter filter-current" : "filter"} aria-pressed={tab === choice.tab} onClick={() => onChoose({ ...choice, tab })}>
+                        {tab.label}
                     </button>
                 ))}
             </div>
-            {choice.tool === null ? <DownloadPeon download={choice.download} onChoose={(download) => onChoose({ ...choice, download })} /> : <DotnetPeon tool={choice.tool} />}
+            {way === null || isDownload(way) ? (
+                <DownloadPeon download={way} onChoose={(download) => onChoose({ ...choice, download })} />
+            ) : isDotnetTool(way) ? (
+                <DotnetPeon tool={way} />
+            ) : (
+                <DockerPeon gpu={way} onChoose={(gpu) => onChoose({ ...choice, gpu })} />
+            )}
+        </div>
+    );
+}
+
+/** The Docker image: the machine's GPU to hand the container, and the others to choose instead. */
+function DockerPeon({ gpu, onChoose }: { gpu: DockerGpu; onChoose: (gpu: DockerGpu) => void }) {
+    const others = ALL_DOCKER_GPUS.filter((other) => other !== gpu);
+    return (
+        <div class="download-peon">
+            <p class="small">
+                For a machine with Docker and {gpu.gpu}. The command below fetches the image, <code>{IMAGE}</code>, and keeps the peon's key, its models and its engine in the volume <code>{VOLUME}</code>, so that it starts again with them.
+            </p>
+            <p class="small muted">
+                {gpu === DOCKER_GPUS.nvidia
+                    ? "On Linux, Docker needs the NVIDIA Container Toolkit to hand it to the container. On Windows, download the peon instead: Docker Desktop hands a container the GPU for CUDA alone, which stable-diffusion.cpp doesn't build for Linux, so its engine would run on the CPU."
+                    : "The container gets the GPU's devices, in /dev/dri, which only Linux has."}{" "}
+                On a Mac, Docker hands a container no GPU: download the peon for macOS instead. For another GPU:{" "}
+                {others.map((other, index) => (
+                    <span key={other.flags}>
+                        {index > 0 && " · "}
+                        <button type="button" class="link-button" onClick={() => onChoose(other)}>
+                            {other.gpu}
+                        </button>
+                    </span>
+                ))}
+            </p>
+            <p class="small muted">
+                Once it has its key, the same command with <code>worker</code> alone after the image starts it again, and with <code>-d --restart unless-stopped</code> in place of <code>-it --rm</code> Docker keeps it running. Its page is at http://localhost:8790 while it runs. Later, <code>{imagePullCommand}</code> gets the newest.
+            </p>
         </div>
     );
 }

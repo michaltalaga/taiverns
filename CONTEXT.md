@@ -365,8 +365,8 @@ Each was met in practice before tAIverns was thought of:
       - `HttpListener` rather than Kestrel: no new dependency, but Microsoft no longer recommends it for new code, and on Windows it goes through http.sys;
       - the page open to the local network: with no key asked, anyone on the network would see the quests' inputs.
     - **Costs accepted:**
-      - the worker needs the ASP.NET Core runtime, for Kestrel. The .NET SDK has it, and the Docker image `taiverns/worker` is to start from the `aspnet` image;
-      - in a container, localhost is the container's own, so the page can't be reached from the host until it can be given another address (DESIGN.md, open questions).
+      - the worker needs the ASP.NET Core runtime, for Kestrel. The .NET SDK has it, and the executables carry it, the one the Docker image runs among them (decision 46; the image was to start from the `aspnet` image);
+      - in a container, localhost is the container's own, so the page can't be reached from the host on localhost. Since decision 46 it listens there on every address of the container, published to the host's localhost alone.
 
 38. **A peon gets its key from a one-time join link or by pairing, so that no lasting key is copied to its machine** (DESIGN.md, "The peon"). Every peon still has a key of its own, kept hashed and revoked as before; what changes is how the key reaches the machine. The maintainer asked whether a peon needs a key at all if it can be sent a link, and chose both of these ways.
     - **It still needs one.** A tAIvern's id is no secret: it is in the dashboard's addresses and on its pages. Something only the peon holds must say which peon it is and whose, or anyone could connect one and take the tAIvern's quests, inputs and all (principle 7). A link can stop a key being copied around, but can't stand in for one.
@@ -380,7 +380,7 @@ Each was met in practice before tAIverns was thought of:
       - The peon asks the server until the pairing is approved or expires. It then receives its key, in the approver's account, and keeps it as a join link's peon does.
       - Nothing that lets anyone in passes through a chat: the code is worth nothing until a signed-in user approves it.
     - **Whose peon:** always the account of whoever made the link or approved the pairing. A friend's peon is paired into the friend's own account and joins another user's tAIvern through step 3's consent (decision 33). It never joins through that user's join link, which would make it that user's peon.
-    - **Kept:** keys made on the Keys page and given as `--key` or `TAIVERNS_KEY`, for Docker and scripts, where nobody is at the machine to paste a link or approve a code. Revoking a peon's key works the same whichever way it came.
+    - **Kept:** keys made on the Keys page and given as `--key` or `TAIVERNS_KEY`, for scripts, where nobody is at the machine to paste a link or approve a code. Revoking a peon's key works the same whichever way it came. This said "for Docker and scripts" until decision 46 gave a container a volume to keep its key in, so that it joins or pairs like any machine.
     - **It replaces** making a peon key on the Keys page and pasting its secret into `taiverns worker --key … --pool …` as the way to start a peon.
     - **Why:** a key that lasts gets pasted into chats, notes and scripts on its way to the peon's machine. It stays there, still working, until it is revoked, and anyone who later reads that history can run a peon in the tAIvern and see its quests' inputs. A join link left in a chat is dead once used, or after the hour. A pairing code lets nobody in without a signed-in user's approval. Both also make starting a peon one command.
     - **Weighed:**
@@ -407,7 +407,7 @@ Each was met in practice before tAIverns was thought of:
     - **The worker** comes three ways, all the command `taiverns`:
       - one self-contained executable per OS and CPU (Windows, Linux, macOS), with the .NET and ASP.NET Core runtimes inside, attached to a release of the repository on GitHub. It is the main way: it needs nothing installed first;
       - the .NET tool `Taiverns.Worker` on NuGet, for people who have .NET (`dotnet tool install -g Taiverns.Worker`, or `dnx` to run it without installing);
-      - the Docker image `taiverns/worker`, as before, once it is built.
+      - the Docker image `taiverns/worker`, as before, on GitHub's registry, made from the Linux executables (decision 46).
     - **`@taiverns/client` moves up from step 8,** so that a Node project, or an agent working in one, can post quests now.
       - **It runs on Node 26 and newer, with no dependencies, and the whole repository runs on Node 26 too:** CI, the builds and the release. Why: the maintainer asked for one Node everywhere, so the client is type-checked against the Node it asks for and tested on it, with no Node types of its own apart from the rest's. Node 26 is the newest line with long-term support, and Node's own `WebSocket`, which following a job needs, sends the key as a header.
         - **Replaced:** Node 22 and newer, with Node 22's types kept for the client alone. CI's cache of the packages left those out, so the client was quietly checked against the newer ones.
@@ -523,6 +523,28 @@ Each was met in practice before tAIverns was thought of:
       - a new server can be set up by whoever finds it first, so its owner sets it up as soon as it is deployed;
       - the password is a long key, which a browser or a password manager keeps rather than a person remembering it;
       - the dashboard sends it with every call, as it did the key, and the server doesn't limit wrong guesses, which a random key of that length makes hopeless anyway.
+46. **The peon's Docker image is published to GitHub's registry, made from the Linux executables; a container keeps what the peon keeps in one volume and gets its key as any machine does, and its page is published to the host's localhost alone, with no key** (DESIGN.md, "The peon in Docker"). Settled with the maintainer when the image was built, as the third way to get the peon (decision 40) and the fourth on the dashboard.
+    - **GitHub's registry,** as `ghcr.io/<the repository's owner>/taiverns/worker`, for linux/amd64 and linux/arm64, tagged with each .NET release's version and `latest`. The release pushes it with the run's own token.
+      - **Why:** CI holds no lasting key to any registry (decisions 26 and 40), and GitHub's registry takes the run's own; nothing is claimed or set up beforehand. The name still ends in `taiverns/worker`.
+      - **Weighed:** Docker Hub, where the name is `taiverns/worker` itself: it needs the namespace `taiverns` there, and a Docker Hub token kept as a GitHub secret, the first lasting key CI would hold. Both registries at once.
+    - **From the executables, on Ubuntu 26.04.** The image takes the single-file executable each .NET release makes for Linux, so a container runs the very file the release attaches, built once. Ubuntu 26.04, for its C library: the Linux builds of stable-diffusion.cpp need glibc 2.43 (decision 41). Beside it: OpenMP's runtime, which those builds link to, the Vulkan loader, Mesa's Vulkan drivers for AMD's and Intel's GPUs, and the two X libraries NVIDIA's Vulkan driver links to.
+      - **Weighed:**
+        - the `aspnet` image, as decision 37 had planned: the executable carries the runtimes already, and Debian's C library under it is older than the engine's builds need;
+        - building the worker in the Dockerfile with the .NET SDK: a second build of what the release builds anyway, and for arm64 under emulation;
+        - leaving Mesa's drivers out: the image goes from about 480 MB to about 150 MB unpacked, but a container wouldn't see AMD's or Intel's GPUs.
+    - **One volume, `/data`, for everything the peon keeps:** its key, its model cache and its engines. The image makes the local application data `/data`, and the engines' folder beside the executable leads into it.
+      - **Why:** in the maintainer's words, it "should work no different than running it in other ways": a join link or pairing gets the key, which is kept, in the volume this time, and the dashboard's commands for them work in Docker too. `--key` or `TAIVERNS_KEY` still starts a container without a volume.
+      - **Weighed:** `--key` alone, with volumes for the cache and the engines: the lasting key copied to the machine, which decision 38 moved away from.
+    - **The peon's page, with no key.** In the image it listens on every address of the container (`--ui-address`, or `TAIVERNS_UI_ADDRESS`, `0.0.0.0`), since a port Docker forwards reaches the container's own address, never its localhost. The command publishes it to the host's localhost alone (`-p 127.0.0.1:8790:8790`), so that only the machine itself reaches it, as with every other peon. It still answers only requests addressed to localhost. Settles the open question "The peon's page in a container".
+      - **Why:** the maintainer asked why a key, when the page needs none on their own machine: the port forwarded to the host's localhost is enough.
+      - **Weighed:** a key for the page, printed in the log with its address, as Jupyter does, against a port published to every address by mistake; the page off in the image.
+      - **Costs accepted:** a port published to every address (`-p 8790:8790`) puts the page on the network. A browser there that names the machine is refused, but not a program that says it is addressed to localhost, and the page shows quests' inputs. Other containers on the same Docker network reach it too, as other programs on a machine reach its localhost.
+    - **The dashboard's command** runs the image in the foreground, as the other ways run the peon, with the GPU chosen, the volume, the page's port, and `-h $(hostname)`, so that the peon's key is named after the machine rather than the container's id. A server on the machine's localhost, as in development, is `host.docker.internal` from inside the container, and the command says so.
+    - **GPUs:** NVIDIA's through the NVIDIA Container Toolkit (`--gpus all`), which the image asks for NVML, CUDA and Vulkan; AMD's and Intel's as their devices (`--device /dev/dri`), on Linux. stable-diffusion.cpp publishes no CUDA build for Linux, so in a container its Vulkan build runs on NVIDIA's GPU, or a CUDA build of one's own.
+    - **Costs accepted:**
+      - a fourth way to keep working, beside three (decision 40);
+      - an image of about 480 MB unpacked, most of it Mesa's drivers;
+      - Docker Desktop on Windows hands a container NVIDIA's GPU for CUDA alone, so the image's engine runs on the CPU there: on Windows, the executable is the way, and the dashboard says so.
 
 ## Research: what exists (December 2026)
 

@@ -7,15 +7,17 @@ name: Release
 # release, as the next patch of the two numbers in its version.txt (scripts/ci/versions.mjs). It releases only a commit CI passed, and
 # checks nothing again: CI checked what each change could break, and full.yml checks everything every night. Each side's tag is made
 # first, npm-v1.2.3 or dotnet-v1.2.3. Then @taiverns/client
-# goes to npm; the NuGet packages go to nuget.org, and the worker's executables, one per OS and CPU, to the tag's release on GitHub, which is
-# made last, once everything is out. Only .NET makes a release on GitHub, so that the latest release always holds the executables, which
-# the dashboard links to.
+# goes to npm; the NuGet packages go to nuget.org; the Docker image, made from the Linux executables, to GitHub's registry; and the worker's
+# executables, one per OS and CPU, to the tag's release on GitHub, which is made last, once everything is out. Only .NET makes a release on
+# GitHub, so that the latest release always holds the executables, which the dashboard links to.
 #
 # Publishing is trusted: nuget.org and npm take GitHub's word for which repository and workflow this is, and hand it a key that lasts
-# minutes. No key to either is kept here. What the maintainer sets up once, on nuget.org and npm, is in DESIGN.md, "CI".
+# minutes, and GitHub's registry takes the run's own token. No key to any of them is kept here. What the maintainer sets up once, on
+# nuget.org and npm, is in DESIGN.md, "CI".
 #
-# A job that failed can be run again on its own (Re-run failed jobs): a package version nuget.org or npm has already is skipped, and the
-# release takes the executables again. A run started anew finds the commit tagged, and releases nothing.
+# A job that failed can be run again on its own (Re-run failed jobs): a package version nuget.org or npm has already is skipped, as is an
+# image version the registry has, and the release takes the executables again. A run started anew finds the commit tagged, and releases
+# nothing.
 
 on:
   # Each end of CI's run on main, whatever its conclusion: what live holds is what is released, so any of them will do.
@@ -272,9 +274,76 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  # The Docker image (CONTEXT.md, decision 46), from the Linux executables just made, for linux/amd64 and linux/arm64, on GitHub's registry:
+  # ghcr.io/<owner>/<repository>/worker, tagged with the version and latest. The run's own token pushes it, so CI holds no key to the
+  # registry either. Each platform's image is run once before it is pushed, arm64's through QEMU, which builds it here too: all it runs
+  # in the build is apt.
+  image:
+    name: Docker image
+    needs: [versions, executables]
+    if: needs.versions.outputs.dotnet != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.versions.outputs.dotnet }}
+      COMMIT: ${{ needs.versions.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.versions.outputs.commit }}
+      # The executables under their release names, taiverns-linux-x64 and taiverns-linux-arm64, are what the Dockerfile takes.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: worker-linux-*
+          path: image
+          merge-multiple: true
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      # The registry takes names in lower case alone.
+      - name: The image's name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/worker" >> "$GITHUB_ENV"
+      # With nothing to do, it says how it is used and ends with 2, as each executable does before it goes out.
+      - name: Build, and run each platform's once
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx build -f workers/dotnet/Dockerfile --platform "$platform" --load -t taiverns-worker image
+            set +e
+            docker run --rm --platform "$platform" taiverns-worker 2> usage.txt
+            code=$?
+            set -e
+            head -n 3 usage.txt
+            if [ "$code" != 2 ] || ! grep -q "taiverns worker join" usage.txt; then
+              echo "::error::The image for $platform didn't start as it should (exit code $code)."
+              exit 1
+            fi
+          done
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # Both platforms under one name, as the version and as latest, linked to the repository by its source label. A version the
+      # registry has already, as when the job runs again, is skipped.
+      - name: Push to GitHub's registry
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$IMAGE:$VERSION is on the registry already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker buildx build -f workers/dotnet/Dockerfile --platform linux/amd64,linux/arm64 --push \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$COMMIT" \
+            image
+          echo "Pushed $IMAGE:$VERSION and $IMAGE:latest." | tee -a "$GITHUB_STEP_SUMMARY"
+
   release:
     name: GitHub release
-    needs: [versions, nuget, executables]
+    needs: [versions, nuget, executables, image]
     if: needs.versions.outputs.dotnet != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10

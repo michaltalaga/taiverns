@@ -15,8 +15,9 @@ using Taiverns.Client;
 namespace Taiverns.Worker.Page;
 
 /// <summary>
-/// The peon's page (DESIGN.md, "The peon's page"), on Kestrel, for this machine only: it listens on localhost and answers
-/// only requests addressed to localhost, so that a web page elsewhere can't read it through a name that points here. It
+/// The peon's page (DESIGN.md, "The peon's page"), on Kestrel, for this machine only: it listens on localhost (in a container,
+/// on every address, for the port the host forwards to it) and answers only requests addressed to localhost, so that a web
+/// page elsewhere can't read it through a name that points here. It
 /// shows, and can start the download of a plugin's engine, the one thing on it that changes what the peon does.
 /// <list type="bullet">
 /// <item><c>GET /</c>: the page, one file with its script and styles;</item>
@@ -59,15 +60,22 @@ public sealed class StatusPage : IAsyncDisposable
     /// <summary>The token the page was served with, new each time the page starts.</summary>
     public string Token { get; }
 
-    /// <summary>Starts serving the board. Port 0 takes any free port, on 127.0.0.1. Throws <see cref="IOException"/> if the port is taken.</summary>
-    public static async Task<StatusPage> StartAsync(StatusBoard board, int port, CancellationToken cancellation)
+    /// <summary>
+    /// Starts serving the board, on localhost unless <paramref name="address"/> gives another address to listen on: in a container,
+    /// every address (<see cref="IPAddress.Any"/>), so that a port published to the host's localhost reaches it. Whatever it listens
+    /// on, it answers only requests addressed to localhost, and its <see cref="Url"/> is on localhost. Port 0 takes any free port, on
+    /// 127.0.0.1 unless an address is given. Throws <see cref="IOException"/> if the port is taken.
+    /// </summary>
+    public static async Task<StatusPage> StartAsync(StatusBoard board, int port, CancellationToken cancellation, IPAddress? address = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            if (port == 0) kestrel.Listen(IPAddress.Loopback, 0);
-            else kestrel.ListenLocalhost(port);
+            if (address is null && port == 0) kestrel.Listen(IPAddress.Loopback, 0);
+            else if (address is null) kestrel.ListenLocalhost(port);
+            else if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)) kestrel.ListenAnyIP(port);
+            else kestrel.Listen(address, port);
         });
         var app = builder.Build();
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
@@ -108,8 +116,9 @@ public sealed class StatusPage : IAsyncDisposable
         });
 
         await app.StartAsync(cancellation);
-        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        return new StatusPage(app, new Uri(address.EndsWith('/') ? address : address + "/"), token);
+        var listening = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+        // Listening on another address, it is still reached as localhost: through a port forwarded to the host's, in a container.
+        return new StatusPage(app, address is null ? new Uri(listening, "/") : new UriBuilder(listening.Scheme, "localhost", listening.Port, "/").Uri, token);
     }
 
     /// <summary>Why a request that changes something isn't the page's own, or null when it is.</summary>

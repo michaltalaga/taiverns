@@ -268,6 +268,21 @@ public sealed class StatusPageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Listening_on_every_address_as_in_a_container_it_is_still_reached_as_localhost_and_only_so()
+    {
+        await using var everywhere = await StatusPage.StartAsync(new StatusBoard(watched: false), 0, CancellationToken.None, IPAddress.Any);
+        using var refused = new HttpRequestMessage(HttpMethod.Get, new Uri(everywhere.Url, "state"));
+        refused.Headers.Host = "taiverns.example";
+
+        using var reached = await http.GetAsync(new Uri(everywhere.Url, "state"));
+        using var response = await http.SendAsync(refused);
+
+        Assert.Equal("localhost", everywhere.Url.Host);
+        Assert.Equal(HttpStatusCode.OK, reached.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task A_port_already_taken_fails_to_open()
     {
         await Assert.ThrowsAnyAsync<IOException>(() => StatusPage.StartAsync(new StatusBoard(watched: false), page.Url.Port, CancellationToken.None));
