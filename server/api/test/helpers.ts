@@ -1,7 +1,7 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AddModelVersionRequest, CreatedKey, Job, JobOffer, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServedEvent, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, ClientEvent, CreatedKey, Job, JobOffer, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
 import { workerProtocol } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
@@ -147,13 +147,6 @@ export async function useManualClock(...poolIds: string[]): Promise<ManualClock>
     return clock;
 }
 
-/** How long the pool gives a quest giver to close its connection to a job that ended, before the pool closes it. */
-export async function useEndedGrace(poolId: string, graceMs: number): Promise<void> {
-    await runInDurableObject(poolObject(poolId), (instance: PoolObject) => {
-        instance.endedGraceMs = graceMs;
-    });
-}
-
 /** The pool's board reaches buckets being connected as its store through `fetch`, in place of the network. */
 export async function useStoreFetch(poolId: string, fetch: FetchLike): Promise<void> {
     await runInDurableObject(poolObject(poolId), (instance: PoolObject) => {
@@ -212,6 +205,7 @@ export function at(clock: ManualClock, seconds: number): string {
 class Inbox<T> {
     private readonly received: T[] = [];
     private readonly waiting: ((message: T) => void)[] = [];
+    private readonly arrivals: (() => void)[] = [];
     readonly closed: Promise<{ code: number; reason: string }>;
 
     constructor(readonly socket: WebSocket) {
@@ -220,6 +214,7 @@ class Inbox<T> {
             const waiter = this.waiting.shift();
             if (waiter === undefined) this.received.push(message);
             else waiter(message);
+            for (const arrived of this.arrivals.splice(0)) arrived();
         });
         this.closed = new Promise((resolve) => socket.addEventListener("close", (event) => resolve({ code: event.code, reason: event.reason })));
     }
@@ -232,6 +227,11 @@ class Inbox<T> {
     /** Messages that arrived and weren't taken. */
     get unread(): readonly T[] {
         return this.received;
+    }
+
+    /** Waits, taking nothing, until as many messages as `count` arrived and weren't taken. */
+    async holding(count: number): Promise<void> {
+        while (this.received.length < count) await new Promise<void>((resolve) => this.arrivals.push(resolve));
     }
 }
 
@@ -324,26 +324,57 @@ export class TestWorker {
     }
 }
 
-/** A quest giver following a job over `GET /pools/{pool}/jobs/{id}/events`; with `serving`, serving its files too (`?serve=1`), which brings the worker's signals. */
+/**
+ * A quest giver's connection, `GET /pools/{pool}/events`, over which it follows jobs; serving some of them too, which
+ * brings the worker's signals for them.
+ */
 export class JobWatcher {
-    private readonly inbox: Inbox<ServedEvent>;
+    private readonly inbox: Inbox<ClientEvent>;
 
     private constructor(socket: WebSocket) {
         this.inbox = new Inbox(socket);
     }
 
-    static async open(poolId: string, key: string, jobId: string, serving = false): Promise<JobWatcher> {
-        return new JobWatcher(await openSocket(`/pools/${poolId}/jobs/${jobId}/events${serving ? "?serve=1" : ""}`, key));
+    /** Connects, following nothing yet. */
+    static async connect(poolId: string, key: string): Promise<JobWatcher> {
+        return new JobWatcher(await openSocket(`/pools/${poolId}/events`, key));
     }
 
-    next(): Promise<ServedEvent> {
+    /** Connects and follows one job, serving it or not. Its answer, the job's state, is the first event. */
+    static async open(poolId: string, key: string, jobId: string, serving = false): Promise<JobWatcher> {
+        const watcher = await JobWatcher.connect(poolId, key);
+        await watcher.follow([jobId], serving);
+        return watcher;
+    }
+
+    /**
+     * Follows the jobs, and waits, taking nothing, until the server has answered each: by the time it has, the pool
+     * counts the jobs as followed.
+     */
+    async follow(jobIds: string[], serve = false): Promise<void> {
+        const count = this.inbox.unread.length + new Set(jobIds).size;
+        this.inbox.socket.send(JSON.stringify({ type: "follow", jobs: jobIds, serve }));
+        await this.inbox.holding(count);
+    }
+
+    /** Stops following the jobs. The server doesn't answer. */
+    unfollow(jobIds: string[]): void {
+        this.inbox.socket.send(JSON.stringify({ type: "unfollow", jobs: jobIds }));
+    }
+
+    /** Sends any text, as a client that breaks the protocol would. */
+    sendText(text: string): void {
+        this.inbox.socket.send(text);
+    }
+
+    next(): Promise<ClientEvent> {
         return this.inbox.next();
     }
 
-    async expect<T extends ServedEvent["type"]>(type: T): Promise<Extract<ServedEvent, { type: T }>> {
+    async expect<T extends ClientEvent["type"]>(type: T): Promise<Extract<ClientEvent, { type: T }>> {
         const event = await this.next();
         expect(event.type, JSON.stringify(event)).toBe(type);
-        return event as Extract<ServedEvent, { type: T }>;
+        return event as Extract<ClientEvent, { type: T }>;
     }
 
     /** Sends a signal to the worker holding the job. */
@@ -351,7 +382,7 @@ export class JobWatcher {
         this.inbox.socket.send(JSON.stringify({ type: "signal", jobId, attempt, signal }));
     }
 
-    get unread(): readonly ServedEvent[] {
+    get unread(): readonly ClientEvent[] {
         return this.inbox.unread;
     }
 

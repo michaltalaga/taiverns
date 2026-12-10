@@ -372,7 +372,7 @@ export interface Todo {
     input: JsonFile | null;
     /**
      * Input files, by sha256. A worker fetches each from the pool's store when the pool holds it, and otherwise directly
-     * from the client, which follows the job with `?serve=1` while it is open (DESIGN.md, "Files").
+     * from the client, which serves the job while it is open (DESIGN.md, "Files").
      */
     files: Sha256[];
 }
@@ -548,7 +548,7 @@ export interface JobSummary {
  * - requirements: some have the plugin, but none of their machines meets the job's requirements;
  * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken; or, for a worker
  *   that downloads no model by itself, once a person fetches the job's model on it (`downloadsModels`);
- * - clientAway: its input files are with its client, which isn't following the job with `?serve=1`, and the pool's store
+ * - clientAway: its input files are with its client, which doesn't serve it (`FollowMessage.serve`), and the pool's store
  *   doesn't hold them. Unless the client comes back by `Waiting.until`, the job is cancelled (`clientAway`).
  */
 export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy" | "clientAway";
@@ -669,18 +669,25 @@ export const queuedShown = 50;
 export const recentShown = 20;
 export const jobPageLimit = 100;
 
-/** What `GET /pools/{pool}/jobs/{id}/events` (a WebSocket) sends: the job's state now and at each change, its progress, then its end, after which the server closes the socket. */
+// ---------------------------------------------------------------------------------------------------------------------
+// Following jobs (CONTEXT.md, decision 18). A client (a quest giver) opens one WebSocket to its pool, `GET /pools/{pool}/events`,
+// with its client key, and follows all the jobs it wants over it: it says which (`follow`), and each job it follows
+// gets its state at once, then its state at each change, its progress, and its end, after which the job is no longer
+// followed. When the socket drops, the client opens it again and follows the same jobs again: each answers with its
+// state then, not with what was missed. The socket stays open until the client closes it, which it does once it
+// follows nothing; the server closes it only when the key is revoked, or its account leaves the pool.
+//
+// Direct transfer (DESIGN.md, "Files"). The client that posted a job follows it with `serve` while the job is open: it
+// holds the job's input files. Over the same socket go signals both ways between the client and the worker holding
+// the job's lease, with which the two connect to each other and the files go between them. The server reads nothing of
+// a signal: it passes it on, or answers the worker `clientAway` when no client serves the job. It also tells the worker
+// `clientAway` when the last client serving its job stops, so that it stops waiting for an answer.
+
+/** What the server sends of a job a client follows: its state now and at each change, its progress, then its end, after which the job is no longer followed. */
 export type JobEvent =
     | { type: "state"; job: Job }
     | { type: "progress"; jobId: string; attempt: number; progress: Progress }
     | { type: "end"; job: Job };
-
-// Direct transfer (DESIGN.md, "Files"). The client that posted a job follows it with `?serve=1` while it is open:
-// `GET /pools/{pool}/jobs/{id}/events?serve=1`, a WebSocket, with a client key of the job's account. That socket gets the
-// job's events, and carries signals both ways between the client and the worker holding the job's lease, with which the
-// two connect to each other and the files go between them. The server reads nothing of a signal: it passes it on, or
-// answers the worker `clientAway` when no client follows the job that way. It also tells the worker `clientAway` when the
-// last client serving its job goes, so that it stops waiting for an answer.
 
 /** A signal between a job's client and the worker holding its lease. What it says is theirs, at most 64 KB of JSON, and the server never reads it. */
 export interface Signal {
@@ -691,8 +698,40 @@ export interface Signal {
     signal: Json;
 }
 
-/** What a client following its job with `?serve=1` gets: the job's events, and the worker's signals. It sends signals back. */
-export type ServedEvent = JobEvent | Signal;
+/**
+ * Follows the jobs, at most `maxFollowedAtOnce` in a message: each answers with its state now (`state`), or its end if it
+ * ended (`end`), or with an `error` naming it when the key may not see it. With `serve`, the client serves their files
+ * too, and gets their workers' signals; without, it stops serving those it served. Following a job again changes only
+ * whether it is served, and answers with its state again.
+ */
+export interface FollowMessage {
+    type: "follow";
+    jobs: string[];
+    serve?: boolean;
+}
+
+/** Stops following the jobs, and serving those it served. */
+export interface UnfollowMessage {
+    type: "unfollow";
+    jobs: string[];
+}
+
+/** What a client sends over `GET /pools/{pool}/events`: which jobs it follows, and signals for the workers of those it serves. */
+export type ClientMessage = FollowMessage | UnfollowMessage | Signal;
+
+/** The most jobs one `follow` or `unfollow` names: a client that follows more sends several. */
+export const maxFollowedAtOnce = 500;
+
+/** A refusal over the socket: of a job it can't follow, which it names (no such job, or another account's), or of a message that doesn't fit, with no job. */
+export interface ClientError {
+    type: "error";
+    jobId: string | null;
+    code: ErrorCode;
+    message: string;
+}
+
+/** What a client gets over `GET /pools/{pool}/events`: the events of the jobs it follows, the signals of the workers of those it serves, and refusals. */
+export type ClientEvent = JobEvent | Signal | ClientError;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Workers (peons). A worker opens `GET /pools/{pool}/workers/connect`, a WebSocket, with its worker key, to each pool it
@@ -849,7 +888,7 @@ export type ServerMessage =
     | { type: "cancel"; jobId: string; attempt: number; reason: CancelReason }
     /** A signal from the job's client, for the attempt the worker holds. */
     | Signal
-    /** No client follows the job with `?serve=1`: a signal the worker sent for it went nowhere. */
+    /** No client serves the job: a signal the worker sent for it went nowhere. */
     | { type: "clientAway"; jobId: string; attempt: number }
     | { type: "error"; code: ErrorCode; message: string };
 

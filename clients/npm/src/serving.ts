@@ -1,59 +1,47 @@
-// The client's side of a job's direct transfer (DESIGN.md, "Files"). It follows the job with `?serve=1` until the job
-// ends, and answers what the worker holding it asks through the server: a direct connection, on which it hands over the
-// job's input files and takes its loot into the loot folder; or, when no direct path is made, the input files put in the
-// pool's store. It mirrors Taiverns.Client's JobServer.
+// The client's side of a job's direct transfer (DESIGN.md, "Files"). It follows the job, serving it, on the client's
+// connection to the pool until the job ends, and answers what the worker holding it asks through the server: a direct
+// connection, on which it hands over the job's input files and takes its loot into the loot folder; or, when no direct
+// path is made, the input files put in the pool's store. It mirrors Taiverns.Client's JobServer.
 
-import { setTimeout as delay } from "node:timers/promises";
-import type { Sha256 } from "@taiverns/shared";
-import { type Api, type Messages, TaivernsError } from "./api";
+import type { ClientEvent, Json, Sha256 } from "@taiverns/shared";
+import { type Api, TaivernsError } from "./api";
 import { uploadFile } from "./files";
+import type { Following } from "./following";
 import { answer, type DirectAnswer, type DirectDescription, type DirectOptions } from "./transfer";
-
-/** How long the client waits before it follows the job again, when its connection dropped before the job ended. */
-const reconnectMs = 1000;
 
 type Said = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Said => typeof value === "object" && value !== null && !Array.isArray(value);
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Serves the job until it ends or `signal` aborts; a dropped connection is opened again. It never rejects: what fails ends it. */
-export async function serveJob(api: Api, jobId: string, inputs: ReadonlyMap<Sha256, Blob>, lootFolder: string, direct: DirectOptions, signal: AbortSignal): Promise<void> {
-    const path = api.poolPath(`/jobs/${encodeURIComponent(jobId)}/events?serve=1`);
+/**
+ * Serves the job until it ends or `signal` aborts, following it on the client's connection, which opens again should it
+ * drop. It never rejects: what fails ends it.
+ */
+export async function serveJob(following: Following, api: Api, jobId: string, inputs: ReadonlyMap<Sha256, Blob>, lootFolder: string, direct: DirectOptions, signal: AbortSignal): Promise<void> {
     const sessions = new AbortController();
     const running = new Set<Promise<void>>();
+    let stop = () => {};
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    const event = (event: ClientEvent) => {
+        // Ended, or the server won't let this key follow it: either way, nothing more to serve.
+        if (event.type === "end" || event.type === "error") stop();
+        if (event.type !== "signal" || !isObject(event.signal) || !Number.isInteger(event.attempt)) return;
+        const { attempt } = event;
+        const session = answered(api, event.signal, (said) => following.signal(jobId, attempt, said as Json), inputs, lootFolder, direct, sessions.signal).catch(() => {});
+        running.add(session);
+        void session.finally(() => running.delete(session));
+    };
+    // The socket says nothing of why it was refused; the job itself does: no such job, or a key that may no longer serve it.
+    const connectFailed = () => void api.send<unknown>("GET", api.poolPath(`/jobs/${encodeURIComponent(jobId)}`), undefined, signal).then(() => {}, (failed: unknown) => failed instanceof TaivernsError && stop());
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    const leave = following.follow(jobId, { serve: true, event, connectFailed });
     try {
-        while (!signal.aborted) {
-            let messages: Messages;
-            try {
-                messages = await api.connect(path, signal);
-            } catch (error) {
-                if (signal.aborted) return;
-                // The socket says nothing of why it was refused; the job itself does: no such job, or a key that may not serve it.
-                const refused = await api.send<unknown>("GET", api.poolPath(`/jobs/${encodeURIComponent(jobId)}`), undefined, signal).then(() => false, (failed: unknown) => failed instanceof TaivernsError);
-                if (refused) return;
-                await delay(reconnectMs, undefined, { signal });
-                continue;
-            }
-            try {
-                for (let text = await messages.next(signal); text !== null; text = await messages.next(signal)) {
-                    const message = parse(text);
-                    if (message?.type === "end") return;
-                    if (message?.type !== "signal" || !isObject(message.signal) || !Number.isInteger(message.attempt)) continue;
-                    const send = (said: Said) => sendSignal(messages, jobId, message.attempt as number, said);
-                    const session = answered(api, message.signal, send, inputs, lootFolder, direct, sessions.signal).catch(() => {});
-                    running.add(session);
-                    void session.finally(() => running.delete(session));
-                }
-            } finally {
-                messages.close();
-            }
-            // The connection dropped before the job's end: it opens again, and its first event is the end if the job has ended meanwhile.
-            await delay(reconnectMs, undefined, { signal });
-        }
-    } catch {
-        // Stopped, or the job can't be followed: either way, nothing more to serve.
+        await stopped;
     } finally {
+        signal.removeEventListener("abort", stop);
+        leave();
         // The job has ended, so the loot is in place: what a session still waits for won't come.
         sessions.abort();
         await Promise.allSettled(running);
@@ -107,19 +95,3 @@ async function upload(api: Api, files: unknown, send: (said: Said) => void, inpu
     send({ type: "uploaded", files: asked });
 }
 
-function sendSignal(messages: Messages, jobId: string, attempt: number, signal: Said): void {
-    try {
-        messages.socket.send(JSON.stringify({ type: "signal", jobId, attempt, signal }));
-    } catch {
-        // The socket closed meanwhile; the worker hears the client is away.
-    }
-}
-
-function parse(text: string): Said | null {
-    try {
-        const message: unknown = JSON.parse(text);
-        return isObject(message) ? message : null;
-    } catch {
-        return null;
-    }
-}

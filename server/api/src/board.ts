@@ -4,7 +4,7 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { clientAwayDefaultSeconds, queuedShown, recentShown, workerProtocol } from "@taiverns/shared";
 import type { Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
@@ -22,19 +22,34 @@ export interface Clock {
 
 export const systemClock: Clock = { now: () => Date.now() };
 
-/** The board's open connections: each worker's, and those of quest givers following a job, some of them serving its files (`?serve=1`). */
+/**
+ * The board's open connections: each worker's, and each client's (a quest giver's), over which it follows jobs, serving
+ * the files of some (`GET /pools/{pool}/events`). A client's connection is known by its own id, since one key may have
+ * several, one for each process that posts with it.
+ */
 export interface Connections {
     isWorkerConnected(workerId: string): boolean;
     /** Sends to the worker's open connection; false when it has none. */
     sendToWorker(workerId: string, message: ServerMessage): boolean;
-    closeWorker(workerId: string, reason: string): void;
-    hasWatchers(jobId: string): boolean;
-    sendToWatchers(jobId: string, event: JobEvent): void;
-    /** After the job's end: closes its watchers' connections, unless they close them first. */
-    closeWatchers(jobId: string): void;
-    /** Whether a client follows the job with `?serve=1`. */
+    /** Closes the key's connections, a worker's or a client's, and returns the jobs the client's served. */
+    closeKey(keyId: string, reason: string): string[];
+    /** The client's connection follows the job from now, serving its files or not, in place of how it followed it before. */
+    follow(connectionId: string, jobId: string, serving: boolean): void;
+    /** The connection stops following these jobs; returns those it served. */
+    unfollow(connectionId: string, jobIds: readonly string[]): string[];
+    /** The connection closed, and follows nothing any more; returns the jobs it served. */
+    connectionClosed(connectionId: string): string[];
+    /** Whether the connection follows the job serving it. */
+    servesOn(connectionId: string, jobId: string): boolean;
+    sendToConnection(connectionId: string, event: ClientEvent): void;
+    /** Whether an open connection follows the job. */
+    isFollowed(jobId: string): boolean;
+    sendToFollowers(jobId: string, event: JobEvent): void;
+    /** The job ended: no connection follows it any more. */
+    endFollowing(jobId: string): void;
+    /** Whether an open connection serves the job. */
     isServing(jobId: string): boolean;
-    /** Sends to the clients following the job with `?serve=1`; false when there are none. */
+    /** Sends to the connections that serve the job; false when there are none. */
     sendToServing(jobId: string, signal: Signal): boolean;
 }
 
@@ -198,7 +213,7 @@ export class Board {
 
     /**
      * The jobs that can't go to a worker yet for want of their client: they have input files the pool's store doesn't
-     * hold, which only their client has, and no client follows them with `?serve=1` to hand them over. A todo's input
+     * hold, which only their client has, and no client serves them to hand them over. A todo's input
      * document is such a file too.
      */
     private async waitingForClient(jobs: readonly JobRow[]): Promise<Set<JobRow>> {
@@ -333,7 +348,7 @@ export class Board {
         }
     }
 
-    /** A worker's signal goes to the clients following the job with `?serve=1`; the worker hears `clientAway` when there are none. */
+    /** A worker's signal goes to the clients serving the job; the worker hears `clientAway` when there are none. */
     private async signalFromWorker(worker: WorkerRow, signal: Signal): Promise<void> {
         const job = await this.store.getJob(signal.jobId);
         if (job === null || job.workerId !== worker.id || job.attempts !== signal.attempt) {
@@ -343,18 +358,66 @@ export class Board {
         if (!this.connections.sendToServing(job.id, signal)) this.send(worker.id, { type: "clientAway", jobId: job.id, attempt: signal.attempt });
     }
 
-    /** A client's signal, from its socket following the job with `?serve=1`, goes to the worker holding the attempt it names. One for another attempt, or a job no worker holds, is dropped: the worker that sent what it answers has gone. */
-    async signalFromClient(jobId: string, signal: Signal): Promise<void> {
-        const job = await this.store.getJob(jobId);
-        if (job === null || signal.jobId !== jobId || job.workerId === null || job.attempts !== signal.attempt) return;
+    /**
+     * A client's signal, from a connection that serves the job it names, goes to the worker holding the attempt it names.
+     * One from a connection that doesn't serve the job, for another attempt, or for a job no worker holds, is dropped: the
+     * worker that sent what it answers has gone.
+     */
+    async signalFromClient(connectionId: string, signal: Signal): Promise<void> {
+        if (!this.connections.servesOn(connectionId, signal.jobId)) return;
+        const job = await this.store.getJob(signal.jobId);
+        if (job === null || job.workerId === null || job.attempts !== signal.attempt) return;
         this.connections.sendToWorker(job.workerId, signal);
+    }
+
+    /**
+     * A client's connection follows these jobs, serving their files or not, in place of how it followed them before
+     * (CONTEXT.md, decision 18). Each gets its state now, or its end if it ended, which it doesn't follow then; one the
+     * client may not see gets an error naming it. Serving a job ends the time its client may be away, and a queued job
+     * that waited for its client may then go to a worker.
+     */
+    async follow(principal: Principal, connectionId: string, jobIds: readonly string[], serving: boolean): Promise<void> {
+        const followed: string[] = [];
+        for (const jobId of new Set(jobIds)) {
+            const job = await this.store.getJob(jobId);
+            if (job === null || !sees(principal, job)) {
+                this.connections.sendToConnection(connectionId, { type: "error", jobId, code: "notFound", message: `There is no job ${jobId}.` });
+                continue;
+            }
+            if (isEnded(job.state)) {
+                this.connections.unfollow(connectionId, [jobId]);
+                this.connections.sendToConnection(connectionId, { type: "end", job: await this.view(job) });
+                continue;
+            }
+            const servedBefore = this.connections.servesOn(connectionId, jobId);
+            this.connections.follow(connectionId, jobId, serving);
+            if (serving && job.clientAwayEndsAt !== null) await this.store.updateJob({ ...job, clientAwayEndsAt: null });
+            if (!serving && servedBefore) await this.clientGone(jobId);
+            followed.push(jobId);
+        }
+        // Each state is read once all are followed, so that a job whose client came to serve it no longer says it waits for it.
+        const jobs = (await Promise.all(followed.map((jobId) => this.mustGetJob(jobId)))).filter((job) => !isEnded(job.state));
+        const waiting = jobs.some((job) => job.state === "queued") ? await this.waitingOf() : new Map<string, Waiting>();
+        for (const job of jobs) this.connections.sendToConnection(connectionId, { type: "state", job: await this.view(job, waiting) });
+        // After the states, so that an offer's `leased` comes after the `queued` it follows.
+        if (serving && jobs.some((job) => job.state === "queued")) await this.dispatch();
+    }
+
+    /** A client's connection stops following these jobs. For each it served, that client is away from now on. */
+    async unfollow(connectionId: string, jobIds: readonly string[]): Promise<void> {
+        for (const jobId of this.connections.unfollow(connectionId, jobIds)) await this.clientGone(jobId);
+    }
+
+    /** A client's connection closed. For each job it served, that client is away from now on. */
+    async connectionClosed(connectionId: string): Promise<void> {
+        for (const jobId of this.connections.connectionClosed(connectionId)) await this.clientGone(jobId);
     }
 
     /**
      * The last client serving the job has gone. The time it may be away starts, for a job whose files only it has: queued
      * when it runs out, the job is cancelled. The worker holding the job hears `clientAway`, so that it stops waiting for an answer.
      */
-    async clientGone(jobId: string): Promise<void> {
+    private async clientGone(jobId: string): Promise<void> {
         if (this.connections.isServing(jobId)) return;
         const job = await this.store.getJob(jobId);
         if (job === null || isEnded(job.state)) return;
@@ -362,17 +425,12 @@ export class Board {
         if (job.workerId !== null && (job.state === "leased" || job.state === "running")) this.send(job.workerId, { type: "clientAway", jobId, attempt: job.attempts });
     }
 
-    /** A client follows the job with `?serve=1` now: the time it may be away stops, and if the job waited for it, it can go to a worker. */
-    async clientServing(jobId: string): Promise<void> {
-        const job = await this.store.getJob(jobId);
-        if (job === null || isEnded(job.state)) return;
-        if (job.clientAwayEndsAt !== null) await this.store.updateJob({ ...job, clientAwayEndsAt: null });
-        if (job.state === "queued") await this.dispatch();
-    }
-
-    /** Closes workers' connections, when their key was revoked or their account left the pool. */
-    closeWorkers(workerIds: readonly string[], reason: string): void {
-        for (const workerId of workerIds) this.connections.closeWorker(workerId, reason);
+    /**
+     * Closes the connections of these keys, workers' and clients', when they were revoked or their account left the pool. A
+     * client whose connection closes this way is away from the jobs it served, as when it goes by itself.
+     */
+    async closeConnections(keyIds: readonly string[], reason: string): Promise<void> {
+        for (const keyId of keyIds) for (const jobId of this.connections.closeKey(keyId, reason)) await this.clientGone(jobId);
     }
 
     private async register(worker: WorkerRow, message: Extract<WorkerMessage, { type: "register" }>): Promise<void> {
@@ -438,7 +496,7 @@ export class Board {
         const renewed: JobRow = { ...job, state: "running", leaseExpiresAt: now + this.settings.leaseMs, progress: progress ?? job.progress, updatedAt: now };
         await this.store.updateJob(renewed);
         if (job.state !== "running") await this.notify(renewed);
-        if (progress !== null) this.connections.sendToWatchers(job.id, { type: "progress", jobId: job.id, attempt, progress });
+        if (progress !== null) this.connections.sendToFollowers(job.id, { type: "progress", jobId: job.id, attempt, progress });
         this.send(worker.id, { type: "heartbeatAck", lease: { jobId: job.id, attempt, expiresAt: instant(renewed.leaseExpiresAt!) } });
     }
 
@@ -461,15 +519,6 @@ export class Board {
         await this.store.deleteUploadsExpiredBy(now);
         await this.dispatch();
         await this.alarm.wakeAt(await this.store.nextDue(), true);
-    }
-
-    // -----------------------------------------------------------------------------------------------------------------
-    // Following a job, for quest givers
-
-    /** The first event a quest giver following the job gets: its state now, or its end if it already ended. */
-    async firstEvent(principal: Principal, jobId: string): Promise<JobEvent> {
-        const job = await this.view(await this.visibleJob(principal, jobId));
-        return isEnded(job.state) ? { type: "end", job } : { type: "state", job };
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -600,13 +649,11 @@ export class Board {
         return ended;
     }
 
-    /** Tells the quest givers following a job of its new state; after its end, their connections close. */
+    /** Tells the quest givers following a job of its new state; after its end, they no longer follow it, and their connections stay open for their other jobs. */
     private async notify(job: JobRow): Promise<void> {
-        if (!this.connections.hasWatchers(job.id)) return;
-        const view = await this.view(job);
-        if (!isEnded(job.state)) return this.connections.sendToWatchers(job.id, { type: "state", job: view });
-        this.connections.sendToWatchers(job.id, { type: "end", job: view });
-        this.connections.closeWatchers(job.id);
+        const ended = isEnded(job.state);
+        if (this.connections.isFollowed(job.id)) this.connections.sendToFollowers(job.id, { type: ended ? "end" : "state", job: await this.view(job) });
+        if (ended) this.connections.endFollowing(job.id);
     }
 
     /** The attempt a worker reports on, which must be one it was given. */
@@ -618,11 +665,10 @@ export class Board {
         return { job, current };
     }
 
-    /** A client key sees its own account's jobs; an account key, every job of the pool, which its account belongs to (the directory checked); an admin, any. */
+    /** A job the caller may see (`sees`). */
     private async visibleJob(principal: Principal, jobId: string): Promise<JobRow> {
         const job = await this.store.getJob(jobId);
-        const visible = principal.admin || principal.role === "account" || job?.accountId === principal.accountId;
-        if (job === null || !visible) throw new BoardError("notFound", `There is no job ${jobId}.`);
+        if (job === null || !sees(principal, job)) throw new BoardError("notFound", `There is no job ${jobId}.`);
         return job;
     }
 
@@ -636,15 +682,21 @@ export class Board {
         this.connections.sendToWorker(workerId, message);
     }
 
-    private async view(job: JobRow): Promise<Job> {
+    /** The job as its callers see it; `waiting`, why each queued job waits, when the caller has it already. */
+    private async view(job: JobRow, waitingOf?: ReadonlyMap<string, Waiting>): Promise<Job> {
         const attempts = await this.store.listAttempts(job.id);
-        const waiting = job.state === "queued" ? ((await this.waitingOf()).get(job.id) ?? null) : null;
+        const waiting = job.state === "queued" ? ((waitingOf ?? (await this.waitingOf())).get(job.id) ?? null) : null;
         return {
             id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, todos: job.todos, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
             maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
             attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
         };
     }
+}
+
+/** A client key sees its own account's jobs; an account key, every job of the pool, which its account belongs to (the directory checked); an admin, any. */
+function sees(principal: Principal, job: JobRow): boolean {
+    return principal.admin || principal.role === "account" || job.accountId === principal.accountId;
 }
 
 /** Why a queued job waits, at its place in line: for its client, until when, or for a worker that can run it. */

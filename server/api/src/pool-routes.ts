@@ -7,9 +7,9 @@
 //   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state
 //   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), account (any of the pool's), admin
 //   POST /pools/{pool}/jobs/{id}/cancel     client and account (their own account's jobs), admin
-//   GET  /pools/{pool}/jobs/{id}/events     client (its own account's jobs), admin: a WebSocket; with ?serve=1, a client only, which serves the job's files too
 //   POST /pools/{pool}/jobs/{id}/done       worker
 //   POST /pools/{pool}/jobs/{id}/failed     worker
+//   GET  /pools/{pool}/events               client: a WebSocket, one for each quest giver, over which it follows its own account's jobs, serving the files of some
 //   GET  /pools/{pool}/workers/connect      worker: a WebSocket
 //   GET  /pools/{pool}/models                                any key of the pool: its models, each with its current version
 //   GET  /pools/{pool}/models/{name}                         any key of the pool
@@ -33,10 +33,10 @@ import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { S3Credentials } from "./presign";
 import { parseAddModelVersion, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseUpdateSettings, readJson } from "./validate";
 
-/** Accepts the WebSockets: a worker's connection, and a quest giver's following a job, serving its files or not. */
+/** Accepts the WebSockets: a worker's connection, and a quest giver's, over which it follows jobs, serving the files of some. */
 export interface WebSocketAcceptor {
     acceptWorker(workerId: string, accountId: string): Promise<Response>;
-    acceptWatcher(principal: Principal, jobId: string, serving: boolean): Promise<Response>;
+    acceptClient(principal: Principal): Promise<Response>;
 }
 
 /** Checks that a bucket works as a store before it is connected (s3-store.ts, probeStore); a BoardError says why not. */
@@ -85,11 +85,6 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
         if (id !== undefined) {
             if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account"), id));
             if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account"), id));
-            if (action === "events" && method === "GET") {
-                const serving = new URL(request.url).searchParams.get("serve") === "1";
-                // Only a quest giver serves a job's files; an admin may watch any job too.
-                return sockets.acceptWatcher(webSocket(request, serving || !principal.admin ? allow(principal, "client") : principal), id, serving);
-            }
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));
                 return json(await board.done(allow(principal, "worker").keyId, id, report.attempt, report.result, report.record));
@@ -97,6 +92,8 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
             if (action === "failed" && method === "POST") return json(await board.failed(allow(principal, "worker").keyId, id, parseFailed(await readJson(request))));
         }
     }
+
+    if (collection === "events" && id === undefined && method === "GET") return sockets.acceptClient(webSocket(request, allow(principal, "client")));
 
     if (collection === "workers" && id === "connect" && action === undefined && method === "GET") {
         const worker = webSocket(request, allow(principal, "worker"));

@@ -157,7 +157,7 @@ internal sealed record JobPage(IReadOnlyList<JobSummary> Jobs, string? Next);
 /// <summary>What <c>POST /pools/{pool}/jobs</c> takes. Null fields are left out, and take the server's defaults.</summary>
 internal sealed record PostJobRequest(string Kind, IReadOnlyList<Todo> Todos, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ClientAwaySeconds);
 
-/// <summary>What <c>GET /pools/{pool}/jobs/{id}/events</c> sends: the state now and at each change, progress, then the end.</summary>
+/// <summary>What <c>GET /pools/{pool}/events</c> sends of a job the client follows: its state now and at each change, progress, then the end.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(JobStateEvent), "state")]
 [JsonDerivedType(typeof(JobProgressEvent), "progress")]

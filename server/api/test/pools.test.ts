@@ -72,7 +72,7 @@ describe("pools", () => {
             [owner.client.secret, "GET", `/pools/no-such-pool/jobs/${job.id}`, undefined],
         ];
         for (const [key, method, path, body] of calls) expect([method, path, (await call(method, path, key, body)).status]).toEqual([method, path, 404]);
-        for (const path of [`${pool}/workers/connect`, `${pool}/jobs/${job.id}/events`]) {
+        for (const path of [`${pool}/workers/connect`, `${pool}/events`]) {
             const socket = await call("GET", path, path.endsWith("connect") ? stranger.worker.secret : stranger.client.secret, undefined, { Upgrade: "websocket" });
             expect([path, socket.status, socket.webSocket]).toEqual([path, 404, null]);
         }

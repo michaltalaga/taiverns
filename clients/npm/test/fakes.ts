@@ -81,16 +81,20 @@ export function summaryIn(state: Job["state"], changes: Partial<JobSummary> = {}
 }
 
 /**
- * WebSockets that each play one script: the messages it sends once open, then a close. A script of null refuses the
- * connection, as a server does that answers the upgrade with an error: an error, then a close. "error only" refuses it as
- * Node 22's WebSocket shows it: an error and no close. Closing one that hasn't opened fails it, as a WebSocket does: an
- * error, then a close unless it is "error only".
+ * WebSockets that each play one script: the messages it sends once open, then a close, unless `keepOpen`: then it stays
+ * open until the client closes it. A script of null refuses the connection, as a server does that answers the upgrade
+ * with an error: an error, then a close. "error only" refuses it as Node 22's WebSocket shows it: an error and no close.
+ * Closing one that hasn't opened fails it, as a WebSocket does: an error, then a close unless it is "error only".
  */
 export class ScriptedSockets {
     readonly opened: { url: string; headers: Record<string, string> }[] = [];
+    /** What the client sent on each socket, in the order they were opened, each message read as JSON. */
+    readonly sent: unknown[][] = [];
+    /** How many open sockets the client closed itself. */
+    closedByClient = 0;
     private readonly scripts: (string[] | null | "error only")[];
 
-    constructor(scripts: (unknown[] | null | "error only")[]) {
+    constructor(scripts: (unknown[] | null | "error only")[], private readonly keepOpen = false) {
         this.scripts = scripts.map((script) => (script === null || script === "error only" ? script : script.map((message) => JSON.stringify(message))));
     }
 
@@ -102,9 +106,11 @@ export class ScriptedSockets {
             private readonly listeners = new Map<string, { listener: (event: { data?: unknown }) => void; once: boolean }[]>();
             private state: "connecting" | "open" | "closed" = "connecting";
             private readonly script: string[] | null | "error only";
+            private readonly sent: unknown[] = [];
 
             constructor(url: string, init: { headers: Record<string, string> }) {
                 sockets.opened.push({ url, headers: init.headers });
+                sockets.sent.push(this.sent);
                 const script = sockets.scripts.shift();
                 if (script === undefined) throw new Error("No script is left for another WebSocket.");
                 this.script = script;
@@ -116,9 +122,14 @@ export class ScriptedSockets {
                     }
                     this.state = "open";
                     this.emit("open", {});
-                    for (const data of script) this.emit("message", { data });
-                    this.state = "closed";
-                    this.emit("close", {});
+                    // The script plays once the client has had its turn to say what it follows.
+                    setTimeout(() => {
+                        if (this.state !== "open") return;
+                        for (const data of script) this.emit("message", { data });
+                        if (sockets.keepOpen) return;
+                        this.state = "closed";
+                        this.emit("close", {});
+                    }, 0);
                 }, 0);
             }
 
@@ -126,10 +137,18 @@ export class ScriptedSockets {
                 this.listeners.set(type, [...(this.listeners.get(type) ?? []), { listener, once: options?.once ?? false }]);
             }
 
-            send(): void {}
+            send(text: string): void {
+                if (this.state !== "open") throw new Error("The socket isn't open.");
+                this.sent.push(JSON.parse(text));
+            }
 
             close(): void {
                 if (this.state === "connecting") this.fail();
+                else if (this.state === "open") {
+                    sockets.closedByClient++;
+                    this.state = "closed";
+                    this.emit("close", {});
+                }
             }
 
             /** Node 22's stays connecting when it fails, so that closing it fails it again. */

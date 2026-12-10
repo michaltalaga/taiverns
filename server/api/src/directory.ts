@@ -9,9 +9,9 @@ import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolR
 import { BoardError } from "./errors";
 import { newSecret, sha256Hex } from "./secrets";
 
-/** Reaches the pools' boards, to drop the connections of workers that may no longer serve them. */
+/** Reaches the pools' boards, to drop the connections of keys that may no longer act in them: workers' and quest givers'. */
 export interface PoolBoards {
-    closeWorkers(poolId: string, workerIds: string[], reason: string): Promise<void>;
+    closeConnections(poolId: string, keyIds: string[], reason: string): Promise<void>;
 }
 
 export type Authorization = { principal: Principal; refusal: null } | { principal: null; refusal: { code: ErrorCode; message: string } };
@@ -124,7 +124,7 @@ export class Directory {
     /**
      * Deletes a user, by an admin or with the user's own account key (CONTEXT.md, decision 44). Nothing is erased: the
      * user's keys stop working, and the pools they own close to all but admins, until an admin restores them. Their
-     * workers' connections are closed, and so is every worker's connection to the pools they own.
+     * workers' and quest givers' connections are closed, and so is every connection to the pools they own.
      */
     async deleteAccount(principal: Principal, accountId: string): Promise<Account> {
         const account = await this.actFor(principal, accountId);
@@ -135,8 +135,8 @@ export class Directory {
         for (const membership of await this.store.listMemberships(accountId)) {
             const owned = (await this.store.getPool(membership.poolId))?.ownerAccountId === accountId;
             const leaving = owned ? (await this.store.listMembers(membership.poolId)).map((member) => member.accountId) : [accountId];
-            const workers = await this.workerKeys(leaving);
-            if (workers.length > 0) await this.boards.closeWorkers(membership.poolId, workers, owned ? "The pool's owner was deleted." : "The worker's account was deleted.");
+            const keys = await this.connectingKeys(membership.poolId, leaving);
+            if (keys.length > 0) await this.boards.closeConnections(membership.poolId, keys, owned ? "The pool's owner was deleted." : "The key's account was deleted.");
         }
         return accountView(deleted);
     }
@@ -167,7 +167,7 @@ export class Directory {
         return (await this.store.listKeys(accountId)).map(keyView);
     }
 
-    /** Revokes a key. A worker key's connections to its pools are closed. */
+    /** Revokes a key. A worker key's connections to its pools are closed, and a client key's to its pool. */
     async revokeKey(principal: Principal, accountId: string, keyId: string): Promise<Key> {
         await this.actFor(principal, accountId);
         const key = await this.store.getKey(keyId);
@@ -176,7 +176,8 @@ export class Directory {
         if (key.role === "account") await this.keepAnAdmin(accountId, key.id);
         const revoked = { ...key, revokedAt: this.clock.now() };
         await this.store.updateKey(revoked);
-        if (key.role === "worker") for (const membership of await this.store.listMemberships(accountId)) await this.boards.closeWorkers(membership.poolId, [key.id], "The worker's key was revoked.");
+        if (key.role === "worker") for (const membership of await this.store.listMemberships(accountId)) await this.boards.closeConnections(membership.poolId, [key.id], "The key was revoked.");
+        if (key.role === "client" && key.poolId !== null) await this.boards.closeConnections(key.poolId, [key.id], "The key was revoked.");
         return keyView(revoked);
     }
 
@@ -240,13 +241,13 @@ export class Directory {
         return this.members(pool.id);
     }
 
-    /** The pool's owner or an admin removes a member, whose workers' connections to the pool are closed. The owner stays. */
+    /** The pool's owner or an admin removes a member, whose workers' and quest givers' connections to the pool are closed. The owner stays. */
     async removeMember(principal: Principal, poolId: string, accountId: string): Promise<Member[]> {
         const pool = await this.ownedPool(principal, poolId);
         if (accountId === pool.ownerAccountId) throw new BoardError("conflict", "The pool's owner can't be removed from it.");
         await this.store.deleteMember(pool.id, accountId);
-        const workers = await this.workerKeys([accountId]);
-        if (workers.length > 0) await this.boards.closeWorkers(pool.id, workers, "The worker's account left the pool.");
+        const keys = await this.connectingKeys(pool.id, [accountId]);
+        if (keys.length > 0) await this.boards.closeConnections(pool.id, keys, "The key's account left the pool.");
         return this.members(pool.id);
     }
 
@@ -404,11 +405,11 @@ export class Directory {
         return pool !== null && !(await this.closed(pool)) && (await this.store.getMember(poolId, accountId)) !== null;
     }
 
-    /** The ids of the accounts' worker keys, revoked ones too. */
-    private async workerKeys(accountIds: string[]): Promise<string[]> {
-        const workers: string[] = [];
-        for (const accountId of accountIds) workers.push(...(await this.store.listKeys(accountId)).filter((key) => key.role === "worker").map((key) => key.id));
-        return workers;
+    /** The ids of the accounts' keys that connect to the pool, revoked ones too: their worker keys, and their client keys for the pool. */
+    private async connectingKeys(poolId: string, accountIds: string[]): Promise<string[]> {
+        const keys: string[] = [];
+        for (const accountId of accountIds) keys.push(...(await this.store.listKeys(accountId)).filter((key) => key.role === "worker" || (key.role === "client" && key.poolId === poolId)).map((key) => key.id));
+        return keys;
     }
 
     private async isMember(principal: Principal, pool: PoolRow): Promise<boolean> {

@@ -33,6 +33,7 @@ public sealed record NewTodo(object? Input = null, IEnumerable<FileInfo>? Files 
 public sealed class TaivernsClient : IDisposable
 {
     private readonly Api api;
+    private readonly Following following;
     private readonly HttpClient? ownHttp;
     private readonly CancellationTokenSource stopping = new();
 
@@ -57,6 +58,7 @@ public sealed class TaivernsClient : IDisposable
     {
         ownHttp = http is null ? new HttpClient() : null;
         api = new Api(server, pool, key, http ?? ownHttp!);
+        following = new Following(api);
     }
 
     public Uri Server => api.Server;
@@ -138,7 +140,7 @@ public sealed class TaivernsClient : IDisposable
         // Until the job ends, the client serves it: its input files, and its loot.
         if (!job.Ended)
         {
-            var server = new JobServer(api, job.Id, inputs, LootFolder, Direct);
+            var server = new JobServer(following, api, job.Id, inputs, LootFolder, Direct);
             _ = Task.Run(() => server.ServeAsync(stopping.Token), CancellationToken.None);
         }
 #endif
@@ -259,26 +261,47 @@ public sealed class TaivernsClient : IDisposable
         return await AddModelVersionAsync(name, version with { Files = added }, cancellation);
     }
 
-    /// <summary>The job's events, from its state now to its end. Should the connection drop, it reconnects and starts again from the state then.</summary>
+    /// <summary>
+    /// The job's events, from its state now to its end. They come over the client's one connection to the pool, shared by
+    /// all the jobs it follows (CONTEXT.md, decision 18). Should it drop, the client follows the job again, from its state then.
+    /// </summary>
     public async IAsyncEnumerable<JobEvent> EventsAsync(string jobId, [EnumeratorCancellation] CancellationToken cancellation = default)
     {
-        var path = api.PoolPath($"/jobs/{Uri.EscapeDataString(jobId)}/events");
+        cancellation.ThrowIfCancellationRequested();
+        var follower = new EventFollower();
+        using var leaving = following.Follow(jobId, follower);
         while (true)
         {
-            using var socket = await api.ConnectAsync(path, cancellation);
-            while (true)
+            var told = await follower.Heard.NextAsync(cancellation);
+            if (told.Event is { } received)
             {
-                string? text;
-                try { text = await socket.ReceiveTextAsync(cancellation); }
-                catch (System.Net.WebSockets.WebSocketException) { text = null; }
-                if (text is null) break;
-                var received = JsonSerializer.Deserialize<JobEvent>(text, Wire.Json)!;
                 yield return received;
                 if (received is JobEndEvent) yield break;
+                continue;
             }
-            var job = await GetAsync(jobId, cancellation);
-            if (job.Ended) { yield return new JobEndEvent(job); yield break; }
+            // The server says nothing of why it refused; the job itself does: no such job, or a key that may not see it.
+            await GetAsync(jobId, cancellation);
+            if (told.ConnectFailed is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+            throw new TaivernsException(System.Net.HttpStatusCode.NotFound, told.Refusal!.Code, told.Refusal.Message);
         }
+    }
+
+    /// <summary>What <see cref="EventsAsync"/> was told: an event, the server's refusal of the job, or a connection that failed.</summary>
+    private sealed record EventTold(JobEvent? Event, ErrorBody? Refusal, Exception? ConnectFailed);
+
+    private sealed class EventFollower : IFollower
+    {
+        public Told<EventTold> Heard { get; } = new();
+
+        public bool Serve => false;
+
+        public void Told(string type, JsonObject message, string text)
+        {
+            if (type is "state" or "progress" or "end") Heard.Push(new(JsonSerializer.Deserialize<JobEvent>(text, Wire.Json), null, null));
+            else if (type == "error") Heard.Push(new(null, new ErrorBody(Following.Text(message, "code") ?? "notFound", Following.Text(message, "message") ?? "The server refused to follow the job."), null));
+        }
+
+        public void ConnectFailed(Exception error) => Heard.Push(new(null, null, error));
     }
 
     /// <summary>Stops serving the jobs this client posted, and lets go of its connections.</summary>

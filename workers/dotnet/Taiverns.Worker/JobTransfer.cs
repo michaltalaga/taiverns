@@ -1,6 +1,6 @@
 // A job's files between its client and the worker (DESIGN.md, "Files"): directly when the two can connect, through the
-// pool's store when they can't and the pool has one. The worker asks; the client, following the job with `?serve=1`,
-// answers through the server, which passes their signals on without reading them.
+// pool's store when they can't and the pool has one. The worker asks; the client, serving the job on its connection to
+// the pool, answers through the server, which passes their signals on without reading them.
 
 using System.Text.Json;
 using System.Text.Json.Nodes;

@@ -5,10 +5,10 @@
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type JobPage, type JobState, type JobSummary, jobPageLimit, type Json, type JsonFile, type Model, type ModelVersion, type OutputDocument, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest, type Todo } from "@taiverns/shared";
+import { type AddModelVersionRequest, type ClientEvent, connectionStringVariable, type Job, type JobEvent, type JobPage, type JobState, type JobSummary, jobPageLimit, type Json, type JsonFile, type Model, type ModelVersion, type OutputDocument, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest, type Todo } from "@taiverns/shared";
 import { Api, type CallOptions, JobFailedError, type WebSocketConstructor } from "./api";
 import { copyFile, type DownloadRequest, downloadFile, fetchFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
+import { Following } from "./following";
 import { HuggingFace } from "./hugging-face";
 import { serveJob } from "./serving";
 import { defaultDirectOptions } from "./transfer";
@@ -68,9 +68,6 @@ function isLocalModelFile(given: FileInput | LocalModelFile): given is LocalMode
     return typeof given === "object" && !(given instanceof URL) && !(given instanceof Blob) && !(given instanceof Uint8Array) && "file" in given;
 }
 
-/** How long `events` waits before it follows a job again, when its connection dropped before the job ended. */
-export const reconnectMs = 1000;
-
 export function hasEnded(job: Pick<Job, "state">): boolean {
     return job.state === "succeeded" || job.state === "failed" || job.state === "cancelled";
 }
@@ -85,21 +82,15 @@ function fromEnvironment(): string {
     return text;
 }
 
-/** A job's event, as the server sent it over the WebSocket. */
-export function parseJobEvent(text: string): JobEvent {
-    const event = JSON.parse(text) as JobEvent;
-    if (event?.type !== "state" && event?.type !== "progress" && event?.type !== "end") throw new Error(`Not a job's event: ${text.slice(0, 200)}`);
-    return event;
-}
-
 /**
  * A quest giver. A job's files go directly between it and the worker that runs the job (DESIGN.md, "Files"): the client
  * keeps a job's input files and follows the job until it ends, so keep it, and the files, until then; `close` stops it.
  * The loot arrives in `lootFolder`. The pool's store, when its owner connected one, takes the files only when no direct
- * path can be made.
+ * path can be made. The client follows all its jobs over one WebSocket, open while it follows any (CONTEXT.md, decision 18).
  */
 export class TaivernsClient {
     private readonly api: Api;
+    private readonly following: Following;
     private readonly stopping = new AbortController();
 
     /** Where the loot of this client's jobs arrives when it comes directly from the worker, by sha256. */
@@ -125,6 +116,7 @@ export class TaivernsClient {
             options = second ?? {};
         }
         this.api = new Api(new URL(server), pool, key, options.fetch ?? globalThis.fetch.bind(globalThis), options.WebSocket);
+        this.following = new Following(this.api);
         this.lootFolder = options.lootFolder ?? join(tmpdir(), "taiverns", "loot");
     }
 
@@ -187,7 +179,7 @@ export class TaivernsClient {
         const request: PostJobRequest = { kind, todos, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds };
         const job = await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal);
         // Until the job ends, the client serves it: its input files, and its loot.
-        if (!hasEnded(job)) void serveJob(this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
+        if (!hasEnded(job)) void serveJob(this.following, this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
         return new PostedJob(this, job);
     }
 
@@ -223,35 +215,32 @@ export class TaivernsClient {
 
     /**
      * The job's events, from its state now to its end: `state` at each change, `progress` as the worker reports it, then
-     * `end`. Should the connection drop, it follows the job again and starts from its state then.
+     * `end`. They come over the client's one connection to the pool, shared by all the jobs it follows. Should it drop,
+     * the client follows the job again, from its state then.
      */
     async *events(jobId: string, options: CallOptions = {}): AsyncGenerator<JobEvent, void, undefined> {
         const { signal } = options;
-        const path = this.jobPath(jobId, "/events");
-        for (;;) {
-            let messages;
-            try {
-                messages = await this.api.connect(path, signal);
-            } catch (error) {
+        signal?.throwIfAborted();
+        const told = new Told<ClientEvent | { type: "connectFailed"; error: unknown }>();
+        const leave = this.following.follow(jobId, { serve: false, event: (event) => told.push(event), connectFailed: (error) => told.push({ type: "connectFailed", error }) });
+        try {
+            for (;;) {
+                const event = await told.next(signal);
                 // The socket says nothing of why it was refused; the job itself does: no such job, or a key that may not see it.
-                if (signal?.aborted !== true) await this.get(jobId, options);
-                throw error;
-            }
-            try {
-                for (let text = await messages.next(signal); text !== null; text = await messages.next(signal)) {
-                    const event = parseJobEvent(text);
-                    yield event;
-                    if (event.type === "end") return;
+                if (event.type === "connectFailed") {
+                    await this.get(jobId, options);
+                    throw event.error;
                 }
-            } finally {
-                messages.close();
+                if (event.type === "error") {
+                    await this.get(jobId, options);
+                    throw new Error(event.message);
+                }
+                if (event.type === "signal") continue;
+                yield event;
+                if (event.type === "end") return;
             }
-            const job = await this.get(jobId, options);
-            if (hasEnded(job)) {
-                yield { type: "end", job };
-                return;
-            }
-            await delay(reconnectMs, undefined, { signal });
+        } finally {
+            leave();
         }
     }
 
@@ -446,6 +435,37 @@ export class PostedJob {
 
     async refresh(options: CallOptions = {}): Promise<Job> {
         return (this.#job = await this.client.get(this.id, options));
+    }
+}
+
+/** What a follower was told, taken in order. */
+class Told<T> {
+    private readonly told: T[] = [];
+    private waiter: ((value: T) => void) | null = null;
+
+    push(value: T): void {
+        if (this.waiter === null) this.told.push(value);
+        else {
+            this.waiter(value);
+            this.waiter = null;
+        }
+    }
+
+    next(signal: AbortSignal | undefined): Promise<T> {
+        const value = this.told.shift();
+        if (value !== undefined) return Promise.resolve(value);
+        signal?.throwIfAborted();
+        return new Promise((resolve, reject) => {
+            const abort = () => {
+                this.waiter = null;
+                reject(signal!.reason);
+            };
+            signal?.addEventListener("abort", abort, { once: true });
+            this.waiter = (value) => {
+                signal?.removeEventListener("abort", abort);
+                resolve(value);
+            };
+        });
     }
 }
 
