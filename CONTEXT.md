@@ -603,6 +603,15 @@ Each was met in practice before tAIverns was thought of:
       - a peon starts again when its plugins change, and the change waits for the quest in hand;
       - the watchdog reads the tAIverns and fills the cache, as well as watching the peon.
 
+49. **Every stage a plugin reports reaches the quest giver, in order, each with the last progress reported in it; the steps within a stage still go with the heartbeat** (DESIGN.md, "A quest's life"). The peon keeps, until it is sent, the last report of each stage, in order. A report that begins another stage goes at once, in a heartbeat of its own, and before the peon reports a quest's end, over HTTP, it sends what is left over its WebSocket. What a closed WebSocket couldn't take goes once it is open again.
+    - **It replaces** progress carried by the heartbeat alone, every few seconds, and only the latest report. A stage that began and ended between two heartbeats never reached the quest giver, nor did a stage's last step unless a heartbeat came after it, and a quest quicker than a heartbeat said nothing at all. The first real quest showed it: the quest giver of a 4-step image edit heard of loading, preparing and decoding, but not of sampling, and of no step.
+    - **Why a heartbeat sent early,** rather than a message of its own: the server already passes on every heartbeat's progress, and the clients every progress event, so only the peon changes, and peons and servers of any age keep working together.
+    - **Weighed:**
+      - every report sent at once: a plugin may report every step or every token, and each message costs the tAIvern's Durable Object a write and the quest giver a message;
+      - a heartbeat carrying every stage since the one before, as a list: the server and both clients would change, and the stages would still come late, in bursts;
+      - more frequent heartbeats: more messages from every peon, busy or not, and a short stage could still fall between two.
+    - **Costs accepted:** two messages at most for each change of stage. A plugin that changed stage at every step would send a message for each, so a stage is a part of the work, and `IJobContext.Report` says so.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
