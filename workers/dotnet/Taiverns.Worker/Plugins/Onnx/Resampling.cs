@@ -1,11 +1,125 @@
 namespace Taiverns.Worker.Plugins.Onnx;
 
 /// <summary>
-/// Pictures stretched to a network's input, and what comes out shrunk back to the picture's size, each step done as the
-/// tools a matting network is commonly run with do it, so that a peon's matte is theirs (CONTEXT.md, decision 52).
+/// Pictures resized to a network's input, and what comes out shrunk back to the picture's size, each step done as the
+/// tools a network is commonly run with do it: for a matting network, as Skia draws (CONTEXT.md, decision 52); for an
+/// embedding network, as PIL resizes, which the models' own image processors use (decision 56).
 /// </summary>
 internal static class Resampling
 {
+    /// <summary>
+    /// The picture, of 4 channels (RGBA), resized to <paramref name="width"/> by <paramref name="height"/> as PIL resizes with
+    /// its bicubic filter (a = -0.5), and the window of <paramref name="toWidth"/> by <paramref name="toHeight"/> at
+    /// (<paramref name="left"/>, <paramref name="top"/>) of it cut out, as RGB over <paramref name="fill"/>:
+    /// <list type="bullet">
+    /// <item>shrinking, the filter widens by the scale, so that each pixel weighs all the picture it covers, not 4 by 4 of
+    /// it, and nothing aliases; taps past the picture's edge are left out, and the rest weighed up to 1;</item>
+    /// <item>across first, then down, in floats, the colours premultiplied by their alpha, as PIL resizes a picture with
+    /// transparency;</item>
+    /// <item>each pixel then laid over the fill by its alpha, and rounded to 8 bits, halves up; where the window reaches past
+    /// the resized picture, a pixel is the fill.</item>
+    /// </list>
+    /// Only the window is worked out, so that a long side made much longer is not resized whole.
+    /// </summary>
+    public static byte[] Resize(Picture picture, int width, int height, int left, int top, int toWidth, int toHeight, byte[] fill)
+    {
+        if (picture.Channels != 4) throw new ArgumentException("The picture must be RGBA.", nameof(picture));
+        var pixels = picture.Pixels;
+        var (columns, rows) = (Coefficients(picture.Width, width, left, toWidth), Coefficients(picture.Height, height, top, toHeight));
+        // Across: each of the picture's rows the window's rows reach, as premultiplied RGBA at the window's columns.
+        var across = new float[picture.Height * toWidth * 4];
+        var needed = new bool[picture.Height];
+        foreach (var row in rows) if (row is { } taps) for (var tap = 0; tap < taps.Weights.Length; tap++) needed[taps.First + tap] = true;
+        Parallel.For(0, picture.Height, y =>
+        {
+            if (!needed[y]) return;
+            for (var x = 0; x < toWidth; x++)
+            {
+                if (columns[x] is not { } taps) continue;
+                float red = 0, green = 0, blue = 0, alpha = 0;
+                for (var tap = 0; tap < taps.Weights.Length; tap++)
+                {
+                    var at = (y * picture.Width + taps.First + tap) * 4;
+                    var weight = taps.Weights[tap];
+                    var shown = pixels[at + 3] * (1 / 255f);
+                    red += weight * pixels[at] * shown;
+                    green += weight * pixels[at + 1] * shown;
+                    blue += weight * pixels[at + 2] * shown;
+                    alpha += weight * shown;
+                }
+                var to = (y * toWidth + x) * 4;
+                (across[to], across[to + 1], across[to + 2], across[to + 3]) = (red, green, blue, alpha);
+            }
+        });
+        // Down: each of the window's pixels, laid over the fill.
+        var window = new byte[toWidth * toHeight * 3];
+        Parallel.For(0, toHeight, y =>
+        {
+            for (var x = 0; x < toWidth; x++)
+            {
+                var to = (y * toWidth + x) * 3;
+                if (rows[y] is not { } taps || columns[x] is null)
+                {
+                    (window[to], window[to + 1], window[to + 2]) = (fill[0], fill[1], fill[2]);
+                    continue;
+                }
+                float red = 0, green = 0, blue = 0, alpha = 0;
+                for (var tap = 0; tap < taps.Weights.Length; tap++)
+                {
+                    var at = ((taps.First + tap) * toWidth + x) * 4;
+                    var weight = taps.Weights[tap];
+                    red += weight * across[at];
+                    green += weight * across[at + 1];
+                    blue += weight * across[at + 2];
+                    alpha += weight * across[at + 3];
+                }
+                var behind = 1 - Math.Clamp(alpha, 0f, 1f);
+                window[to] = Rounded(red + fill[0] * behind);
+                window[to + 1] = Rounded(green + fill[1] * behind);
+                window[to + 2] = Rounded(blue + fill[2] * behind);
+            }
+        });
+        return window;
+    }
+
+    /// <summary>PIL's bicubic filter, a = -0.5, which reaches 2 pixels each way.</summary>
+    internal static double Bicubic(double x)
+    {
+        const double A = -0.5;
+        x = Math.Abs(x);
+        return x < 1 ? ((A + 2) * x - (A + 3)) * x * x + 1 : x < 2 ? (((x - 5) * x + 8) * x - 4) * A : 0;
+    }
+
+    /// <summary>The taps of one pixel of a resize: the first of the source's pixels it weighs, and their weights, which add up to 1.</summary>
+    internal sealed record Kernel(int First, float[] Weights);
+
+    /// <summary>
+    /// For each of the window's <paramref name="count"/> pixels from <paramref name="start"/> of a side resized from
+    /// <paramref name="length"/> to <paramref name="size"/>, its taps, as PIL works them out; null for a pixel past the
+    /// resized side, which is the fill's.
+    /// </summary>
+    internal static Kernel?[] Coefficients(int length, int size, int start, int count)
+    {
+        var taps = new Kernel?[count];
+        var scale = (double)length / size;
+        var widened = Math.Max(scale, 1);
+        var support = 2 * widened;
+        for (var at = 0; at < count; at++)
+        {
+            var pixel = start + at;
+            if (pixel < 0 || pixel >= size) continue;
+            var centre = (pixel + 0.5) * scale;
+            int first = Math.Max(0, (int)(centre - support + 0.5)), last = Math.Min(length, (int)(centre + support + 0.5));
+            var weights = new double[last - first];
+            for (var tap = 0; tap < weights.Length; tap++) weights[tap] = Bicubic((first + tap - centre + 0.5) / widened);
+            var sum = weights.Sum();
+            taps[at] = new Kernel(first, [.. weights.Select(weight => (float)(sum == 0 ? 0 : weight / sum))]);
+        }
+        return taps;
+    }
+
+    private static byte Rounded(float value) => (byte)(int)(Math.Clamp(value, 0f, 255f) + 0.5f);
+
     /// <summary>
     /// The picture, of 4 channels (RGBA), stretched to a square of <paramref name="size"/> over <paramref name="fill"/>, as RGB,
     /// the way Skia draws an image into a rectangle with Mitchell's cubic filter (B = C = 1/3):

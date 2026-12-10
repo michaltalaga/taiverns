@@ -80,7 +80,8 @@ internal sealed class Matting : IOnnxTask
             context.Report(new Progress(Stage, index, todo.Files.Count));
             var file = todo.Files[index];
             var picture = ImageFiles.ReadRgba(file);
-            var values = Matte(model, input, size, Normalised(Resampling.Stretch(picture, size, fill), size, settings), context.Cancellation);
+            var last = todo.Number == job.Todos[^1].Number && index == todo.Files.Count - 1;
+            var values = Matte(model, input, size, Normalised(Resampling.Stretch(picture, size, fill), size, settings), last, context.Cancellation);
             var matte = Resampling.ByArea(values, size, size, picture.Width, picture.Height);
             var png = new FileInfo(Path.Combine(context.WorkDirectory.FullName, $"matte-{index + 1}.png"));
             File.WriteAllBytes(png.FullName, ImageFiles.Png(new Picture(picture.Width, picture.Height, 1, Bytes(matte)), []));
@@ -123,9 +124,9 @@ internal sealed class Matting : IOnnxTask
     }
 
     /// <summary>The network's matte of one picture: its last output of one plane of the square, from 0 to 1.</summary>
-    private float[] Matte(OnnxModel model, string input, int size, float[] planes, CancellationToken cancellation)
+    private float[] Matte(OnnxModel model, string input, int size, float[] planes, bool last, CancellationToken cancellation)
     {
-        var outputs = model.Run(input, planes, [1, 3, size, size], cancellation);
+        var outputs = model.Run(input, planes, [1, 3, size, size], null, last, cancellation);
         var matte = outputs.LastOrDefault(output => output.Shape is [1, 1, var height, var width] && height == size && width == size)
             ?? throw new PluginException($"The model gives no matte: {Kind} takes the network's last output shaped [1, 1, {size}, {size}], and it gives {string.Join(", ", outputs.Select(output => $"[{string.Join(", ", output.Shape)}]"))}.", "unknownModel");
         return Probabilities(matte.Values);

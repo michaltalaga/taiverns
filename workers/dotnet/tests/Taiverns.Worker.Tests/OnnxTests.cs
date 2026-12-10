@@ -41,6 +41,17 @@ internal static class TinyNetworks
         return (network, location is null ? null : raw);
     }
 
+    /// <summary>
+    /// A network that sees a picture as a vision transformer's tokens: its outputs are <c>tokens</c>, each pixel of the picture
+    /// one token of its three channels, shaped [1, height × width, 3], and <c>pooled</c>, the mean of the pixels, [1, 3]. Its
+    /// input's sides are <paramref name="width"/> and <paramref name="height"/>, null for a side left open.
+    /// </summary>
+    public static byte[] Tokens(long? width = null, long? height = null) => Model(
+        [Node("Reshape", ["picture", "flat"], "columns"), Node("Transpose", ["columns"], "tokens", Ints("perm", 0, 2, 1)), Node("ReduceMean", ["picture"], "pooled", Ints("axes", 2, 3), Int("keepdims", 0))],
+        Value("picture", 1, 3, height, width),
+        [Value("tokens", 1, null, 3), Value("pooled", 1, 3)],
+        [Longs("flat", 1, 3, -1)]);
+
     // ModelProto: ir_version 1, opset_import 8 (an operator set's domain 1 and version 2), graph 7.
     private static byte[] Model(Proto[] nodes, Proto input, Proto[] outputs, Proto[]? initializers = null) => new Proto()
         .Varint(1, 8)
@@ -61,14 +72,15 @@ internal static class TinyNetworks
     }
 
     // NodeProto: input 1, output 2, op_type 4, attribute 5.
-    private static Proto Node(string operation, string input, string output, Proto? attribute = null) => Node(operation, [input], output, attribute);
+    private static Proto Node(string operation, string input, string output, Proto? attribute = null) => Node(operation, [input], output, attribute is null ? [] : [attribute]);
 
-    private static Proto Node(string operation, string[] inputs, string output, Proto? attribute = null)
+    private static Proto Node(string operation, string[] inputs, string output, params Proto[] attributes)
     {
         var node = new Proto();
         foreach (var input in inputs) node.Text(1, input);
         node.Text(2, output).Text(4, operation);
-        return attribute is null ? node : node.Message(5, attribute);
+        foreach (var attribute in attributes) node.Message(5, attribute);
+        return node;
     }
 
     // AttributeProto: name 1, ints 8, type 20 (7 for ints).
@@ -79,11 +91,22 @@ internal static class TinyNetworks
         return attribute.Varint(20, 7);
     }
 
-    // ValueInfoProto: name 1, type 2. TypeProto: tensor_type 1. Its elem_type 1 (1 for floats) and shape 2. A dimension: dim_value 1 or dim_param 2.
+    // AttributeProto: name 1, i 3, type 20 (2 for an int).
+    private static Proto Int(string name, long value) => new Proto().Text(1, name).Varint(3, value).Varint(20, 2);
+
+    // TensorProto of int64s: dims 1, data_type 2 (7 for int64), name 8, raw_data 9.
+    private static Proto Longs(string name, params long[] values)
+    {
+        var raw = new byte[values.Length * sizeof(long)];
+        for (var index = 0; index < values.Length; index++) BitConverter.TryWriteBytes(raw.AsSpan(index * sizeof(long)), values[index]);
+        return new Proto().Varint(1, values.Length).Varint(2, 7).Text(8, name).Raw(9, raw);
+    }
+
+    // ValueInfoProto: name 1, type 2. TypeProto: tensor_type 1. Its elem_type 1 (1 for floats) and shape 2. A dimension: dim_value 1 or dim_param 2, each open one named by its place.
     private static Proto Value(string name, params long?[] shape)
     {
         var dimensions = new Proto();
-        foreach (var size in shape) dimensions.Message(1, size is { } value ? new Proto().Varint(1, value) : new Proto().Text(2, "side"));
+        for (var at = 0; at < shape.Length; at++) dimensions.Message(1, shape[at] is { } value ? new Proto().Varint(1, value) : new Proto().Text(2, $"d{at}"));
         return new Proto().Text(1, name).Message(2, new Proto().Message(1, new Proto().Varint(1, 1).Message(2, dimensions)));
     }
 

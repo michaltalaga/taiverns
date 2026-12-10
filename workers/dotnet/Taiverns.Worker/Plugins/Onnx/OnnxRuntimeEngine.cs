@@ -131,6 +131,9 @@ internal static class OnnxRuntimeEngine
     /// run, not held in an arena.</item>
     /// </list>
     /// </summary>
+    /// <summary>The GPU a session on CUDA runs on, among CUDA's devices: the first NVIDIA GPU.</summary>
+    private const int CudaDevice = 0;
+
     public static SessionOptions Options()
     {
         Loaded? engine;
@@ -141,7 +144,7 @@ internal static class OnnxRuntimeEngine
             case OnnxProvider.Cuda:
                 using (var provider = new OrtCUDAProviderOptions())
                 {
-                    provider.UpdateOptions(new Dictionary<string, string> { ["device_id"] = "0", ["arena_extend_strategy"] = "kSameAsRequested", ["cudnn_conv_algo_search"] = "HEURISTIC", ["cudnn_conv_use_max_workspace"] = "0" });
+                    provider.UpdateOptions(new Dictionary<string, string> { ["device_id"] = $"{CudaDevice}", ["arena_extend_strategy"] = "kSameAsRequested", ["cudnn_conv_algo_search"] = "HEURISTIC", ["cudnn_conv_use_max_workspace"] = "0" });
                     options.AppendExecutionProvider_CUDA(provider);
                 }
                 return options;
@@ -153,6 +156,18 @@ internal static class OnnxRuntimeEngine
         options.InterOpNumThreads = 1;
         options.EnableCpuMemArena = false;
         return options;
+    }
+
+    /// <summary>
+    /// The options of one run; with <paramref name="release"/>, for a session on CUDA, the GPU's arena lets go of what the run
+    /// no longer holds as it ends, the weights kept (<see cref="OnnxModel.Run(string, float[], long[], IReadOnlyList{string}?, bool, CancellationToken)"/>).
+    /// The CPU's memory has no arena to let go of (<see cref="Options"/>).
+    /// </summary>
+    public static RunOptions RunOptions(bool release)
+    {
+        var run = new RunOptions();
+        if (release) run.AddRunConfigEntry("memory.enable_memory_arena_shrinkage", $"gpu:{CudaDevice}");
+        return run;
     }
 
     private static string ManagedVersion => typeof(OrtEnv).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? typeof(OrtEnv).Assembly.GetName().Version?.ToString() ?? "";
