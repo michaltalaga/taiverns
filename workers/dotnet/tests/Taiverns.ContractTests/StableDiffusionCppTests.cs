@@ -81,7 +81,7 @@ public sealed class StableDiffusionCppTests(Server server)
         Assert.Equal((result.Output!["width"]!.GetValue<int>(), result.Output["height"]!.GetValue<int>()), (image.Width, image.Height));
         Assert.True(Spread(image.Data) > 10, "the loot is all one colour");
         var record = Assert.Single(job.Job.Attempts).Record!;
-        Assert.Equal(seed, record.Seed);
+        Assert.Equal(seed, result.Seed);
         Assert.Equal(run.Model.Files.Select(file => file.Sha256), record.Model!.Files);
         Assert.Contains(progress, now => now is { Step: > 0, Steps: > 0 });
         Assert.Empty(run.Worker.ModelCache.Files().Except(run.Model.Files.Select(file => file.Sha256)));
@@ -104,13 +104,13 @@ public sealed class StableDiffusionCppTests(Server server)
         File.Delete(Path.Combine(Cache.FullName, "files", sha256));
         var strength = 0.8;
 
-        async Task<(ImageResult Image, RunRecord Record)> QuestAsync(string name, bool withLora)
+        async Task<(ImageResult Image, TodoOutput Result, RunRecord Record)> QuestAsync(string name, bool withLora)
         {
             var input = new JsonObject { ["prompt"] = "a lighthouse on a cliff at sunset", ["seed"] = 42, ["width"] = 512, ["height"] = 512 };
             if (withLora) input["loras"] = new JsonArray(new JsonObject { ["file"] = sha256, ["strength"] = strength });
             var job = await run.Client.PostAsync(StableDiffusionCppPlugin.Generate, input, withLora ? [lora] : [], new JobOptions(Model: run.Model.Name), cancellation);
             var result = await job.ResultAsync(cancellation);
-            return (await ImageAsync(run, result, name), Assert.Single(job.Job.Attempts).Record!);
+            return (await ImageAsync(run, result, name), result, Assert.Single(job.Job.Attempts).Record!);
         }
 
         var before = await QuestAsync("without", withLora: false);
@@ -121,9 +121,9 @@ public sealed class StableDiffusionCppTests(Server server)
         Assert.NotEqual(before.Image.Data, with.Image.Data);
         Assert.Equal(before.Image.Data, after.Image.Data);
         Assert.Equal(with.Image.Data, again.Image.Data);
-        var recorded = Assert.Single(with.Record.Parameters!["loras"]!.AsArray())!;
+        var recorded = Assert.Single(with.Result.Parameters!["loras"]!.AsArray())!;
         Assert.Equal((sha256, strength), (recorded["file"]!.GetValue<string>(), recorded["strength"]!.GetValue<double>()));
-        Assert.Empty(after.Record.Parameters!["loras"]!.AsArray());
+        Assert.Empty(after.Result.Parameters!["loras"]!.AsArray());
         Assert.NotNull(with.Record.Transfer?.Inputs);
         Assert.Null(again.Record.Transfer?.Inputs);
     }
@@ -135,7 +135,7 @@ public sealed class StableDiffusionCppTests(Server server)
     private Task<PluginRun> StartAsync() => PluginRun.StartAsync(server, new StableDiffusionCppPlugin(), GpuFactAttribute.EngineFolder(), "my-image-model", [StableDiffusionCppPlugin.Edit, StableDiffusionCppPlugin.Generate], GpuFactAttribute.ModelFiles(), GpuFactAttribute.ModelDefaults(), Cache);
 
     /// <summary>The loot's one image, kept with the run's outputs as <paramref name="name"/>.png.</summary>
-    private static async Task<ImageResult> ImageAsync(PluginRun run, Client.JobResult result, string name)
+    private static async Task<ImageResult> ImageAsync(PluginRun run, TodoOutput result, string name)
     {
         var loot = await run.LootAsync(Assert.Single(result.Files), name);
         var image = ImageResult.FromMemory(await File.ReadAllBytesAsync(loot.FullName, run.Cancellation), ColorComponents.RedGreenBlue);

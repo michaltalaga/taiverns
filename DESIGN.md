@@ -62,11 +62,12 @@ The theme is for what people see: the dashboard, the README, the logo, levels an
 | tAIverns | the server, and the site people use | a Cloudflare Worker named `taiverns`, with a Durable Object for each pool and one for the directory |
 | a tAIvern | a pool: a user's queue, which workers and clients join | `Pool`, `/pools/{pool}`, under which are its `/jobs`, `/models`, `/files` and `/workers` |
 | quest | a job | `Job`, `/jobs` |
+| todo (no theme word) | one piece of a quest's work: its input and files, and its loot or why it failed | `Todo`, `TodoResult` |
 | quest giver | a client: an app or project with a key | `TaivernsClient`, in `Taiverns.Client` and `@taiverns/client` |
 | peon | a worker: the program that runs jobs | `Taiverns.Worker`, `/workers`, the image `taiverns/worker`, the command `taiverns worker` |
 | user (no theme word) | a person, with an account | `Account`, `/accounts` |
 | owner | the user who opened a tAIvern | the pool's owner, `ownerAccountId` |
-| loot | a job's result | `JobResult` |
+| loot | a job's result, one for each todo | `JobResult` |
 | the innkeeper | the scheduler | `Scheduler`, inside the server |
 | model (no theme word) | a model, and its versions | `Model`, `ModelVersion`, `/pools/{pool}/models` |
 | gold (later) | credits | `Credits` |
@@ -99,14 +100,14 @@ Casing:
 
 1. **The server knows nothing about AI.** It matches a quest's kind and requirements to what the peons declared, and that's all. A new kind of AI work needs a plugin and a client call, never a change to the server.
 2. **Everyone connects out.** Quest givers and peons call the server; the server never calls them.
-3. **Files never travel inside JSON.** Every file (an input image, an output, a preview, a model's weights) is stored and named by its sha256. A file the server already has is never uploaded again, and a file a peon already has is never downloaded again.
-4. **One quest at a time per peon, and one model loaded.** A peon runs one quest (or one batch for one model) at a time, on its GPU or its CPU, never one on each. It unloads one plugin's model before another plugin loads its own.
+3. **Files never travel inside JSON.** Every file (an input image, an output, a preview, a model's weights) is stored and named by its sha256. A file the server already has is never uploaded again, and a file a peon already has is never downloaded again. A quest's own JSON, its todos' inputs and outputs, travels as files do, so the server holds only their hashes (CONTEXT.md, decision 54).
+4. **One quest at a time per peon, and one model loaded.** A peon runs one quest, all of its todos, at a time, on its GPU or its CPU, never one on each. It unloads one plugin's model before another plugin loads its own.
 5. **Every quest is recorded well enough to replay it:**
    - which peon ran it;
    - which model version, and its files' hashes;
    - which plugin, and the worker's version;
-   - the seed and the parameters;
-   - the input and output hashes.
+   - each todo's seed and parameters, in its output document;
+   - the input and output hashes, documents and files.
 
    That record is what checking results and reputation will be built on later.
 6. **Private first.** A private tAIvern for our machines and our projects, then friends invited to it, then perhaps public tAIverns for everyone. Each step is taken only once the one before it works, and private tAIverns stay private when public ones open.
@@ -120,30 +121,33 @@ queued ──claim──► leased ──first progress──► running ──�
    └── lease expired (attempts + 1) ────────────┘   └──► cancelled
 ```
 
+- **Todos.** A quest is a list of todos, one or more, all of its kind and run with its model version: one embedding each for ten images, or one image for each of ten prompts (CONTEXT.md, decision 54). Each todo has its own input, a JSON document, and its own input files. One peon takes the whole quest and hands back the whole quest: for each todo, its output and output files, or its own error. A quest giver that wants work spread over several peons posts smaller quests.
 - **Claim.** A peon keeps a WebSocket open to each tAIvern it serves and says over each when it is free. That tAIvern's innkeeper picks the best quest for it (see below), offers it over the socket, and leases it to that peon for, say, 60 seconds.
   - A peon runs one quest at a time across all its tAIverns. Once it takes one, it tells the others it is busy.
   - If two tAIverns offer at once, it takes one and declines the other, whose quest goes back on its board at once.
 - **Heartbeat.** While it works, the peon sends a heartbeat over its WebSocket every few seconds. Each heartbeat renews the lease and carries progress:
+  - which todo, out of how many;
   - the stage;
   - the steps done, out of how many;
   - a message;
   - now and then, a preview, uploaded by hash like any other file: the heartbeat carries only its hash.
 
   The server passes progress on to the quest giver as it comes. A plugin may report faster than the heartbeats, and a stage may begin and end between two of them, so the peon sees to it that the quest giver hears every stage, in order, each with the last progress reported in it (CONTEXT.md, decision 49):
-  - a report that begins another stage, the quest's first among them, goes at once, in a heartbeat of its own, after the last report of the stage before if no heartbeat carried it yet;
+  - a report that begins another stage, the quest's first among them, or the same stage of the next todo, goes at once, in a heartbeat of its own, after the last report of the stage before if no heartbeat carried it yet;
   - within a stage, the next heartbeat carries the latest report, and the steps in between may be skipped;
   - before the peon reports the quest's end, which goes over HTTP, it sends over its WebSocket what the plugin reported last;
   - what the WebSocket couldn't take while it was closed goes once the peon has connected again.
 
-  A stage is a part of the work, which changes a few times in a quest (loading, sampling, decoding), not at every step, so this costs a few messages a quest.
+  A stage is a part of the work, which changes a few times in a todo (loading, sampling, decoding), not at every step, so this costs a few messages a todo.
 - **Cancel.** The quest giver can cancel. The server tells the peon over its WebSocket, and the peon stops mid-pass.
-- **Done.** The peon uploads the loot by hash and reports the quest done, with its record. It reports over HTTP and repeats the request until it is accepted, so a dropped socket can't lose the outcome.
+- **Done.** The peon hands the loot over by hash, each todo's output document with its files, and reports the quest done, with a result for each todo and its record. It reports over HTTP and repeats the request until it is accepted, so a dropped socket can't lose the outcome. The quest succeeds when any of its todos did.
 - **A peon vanishes.** Its heartbeats stop, the lease runs out, and the quest goes back on the board with one more attempt counted. So a quest may run more than once, and a plugin must give the same result when it does (results are kept by quest id).
-- **A plugin fails.** By default, a quest that fails in its plugin (a bad prompt, an image it can't read) fails for good: it would fail the same way on every GPU, and GPU time is dear. A plugin can mark an error as worth another try.
+- **A plugin fails.** By default, a todo that fails in its plugin (a bad prompt, an image it can't read) fails for good: it would fail the same way on every GPU, and GPU time is dear. It is that todo's error, and the peon goes on with the next. A quest whose every todo failed fails, with the first todo's error, and keeps each todo's. A failure a plugin marks as worth another try, such as running out of memory, fails the attempt, as a crash, a timeout or a model that won't load does: the quest goes back on the board, every todo with it.
+- **Time.** A quest's `timeoutSeconds` is for each todo: an attempt may run that long for each of its todos, from its offer, and then fails as timed out.
 - **A quest crashes its peon twice.** It is failed, not retried: one bad input must not bring down every peon in turn.
 - **Posting twice.** A quest giver may give a quest an idempotency key. Posting the same key again returns the quest already posted.
 - **A quest giver that starts again** finds the quests it left: its key lists its own account's quests, newest first, and those still open alone if it asks (`GET /pools/{pool}/jobs?state=queued&state=leased&state=running`). It follows each again, or cancels it.
-- **A quest left with its quest giver.** A queued quest whose input files only its quest giver has, with no store holding them, waits for that quest giver to serve them ("Files"), but not for ever (CONTEXT.md, decision 51):
+- **A quest left with its quest giver.** A queued quest whose input files or documents only its quest giver has, with no store holding them, waits for that quest giver to serve them ("Files"), but not for ever (CONTEXT.md, decision 51):
   - Once its quest giver has been away for the quest's time, the quest is cancelled, and its `error` says why: the code `clientAway`. A cancel by a person has no `error`.
   - The time is the quest's own `clientAwaySeconds`, which its quest giver gives when it posts; or else the tAIvern's, which its owner sets on the dashboard's Settings tab (`PATCH /pools/{pool}/settings`); or else an hour. From a minute to a week.
   - The time runs from the post, or from when the last client serving the quest went, and stops while one serves it again. While it runs, the quest says until when it waits (`waiting.until`). A change to the tAIvern's setting counts for times that start after it.
@@ -157,17 +161,32 @@ queued ──claim──► leased ──first progress──► running ──�
 | `id` | the server's |
 | `pool` | the tAIvern it was posted to |
 | `kind` | `image.generate`, `image.edit`, `image.embed`, `llm.chat`, `mesh.generate`, … |
-| `input` | JSON, the kind's own |
-| `files` | input files, by sha256 |
+| `todos` | one or more, each with its input, the kind's own JSON as a document by sha256 and size (or none), and its input files, by sha256 |
 | `model` | the model's name, as posted ("my-image-model", or "my-image-model@3" for version 3) |
 | `modelVersion` | the version the name was resolved to when the quest was posted, recorded with its files' hashes and its plugin |
 | `requirements` | what the peon must have: `{ "gpu": "cuda", "vramGb": 8 }`, over the model version's own |
 | `priority` | interactive or batch, and a number |
-| `timeout`, `maxAttempts`, `idempotencyKey` | |
+| `timeoutSeconds` | how long each todo may run |
+| `maxAttempts`, `idempotencyKey` | |
 | `clientAwaySeconds` | how long it waits for its quest giver once that quest giver has gone, while only it has the quest's input files; null for the tAIvern's setting |
 | `client` | the quest giver's key |
-| **result** | output JSON, and output files by sha256 |
-| **record** | worker, model hash, plugin and the worker's version, seed, timings, attempts, how each attempt ended |
+| **result** | for each todo, in order: its output document by sha256 and size, `{ output, seed, parameters }`, and its output files by sha256; or its error |
+| **record** | worker, model hash, plugin and the worker's version, timings, how the files went, attempts, how each attempt ended |
+
+The board keeps no quest's input or output, only their hashes: the quest giver's work stays with the quest giver and the tAIvern's store (CONTEXT.md, decision 54).
+
+### Limits
+
+What a quest may hold, checked when it is posted, each refused with an error that says what to do (`server/shared`: `maxTodos`, `maxJobFiles`, `maxResultFiles`, `maxJsonBytes`; `JobLimits` in .NET):
+
+| | at most |
+|---|---|
+| todos in a quest | 256: post more as other quests |
+| input files listed across its todos | 1,024, a file two todos list counting twice |
+| output files in its result | 4,096 |
+| one todo's input or output document | 4 MiB: put what is big in a file of its own |
+
+With them a quest's row on its board stays well under the 2 MB a value of a Durable Object's SQLite may hold, and a peon reads a document in memory.
 
 ## The innkeeper: who gets which quest
 
@@ -183,7 +202,7 @@ Each tAIvern has its own innkeeper, which chooses among that tAIvern's quests. B
 3. **Priority.** On one GPU, a two-minute image pass makes everything else wait up to two minutes. Interactive quests (an embedding someone is waiting for) go before batch ones at the next pass.
    - A peon runs one quest at a time (principle 4), so an interactive quest waits for the pass in progress, even when its model could run on the CPU.
    - Later, a small model's quest may run on the CPU beside a GPU quest, within a RAM budget the peon declares (CONTEXT.md, decision 14).
-4. **Batches.** A peon may claim several quests for the same model at once, such as one prompt over many images.
+4. **Batches are quests of many todos.** The innkeeper doesn't group quests: a quest giver that has work for one model posts it as one quest of several todos, which one peon takes whole (CONTEXT.md, decision 54).
 
 ## Models
 
@@ -263,7 +282,8 @@ The form is for someone who knows only where a model is. It starts from what the
 
 **Direct transfer** (CONTEXT.md, decision 34). A quest's inputs and loot go straight between the quest giver and the peon, peer to peer, by default:
 
-- **The introduction.** A quest giver that posts a quest keeps its input files, and follows the quest until it ends with `GET /pools/{pool}/jobs/{id}/events?serve=1`. The server passes signals between that WebSocket and the peon's, for the attempt the peon holds, without reading them. Everyone still connects out.
+- **A quest's JSON is files too.** Each todo's input is a JSON document, which goes as the quest's input files do, by sha256, and each todo the peon ran comes back as an output document with the loot (CONTEXT.md, decision 54). So a quest whose only input is JSON also needs its quest giver online, or a store, and every quest hands loot back.
+- **The introduction.** A quest giver that posts a quest keeps its input files and documents, and follows the quest until it ends with `GET /pools/{pool}/jobs/{id}/events?serve=1`. The server passes signals between that WebSocket and the peon's, for the attempt the peon holds, without reading them. Everyone still connects out.
   - A peon whose signal reaches no serving client hears `clientAway`, and so does the peon holding a quest when the last client serving it goes.
   - A queued quest whose files its store doesn't hold goes to no peon while no client serves it: it waits, and says so (`clientAway`), until its quest giver comes back or its time runs out, when it is cancelled ("A quest's life").
 - **The connection** is WebRTC's data channel and nothing more: ICE, DTLS 1.2 and SCTP, with one channel and no media, built from each runtime's own packages (Keryx's in .NET, werift's in TypeScript, so neither needs native code). The peon offers and the client answers, each with a description in JSON: its ICE user fragment and password, its certificate's fingerprint, and the candidates it gathered. There is no SDP.
@@ -308,7 +328,7 @@ public interface IPlugin
     bool CanRunOn(Machine machine);
     string WhyNotOn(Machine machine) => "…";                  // why it can't, in a few words, where CanRunOn says so
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
-    Task<JobResult> RunAsync(Job job, IJobContext context);   // the job's input and files; the context carries progress, cancellation and a folder for outputs
+    Task<JobResult> RunAsync(Job job, IJobContext context);   // the job's todos, each with its input and files; the context carries progress, cancellation and a folder for outputs
     void Unload();
 }
 ```
@@ -317,16 +337,17 @@ public interface IPlugin
 - **What a model of it is made of,** `Roles`: each file's role (`diffusion`, `vae`), a few plain words on what it is for people adding a model ("The model itself"), whether the plugin needs it, and patterns of file names that recognise it (`*vae*`, `*.safetensors`; `*` for any run of characters, `?` for one, case ignored; a pattern with a `/` is matched against the file's path, one without against its name). A file is taken to play the first role, in the plugin's order, with a pattern that matches it, so narrow patterns come before wide ones. The peon reports them with its plugins, and the dashboard's form guesses each file's role from them (CONTEXT.md, decision 39). The server only checks their shape and passes them on.
 - **The model it loads,** `ModelFiles`, is the model version's files in the cache, each by its role and sha256, with the version's defaults, and a folder of the plugin's own beside the cache, on its drive (`Workspace`), for what the plugin makes of the files while the model is loaded, such as links to them under other names.
 - **A machine it can't run on** is said so in a few words (`WhyNotOn`), which the peon's setup and page show: `trellis-cpp` needs Windows and an NVIDIA GPU.
-- **What it hands back,** `JobResult`, is the kind's output JSON, its output files, and the seed and parameters it used, for the record. The worker uploads the files by hash and adds the plugin, the worker's version, the model's file hashes and the timings.
-- **A failure** is a `PluginException`, final unless it says another try may succeed; any other exception fails the quest for good. When the quest is cancelled, the plugin stops at its next check of the context's cancellation.
+- **What it gets,** `Job`, is the quest's todos (`Todo`: its number, its input read from its document, and its input files in the cache), with the model and the attempt. It runs them as it can: one after another with `Job.RunEachAsync`, which gives each todo a work folder of its own and reports that say which todo they are about, or together, as a batch on the GPU.
+- **What it hands back,** `JobResult`, is a `TodoResult` for each todo, in order: the kind's output JSON, its output files, and the seed and parameters it used; or the todo's error. The worker writes each todo's output document, `{ output, seed, parameters }`, hands it over with the files by hash, and adds to the record the plugin, the worker's version, the model's file hashes, the timings and how the files went.
+- **A failure** of one todo is a final `PluginException`, which `RunEachAsync` makes that todo's error, going on with the next. A `PluginException` that says another try may succeed fails the attempt, every todo with it; any other exception fails the quest for good. When the quest is cancelled, the plugin stops at its next check of the context's cancellation.
 
 - **Its loop:**
   1. Claim a quest.
   2. Make sure the model version's files are in the cache, downloading by hash those it lacks.
   3. If the quest needs a different plugin, unload the model the other plugin holds.
   4. Load the model.
-  5. Run the quest, reporting progress with each heartbeat, and at once when its stage changes.
-  6. Upload the loot and report.
+  5. Run the quest's todos, reporting progress with each heartbeat, and at once when the stage or the todo changes.
+  6. Hand the loot over, each todo's output document and files, and report a result for each todo.
 - **A plugin** is a folder of the worker that implements `IPlugin`, such as `Taiverns.Worker/Plugins/StableDiffusionCpp/`. Plugins are built into the worker, not loaded at run time: there are only a handful, and adding one means a new worker release (CONTEXT.md, decision 21).
   - Each machine turns on the plugins it wants, and keeps them ("The peon's setup", below). A machine with no GPU leaves `stable-diffusion-cpp` off.
   - A plugin's native engine isn't part of the build. The plugin downloads the engine build for the machine's GPU, pinned by its hash. For `stable-diffusion-cpp` that is one release of stable-diffusion.cpp, which the plugin names, with the sha256 of its build for each GPU backend (CONTEXT.md, decision 41); for `onnx`, one release of ONNX Runtime, the same way (CONTEXT.md, decision 52). The command line says which GPU it found, which build it chose and why, how big it is and how the download goes, and the peon's page shows the same and can start the download. A build of one's own can be given instead, at the person's own risk.
@@ -455,18 +476,19 @@ Each plugin is named after its runtime; the kinds it runs say the task.
    - It runs every model family stable-diffusion.cpp supports.
    - It starts from an engine already written and tuned for an 8 GB card (CONTEXT.md, decision 8).
    - **A model's files** are one whole model (`model`), as Stable Diffusion 1.x and SDXL come, or a diffusion model (`diffusion`) with the text encoders its family uses (`clip-l`, `clip-g`, `t5xxl`, or a language model as `text-encoder`, with its `vision` part for models that read the image) and its `vae`. Loading a model makes the engine's context for it, which reads the weights with the first image and keeps them for the rest. A model the engine makes no images with doesn't load.
-   - **A quest's input** is JSON: `prompt`, which it needs; `negativePrompt`, `seed`, `width` and `height` (both or neither), `megapixels`, `steps`, `cfg`, `sampler`, `scheduler`, `strength`, `vaeTiling` and `loras`, which it may give. A setting not given comes from the model version's defaults, then from the engine, which chooses for the model. The defaults may hold the same settings but the prompt, the seed and the LoRAs, a `promptPrefix` for every prompt, and three for the model itself: `rng`, `flashAttention`, and `alpha` for a model that takes an image's transparency as it is. A setting the plugin doesn't know fails the quest as invalid input, so a typo isn't silently ignored.
-   - **`image.edit`** edits the quest's first image, and reads the others as more references: its images are its files but its LoRAs. Without `strength`, the images are references the model reads, as edit models take them; with it, the first image is the one to change, image to image, and `strength` says how much. `image.generate` takes images the same way, as references, but needs none.
-   - **LoRAs** (`loras`), for both kinds: `[{ "file": "<sha256>", "strength": 0.8 }]`, each one of the quest's own files, named by its sha256, and how strongly it applies, from -2 to 2, or 1, as trained, when not given (CONTEXT.md, decision 50).
-     - Being the quest's files, they come as its other inputs do, and the peon keeps them by hash: a LoRA used again isn't fetched again.
-     - They apply to the quest's image alone. The plugin gives them to the engine with the image, never with the loaded model. The engine merges a LoRA into the weights it changes, or applies it as it runs for quantized or offloaded weights, and when the next image asks for other LoRAs or none, it reads those weights again from the model's files: the next quest gets the model as it was loaded, and the model isn't loaded again.
-     - A LoRA that isn't one of the quest's files, a strength outside -2 to 2, or a LoRA named twice fails the quest for good as invalid input; so does a file the engine can't read as a LoRA of the model.
+   - **A quest's todos** each make one image, one after another, on the model loaded.
+   - **A todo's input** is JSON: `prompt`, which it needs; `negativePrompt`, `seed`, `width` and `height` (both or neither), `megapixels`, `steps`, `cfg`, `sampler`, `scheduler`, `strength`, `vaeTiling` and `loras`, which it may give. A setting not given comes from the model version's defaults, then from the engine, which chooses for the model. The defaults may hold the same settings but the prompt, the seed and the LoRAs, a `promptPrefix` for every prompt, and three for the model itself: `rng`, `flashAttention`, and `alpha` for a model that takes an image's transparency as it is. A setting the plugin doesn't know fails the quest as invalid input, so a typo isn't silently ignored.
+   - **`image.edit`** edits the todo's first image, and reads the others as more references: its images are its files but its LoRAs. Without `strength`, the images are references the model reads, as edit models take them; with it, the first image is the one to change, image to image, and `strength` says how much. `image.generate` takes images the same way, as references, but needs none.
+   - **LoRAs** (`loras`), for both kinds: `[{ "file": "<sha256>", "strength": 0.8 }]`, each one of the todo's own files, named by its sha256, and how strongly it applies, from -2 to 2, or 1, as trained, when not given (CONTEXT.md, decision 50).
+     - Being the todo's files, they come as its other inputs do, and the peon keeps them by hash: a LoRA used again isn't fetched again.
+     - They apply to the todo's image alone. The plugin gives them to the engine with the image, never with the loaded model. The engine merges a LoRA into the weights it changes, or applies it as it runs for quantized or offloaded weights, and when the next image asks for other LoRAs or none, it reads those weights again from the model's files: the next quest gets the model as it was loaded, and the model isn't loaded again.
+     - A LoRA that isn't one of the todo's files, a strength outside -2 to 2, or a LoRA named twice fails the todo for good as invalid input; so does a file the engine can't read as a LoRA of the model.
      - A peon whose plugin is older than 0.3.0 refuses `loras` for good, as a setting it doesn't know: a model version meant for quests with LoRAs names 0.3.0 or newer as its plugin's version.
    - **The size** is the one given; otherwise the first image's shape, or a square, at about `megapixels` (1 by default), each side a multiple of 32. Above about 1.2 megapixels the VAE works in tiles unless `vaeTiling` says otherwise.
    - **Images in** may be PNG, JPEG, BMP, GIF, TGA, PSD or HDR, read with StbImageSharp, a managed port of the stb_image that stable-diffusion.cpp's own programs read with (CONTEXT.md, decision 42). Transparent parts go on white, unless the model takes transparency.
-   - **The loot** is one PNG, its pixels exactly as the engine made them, with the engine's own record of how in the PNG's text (the prompt, the seed, every setting), and the output `{ "width", "height" }`. The quest's record keeps the seed and every setting, each LoRA by its sha256 with its strength among them, to make it again.
+   - **The loot** is one PNG for each todo, its pixels exactly as the engine made them, with the engine's own record of how in the PNG's text (the prompt, the seed, every setting), and the output `{ "width", "height" }`. The todo's output document keeps the seed and every setting, each LoRA by its sha256 with its strength among them, to make it again.
    - **Progress** is the engine's stages and sampling steps. When the model turns out to be read from disk at every step, slow, the progress says why, and what helps.
-   - **Failures:** running out of RAM or VRAM fails the attempt as worth another try, on a peon with more; a setting the engine refuses, or a model it can't load, fails it for good. Cancelling the quest stops the engine mid-image.
+   - **Failures:** running out of RAM or VRAM fails the attempt as worth another try, on a peon with more; a setting the engine refuses fails its todo for good, and a model it can't load the quest. Cancelling the quest stops the engine mid-image.
 2. **`onnx`** (`image.matte`): ONNX Runtime in-process, through its .NET API (CONTEXT.md, decision 52).
    - **Its engine** is one release of ONNX Runtime, which the plugin names with the sha256 of each of its builds' archives ("Getting the engine", above):
      - CUDA 12's, on Windows, for an NVIDIA GPU: ONNX Runtime's NuGet package for CUDA, with NVIDIA's own archives of the CUDA runtime, cuBLAS, cuFFT and cuDNN 9 beside it, some 1.5 GB;
@@ -476,20 +498,20 @@ Each plugin is named after its runtime; the kinds it runs say the task.
    - **A model's file** is one ONNX file (`model`). Loading it makes ONNX Runtime's session for it, on the GPU through CUDA or on the CPU, as the build runs, which is kept for the model's quests. A network whose weights are in a file of their own beside it (`.onnx.data`) can't be one yet: the peon's cache names files by sha256, and ONNX Runtime looks for the weights by the name the network gives.
    - **Each kind is a task on the model loaded:** what it hands the network, and what it makes of what comes out. Loading ONNX Runtime and running a session are the plugin's, shared by every kind, so that later kinds on ONNX, such as an image-to-3D model, come as more tasks.
    - **`image.matte`:** how much of each pixel of each picture belongs to its subject, from 0 to 1, by a matting network that takes a square picture and gives a matte of the same square.
-     - **The pictures** are the quest's files, one or more, read as `stable-diffusion-cpp` reads images, their transparency kept. The model is loaded once for all of them.
+     - **The pictures** are each todo's files, one or more, read as `stable-diffusion-cpp` reads images, their transparency kept. The model is loaded once for all of them, the quest's todos one after another.
      - **Each picture** is stretched to the network's square over a fill colour, with Mitchell's cubic filter, as Skia draws an image into a rectangle: its colours are first held premultiplied by their alpha to 8 bits, as Skia holds them, so that the colour a clear pixel's file holds doesn't show. Then it is normalised, each channel less its mean over its deviation, and handed to the network as three planes. The matte is the network's last output of one plane of that square, through a sigmoid when its values aren't already from 0 to 1, shrunk back to the picture's size, each pixel the average of the area it covers.
-     - **Settings:** `mean` and `deviation`, three numbers each, for red, green and blue on a 0-to-1 scale, ImageNet's when not given; `fill`, the colour behind transparent parts, three whole numbers from 0 to 255, mid grey (128) when not given; and `size`, the side of the square, for a network whose input leaves it open, 1024 when not given. The model version's defaults may give all four, and a quest's input the first three, for its pictures. A size that isn't the network's own, or a setting the plugin doesn't know, fails the quest as invalid input.
-     - **The loot** is one matte per picture, in the quest's order: a grey PNG of 8 bits at the picture's size, 0 to 255 for 0 to 1. The output is `{ "mattes": [{ "picture": "<sha256>", "width", "height" }] }`, one for each picture, in the same order. The quest's record keeps the settings used, with the size the network took.
+     - **Settings:** `mean` and `deviation`, three numbers each, for red, green and blue on a 0-to-1 scale, ImageNet's when not given; `fill`, the colour behind transparent parts, three whole numbers from 0 to 255, mid grey (128) when not given; and `size`, the side of the square, for a network whose input leaves it open, 1024 when not given. The model version's defaults may give all four, and a todo's input the first three, for its pictures. A size that isn't the network's own, or a setting the plugin doesn't know, fails the todo as invalid input.
+     - **A todo's loot** is one matte per picture, in the todo's order: a grey PNG of 8 bits at the picture's size, 0 to 255 for 0 to 1. Its output is `{ "mattes": [{ "picture": "<sha256>", "width", "height" }] }`, one for each picture, in the same order. Its output document keeps the settings used, with the size the network took.
      - **What is done with a matte** is the quest giver's: snapping its edge, mending it, cutting the subject out.
-     - **Progress** is the stage `matting`, a step for each picture. Cancelling the quest stops ONNX Runtime mid-picture.
+     - **Progress** is the stage `matting`, a step for each of a todo's pictures. Cancelling the quest stops ONNX Runtime mid-picture.
      - **Failures:** running out of RAM or VRAM fails the attempt as worth another try, on a peon with more; a file ONNX Runtime can't load, or a network that takes no square picture of three channels or gives no matte, fails it for good.
 3. **`trellis-cpp`** (`mesh.generate`): trellis.cpp, a port of TRELLIS.2 to ggml, makes a textured mesh of one picture, through its own server, `trellis-server`, run beside the peon (CONTEXT.md, decision 53).
    - **Its engine** is the release v0.8.1 of trellis.cpp, its build for Windows and CUDA 13, NVIDIA's runtime inside, downloaded, checked and unpacked like any plugin's ("Getting the engine", above). Loading it starts `trellis-server --help`, which proves the executable and its DLLs load. Elsewhere than Windows with an NVIDIA GPU the plugin can't run, and says why.
    - **A model's files** are TRELLIS.2's GGUF files, each under the role of the file the server reads it as: `ss_flow` and `ss_dec` (where the object is), `shape_flow_512` and `shape_dec` (its shape), `tex_flow_512` and `tex_dec` (its textures) and `dinov3` (reading the picture), which it needs; `shape_flow_1024`, for a mesh at 1024 or 1536, `tex_flow_1024`, used at 1024 where the 512 one is missing, and `birefnet`, to cut the subject out of its background, which it may have. A model version says the VRAM it needs as its requirement.
    - **Loading a model** makes a folder of the files under the names the server reads (`ss_flow.gguf`, …) in the plugin's folder beside the cache: a hard link to each file, which takes no room, or a symbolic link to a file on another drive, which Windows makes only with Developer Mode on; a folder of the machine's own files already named so is read as it is. Unloading the model deletes it.
    - **The server** starts with the model's first quest, with the folder, on a free port of the loopback, with `--require-gpu`, and stays up for the next quests while the model is loaded. It reads the weights at every mesh, stage by stage, so between quests it holds little more of the GPU than CUDA's own context, under a GB. Unloading the model ends it, as does loading another plugin's.
-   - **A quest** is one picture, its only file, in any format stb_image reads, sent to the server as it is: the subject cut out, with transparency. Its input is JSON: `seed`, from 0 to 2147483647, random when not given; `resolution`, 512, 1024 or 1536, the mesh's geometry, 512 when not given, made in one pass at 512 and in a second above it, which needs `shape_flow_1024`; and `removeBackground`, false when not given, which has the server cut the subject out with BiRefNet and needs `birefnet`. Without it the picture's own transparency is kept, and a picture without any is cut out by the server as it can: with BiRefNet where the model has it, else by taking out a plain light background. A model version's defaults may give `resolution` and `removeBackground`. A setting the plugin doesn't know fails the quest as invalid input.
-   - **The loot** is one GLB, `mesh.glb`: the mesh with its UVs and PBR textures, in WebP. The output is `{ "triangles", "vertices", "stages": [{ "stage", "seconds" }] }`, the time of each stage the server went through, and of starting it, where the quest did. The record keeps the seed, the resolution and `removeBackground`, to make it again: made again, a quest gives the same model, through to its full mesh, but trellis.cpp simplifies that mesh on the GPU in a way that varies a little from run to run, so the loot's triangles vary a little too.
+   - **A todo** is one picture, its only file, in any format stb_image reads, sent to the server as it is: the subject cut out, with transparency. A quest's todos make their meshes one after another. A todo's input is JSON: `seed`, from 0 to 2147483647, random when not given; `resolution`, 512, 1024 or 1536, the mesh's geometry, 512 when not given, made in one pass at 512 and in a second above it, which needs `shape_flow_1024`; and `removeBackground`, false when not given, which has the server cut the subject out with BiRefNet and needs `birefnet`. Without it the picture's own transparency is kept, and a picture without any is cut out by the server as it can: with BiRefNet where the model has it, else by taking out a plain light background. A model version's defaults may give `resolution` and `removeBackground`. A setting the plugin doesn't know fails the quest as invalid input.
+   - **A todo's loot** is one GLB, `mesh.glb`: the mesh with its UVs and PBR textures, in WebP. Its output is `{ "triangles", "vertices", "stages": [{ "stage", "seconds" }] }`, the time of each stage the server went through, and of starting it, where the todo did. Its output document keeps the seed, the resolution and `removeBackground`, to make it again: made again, a todo gives the same model, through to its full mesh, but trellis.cpp simplifies that mesh on the GPU in a way that varies a little from run to run, so the loot's triangles vary a little too.
    - **Progress** is the server's stages as it prints them (`[4/7] shape SLAT flow`), each with its place among them as its message, and in the stages that run a flow, the flow's steps (`6/12`).
    - **Failures:** running out of GPU memory or RAM, as the server's answer or its last lines say, fails the attempt as worth another try, on a peon with more; a server that crashed otherwise fails it as worth one more try, and for good the second time (the rule of two crashes); a mesh the server refused, such as of a picture with nothing in it, fails it for good. Cancelling the quest ends the server, which can't be told to stop a mesh.
 4. **An embedding plugin** (`image.embed`) for an image-embedding model, named after its runtime once that is chosen. Which model and which runtime are an open question.
@@ -529,15 +551,15 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | | `GET /pools/{pool}/keys`: the tAIvern's quest givers and peons, by name |
 | | `GET /pools/{pool}/board`: the board at a glance: counts, every peon and what it is doing, the quests in progress, the queue in line order with why each quest waits, and the latest to end |
 | | `GET /pools/{pool}/jobs?state=…&before=…`: the tAIvern's quests, newest first, a page at a time; `GET /pools/{pool}/jobs/{id}`: any of them; `POST /pools/{pool}/jobs/{id}/cancel`: their own |
-| quest givers | `POST /pools/{pool}/jobs`, `GET /pools/{pool}/jobs/{id}`, `POST /pools/{pool}/jobs/{id}/cancel` |
+| quest givers | `POST /pools/{pool}/jobs` (a quest of its todos, each input a document by hash, within the limits: "What a quest holds"), `GET /pools/{pool}/jobs/{id}`, `POST /pools/{pool}/jobs/{id}/cancel` |
 | | `GET /pools/{pool}/jobs?state=…&before=…`: their own account's quests, newest first, a page at a time, so that a quest giver that started again finds those it left |
 | | `GET /pools/{pool}/jobs/{id}/events`: a WebSocket that carries progress, then the end, after which the quest giver closes it (the server closes it a few seconds later if the quest giver hasn't: CONTEXT.md, decision 18); with `?serve=1`, for a quest giver's own quests, it also carries the signals between the quest giver and the peon holding the quest, for direct transfer ("Files") |
 | | `HEAD /pools/{pool}/files/{sha256}`, `POST /pools/{pool}/files` (an upload plan, of presigned links), `GET /pools/{pool}/files/{sha256}` (with a Range, or a redirect): the tAIvern's store, for a tAIvern that has one |
 | the owner, and the owner's quest givers | `/pools/{pool}/models`: add model versions, and point a name at one ("Adding a model"); any key of the tAIvern reads them |
 | a peon's machine, with no key yet | `POST /join-links/use`: trade a join link's code for a key; `POST /pairings`: ask for a pairing, then `GET /pairings/{id}` with the pairing's secret until it is approved or expires. These, setting the server up and signing in, are the only calls that need no key |
 | anyone, with no key | `GET /setup`: whether the server waits for its first admin; `POST /setup`, while it waits: whoever sends it first is that admin, and gets their first account key, their password; `POST /sign-in`: a user's email and password, answered with who they are |
-| peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory), hears of cancels, and exchanges signals with the quest giver of the quest it holds (`signal`, and `clientAway` when no quest giver serves it) |
-| | `POST /pools/{pool}/jobs/{id}/done`, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
+| peons | `GET /pools/{pool}/workers/connect`: a WebSocket the peon keeps open to each tAIvern it serves. Over it the peon registers (the protocol it speaks, 2, which the server must speak too; plugins, with their kinds and the roles of their models' files; the machine), says when it is free or busy, is offered jobs, sends heartbeats (progress, a preview's hash, loaded models, free memory), hears of cancels, and exchanges signals with the quest giver of the quest it holds (`signal`, and `clientAway` when no quest giver serves it) |
+| | `POST /pools/{pool}/jobs/{id}/done`, with a result for each todo, `POST /pools/{pool}/jobs/{id}/failed`, repeated until accepted |
 | | `GET /pools/{pool}/queue`, also with an account key: what the tAIvern's queued quests need and why each waits (kind, model version, requirements, priority), never their input or who posted them, for the peon's setup (CONTEXT.md, decision 48) |
 | admins | users and their keys: `/accounts`; a user's name and email, which the user changes too: `PATCH /accounts/{id}`; a user's role: `PUT /accounts/{id}/role`; deleting users and restoring them (`DELETE /accounts/{id}`, `POST /accounts/{id}/restore`); and everything an owner can, in every tAIvern, opening one for another user too |
 
@@ -547,7 +569,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - Each of a user's quest givers has its own key, which posts to one tAIvern: its own owner's, or another's that lets it in. The project gets it as a connection string, with the server and the tAIvern ("The clients").
   - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed. The key reaches the peon's machine through a join link or pairing, not by being copied there ("The peon", "Getting its key").
   - A user manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns and lets peons and quest givers in, reads their boards and cancels the user's own quests, but neither posts quests nor runs them. It is also the user's password: they sign in with their email and any of their account keys, and make a new one to change it.
-  - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot (principle 7). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
+  - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot where the tAIvern's store holds them (principle 7; CONTEXT.md, decision 54). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
   - Each user has a role, user or admin (CONTEXT.md, decision 45). An admin is a user like any other, who owns tAIverns, keys and peons, and whose own account key also does what an admin does: makes users and sets their roles, and does everything an owner can, in every tAIvern. Their quest givers' and peons' keys stay a user's.
   - The first admin is whoever sets a new server up (`POST /setup`), which is open while no admin can sign in: none who isn't deleted, with an email and an account key not revoked. The server refuses whatever would leave none (making the last such admin a user, deleting them, or revoking their last account key), so that nobody else can set it up again. The server has no key of its own.
   - Every key belongs to an account from the start, even while private, so going public needs no change to accounts or keys.
@@ -563,7 +585,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - its peons: what each is doing, its machine's memory, the model version it has loaded and those in its cache, how full the cache is, what it can run (with each plugin's version), and how its quests went and how long they took;
   - its models: each name and the version it points at, with its plugin, kinds, needs, licence and source, its files and where they come from, and which peons have it loaded or cached; the older versions, which the owner can point the name back at; and, for the owner, a form to add a model or a version ("Adding a model");
   - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
-  - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
+  - a quest: its todos, each with its input and loot (pictures shown), read from the tAIvern's store where it holds them, and their hashes where it doesn't; its progress, with the todo the peon is on; and each attempt with its record;
   - the user's keys, made and revoked there, with a new key's secret shown once, and their own account, whose name and email they change and which they can delete there; a tAIvern's owner also makes its quest givers' keys on its page. A new quest giver key is shown as its connection string, the dashboard's origin, the tAIvern and the key in one value, with one button to copy it and the environment variable to set it as (`TAIVERNS_URL`, "The clients");
   - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it. Both say first how to get the peon, every way it is published side by side: the file to download, for the system the browser runs on where it can tell, with the others to choose instead; the .NET tool, installed; the .NET tool run by `dnx`, with nothing installed; or the Docker image, for an NVIDIA GPU or, on Linux, an AMD or Intel one. The commands then follow that choice: the file from the Downloads folder, `taiverns`, `dnx Taiverns.Worker -- …`, or `docker run …` with the GPU, the volume, the page's port and the machine's name, a server on the machine's localhost being `host.docker.internal` there ("The peon in Docker");
   - for admins, the users with their emails and roles, each user made with an email, a role and a first account key, their password, shown once; their name, email and role changed there, and they are deleted and restored there, with the tAIverns a deletion closes named before it is confirmed; every other tAIvern, after their own; and, opening a tAIvern, another user to own it in their place;
@@ -577,7 +599,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 
 ## The clients
 
-The clients are `Taiverns.Client` (NuGet) and `@taiverns/client` (npm). Their core is untyped: a kind, JSON and files (`taiverns.PostAsync("image.edit", input, files: [photo])`, built in step 1a). Typed jobs go on top, from a kind's package of contracts:
+The clients are `Taiverns.Client` (NuGet) and `@taiverns/client` (npm). Their core is untyped: a kind, JSON and files (`taiverns.PostAsync("image.edit", input, files: [photo])`, built in step 1a). Typed jobs go on top, from a kind's package of contracts. A quest of one todo is posted and read in one call each:
 
 ```csharp
 var taiverns = new TaivernsClient(); // the connection string in TAIVERNS_URL
@@ -594,6 +616,18 @@ for await (const progress of job.progress()) console.log(progress);
 const result = await job.result<ImageEditResult>();
 ```
 
+**A quest of several todos** goes to one peon, which runs them all (CONTEXT.md, decision 54): `PostTodosAsync` and `postTodos` take a todo for each piece of work, its input and its files, and `ResultsAsync` and `results` give back each todo's, in order: its output, with the seed and settings it ran with, and its output files; or its error, the others going on. `ResultAsync` and `result` read a quest of one todo, and throw for a quest of several.
+
+```ts
+const job = await taiverns.postTodos("image.generate", prompts.map((prompt) => ({ input: { prompt } })), { model: "my-image-model" });
+for (const todo of await job.results<GeneratedImage>()) {
+    if (todo.error !== null) console.log(`not made: ${todo.error.message}`);
+    else await taiverns.download(todo.files[0], `${todo.seed}.png`);
+}
+```
+
+A quest's limits ("What a quest holds") are the clients' too, as constants (`JobLimits`; `maxTodos`, `maxJobFiles`, `maxJsonBytes`), so that a quest giver splits its work before the server refuses it.
+
 **A quest giver connects with one value,** its connection string (CONTEXT.md, decision 47): a URL with the key as its user, `https://<key>@taiverns.example/pools/<pool>`, which names the server, the tAIvern and the key at once. The dashboard shows it whole when it makes a quest giver key, and a project keeps it in one environment variable, `TAIVERNS_URL`, which `new TaivernsClient()` reads in both clients; `new TaivernsClient(connectionString)` takes it given, and the server, the pool and the key can still be given apart.
 
 - **Strict, and read the same way by both:** `http` or `https`; a key and a pool of the characters a URL needs no escaping for (letters, digits, `-`, `.`, `_`, `~`); a host name, an IPv4 address or an IPv6 one in brackets, with a port if it isn't the scheme's own; and the path `/pools/<pool>`, nothing after it but a slash. No password, no query, no fragment, no percent-escapes. Spaces, tabs and line ends around it are dropped. The server is its origin, the host in lower case and a default port left out. Each language checks it with the same pattern rather than its own URL parser, which would differ from the other's at the edges.
@@ -602,11 +636,11 @@ const result = await job.result<ImageEditResult>();
 
 What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taiverns.Kinds.Image`, and an npm twin once a Node project needs one), and nothing in the server.
 
-**A quest's files go directly** between the client and the peon ("Files"). Posting a quest hashes its input files and keeps them; the client then follows the quest with `?serve=1` until it ends, answers the peon's offer, hands over the inputs and takes the loot into its loot folder (`LootFolder`, `lootFolder`; a folder under the system's temporary one by default), from which `DownloadAsync` and `readFile` give it. So a quest giver keeps its client, and its input files, until its quests end; disposing or closing the client stops serving them. A file uploaded to the tAIvern's store beforehand (`UploadAsync` and `PostUploadedAsync`; `upload` and `postUploaded`) needs no serving.
+**A quest's files go directly** between the client and the peon ("Files"), and so does each todo's input and output, as a JSON document. Posting a quest hashes its input files, writes each todo's input as a document and hashes it, and keeps them all; the client then follows the quest with `?serve=1` until it ends, answers the peon's offer, hands over the inputs and takes the loot into its loot folder (`LootFolder`, `lootFolder`; a folder under the system's temporary one by default), from which `DownloadAsync` and `readFile` give it, and from which reading a quest's result reads each todo's output document. So a quest giver keeps its client, and its input files, until its quests end; disposing or closing the client stops serving them. A file uploaded to the tAIvern's store beforehand (`UploadAsync` and `PostUploadedAsync`; `upload` and `postUploaded`, which upload the todo's input document too) needs no serving.
 
 **A quest giver that starts again finds what it left.** `ListAsync` and `list` go through its account's quests, newest first, a page at a time, in the states given (`JobStates.Open` and `openStates`: queued, leased and running); `FindAsync` and `find` follow one again, and `CancelAsync` and `cancel` end it. A client that started again no longer has the files it served, so a quest that still waits for them is one to cancel and post again. A quest left waiting for a quest giver that never comes back is cancelled after its `ClientAwaySeconds` (`clientAwaySeconds`), or else the tAIvern's time ("A quest's life"); the job's `Error` says why, and so does the `JobFailedException` (`JobFailedError`) that waiting for its result throws.
 
-`Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. Direct transfer, built on Keryx's ICE, DTLS and SCTP, needs .NET 10: on .NET Standard 2.0 the client uploads a quest's files to the tAIvern's store instead, so its quests with files need a tAIvern with a store. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
+`Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. Direct transfer, built on Keryx's ICE, DTLS and SCTP, needs .NET 10: on .NET Standard 2.0 the client uploads a quest's files and input documents to the tAIvern's store instead, so its quests with an input or files need a tAIvern with a store. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
 
 `@taiverns/client` mirrors `Taiverns.Client`, in TypeScript's ways: promises and async iterators, an `AbortSignal` where .NET takes a `CancellationToken`, and a file given as a path, a `Blob` or bytes. It runs on Node 26 and newer, the Node the whole repository runs on, with nothing but Node's own `fetch`, `WebSocket` and streams, and no dependencies (CONTEXT.md, decision 40). Direct transfer uses werift's ICE, DTLS and SCTP, pure TypeScript, which the build bundles in with the notices of their licences (`dist/THIRD-PARTY-NOTICES.md`). A file on disk is hashed and sent a slice at a time, so that a model of tens of GB is never held in memory. It is a package for Node, not for browsers: a browser's `WebSocket` can't send the key as a header, and files on disk are read through Node's modules. It is ESM and CommonJS, each with its types; its build bundles the wire types from `server/shared` into them.
 
@@ -783,7 +817,7 @@ What the maintainer sets up, outside the repository:
    - A project that runs its own engine today posts quests instead.
    - A second kind (embeddings) gets its plugin.
    - Two projects run at once on one GPU.
-7. **More peons.** Choosing by loaded model, batch claims, a second machine.
+7. **More peons.** Choosing by loaded model, a second machine. Batches are quests of many todos (CONTEXT.md, decision 54), not claims of several quests.
 8. **Signing in, beyond an email and an account key** (open questions).
 9. **Friends.** Friends' peons and projects join our tAIvern; gold and XP.
 10. **Public tAIverns**, once checking results and filtering content exist.
@@ -794,7 +828,7 @@ What the maintainer sets up, outside the repository:
 - **How generic the kinds are.** How much of a project's pipeline stays with the quest giver, and how much a plugin does: checks on results, trying again with another seed, post-processing.
 - **Gold and XP across tAIverns.** Whether a user's gold and XP count across all tAIverns or in each one. Proposed: XP follows the user everywhere but is earned only for checked work, which means public tAIverns; gold is kept per tAIvern, so gold earned among friends can't buy priority among strangers. Also whether guilds are still needed, now that a team can open a tAIvern of its own.
 - **Signing in, beyond an email and an account key.** Users sign in with their email and one of their account keys as the password (CONTEXT.md, decision 45). What comes next, before invited friends and later strangers have accounts, is open: passwords users choose (kept with a slow hash, with sessions), passkeys, an identity provider, or Cloudflare Access in front of the dashboard. The dashboard asks one module (`session.ts`) for its credentials, so another way in replaces only that.
-- **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. A peon already sees what the waiting quests need, but not their inputs (CONTEXT.md, decision 48). To settle with step 3, and again before public tAIverns open.
+- **What others in a tAIvern see of its board.** Its owner sees every quest, with its input and loot where its store holds them. What a quest giver or a peon from another user's account may see: other quest givers' quests, their inputs and loot, the other peons. A peon already sees what the waiting quests need, but not their inputs (CONTEXT.md, decision 48). To settle with step 3, and again before public tAIverns open.
 - **Which tAIverns a peon serves.** A peon started from a join link or by pairing keeps, with its key, the tAIverns it was given then. Whether it learns from the server which tAIverns its key has joined, so that `--pool` goes and a tAIvern it joins later needs no new command, is to be settled with step 3.
 - **Erasing a user for good.** Deleting a user only marks them, so that an admin can restore them (CONTEXT.md, decision 44). Whether and how a user is erased for good (their account, their keys, and their quests and models in the tAIverns' records), as a privacy law may ask once strangers have accounts, is to be settled before public tAIverns open.
 - **Why a quest waits for a model to be fetched.** A quest whose model no peon may download by itself says it waits as for a busy peon (CONTEXT.md, decision 48): a reason of its own would make the .NET clients before 0.3 throw on reading the quest. The clients now read a reason they don't know (`Other` in .NET; the npm client passes it on as it is), so a reason such as `modelNotFetched` can come once the projects use them.

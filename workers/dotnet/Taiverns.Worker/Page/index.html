@@ -399,7 +399,9 @@ function questCard(state) {
         const progress = job.progress;
         const fraction = progress.step !== null && progress.steps ? progress.step / progress.steps : null;
         const count = progress.step === null ? "" : progress.steps === null ? `step ${progress.step}` : `step ${progress.step} of ${progress.steps}`;
-        detail.push(meter(progress.stage ?? "Working", count, fraction, "active"));
+        // A quest of several todos says which one the peon is on.
+        const todo = progress.todos > 1 && progress.todo !== null ? `todo ${progress.todo} of ${progress.todos}: ` : "";
+        detail.push(meter(`${todo}${progress.stage ?? "Working"}`, count, fraction, "active"));
         if (progress.message) detail.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, progress.message));
     } else if (job.phase === "running") {
         detail.push(meter("Working", "", null, "active"));

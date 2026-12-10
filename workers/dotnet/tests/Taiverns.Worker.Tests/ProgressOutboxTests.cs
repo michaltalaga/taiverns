@@ -50,6 +50,21 @@ public sealed class ProgressOutboxTests
     }
 
     [Fact]
+    public void The_same_stage_of_the_next_todo_is_another_stage_sent_at_once_with_the_last_of_the_todo_before()
+    {
+        var outbox = new ProgressOutbox();
+        var first = At("sampling", 4) with { Todo = 1, Todos = 2 };
+        var next = At("sampling", 1) with { Todo = 2, Todos = 2 };
+
+        outbox.Report(At("sampling", 1) with { Todo = 1, Todos = 2 });
+        outbox.Report(first);
+        var sentAtOnce = outbox.Report(next);
+
+        Assert.True(sentAtOnce);
+        Assert.Equal([first, next], outbox.Take());
+    }
+
+    [Fact]
     public void A_stage_the_plugin_comes_back_to_is_sent_again_in_its_place()
     {
         var outbox = new ProgressOutbox();

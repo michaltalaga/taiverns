@@ -43,6 +43,12 @@ async function upload(poolId, key, bytes) {
     return sha256;
 }
 
+/** Uploads a JSON document, a todo's input or output, and gives it as the board names it: by sha256 and size. */
+async function uploadDocument(poolId, key, value) {
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    return { sha256: await upload(poolId, key, bytes), size: bytes.length };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Pictures, drawn here so that the loot has something to show: a PNG from a function of each pixel.
 
@@ -129,7 +135,7 @@ class Peon {
             clearInterval(this.heartbeats);
             setTimeout(() => void this.reconnect(), 1000);
         });
-        this.send({ type: "register", ...this.registration, loadedFiles: this.loadedFiles });
+        this.send({ type: "register", protocol: 2, ...this.registration, loadedFiles: this.loadedFiles });
         await this.expect("registered");
         this.heartbeats = setInterval(() => this.heartbeat(), 10_000);
     }
@@ -183,21 +189,27 @@ class Peon {
         await this.expect("busyAck");
     }
 
-    /** Works through a quest in steps, then hands in a painting as its loot. */
+    /** Works through each of a quest's todos in steps, then hands in a painting for each as its loot. */
     async run(steps, stepMs, stage = "denoise") {
         const job = this.job;
+        const todos = job.todos.length;
         this.loadedFiles = job.model?.files.map((file) => file.sha256) ?? [];
-        this.heartbeat({ stage: "load", step: null, steps: null, message: `loading ${job.model?.name ?? "the plugin"}`, preview: null });
+        this.heartbeat({ stage: "load", step: null, steps: null, message: `loading ${job.model?.name ?? "the plugin"}`, preview: null, todo: null, todos });
         await sleep(stepMs);
-        for (let step = 1; step <= steps; step++) {
-            this.heartbeat({ stage, step, steps, message: null, preview: null });
-            await sleep(stepMs);
-        }
-        const seed = 1000 + Math.floor(Math.random() * 9000);
-        const record = { plugin: "stable-diffusion-cpp", pluginVersion: "1.0.0", workerVersion: "0.1.0", model: job.model === null ? null : { id: `${job.model.name}@${job.model.version}`, files: job.model.files.map((file) => file.sha256) }, seed, parameters: { steps, cfg: 4.5, sampler: "euler", width: 256, height: 192 }, timings: { load: stepMs, run: steps * stepMs } };
+        const results = [];
         try {
-            const loot = await upload(this.poolId, this.key, painting(seed));
-            await call("POST", `/pools/${this.poolId}/jobs/${job.id}/done`, this.key, { attempt: job.attempt, result: { output: { width: 256, height: 192, seed }, files: [loot] }, record });
+            for (let todo = 1; todo <= todos; todo++) {
+                for (let step = 1; step <= steps; step++) {
+                    this.heartbeat({ stage, step, steps, message: null, preview: null, todo, todos });
+                    await sleep(stepMs);
+                }
+                const seed = 1000 + Math.floor(Math.random() * 9000);
+                const loot = await upload(this.poolId, this.key, painting(seed));
+                const output = await uploadDocument(this.poolId, this.key, { output: { width: 256, height: 192 }, seed, parameters: { steps, cfg: 4.5, sampler: "euler", width: 256, height: 192 } });
+                results.push({ output, files: [loot], error: null });
+            }
+            const record = { plugin: "stable-diffusion-cpp", pluginVersion: "1.0.0", workerVersion: "0.1.0", model: job.model === null ? null : { id: `${job.model.name}@${job.model.version}`, files: job.model.files.map((file) => file.sha256) }, timings: { load: stepMs, run: todos * steps * stepMs } };
+            await call("POST", `/pools/${this.poolId}/jobs/${job.id}/done`, this.key, { attempt: job.attempt, result: { todos: results }, record });
         } catch (error) {
             console.error(`${this.name}: ${error.message}`);
         }
@@ -207,7 +219,7 @@ class Peon {
     async fail(message) {
         const job = this.job;
         await sleep(800);
-        await call("POST", `/pools/${this.poolId}/jobs/${job.id}/failed`, this.key, { attempt: job.attempt, error: { code: "badInput", message, retryable: false }, record: { plugin: "stable-diffusion-cpp", pluginVersion: "1.0.0", workerVersion: "0.1.0", model: null, seed: null, parameters: {}, timings: { read: 40 } } });
+        await call("POST", `/pools/${this.poolId}/jobs/${job.id}/failed`, this.key, { attempt: job.attempt, error: { code: "badInput", message, retryable: false }, record: { plugin: "stable-diffusion-cpp", pluginVersion: "1.0.0", workerVersion: "0.1.0", model: null, timings: { read: 40 } } });
         this.job = null;
     }
 }
@@ -263,8 +275,10 @@ const rig = new Peon("bram-rig", lab.id, rigKey.secret, { workerVersion: "0.1.0"
 
 const input = await upload(lab.id, photoApp.secret, photo());
 const post = (giver, job) => call("POST", `/pools/${lab.id}/jobs`, giver.secret, job);
-const edit = (prompt, extra = {}) => post(photoApp, { kind: "image.edit", model: "my-edit-model", input: { prompt, strength: 0.6 }, files: [input], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
-const generate = (prompt, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", input: { prompt, width: 256, height: 192 }, ...extra });
+// A todo's input is a JSON document, which goes to the lab's store like any file: the board keeps its hash.
+const todo = async (giver, value, files = []) => ({ input: await uploadDocument(lab.id, giver.secret, value), files });
+const edit = async (prompt, extra = {}, strength = 0.6) => post(photoApp, { kind: "image.edit", model: "my-edit-model", todos: [await todo(photoApp, { prompt, strength }, [input])], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
+const generate = async (prompts, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", todos: await Promise.all([prompts].flat().map((prompt) => todo(photoApp, { prompt, width: 256, height: 192 }))), ...extra });
 
 console.log("Finished quests…");
 await desktop.connect();
@@ -273,7 +287,7 @@ for (const prompt of ["turn it into a watercolour", "make it autumn", "add a lig
     await desktop.take();
     await desktop.run(4, 400);
 }
-await edit("a picture it can't read", { input: { prompt: "use the attached picture", strength: 2 } });
+await edit("use the attached picture", {}, 2);
 await desktop.take();
 await desktop.fail("strength must be between 0 and 1, not 2.");
 const cancelled = await generate("a castle at night");
@@ -288,8 +302,8 @@ await edit("turn it into an oil painting", { priority: { class: "interactive", v
 await desktop.take();
 const working = desktop.run(40, 1500);
 await generate("a harbour at dawn");
-await generate("a market in the rain", { priority: { class: "batch", value: 5 } });
-await post(notesSearch, { kind: "mesh.generate", model: "my-3d-model", input: { image: input } });
+await generate(["a market in spring", "a market in summer", "a market in autumn", "a market in winter"], { priority: { class: "batch", value: 5 } });
+await post(notesSearch, { kind: "mesh.generate", model: "my-3d-model", todos: [{ input: null, files: [input] }] });
 await edit("print it as a poster", { requirements: { gpu: ["cuda"], vramGb: 24 } });
 await generate("a lantern-lit street");
 

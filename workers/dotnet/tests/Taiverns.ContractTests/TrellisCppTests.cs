@@ -69,8 +69,8 @@ public sealed class TrellisCppTests(Server server)
         Assert.NotEmpty(result.Output["stages"]!.AsArray());
         var record = Assert.Single(job.Job.Attempts).Record!;
         Assert.Equal(run.Model.Files.Select(file => file.Sha256), record.Model!.Files);
-        Assert.Equal(seed, record.Seed);
-        Assert.Equal(MeshRequest.DefaultResolution, record.Parameters!["resolution"]!.GetValue<int>());
+        Assert.Equal(seed, result.Seed);
+        Assert.Equal(MeshRequest.DefaultResolution, result.Parameters!["resolution"]!.GetValue<int>());
         Assert.Contains(progress, now => now is { Steps: > 0 });
     }
 

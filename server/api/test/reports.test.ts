@@ -2,21 +2,21 @@
 
 import type { ErrorResponse, Job } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { callJson, done, expectJson, getJob, newKey, newUser, postJob, record, TestWorker, useManualClock } from "./helpers";
+import { callJson, document, done, expectJson, getJob, handedOver, newKey, newUser, postJob, record, TestWorker, useManualClock } from "./helpers";
 
 describe("reports and cancels", () => {
     it("accepts the same done again, and keeps the first result", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const output = "first";
-        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: "once" });
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         const offer = (await worker.ready())!;
 
-        const first = await done(user.pool.id, user.worker.secret, offer, output);
-        const again = await done(user.pool.id, user.worker.secret, offer, output);
+        const results = [{ output: await document("first"), files: [], error: null }];
+        const first = await done(user.pool.id, user.worker.secret, offer, results, handedOver);
+        const again = await done(user.pool.id, user.worker.secret, offer, [{ output: await document("second"), files: [], error: null }], handedOver);
         expect(again).toEqual(first);
-        expect((await getJob(user.pool.id, user.client.secret, posted.id)).result).toEqual({ output, files: [] });
+        expect((await getJob(user.pool.id, user.client.secret, posted.id)).result).toEqual({ todos: results });
         worker.close();
     });
 
@@ -69,7 +69,7 @@ describe("reports and cancels", () => {
         expect(cancelled.attempts[0]!.outcome).toBe("cancelled");
         expect(await worker.expect("cancel")).toEqual({ type: "cancel", jobId: posted.id, attempt: 1, reason: "cancelled" });
 
-        const late = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs/${posted.id}/done`, user.worker.secret, { attempt: 1, result: { output: "too late", files: [] }, record });
+        const late = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs/${posted.id}/done`, user.worker.secret, { attempt: 1, result: { todos: [{ output: null, files: [], error: null }] }, record });
         expect(late.status).toBe(409);
         expect(late.body.error.code).toBe("notLeased");
         expect(await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${posted.id}/cancel`, user.client.secret)).toEqual(cancelled);
@@ -99,10 +99,10 @@ describe("reports and cancels", () => {
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         await worker.ready();
 
-        const refused = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs/${posted.id}/done`, other.secret, { attempt: 1, result: { output: null, files: [] }, record });
+        const refused = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs/${posted.id}/done`, other.secret, { attempt: 1, result: { todos: [{ output: null, files: [], error: null }] }, record });
         expect(refused.status).toBe(409);
         expect(refused.body.error.code).toBe("notLeased");
-        const wrongAttempt = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs/${posted.id}/done`, user.worker.secret, { attempt: 2, result: { output: null, files: [] }, record });
+        const wrongAttempt = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs/${posted.id}/done`, user.worker.secret, { attempt: 2, result: { todos: [{ output: null, files: [], error: null }] }, record });
         expect(wrongAttempt.status).toBe(409);
         expect((await getJob(user.pool.id, user.client.secret, posted.id)).state).toBe("leased");
         worker.close();

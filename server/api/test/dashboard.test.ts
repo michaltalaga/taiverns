@@ -2,7 +2,7 @@
 
 import type { BoardView, ErrorResponse, Job, JobPage, Key, Me, Member } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addMember, addModel, adminKey, call, callJson, done, expectJson, filesOf, getJob, machine, newUser, postJob, sha256Of, TestWorker, useManualClock } from "./helpers";
+import { addMember, addModel, adminKey, call, callJson, document, done, expectJson, filesOf, getJob, machine, newUser, postJob, progressOf, sha256Of, TestWorker, useManualClock } from "./helpers";
 
 const board = (poolId: string, key: string) => expectJson<BoardView>(200, "GET", `/pools/${poolId}/board`, key);
 
@@ -79,7 +79,7 @@ describe("the dashboard's reads", () => {
         expect([leased?.id, leased?.activity, leased?.job?.id, leased?.job?.state, leased?.loadedModel]).toEqual([user.worker.id, "working", posted.id, "leased", ref(model)]);
         expect([leased?.modelsOnDisk, leased?.filesOnDisk, leased?.cache]).toEqual([[ref(model), ref(other)], 3, cache]);
 
-        const progress = { stage: "run", step: 2, steps: 4, message: "halfway", preview: null };
+        const progress = progressOf({ stage: "run", step: 2, steps: 4, message: "halfway" });
         await worker.heartbeat({ id: offer.id, attempt: 1, progress });
         view = await board(user.pool.id, user.key.secret);
         expect([view.workers[0]?.job?.state, view.workers[0]?.job?.progress]).toEqual(["running", progress]);
@@ -114,9 +114,9 @@ describe("the dashboard's reads", () => {
     it("lists the pool's jobs newest first, a page at a time, by state", async () => {
         const user = await newUser();
         const jobs = `/pools/${user.pool.id}/jobs`;
-        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: 1 });
-        const second = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: 2 });
-        const third = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: 3 });
+        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const second = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const third = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         await expectJson<Job>(200, "POST", `${jobs}/${second.id}/cancel`, user.client.secret);
 
         const page = await expectJson<JobPage>(200, "GET", `${jobs}?limit=2`, user.key.secret);
@@ -136,11 +136,11 @@ describe("the dashboard's reads", () => {
         const stranger = await newUser("a stranger");
         await addMember(owner, owner.pool.id, fellow);
         const fellowClient = await expectJson<{ secret: string }>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: owner.pool.id });
-        const input = "the fellow's";
-        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo", input });
+        const todos = [{ input: await document("the fellow's"), files: [] }];
+        const posted = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo", todos });
         const jobs = `/pools/${owner.pool.id}/jobs`;
 
-        expect((await getJob(owner.pool.id, owner.key.secret, posted.id)).input).toBe(input);
+        expect((await getJob(owner.pool.id, owner.key.secret, posted.id)).todos).toEqual(todos);
         expect((await callJson<ErrorResponse>("POST", `${jobs}/${posted.id}/cancel`, owner.key.secret)).body.error.code).toBe("forbidden");
         expect((await expectJson<Job>(200, "POST", `${jobs}/${posted.id}/cancel`, fellow.key.secret)).state).toBe("cancelled");
 

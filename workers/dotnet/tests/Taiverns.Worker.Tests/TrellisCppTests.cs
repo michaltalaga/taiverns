@@ -272,7 +272,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         return file;
     }
 
-    private static Job MeshJob(ModelFiles model, JsonNode? input, IReadOnlyList<FileInfo> files, int attempt = 1) => new("job-1", TrellisCppPlugin.Generate, input, files, model, attempt, null);
+    private static Job MeshJob(ModelFiles model, JsonNode? input, IReadOnlyList<FileInfo> files, int attempt = 1) => OneTodo.Job("job-1", TrellisCppPlugin.Generate, input, files, model, attempt, null);
 
     [Fact]
     public void The_plugin_runs_mesh_jobs_and_names_each_role_once_after_a_file_the_server_reads()
@@ -323,7 +323,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         var model = RequiredModel();
         await plugin.LoadAsync(model, CancellationToken.None);
 
-        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext());
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync();
 
         var start = Assert.Single(servers).Start;
         Assert.Same(engine, start.Engine);
@@ -368,8 +368,8 @@ public sealed class TrellisCppPluginTests : IDisposable
         var (seed, resolution) = (42, MeshRequest.Resolutions[^1]);
         var picture = Picture();
 
-        await plugin.RunAsync(MeshJob(model, new JsonObject { ["seed"] = seed, ["resolution"] = resolution, ["removeBackground"] = true }, [picture]), NewContext());
-        var unseeded = await plugin.RunAsync(MeshJob(model, null, [picture]), NewContext());
+        await plugin.RunAsync(MeshJob(model, new JsonObject { ["seed"] = seed, ["resolution"] = resolution, ["removeBackground"] = true }, [picture]), NewContext()).OnlyAsync();
+        var unseeded = await plugin.RunAsync(MeshJob(model, null, [picture]), NewContext()).OnlyAsync();
 
         var server = Assert.Single(servers);
         Assert.Equal([(seed, resolution, true), (unseeded.Seed!.Value, MeshRequest.DefaultResolution, false)], server.Asks.Select(ask => (ask.Seed, ask.Resolution, ask.RemoveBackground)));
@@ -394,10 +394,10 @@ public sealed class TrellisCppPluginTests : IDisposable
         };
         var context = NewContext();
 
-        var result = await plugin.RunAsync(MeshJob(model, null, [Picture()]), context);
+        var result = await plugin.RunAsync(MeshJob(model, null, [Picture()]), context).OnlyAsync();
 
         var loot = Assert.Single(result.Files);
-        Assert.Equal(context.WorkDirectory.FullName, loot.DirectoryName);
+        Assert.StartsWith(context.WorkDirectory.FullName, loot.DirectoryName);
         Assert.Equal(mesh, File.ReadAllBytes(loot.FullName));
         Assert.Equal((indices / 3, vertices), (result.Output!["triangles"]!.GetValue<int>(), result.Output["vertices"]!.GetValue<int>()));
         var timed = result.Output["stages"]!.AsArray().Select(stage => stage!["stage"]!.GetValue<string>()).ToList();
@@ -426,7 +426,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         };
         var context = NewContext();
 
-        await plugin.RunAsync(MeshJob(model, null, [Picture()]), context);
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), context).OnlyAsync();
 
         var reported = context.Reported.Skip(1).ToList();
         var expected = stages.SelectMany(stage => Enumerable.Range(0, stage.Flow == 0 ? 0 : stage.Flow + 1).Select(step => (int?)step).Prepend(null).Select(step => ((string?)stage.Words, step, step is null ? null : (int?)stage.Flow)));
@@ -448,8 +448,8 @@ public sealed class TrellisCppPluginTests : IDisposable
             throw new MeshServerException("trellis-server ended on the way.", ["ggml_abort: an assertion failed"], exitCode: -1073740791);
         };
 
-        var first = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 1), NewContext()));
-        var second = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 2), NewContext()));
+        var first = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 1), NewContext()).OnlyAsync());
+        var second = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 2), NewContext()).OnlyAsync());
 
         Assert.True(first.Retryable);
         Assert.False(second.Retryable);
@@ -473,7 +473,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         foreach (var failure in failures)
         {
             make = (_, _, _) => throw failure();
-            var thrown = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 3), NewContext()));
+            var thrown = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 3), NewContext()).OnlyAsync());
             Assert.True(thrown.Retryable);
         }
         Assert.Single(failures.Select(failure => TrellisCppPlugin.Failure(failure(), 1).Code).Distinct());
@@ -487,9 +487,9 @@ public sealed class TrellisCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         make = (_, _, _) => throw new MeshServerException("trellis-server answered 500: 3D reconstruction failed", ["no voxels produced"], status: 500);
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync());
         make = (_, _, _) => Task.FromResult(GlbTests.Mesh((3, 3, null)));
-        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext());
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync();
 
         Assert.False(failure.Retryable);
         Assert.False(Assert.Single(servers).Disposed);
@@ -509,9 +509,9 @@ public sealed class TrellisCppPluginTests : IDisposable
             return [];
         };
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext(stop.Token)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext(stop.Token)).OnlyAsync());
         make = (_, _, _) => Task.FromResult(GlbTests.Mesh((3, 3, null)));
-        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext());
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync();
 
         Assert.Equal(2, servers.Count);
         Assert.True(servers[0].Disposed);
@@ -524,7 +524,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         var plugin = Plugin();
         var model = RequiredModel();
         await plugin.LoadAsync(model, CancellationToken.None);
-        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext());
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync();
 
         await plugin.LoadAsync(model with { Name = "my-other-mesh-model" }, CancellationToken.None);
 
@@ -542,7 +542,7 @@ public sealed class TrellisCppPluginTests : IDisposable
 
         foreach (var files in new[] { [], [Picture(), Picture()], new[] { text } })
         {
-            var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, files), NewContext()));
+            var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, files), NewContext()).OnlyAsync());
             Assert.Equal(Fields.Invalid("").Code, failure.Code);
         }
         Assert.Empty(servers);
@@ -556,7 +556,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         make = (_, _, _) => Task.FromResult(Encoding.UTF8.GetBytes("not a mesh"));
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync());
 
         Assert.False(failure.Retryable);
     }

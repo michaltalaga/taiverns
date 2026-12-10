@@ -12,7 +12,7 @@ namespace Taiverns.Client;
 /// job's input files and takes its loot into the loot folder; or, when no direct path is made, the input files put in the
 /// pool's store.
 /// </summary>
-internal sealed class JobServer(Api api, string jobId, IReadOnlyDictionary<string, FileInfo> inputs, DirectoryInfo loot, DirectOptions options)
+internal sealed class JobServer(Api api, string jobId, IReadOnlyDictionary<string, FileSource> inputs, DirectoryInfo loot, DirectOptions options)
 {
     private readonly SemaphoreSlim sending = new(1, 1);
 
@@ -102,7 +102,7 @@ internal sealed class JobServer(Api api, string jobId, IReadOnlyDictionary<strin
         }
     }
 
-    /// <summary>Puts the input files the worker asks for in the pool's store, and says whether they went.</summary>
+    /// <summary>Puts the input files the worker asks for, the todos' input documents among them, in the pool's store, and says whether they went.</summary>
     private async Task UploadAsync(ClientWebSocket socket, int attempt, JsonArray? files, CancellationToken cancellation)
     {
         var asked = files?.Select(file => file is JsonValue value && value.TryGetValue<string>(out var sha256) ? sha256 : null).ToList() ?? [];
@@ -111,7 +111,7 @@ internal sealed class JobServer(Api api, string jobId, IReadOnlyDictionary<strin
             foreach (var sha256 in asked)
             {
                 if (sha256 is null || !inputs.TryGetValue(sha256, out var file)) throw new TaivernsException(System.Net.HttpStatusCode.NotFound, "notFound", $"{sha256} isn't one of the job's input files.");
-                await api.UploadAsync(file, cancellation, sha256);
+                await api.UploadAsync(file, sha256, cancellation);
             }
         }
         catch (Exception error) when (error is TaivernsException or HttpRequestException or IOException)
@@ -135,7 +135,7 @@ internal sealed class JobServer(Api api, string jobId, IReadOnlyDictionary<strin
         catch (Exception error) when (error is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
     }
 
-    private DirectSource? Input(string sha256) => inputs.TryGetValue(sha256, out var file) ? new DirectSource(file.Length, file.OpenRead) : null;
+    private DirectSource? Input(string sha256) => inputs.TryGetValue(sha256, out var file) ? new DirectSource(file.Size, file.Open) : null;
 
     private async Task SignalAsync(ClientWebSocket socket, int attempt, JsonObject said, CancellationToken cancellation)
     {

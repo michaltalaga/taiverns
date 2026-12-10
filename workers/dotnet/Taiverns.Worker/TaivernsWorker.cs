@@ -61,6 +61,9 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 /// </summary>
 public sealed class TaivernsWorker
 {
+    /// <summary>The version of the protocol the worker speaks, which it registers with: the server refuses a worker that speaks another. 2: jobs of todos, with their inputs and outputs by hash.</summary>
+    public const int Protocol = 2;
+
     public static string Version { get; } = typeof(TaivernsWorker).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     private readonly WorkerOptions options;
@@ -309,7 +312,7 @@ public sealed class TaivernsWorker
     {
         var files = cache.Files();
         declared = files;
-        return new(Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels);
+        return new(Protocol, Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels);
     }
 
     private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();
@@ -380,9 +383,12 @@ public sealed class TaivernsWorker
             plugin = PluginFor(offer) ?? throw new PluginException(offer.Model is { } wanted ? $"This worker has no plugin {wanted.Plugin} at {wanted.PluginVersion ?? "any version"} for {offer.Kind}." : $"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
             if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, plugin, running, cancellation);
 
+            // The todos' input documents come as their files do.
             var folder = new DirectoryInfo(Path.Combine(options.Cache.FullName, "files"));
-            inputs = await transfer.FetchInputsAsync(offer.Files, folder, (sha256, bytes) => running.Downloading(sha256, null, bytes, null), cancellation);
-            var files = offer.Files.Select(sha256 => new FileInfo(Path.Combine(folder.FullName, sha256))).ToList();
+            var needed = offer.Todos.SelectMany(todo => todo.Input is { } document ? todo.Files.Prepend(document.Sha256) : todo.Files).ToList();
+            inputs = await transfer.FetchInputsAsync(needed, folder, (sha256, bytes) => running.Downloading(sha256, null, bytes, null), cancellation);
+            FileInfo InFolder(string sha256) => new(Path.Combine(folder.FullName, sha256));
+            var todos = offer.Todos.Select((todo, index) => new Todo(index + 1, todo.Input is { } document ? ReadInput(InFolder(document.Sha256)) : null, todo.Files.Select(InFolder).ToList())).ToList();
             timings["download"] = Lap(clock);
 
             running.Enter(JobPhase.Loading);
@@ -393,19 +399,23 @@ public sealed class TaivernsWorker
             work.Create();
             running.Enter(JobPhase.Running);
             JobResult result;
-            try { result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, offer.Input, files, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work, () => SendProgressSoon(running, stop))); }
+            try { result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, todos, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work, () => SendProgressSoon(running, stop))); }
             // What the plugin reported last goes before the outcome, which goes over HTTP, not the WebSocket.
             finally { if (!cancellation.IsCancellationRequested) await SendProgressAsync(running, stop); }
+            if (result.Todos.Count != todos.Count) throw new PluginException($"The plugin {PluginNames.Of(plugin)} gave {result.Todos.Count} results for {todos.Count} todos.", "invalidResult");
             timings["run"] = Lap(clock);
 
             running.Enter(JobPhase.Uploading);
-            var (loot, path) = await transfer.HandOverAsync(result.Files, cancellation);
+            var (documents, loot) = OutputDocuments(result, work);
+            var (hashes, path) = await transfer.HandOverAsync(loot, cancellation);
             outputs = path;
+            var hashOf = loot.Select((file, index) => (file.FullName, Sha256: hashes[index])).ToDictionary(pair => pair.FullName, pair => pair.Sha256);
+            var results = result.Todos.Select((todo, index) => todo.Error is { } error ? new Client.TodoResult(null, [], new JobError(error.Code, error.Message, Retryable: false)) : new Client.TodoResult(documents[index], todo.Files.Select(file => hashOf[file.FullName]).ToList(), null)).ToList();
             timings["upload"] = Lap(clock);
 
             running.Enter(JobPhase.Reporting);
-            var record = Record(plugin, model, result.Seed, result.Parameters, timings, inputs, outputs);
-            var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(result.Output, loot), record), cancellation);
+            var record = Record(plugin, model, timings, inputs, outputs);
+            var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(results), record), cancellation);
             if (refused is null) log($"{api.Pool}: job {offer.Id} done.");
             ended = refused is null ? running.Ended(JobOutcome.Done, null, timings) : running.Ended(JobOutcome.Stopped, refused, timings);
         }
@@ -418,7 +428,7 @@ public sealed class TaivernsWorker
         {
             var failure = error as PluginException;
             log($"{api.Pool}: job {offer.Id} failed: {error.Message}");
-            var record = plugin is null ? null : Record(plugin, model, null, null, timings, inputs, outputs);
+            var record = plugin is null ? null : Record(plugin, model, timings, inputs, outputs);
             running.Enter(JobPhase.Reporting);
             try
             {
@@ -459,8 +469,43 @@ public sealed class TaivernsWorker
         loaded = new Holding(plugin, model);
     }
 
-    private static RunRecord Record(IPlugin plugin, ModelFiles? model, long? seed, JsonNode? parameters, IReadOnlyDictionary<string, long> timings, TransferPath? inputs, TransferPath? outputs) =>
-        new(PluginNames.Of(plugin), plugin.Version, Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), seed, parameters, timings, inputs is null && outputs is null ? null : new TransferRecord(inputs, outputs));
+    private static RunRecord Record(IPlugin plugin, ModelFiles? model, IReadOnlyDictionary<string, long> timings, TransferPath? inputs, TransferPath? outputs) =>
+        new(PluginNames.Of(plugin), plugin.Version, Version, model is null ? null : new RecordedModel(model.Id, model.Files.Select(file => file.Sha256).ToList()), timings, inputs is null && outputs is null ? null : new TransferRecord(inputs, outputs));
+
+    /// <summary>A todo's input document, as the plugin reads it: its JSON. One that isn't JSON fails the attempt for good: the quest giver posted it so.</summary>
+    private static JsonNode? ReadInput(FileInfo document)
+    {
+        try { return JsonNode.Parse(File.ReadAllBytes(document.FullName)); }
+        catch (JsonException error) { throw new PluginException($"A todo's input, {document.Name}, isn't JSON: {error.Message}", "invalidInput"); }
+    }
+
+    /// <summary>
+    /// Writes each todo's output document, its output with its seed and settings, beside its loot in the work directory: null
+    /// for a todo that failed. Returns the documents, and the loot to hand over, documents and output files, each file once.
+    /// </summary>
+    private static (List<JsonFile?> Documents, List<FileInfo> Loot) OutputDocuments(JobResult result, DirectoryInfo work)
+    {
+        var documents = new List<JsonFile?>();
+        var loot = new List<FileInfo>();
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var todo in result.Todos)
+        {
+            if (todo.Error is not null)
+            {
+                documents.Add(null);
+                continue;
+            }
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new OutputDocument(todo.Output, todo.Seed, todo.Parameters), Wire.Json);
+            var sha256 = Api.Sha256Of(bytes);
+            // Made once the file is there: a FileInfo keeps what it first saw of its file.
+            var path = Path.Combine(work.FullName, $"{sha256}.json");
+            if (!File.Exists(path)) File.WriteAllBytes(path, bytes);
+            var file = new FileInfo(path);
+            documents.Add(new JsonFile(sha256, bytes.Length));
+            foreach (var output in todo.Files.Prepend(file)) if (listed.Add(output.FullName)) loot.Add(output);
+        }
+        return (documents, loot);
+    }
 
     /// <summary>
     /// Reports an outcome, again and again until the server accepts it, or says the attempt isn't this worker's any more.

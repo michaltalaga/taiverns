@@ -46,16 +46,35 @@ describe("a job", () => {
         expect(job.job.state).toBe("succeeded");
         expect(result.output.input).toEqual(input);
         expect(progress.length).toBeGreaterThan(0);
-        expect(progress.every((reported) => reported.steps === input.steps)).toBe(true);
+        expect(progress.every((reported) => reported.steps === input.steps && reported.todo === 1 && reported.todos === 1)).toBe(true);
         const steps = progress.map((reported) => reported.step ?? 0);
         expect(steps).toEqual([...steps].sort((a, b) => a - b));
         expect(new Uint8Array(await readFile(output))).toEqual(bytes);
         expect(await client.readFile(result.files[0]!)).toEqual(bytes);
-        expect(job.job.attempts.map((attempt) => [attempt.outcome, attempt.record?.plugin, attempt.record?.seed])).toEqual([["succeeded", testPlugin.name, input.seed]]);
+        expect(result.seed).toBe(input.seed);
+        expect(job.job.attempts.map((attempt) => [attempt.outcome, attempt.record?.plugin])).toEqual([["succeeded", testPlugin.name]]);
         // With no store, the file and the loot went directly between client and peon, both on this machine.
         expect(job.job.attempts[0]!.record?.transfer).toEqual({ inputs: "local", outputs: "local" });
         const elsewhere = await user.newClient(pool);
         expect(await elsewhere.readFile(result.files[0]!).catch((error: unknown) => (error as TaivernsError).status)).toBe(404);
+    });
+
+    it("of several todos goes to one peon, which runs them all and reports each one's loot, or why it failed, in their order", async () => {
+        const { user, pool, client } = await newPool("several todos");
+        const peon = started(await user.startPeon(pool));
+        const pictures = ["a first picture", "a third picture"].map((text) => new TextEncoder().encode(text));
+        const raised = { code: "emptyPrompt", message: "the prompt is empty", retryable: false };
+
+        const job = await client.postTodos(testKind, [{ input: { text: "first", steps: 1 }, files: [pictures[0]!] }, { input: { steps: 1, fail: raised } }, { input: { text: "third", steps: 1 }, files: [pictures[1]!] }]);
+        const progress: Progress[] = [];
+        for await (const reported of job.progress()) progress.push(reported);
+        const results = await job.results<{ input: { text: string } }>();
+
+        expect([job.job.state, peon.started, job.job.attempts.length]).toEqual(["succeeded", [job.id], 1]);
+        expect(results.map((todo) => (todo.error === null ? todo.output.input.text : todo.error))).toEqual(["first", raised, "third"]);
+        expect([await client.readFile(results[0]!.files[0]!), await client.readFile(results[2]!.files[0]!)]).toEqual(pictures);
+        expect(new Set(progress.map((reported) => `${reported.todo} of ${reported.todos}`))).toEqual(new Set(["1 of 3", "2 of 3", "3 of 3"]));
+        await expect(job.result()).rejects.toThrow("results()");
     });
 
     it("with no direct path goes through the pool's store, file and loot", async () => {
@@ -144,7 +163,7 @@ describe("a job", () => {
     it("waits with the reason the server gives while no peon can run it", async () => {
         const { client } = await newPool("nobody home");
 
-        const job = await client.post(testKind, { text: "waiting" });
+        const job = await client.post(testKind);
 
         expect((await job.refresh()).waiting?.reason).toBe("noWorkers");
     });

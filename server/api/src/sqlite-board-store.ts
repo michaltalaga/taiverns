@@ -3,7 +3,7 @@
 
 import type { JobState, Sha256 } from "@taiverns/shared";
 import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
-import { addMissingColumns, dropColumns, fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+import { addMissingColumns, dropColumns, fromJson, fromNullableJson, hasColumn, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists jobs (
@@ -13,8 +13,7 @@ create table if not exists jobs (
     account_id text not null,
     key_id text not null,
     kind text not null,
-    input text not null,
-    files text not null,
+    todos text not null,
     model text,
     model_version text,
     requirements text not null,
@@ -133,13 +132,15 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "jobs", { client_away_seconds: "integer", client_away_ends_at: "integer" });
         sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
+        // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 54).
+        if (hasColumn(sql, "jobs", "input")) moveToTodos(sql, Date.now());
     }
 
     async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
         this.sql.exec(
-            `insert into jobs (id, pool_id, account_id, key_id, kind, input, files, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.input), JSON.stringify(job.files), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey, job.clientAwaySeconds, job.clientAwayEndsAt,
+            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.todos), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey, job.clientAwaySeconds, job.clientAwayEndsAt,
             job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.createdAt, job.updatedAt, job.endedAt,
         );
         const stored = await this.getJob(job.id);
@@ -371,9 +372,27 @@ function counts(rows: { state: string; count: number }[]): Partial<Record<JobSta
     return Object.fromEntries(rows.map((row) => [row.state, row.count]));
 }
 
+/**
+ * Moves the jobs of a table made before todos to the todos of today: each job's input files become those of its one todo,
+ * and its result's files those of its one result. The board no longer keeps a job's input and output, nor the seed and
+ * settings a record held, which could repeat the input: they go. A job still open can't run without its input, so it is
+ * cancelled, to be posted again.
+ */
+function moveToTodos(sql: SqlStorage, now: number): void {
+    const error = JSON.stringify({ code: "outdated", message: "Posted before jobs had todos, when the board kept a job's input, which it no longer does: post it again.", retryable: false });
+    const open = "state in ('queued', 'leased', 'running')";
+    sql.exec("alter table jobs add column todos text not null default '[]'");
+    sql.exec("update jobs set todos = json_array(json_object('input', null, 'files', json(files)))");
+    sql.exec("update jobs set result = json_object('todos', json_array(json_object('output', null, 'files', json(coalesce(json_extract(result, '$.files'), '[]')), 'error', null))) where result is not null");
+    sql.exec("update attempts set record = json_remove(record, '$.seed', '$.parameters') where record is not null");
+    sql.exec(`update attempts set outcome = 'cancelled', ended_at = ?, error = ? where outcome is null and job_id in (select id from jobs where ${open})`, now, error);
+    sql.exec(`update jobs set state = 'cancelled', worker_id = null, lease_expires_at = null, deadline_at = null, client_away_ends_at = null, progress = null, error = ?, updated_at = ?, ended_at = ? where ${open}`, error, now, now);
+    dropColumns(sql, "jobs", ["input", "files"]);
+}
+
 function toJob(row: Row): JobRow {
     return {
-        id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), input: fromJson(row.input), files: fromJson(row.files), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
+        id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), todos: fromJson(row.todos), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
         requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key),
         clientAwaySeconds: nullableInteger(row.client_away_seconds), clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
         state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),

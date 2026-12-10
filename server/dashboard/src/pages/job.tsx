@@ -1,10 +1,11 @@
-// One quest: where it is, why it waits, its progress, its input and loot, and every attempt at it with its record.
+// One quest: where it is, why it waits, its progress, its todos' input and loot, and every attempt at it with its record.
+// The board keeps a todo's input and output only by hash: they are shown when the tAIvern's store holds them.
 
-import type { Attempt, Job } from "@taiverns/shared";
+import type { Attempt, Job, JobResult, Todo } from "@taiverns/shared";
 import { api } from "../api";
-import { FileList, FileView } from "../components/files";
+import { DocumentView, FileList, FileView } from "../components/files";
 import { modelLabel, progressText } from "../components/jobs";
-import { Chip, Empty, ErrorNote, Fact, Facts, IdLine, JsonView, Loading, PageHeader, ProgressBar, Section, Status, Time } from "../components/ui";
+import { Chip, Empty, ErrorNote, Fact, Facts, IdLine, Loading, PageHeader, ProgressBar, Section, Status, Time } from "../components/ui";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { between, duration, when } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
@@ -82,9 +83,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
 
             {quest.result !== null && (
                 <Section title="Loot">
-                    <FileList poolId={poolId} files={quest.result.files} label="Loot file" />
-                    {quest.result.output !== null && <JsonView value={quest.result.output} label="The loot's output" />}
-                    {quest.result.output === null && quest.result.files.length === 0 && <p class="muted">The quest succeeded with no output.</p>}
+                    <TodoResults poolId={poolId} result={quest.result} />
                 </Section>
             )}
 
@@ -101,11 +100,16 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                         {quest.priority.class}
                         {quest.priority.value !== 0 && `, ${quest.priority.value}`}
                     </Fact>
+                    <Fact label="Todos">{quest.todos.length}</Fact>
                     <Fact label="Needs">{needs ?? <span class="muted">nothing in particular</span>}</Fact>
                     <Fact label="Tries">
                         {quest.attempts.length} of at most {quest.maxAttempts}
                     </Fact>
-                    {quest.timeoutSeconds !== null && <Fact label="Time limit">{duration(quest.timeoutSeconds * 1000)} a try</Fact>}
+                    {quest.timeoutSeconds !== null && (
+                        <Fact label="Time limit">
+                            {duration(quest.timeoutSeconds * 1000)} a todo{quest.todos.length > 1 && <>, so {duration(quest.timeoutSeconds * 1000 * quest.todos.length)} a try</>}
+                        </Fact>
+                    )}
                     {quest.idempotencyKey !== null && (
                         <Fact label="Idempotency key">
                             <code>{quest.idempotencyKey}</code>
@@ -122,9 +126,8 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                 <ErrorNote error={cancel.error} />
             </Section>
 
-            <Section title="Input">
-                <FileList poolId={poolId} files={quest.files} label="Input file" />
-                <JsonView value={quest.input} label="The quest's input" />
+            <Section title="Input" count={quest.todos.length > 1 ? quest.todos.length : undefined}>
+                <TodoInputs poolId={poolId} todos={quest.todos} />
             </Section>
 
             <Section title="Tries" count={quest.attempts.length}>
@@ -180,7 +183,6 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
                                 ))}
                             </Fact>
                         )}
-                        <Fact label="Seed">{record.seed ?? <span class="muted">none</span>}</Fact>
                         <Fact label="Timings">
                             {Object.entries(record.timings).length === 0 ? (
                                 <span class="muted">none</span>
@@ -193,10 +195,49 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
                             )}
                         </Fact>
                     </Facts>
-                    <JsonView value={record.parameters} label="The parameters used" />
+                    <p class="muted small">Each todo's seed and settings are in its output, with the loot.</p>
                 </details>
             )}
             {record === null && attempt.outcome !== null && <Chip tone="quiet">No record</Chip>}
         </li>
+    );
+}
+
+/** Each todo's input: its JSON document and its files. */
+function TodoInputs({ poolId, todos }: { poolId: string; todos: readonly Todo[] }) {
+    const many = todos.length > 1;
+    return (
+        <ol class="todos">
+            {todos.map((todo, index) => (
+                <li key={index} class="todo">
+                    {many && <strong>Todo {index + 1}</strong>}
+                    {todo.input !== null && <DocumentView poolId={poolId} document={todo.input} label={`The input of todo ${index + 1}`} />}
+                    <FileList poolId={poolId} files={todo.files} label="Input file" />
+                    {todo.input === null && todo.files.length === 0 && <p class="muted small">No input.</p>}
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+/** Each todo's loot: its output document and files, or why it failed. */
+function TodoResults({ poolId, result }: { poolId: string; result: JobResult }) {
+    const many = result.todos.length > 1;
+    return (
+        <ol class="todos">
+            {result.todos.map((todo, index) => (
+                <li key={index} class="todo">
+                    {many && <strong>Todo {index + 1}</strong>}
+                    {todo.error !== null && (
+                        <p class="error-text">
+                            {todo.error.code !== null && <code>{todo.error.code}</code>} {todo.error.message}
+                        </p>
+                    )}
+                    {todo.output !== null && <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} />}
+                    <FileList poolId={poolId} files={todo.files} label="Loot file" />
+                    {todo.error === null && todo.output === null && todo.files.length === 0 && <p class="muted small">Done, with no output.</p>}
+                </li>
+            ))}
+        </ol>
     );
 }

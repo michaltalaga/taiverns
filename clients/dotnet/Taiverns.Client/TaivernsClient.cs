@@ -9,21 +9,26 @@ namespace Taiverns.Client;
 
 /// <summary>
 /// How a job is to be run. Null fields take the server's defaults: no model, no requirements, batch priority, no timeout,
-/// three attempts, the tAIvern's time for a client away. <c>ClientAwaySeconds</c>: how long the job waits for this client
-/// once it has gone, while only this client has the job's input files; the job is then cancelled, with the reason
+/// three attempts, the tAIvern's time for a client away. <c>TimeoutSeconds</c>: how long each todo may run; an attempt
+/// may run that long for each of the job's todos. <c>ClientAwaySeconds</c>: how long the job waits for this client once it
+/// has gone, while only this client has the job's input files or documents; the job is then cancelled, with the reason
 /// <c>clientAway</c>, rather than wait for ever. From a minute to a week; null for the tAIvern's own setting, or else an hour.
 /// </summary>
 public sealed record JobOptions(string? Model = null, Requirements? Requirements = null, Priority? Priority = null, int? TimeoutSeconds = null, int? MaxAttempts = null, string? IdempotencyKey = null, int? ClientAwaySeconds = null);
+
+/// <summary>One todo of a job to post: the kind's own input, any value that serializes to its JSON, or null for none; and its input files.</summary>
+public sealed record NewTodo(object? Input = null, IEnumerable<FileInfo>? Files = null);
 
 /// <summary>
 /// A quest giver: posts jobs to one pool (a tAIvern) with a client key of that pool, follows them, and collects their results.
 /// The core is untyped, a kind and its JSON; a kind's package of contracts puts typed jobs on top.
 /// </summary>
 /// <remarks>
-/// A job's files go directly between this client and the worker that runs it, on .NET 10 and up (DESIGN.md, "Files"): the
-/// client keeps a job's input files and follows the job until it ends, so keep it, and the files, until then. The loot
-/// arrives in <see cref="LootFolder"/>. The pool's store, when its owner connected one, takes the files only when no direct
-/// path can be made. On .NET Standard the files always go through the store, so the pool needs one for jobs with files.
+/// A job's files, and each todo's input and output, a JSON document, go directly between this client and the worker that
+/// runs it, on .NET 10 and up (DESIGN.md, "Files"): the client keeps a job's input files and documents and follows the
+/// job until it ends, so keep it, and the files, until then. The loot arrives in <see cref="LootFolder"/>. The pool's
+/// store, when its owner connected one, takes them only when no direct path can be made. On .NET Standard they always go
+/// through the store, so the pool needs one for jobs with an input or files.
 /// </remarks>
 public sealed class TaivernsClient : IDisposable
 {
@@ -67,34 +72,67 @@ public sealed class TaivernsClient : IDisposable
 #endif
 
     /// <summary>
-    /// Posts a job: the kind with its input (any value that serializes to the kind's JSON), and its input files. On .NET 10 and
-    /// up the files stay here, and go to the worker directly (see the remarks on <see cref="TaivernsClient"/>); on .NET Standard
-    /// they are uploaded to the pool's store first, unless it holds them already.
+    /// Posts a job of one todo: the kind with its input (any value that serializes to the kind's JSON), and its input files.
+    /// On .NET 10 and up the input, a JSON document, and the files stay here, and go to the worker directly (see the remarks
+    /// on <see cref="TaivernsClient"/>); on .NET Standard they are uploaded to the pool's store first, unless it holds them
+    /// already. The server keeps only their hashes (CONTEXT.md, decision 54).
     /// </summary>
-    public async Task<PostedJob> PostAsync(string kind, object? input = null, IEnumerable<FileInfo>? files = null, JobOptions? options = null, CancellationToken cancellation = default)
+    public Task<PostedJob> PostAsync(string kind, object? input = null, IEnumerable<FileInfo>? files = null, JobOptions? options = null, CancellationToken cancellation = default) => PostTodosAsync(kind, [new NewTodo(input, files)], options, cancellation);
+
+    /// <summary>
+    /// Posts a job of several todos, all of the kind and run with one model version: one worker takes them all, and the
+    /// result has one for each (<see cref="PostedJob.ResultsAsync"/>). A job has at most <see cref="JobLimits.MaxTodos"/>
+    /// todos, with <see cref="JobLimits.MaxJobFiles"/> input files across them: post more as other jobs. Each todo's input
+    /// and files go as <see cref="PostAsync(string, object?, IEnumerable{FileInfo}?, JobOptions?, CancellationToken)"/>'s do.
+    /// </summary>
+    public async Task<PostedJob> PostTodosAsync(string kind, IEnumerable<NewTodo> todos, JobOptions? options = null, CancellationToken cancellation = default)
     {
-        var hashes = new List<string>();
-        var inputs = new Dictionary<string, FileInfo>();
-        foreach (var file in files ?? [])
+        var posted = new List<Todo>();
+        var inputs = new Dictionary<string, FileSource>();
+        foreach (var todo in todos)
         {
-#if NET
-            var sha256 = await Api.Sha256Async(file, cancellation);
-#else
-            var sha256 = await UploadAsync(file, cancellation);
-#endif
-            hashes.Add(sha256);
-            inputs[sha256] = file;
+            var hashes = new List<string>();
+            foreach (var file in todo.Files ?? [])
+            {
+                var sha256 = await Api.Sha256Async(file, cancellation);
+                hashes.Add(sha256);
+                inputs[sha256] = new FileSource(file.Length, file.OpenRead);
+            }
+            posted.Add(new Todo(DocumentOf(todo.Input, inputs), hashes));
         }
-        return await PostAsync(kind, input, hashes, inputs, options, cancellation);
+#if !NET
+        // With no direct transfer here, the store takes every input.
+        foreach (var input in inputs) await api.UploadAsync(input.Value, input.Key, cancellation);
+#endif
+        return await PostAsync(kind, posted, inputs, options, cancellation);
     }
 
-    /// <summary>Posts a job whose input files the pool's store already holds, by sha256 (<see cref="UploadAsync"/>).</summary>
-    public Task<PostedJob> PostUploadedAsync(string kind, object? input, IReadOnlyList<string> files, JobOptions? options = null, CancellationToken cancellation = default) => PostAsync(kind, input, files, new Dictionary<string, FileInfo>(), options, cancellation);
+    /// <summary>
+    /// Posts a job of one todo whose input files the pool's store already holds, by sha256 (<see cref="UploadAsync"/>). Its
+    /// input goes to the store too, as a JSON document: the job then needs nothing of this client.
+    /// </summary>
+    public async Task<PostedJob> PostUploadedAsync(string kind, object? input, IReadOnlyList<string> files, JobOptions? options = null, CancellationToken cancellation = default)
+    {
+        var inputs = new Dictionary<string, FileSource>();
+        var document = DocumentOf(input, inputs);
+        foreach (var uploaded in inputs) await api.UploadAsync(uploaded.Value, uploaded.Key, cancellation);
+        return await PostAsync(kind, [new Todo(document, files)], inputs, options, cancellation);
+    }
 
-    private async Task<PostedJob> PostAsync(string kind, object? input, IReadOnlyList<string> files, IReadOnlyDictionary<string, FileInfo> inputs, JobOptions? options, CancellationToken cancellation)
+    /// <summary>A todo's input as a JSON document, which <paramref name="inputs"/> then holds to hand over; null for none.</summary>
+    private static JsonFile? DocumentOf(object? input, Dictionary<string, FileSource> inputs)
+    {
+        if (input is null) return null;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(input, input.GetType(), Wire.Json);
+        var sha256 = Api.Sha256Of(bytes);
+        inputs[sha256] = FileSource.Of(bytes);
+        return new JsonFile(sha256, bytes.Length);
+    }
+
+    private async Task<PostedJob> PostAsync(string kind, IReadOnlyList<Todo> todos, IReadOnlyDictionary<string, FileSource> inputs, JobOptions? options, CancellationToken cancellation)
     {
         options ??= new();
-        var request = new PostJobRequest(kind, input is null ? null : JsonSerializer.SerializeToNode(input, input.GetType(), Wire.Json), files, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey, options.ClientAwaySeconds);
+        var request = new PostJobRequest(kind, todos, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey, options.ClientAwaySeconds);
         var job = await api.SendAsync<Job>(HttpMethod.Post, api.PoolPath("/jobs"), request, cancellation);
 #if NET
         // Until the job ends, the client serves it: its input files, and its loot.
@@ -149,6 +187,16 @@ public sealed class TaivernsClient : IDisposable
             return;
         }
         await api.DownloadAsync(sha256, destination, cancellation);
+    }
+
+    /// <summary>A todo's output document: from the <see cref="LootFolder"/> if it arrived there directly, else from the pool's store, into the loot folder.</summary>
+    internal async Task<OutputDocument> ReadDocumentAsync(JsonFile document, CancellationToken cancellation)
+    {
+        var arrived = new FileInfo(Path.Combine(LootFolder.FullName, document.Sha256));
+        if (!IsSha256(document.Sha256)) throw new ArgumentException($"{document.Sha256} isn't a sha256.", nameof(document));
+        if (!arrived.Exists) await api.DownloadAsync(document.Sha256, arrived, cancellation);
+        using var stream = arrived.OpenRead();
+        return (await JsonSerializer.DeserializeAsync<OutputDocument>(stream, Wire.Json, cancellation))!;
     }
 
     private static bool IsSha256(string text) => text.Length == 64 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -249,15 +297,51 @@ public sealed class PostedJob(TaivernsClient client, Job job)
         }
     }
 
-    /// <summary>Waits for the job to end. Its result if it succeeded; a <see cref="JobFailedException"/> if it failed or was cancelled.</summary>
-    public async Task<JobResult> ResultAsync(CancellationToken cancellation = default)
+    /// <summary>
+    /// Waits for a job of one todo to end, and reads its result: its output, with the seed and settings it ran with, and its
+    /// output files by sha256. A <see cref="JobFailedException"/> if it failed or was cancelled. A job of several todos is
+    /// read with <see cref="ResultsAsync"/>.
+    /// </summary>
+    public async Task<TodoOutput> ResultAsync(CancellationToken cancellation = default)
     {
-        if (!Job.Ended) await foreach (var received in client.EventsAsync(Id, cancellation)) if (received is JobEndEvent end) Job = end.Job;
-        return Job.State == JobState.Succeeded ? Job.Result! : throw new JobFailedException(Job);
+        if (Job.Todos.Count != 1) throw new InvalidOperationException($"The job {Id} has {Job.Todos.Count} todos: read them with ResultsAsync.");
+        await EndedAsync(cancellation);
+        if (Job.State != JobState.Succeeded) throw new JobFailedException(Job);
+        var todo = (await ResultsAsync(cancellation))[0];
+        // A job of one todo that failed failed as a whole.
+        return todo.Error is null ? todo : throw new JobFailedException(Job);
     }
 
-    /// <summary>Waits for the job to end, and reads its output as <typeparamref name="T"/>.</summary>
-    public async Task<T> ResultAsync<T>(CancellationToken cancellation = default) => (await ResultAsync(cancellation)).Output.Deserialize<T>(Wire.Json)!;
+    /// <summary>Waits for a job of one todo to end, and reads its output as <typeparamref name="T"/>.</summary>
+    public async Task<T> ResultAsync<T>(CancellationToken cancellation = default) => (await ResultAsync(cancellation)).OutputAs<T>()!;
+
+    /// <summary>
+    /// Waits for the job to end, and reads each todo's result, in their order: its output, with the seed and settings it ran
+    /// with, and its output files by sha256; or, for a todo that failed, its error. A <see cref="JobFailedException"/> if the
+    /// job failed as a whole, or was cancelled, with no result: every todo failing gives the result still.
+    /// </summary>
+    public async Task<IReadOnlyList<TodoOutput>> ResultsAsync(CancellationToken cancellation = default)
+    {
+        await EndedAsync(cancellation);
+        if (Job.Result is not { } result) throw new JobFailedException(Job);
+        var read = new List<TodoOutput>();
+        foreach (var todo in result.Todos)
+        {
+            if (todo.Error is not null) read.Add(new TodoOutput(null, null, null, [], todo.Error));
+            else if (todo.Output is null) read.Add(new TodoOutput(null, null, null, todo.Files, null));
+            else
+            {
+                var document = await client.ReadDocumentAsync(todo.Output, cancellation);
+                read.Add(new TodoOutput(document.Output, document.Seed, document.Parameters, todo.Files, null));
+            }
+        }
+        return read;
+    }
+
+    private async Task EndedAsync(CancellationToken cancellation)
+    {
+        if (!Job.Ended) await foreach (var received in client.EventsAsync(Id, cancellation)) if (received is JobEndEvent end) Job = end.Job;
+    }
 
     public async Task CancelAsync(CancellationToken cancellation = default) => Job = await client.CancelAsync(Id, cancellation);
 
@@ -268,10 +352,4 @@ public sealed class PostedJob(TaivernsClient client, Job job)
 public sealed class JobFailedException(Job job) : Exception(job.State != JobState.Cancelled ? $"The job {job.Id} failed: {job.Error?.Message}" : job.Error is null ? $"The job {job.Id} was cancelled." : $"The job {job.Id} was cancelled: {job.Error.Message}")
 {
     public Job Job { get; } = job;
-}
-
-/// <summary>Reading a kind's output.</summary>
-public static class JobResults
-{
-    public static T? OutputAs<T>(this JobResult result) => result.Output is null ? default : result.Output.Deserialize<T>(Wire.Json);
 }

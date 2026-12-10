@@ -3,7 +3,7 @@
 
 import type { ErrorResponse, QueueView } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addMember, addModel, callJson, expectJson, machine, newUser, postJob, TestWorker } from "./helpers";
+import { addMember, addModel, callJson, document, expectJson, machine, newUser, postJob, TestWorker } from "./helpers";
 
 const queue = (poolId: string, key: string) => expectJson<QueueView>(200, "GET", `/pools/${poolId}/queue`, key);
 
@@ -11,7 +11,7 @@ describe("the queue, for a pool's peons", () => {
     it("tells a peon what each queued job needs, in line order, with the model versions they run with", async () => {
         const user = await newUser();
         const version = await addModel(user.pool.id, user.key.secret, "a-model");
-        const later = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: "a-model", input: { secret: "the input" } });
+        const later = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: "a-model" });
         const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", priority: { class: "interactive", value: 0 }, requirements: { vramGb: 4 } });
 
         const view = await queue(user.pool.id, user.worker.secret);
@@ -24,13 +24,13 @@ describe("the queue, for a pool's peons", () => {
         expect(view.models).toEqual([version]);
     });
 
-    it("gives no job's input, files or quest giver", async () => {
+    it("gives no job's todos or quest giver", async () => {
         const user = await newUser();
-        await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: { secret: "the input" } });
+        await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: await document({ secret: "the input" }), files: [] }] });
 
         const [job] = (await queue(user.pool.id, user.worker.secret)).jobs;
 
-        for (const field of ["input", "files", "accountId", "keyId"]) expect(job).not.toHaveProperty(field);
+        for (const field of ["todos", "accountId", "keyId"]) expect(job).not.toHaveProperty(field);
     });
 
     it("says why each job waits, by the peons connected", async () => {

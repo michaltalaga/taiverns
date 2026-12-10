@@ -1,7 +1,8 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AddModelVersionRequest, CreatedKey, Job, JobOffer, Json, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServedEvent, ServerMessage, SetupResponse, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, CreatedKey, Job, JobOffer, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServedEvent, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import { workerProtocol } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { expect, vi } from "vitest";
@@ -92,6 +93,17 @@ export async function getJob(poolId: string, key: string, jobId: string): Promis
 export async function sha256Of(bytes: Uint8Array | string): Promise<string> {
     const digest = await crypto.subtle.digest("SHA-256", typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes);
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** A JSON document, as a todo's input or output names it: by the sha256 and size of its bytes. The board never sees the bytes. */
+export async function document(value: unknown): Promise<JsonFile> {
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    return { sha256: await sha256Of(bytes), size: bytes.length };
+}
+
+/** Progress with no todo. */
+export function progressOf(fields: Partial<Progress>): Progress {
+    return { stage: null, step: null, steps: null, message: null, preview: null, todo: null, todos: null, ...fields };
 }
 
 /** The test plugin, as the fake peon declares it. */
@@ -235,7 +247,10 @@ export const machine: Machine = { gpus: [{ name: "a test GPU", backends: ["cuda"
 
 export const workerVersion = "0.1.0";
 
-export const record: RunRecord = { plugin: "test", pluginVersion: "1.2.0", workerVersion, model: null, seed: 42, parameters: { steps: 3 }, timings: { run: 1500 }, transfer: null };
+export const record: RunRecord = { plugin: "test", pluginVersion: "1.2.0", workerVersion, model: null, timings: { run: 1500 }, transfer: null };
+
+/** Output documents and files handed to the client directly, which the store then needn't hold. */
+export const handedOver: TransferRecord = { inputs: null, outputs: "local" };
 
 /** A fake peon on the other end of `GET /pools/{pool}/workers/connect`. */
 export class TestWorker {
@@ -271,7 +286,7 @@ export class TestWorker {
     }
 
     async register(options: Partial<Omit<Extract<WorkerMessage, { type: "register" }>, "type">> = {}): Promise<void> {
-        this.send({ type: "register", workerVersion, plugins: [testPlugin], machine, loadedFiles: [], filesOnDisk: [], cache: null, ...options });
+        this.send({ type: "register", protocol: workerProtocol, workerVersion, plugins: [testPlugin], machine, loadedFiles: [], filesOnDisk: [], cache: null, ...options });
         await this.expect("registered");
     }
 
@@ -349,6 +364,7 @@ export class JobWatcher {
     }
 }
 
-export async function done(poolId: string, workerKey: string, offer: JobOffer, output: unknown = { echoed: offer.input }, files: string[] = []): Promise<Job> {
-    return expectJson<Job>(200, "POST", `/pools/${poolId}/jobs/${offer.id}/done`, workerKey, { attempt: offer.attempt, result: { output, files }, record });
+/** Reports the attempt done, by default with every todo succeeded with nothing to say. Output documents and files need the store, or a `transfer` that says they went to the client directly. */
+export async function done(poolId: string, workerKey: string, offer: JobOffer, results: TodoResult[] = offer.todos.map(() => ({ output: null, files: [], error: null })), transfer: TransferRecord | null = null): Promise<Job> {
+    return expectJson<Job>(200, "POST", `/pools/${poolId}/jobs/${offer.id}/done`, workerKey, { attempt: offer.attempt, result: { todos: results }, record: { ...record, transfer } });
 }

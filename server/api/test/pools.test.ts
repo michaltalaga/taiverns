@@ -65,7 +65,7 @@ describe("pools", () => {
             [stranger.client.secret, "POST", `${pool}/jobs`, { kind: "test.echo" }],
             [stranger.client.secret, "GET", `${pool}/jobs/${job.id}`, undefined],
             [stranger.client.secret, "POST", `${pool}/jobs/${job.id}/cancel`, undefined],
-            [stranger.worker.secret, "POST", `${pool}/jobs/${job.id}/done`, { attempt: 1, result: { output: null, files: [] } }],
+            [stranger.worker.secret, "POST", `${pool}/jobs/${job.id}/done`, { attempt: 1, result: { todos: [{ output: null, files: [], error: null }] } }],
             [stranger.client.secret, "POST", `${pool}/files`, { sha256, size: 1 }],
             [stranger.client.secret, "HEAD", `${pool}/files/${sha256}`, undefined],
             [stranger.worker.secret, "GET", `${pool}/files/${sha256}`, undefined],
@@ -107,11 +107,11 @@ describe("pools", () => {
         expect(await inFirst.ready()).toBeNull();
         expect(await inSecond.ready()).toBeNull();
 
-        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: "first" });
+        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         const offer = (await inFirst.expect("offer")).job;
         expect(offer.id).toBe(first.id);
         await inSecond.busy();
-        const waiting = await postJob(second.id, secondClient.secret, { kind: "test.echo", input: "waits" });
+        const waiting = await postJob(second.id, secondClient.secret, { kind: "test.echo" });
         expect(waiting.state).toBe("queued");
         expect(inSecond.unread).toEqual([]);
 

@@ -14,7 +14,7 @@ describe("a job whose client is away", () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
         const clientAwaySeconds = 600;
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo], clientAwaySeconds });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }], clientAwaySeconds });
         const client = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
         await client.expect("state");
         const watcher = await JobWatcher.open(user.pool.id, user.client.secret, job.id);
@@ -39,7 +39,7 @@ describe("a job whose client is away", () => {
     it("waits from its post for a client that never came to serve it", async () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         expect([job.clientAwaySeconds, job.waiting]).toEqual([null, { reason: "clientAway", position: 1, until: at(clock, clientAwayDefaultSeconds) }]);
 
         clock.advance(clientAwayDefaultSeconds);
@@ -50,7 +50,7 @@ describe("a job whose client is away", () => {
     it("stops the time while a client serves it again, and starts it anew when that client goes", async () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
 
         clock.advance(clientAwayDefaultSeconds - 1);
         const back = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
@@ -74,7 +74,7 @@ describe("a job whose client is away", () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
         const clientAwaySeconds = 300;
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo], clientAwaySeconds });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }], clientAwaySeconds });
         const client = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         const offer = (await worker.ready())!;
@@ -96,7 +96,7 @@ describe("a job whose client is away", () => {
         const clock = await useManualClock(user.pool.id);
         await connectStore(user);
         const held = await uploadTo(user, new TextEncoder().encode("an input image in the store"));
-        const withHeld = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [held] });
+        const withHeld = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [held] }] });
         const withNone = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         const client = await JobWatcher.open(user.pool.id, user.client.secret, withHeld.id, true);
         await client.expect("state");
@@ -113,7 +113,7 @@ describe("a job whose client is away", () => {
         const clock = await useManualClock(user.pool.id);
         await connectStore(user);
         const held = await uploadTo(user, new TextEncoder().encode("an input image in the store, until it goes"));
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [held] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [held] }] });
         expect(job.waiting?.reason).toBe("noWorkers");
 
         clock.advance(10);
@@ -135,13 +135,13 @@ describe("a pool's time for a client away", () => {
         expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: poolSeconds })).toEqual({ clientAwaySeconds: poolSeconds });
         expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, {})).toEqual({ clientAwaySeconds: poolSeconds });
 
-        const taking = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const taking = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         const ownSeconds = 900;
-        const keeping = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo], clientAwaySeconds: ownSeconds });
+        const keeping = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }], clientAwaySeconds: ownSeconds });
         expect([taking.waiting?.until, keeping.waiting?.until]).toEqual([at(clock, poolSeconds), at(clock, ownSeconds)]);
 
         expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: null })).toEqual({ clientAwaySeconds: null });
-        const defaulted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const defaulted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         expect(defaulted.waiting?.until).toBe(at(clock, clientAwayDefaultSeconds));
         // A job whose client was already away keeps the time it was given.
         expect((await getJob(user.pool.id, user.client.secret, taking.id)).waiting?.until).toBe(at(clock, poolSeconds));

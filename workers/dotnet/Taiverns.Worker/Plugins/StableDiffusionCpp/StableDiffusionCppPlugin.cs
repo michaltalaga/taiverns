@@ -11,10 +11,10 @@ namespace Taiverns.Worker.Plugins.StableDiffusionCpp;
 /// the machine's GPU (CONTEXT.md, decision 41): stable-diffusion.cpp marks no release stable, and its C API changes from one
 /// to the next, so the plugin works with the release it was written for.
 /// <list type="bullet">
-/// <item><c>image.generate</c> makes an image from a prompt; <c>image.edit</c> changes the job's first image as the prompt
-/// says. Both take the same input (<see cref="ImageRequest"/>) over the model version's defaults, and hand back one PNG.
-/// Each may apply LoRAs, sent as the job's files and named by their sha256 (<see cref="Lora"/>): the job's other files
-/// are its images.</item>
+/// <item><c>image.generate</c> makes an image from a prompt; <c>image.edit</c> changes the todo's first image as the prompt
+/// says. Both take the same input (<see cref="ImageRequest"/>) over the model version's defaults, and hand back one PNG,
+/// for each of a job's todos, one after another. Each may apply LoRAs, sent as the todo's files and named by their sha256
+/// (<see cref="Lora"/>): the todo's other files are its images.</item>
 /// <item>Loading a model makes a context of the engine's (<see cref="EngineSession"/>), which reads the weights with the
 /// first image and keeps them; the memory handling (in RAM or read from disk, a fresh context when the GPU's memory is
 /// fragmented) is the session's.</item>
@@ -108,14 +108,20 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
         StableDiffusionCppEngine.Log($"stable-diffusion-cpp: {model.Id} is ready{(session.ModelName() is { } name ? $", a {name} model" : "")}; its weights load with its first image.");
     }
 
-    public async Task<JobResult> RunAsync(Job job, IJobContext context)
+    public Task<JobResult> RunAsync(Job job, IJobContext context)
     {
         if (session is not { } loaded || job.Model is not { } model) throw new PluginException($"{job.Kind} needs a model, loaded first.", "noModel");
-        var request = ImageRequest.Parse(job.Input, model.Defaults);
-        var loras = request.Loras.Select(lora => lora.In(job)).ToList();
+        return job.RunEachAsync(context, (todo, own) => RunAsync(loaded, model, job.Kind, todo, own));
+    }
+
+    /// <summary>Makes a todo's image.</summary>
+    private async Task<TodoResult> RunAsync(EngineSession loaded, ModelFiles model, string kind, Todo todo, IJobContext context)
+    {
+        var request = ImageRequest.Parse(todo.Input, model.Defaults);
+        var loras = request.Loras.Select(lora => lora.In(todo)).ToList();
         var loraFiles = loras.Select(lora => lora.File).ToHashSet();
-        var imageFiles = job.Files.Where(file => !loraFiles.Contains(file)).ToList();
-        if (job.Kind == Edit && imageFiles.Count == 0) throw Fields.Invalid($"{Edit} needs the image to edit, as the job's first file that isn't a LoRA.");
+        var imageFiles = todo.Files.Where(file => !loraFiles.Contains(file)).ToList();
+        if (kind == Edit && imageFiles.Count == 0) throw Fields.Invalid($"{Edit} needs the image to edit, as the todo's first file that isn't a LoRA.");
         var images = imageFiles.Select(file => ImageFiles.Read(file, settings.Alpha)).ToList();
         var seed = request.Seed ?? Random.Shared.NextInt64(1, int.MaxValue);
         var pass = request.Pass(images, loras, seed);
@@ -139,7 +145,7 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
         }
         var file = new FileInfo(Path.Combine(context.WorkDirectory.FullName, "image.png"));
         await File.WriteAllBytesAsync(file.FullName, ImageFiles.Png(made.Image, made.PngMetadata), context.Cancellation);
-        return new JobResult(new JsonObject { ["width"] = made.Image.Width, ["height"] = made.Image.Height }, [file], seed, pass.Parameters());
+        return new TodoResult(new JsonObject { ["width"] = made.Image.Width, ["height"] = made.Image.Height }, [file], seed, pass.Parameters());
     }
 
     public void Unload()

@@ -34,24 +34,72 @@ public interface IPlugin
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
 
     /// <summary>
-    /// Runs a job. Throw <see cref="PluginException"/> for a failure, final unless it says another attempt may succeed;
-    /// any other exception fails the job for good. Throw <see cref="OperationCanceledException"/> once the context's
-    /// cancellation is requested.
+    /// Runs a job: each of its todos, all of its kind and with its model, giving a result for each, in their order (CONTEXT.md,
+    /// decision 54). A plugin that takes its todos one at a time runs them with <see cref="Job.RunEachAsync"/>; one that
+    /// batches them on the GPU runs them as it likes. A todo that fails for good gets its error as its result, and the
+    /// others go on. Throw <see cref="PluginException"/> for a failure of the whole attempt, final unless it says another
+    /// attempt may succeed; any other exception fails the job for good. Throw <see cref="OperationCanceledException"/> once
+    /// the context's cancellation is requested.
     /// </summary>
     Task<JobResult> RunAsync(Job job, IJobContext context);
 
     void Unload();
 }
 
-/// <summary>A job leased to the worker, with its input files already in the cache, in the job's order, each named by its sha256.</summary>
-public sealed record Job(string Id, string Kind, JsonNode? Input, IReadOnlyList<FileInfo> Files, ModelFiles? Model, int Attempt, DateTimeOffset? DeadlineAt)
+/// <summary>
+/// A job leased to the worker: its todos, each with its input read and its input files already in the cache. <c>DeadlineAt</c>:
+/// when the attempt times out, which gives each todo the job's time limit.
+/// </summary>
+public sealed record Job(string Id, string Kind, IReadOnlyList<Todo> Todos, ModelFiles? Model, int Attempt, DateTimeOffset? DeadlineAt)
 {
-    /// <summary>The input file whose sha256 is <paramref name="sha256"/>, as an input names one of the job's files; null when the job has none.</summary>
+    /// <summary>
+    /// Runs each todo in turn with <paramref name="run"/>, for a plugin that takes its todos one at a time. Each gets a context
+    /// of its own: a work directory of its own in the job's, and reports that say which todo it is. A todo that fails with
+    /// a final <see cref="PluginException"/> gets that error as its result, and the next one goes on; any other exception,
+    /// or a <see cref="PluginException"/> that another attempt may get past, fails the attempt, every todo with it.
+    /// </summary>
+    public async Task<JobResult> RunEachAsync(IJobContext context, Func<Todo, IJobContext, Task<TodoResult>> run)
+    {
+        var results = new List<TodoResult>();
+        foreach (var todo in Todos)
+        {
+            context.Cancellation.ThrowIfCancellationRequested();
+            try { results.Add(await run(todo, new TodoContext(context, todo, Todos.Count))); }
+            catch (PluginException failure) when (!failure.Retryable) { results.Add(TodoResult.Failed(failure)); }
+        }
+        return new JobResult(results);
+    }
+
+    /// <summary>A todo's surroundings: its job's, with a work directory of its own, and its number in each report.</summary>
+    private sealed class TodoContext(IJobContext job, Todo todo, int todos) : IJobContext
+    {
+        public CancellationToken Cancellation => job.Cancellation;
+        public DirectoryInfo WorkDirectory { get; } = job.WorkDirectory.CreateSubdirectory($"todo-{todo.Number}");
+        public void Report(Progress progress) => job.Report(progress with { Todo = todo.Number, Todos = todos });
+    }
+}
+
+/// <summary>
+/// One of a job's todos: its number in the job, from 1, its input, the kind's own JSON, null when it has none, and its input
+/// files, in the todo's order, each named by its sha256.
+/// </summary>
+public sealed record Todo(int Number, JsonNode? Input, IReadOnlyList<FileInfo> Files)
+{
+    /// <summary>The input file whose sha256 is <paramref name="sha256"/>, as an input names one of the todo's files; null when the todo has none.</summary>
     public FileInfo? FileWithHash(string sha256) => Files.FirstOrDefault(file => file.Name == sha256);
 }
 
-/// <summary>What a plugin hands back: the kind's own output, its output files, and what the record needs to replay the run.</summary>
-public sealed record JobResult(JsonNode? Output, IReadOnlyList<FileInfo> Files, long? Seed = null, JsonNode? Parameters = null);
+/// <summary>What a plugin hands back: a result for each of the job's todos, in their order.</summary>
+public sealed record JobResult(IReadOnlyList<TodoResult> Todos);
+
+/// <summary>
+/// A todo's result: the kind's own output, its output files, and what a replay needs, the seed and the settings it ran with,
+/// which the worker puts in the todo's output document; or, for a todo that failed for good, its error, and nothing else.
+/// </summary>
+public sealed record TodoResult(JsonNode? Output, IReadOnlyList<FileInfo> Files, long? Seed = null, JsonNode? Parameters = null, PluginException? Error = null)
+{
+    public static TodoResult Failed(PluginException error) => new(null, [], Error: error);
+}
 
 /// <summary>A job's surroundings while it runs.</summary>
 public interface IJobContext
@@ -59,13 +107,14 @@ public interface IJobContext
     /// <summary>Requested when the job is cancelled, times out, or is no longer this worker's.</summary>
     CancellationToken Cancellation { get; }
 
-    /// <summary>An empty folder of the attempt's own, for its output files.</summary>
+    /// <summary>An empty folder of the attempt's own, or of the todo's own in <see cref="Job.RunEachAsync"/>, for its output files.</summary>
     DirectoryInfo WorkDirectory { get; }
 
     /// <summary>
-    /// Reports progress. The quest giver hears every stage, in order, each with the last progress reported in it: a report
-    /// that begins another stage goes at once, and within a stage the next heartbeat carries the latest, so steps in between
-    /// may be skipped. A stage is a part of the work, which changes a few times in a job, not at every step.
+    /// Reports progress. The quest giver hears every stage of every todo, in order, each with the last progress reported in
+    /// it: a report that begins another stage, or another todo, goes at once, and within a stage the next heartbeat carries
+    /// the latest, so steps in between may be skipped. A stage is a part of the work, which changes a few times in a todo,
+    /// not at every step. A report says which todo it is about (<see cref="Progress.Todo"/>), as <see cref="Job.RunEachAsync"/>'s do.
     /// </summary>
     void Report(Progress progress);
 }

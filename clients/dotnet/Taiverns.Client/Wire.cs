@@ -28,14 +28,55 @@ public sealed record Priority(PriorityClass Class, int Value)
 /// <summary>What a worker's machine must have, matched against its totals. Null fields ask nothing.</summary>
 public sealed record Requirements([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Gpu = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? VramGb = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? RamGb = null);
 
-/// <summary>Progress, as a worker reports it. The preview is a file, by sha256 (CONTEXT.md, decision 13).</summary>
-public sealed record Progress(string? Stage = null, int? Step = null, int? Steps = null, string? Message = null, string? Preview = null)
+/// <summary>
+/// Progress, as a worker reports it. The preview is a file, by sha256 (CONTEXT.md, decision 13). <c>Todo</c>: which of the
+/// job's todos the worker is on, from 1, out of <c>Todos</c>; null from a worker that doesn't say.
+/// </summary>
+public sealed record Progress(string? Stage = null, int? Step = null, int? Steps = null, string? Message = null, string? Preview = null, int? Todo = null, int? Todos = null)
 {
-    public override string ToString() => string.Join(" ", new[] { Stage, Step is null ? null : Steps is null ? $"{Step}" : $"{Step}/{Steps}", Message }.Where(part => part is not null));
+    public override string ToString() => string.Join(" ", new[] { Todos > 1 ? $"todo {Todo}/{Todos}" : null, Stage, Step is null ? null : Steps is null ? $"{Step}" : $"{Step}/{Steps}", Message }.Where(part => part is not null));
 }
 
-/// <summary>A job's result, its loot: the kind's own output, and output files by sha256.</summary>
-public sealed record JobResult(JsonNode? Output, IReadOnlyList<string> Files);
+/// <summary>A JSON document that travels as a file, by its sha256 and its size in bytes: a todo's input, or its output (CONTEXT.md, decision 54).</summary>
+public sealed record JsonFile(string Sha256, long Size);
+
+/// <summary>One of a job's todos, as the server holds it: its input, a JSON document, if it has one, and its input files, by sha256.</summary>
+public sealed record Todo(JsonFile? Input, IReadOnlyList<string> Files);
+
+/// <summary>
+/// One todo's loot, as the server holds it: its output document (<see cref="OutputDocument"/>) and its output files, by
+/// sha256; or, for a todo that failed, its error, with no output and no files. <see cref="PostedJob.ResultsAsync"/> reads it.
+/// </summary>
+public sealed record TodoResult(JsonFile? Output, IReadOnlyList<string> Files, JobError? Error);
+
+/// <summary>A job's result, its loot: one for each of its todos, in their order.</summary>
+public sealed record JobResult(IReadOnlyList<TodoResult> Todos);
+
+/// <summary>What a todo's output document holds: the kind's own output, with the seed and the settings the plugin ran it with, which a replay needs.</summary>
+public sealed record OutputDocument(JsonNode? Output, long? Seed, JsonNode? Parameters);
+
+/// <summary>
+/// A todo's result, as the client reads it: the kind's own output, with the seed and the settings the plugin ran it with,
+/// and its output files, by sha256; or, for a todo that failed, its error. The server keeps only the hash of its output
+/// document, which the client reads from its loot folder or the pool's store.
+/// </summary>
+public sealed record TodoOutput(JsonNode? Output, long? Seed, JsonNode? Parameters, IReadOnlyList<string> Files, JobError? Error)
+{
+    /// <summary>The output, read as the kind's own type.</summary>
+    public T? OutputAs<T>() => Output is null ? default : Output.Deserialize<T>(Wire.Json);
+}
+
+/// <summary>
+/// What the server takes in a job, at most (DESIGN.md, "Limits"): todos, input files listed across them (a file listed by
+/// two todos counts twice), output files across a result, and the bytes of one todo's input or output document.
+/// </summary>
+public static class JobLimits
+{
+    public const int MaxTodos = 256;
+    public const int MaxJobFiles = 1024;
+    public const int MaxResultFiles = 4096;
+    public const int MaxJsonBytes = 4 * 1024 * 1024;
+}
 
 /// <summary>
 /// Why a job or an attempt failed, or why the server cancelled a job. The code is a plugin's own, or the server's: "lost",
@@ -45,13 +86,16 @@ public sealed record JobResult(JsonNode? Output, IReadOnlyList<string> Files);
 /// </summary>
 public sealed record JobError(string? Code, string Message, bool Retryable);
 
-/// <summary>What a worker records of a run, so that it can be replayed and checked (DESIGN.md, principle 5): the plugin and its exact version among it.</summary>
-public sealed record RunRecord(string Plugin, string? PluginVersion, string WorkerVersion, RecordedModel? Model, long? Seed, JsonNode? Parameters, IReadOnlyDictionary<string, long> Timings, TransferRecord? Transfer = null);
+/// <summary>
+/// What a worker records of a run, so that it can be replayed and checked (DESIGN.md, principle 5): the plugin and its
+/// exact version among it. Each todo's seed and settings are in its output document, with its loot (<see cref="OutputDocument"/>).
+/// </summary>
+public sealed record RunRecord(string Plugin, string? PluginVersion, string WorkerVersion, RecordedModel? Model, IReadOnlyDictionary<string, long> Timings, TransferRecord? Transfer = null);
 
 /// <summary>How a file went between a job's client and its worker: directly within one network, directly across the internet, or through the pool's store.</summary>
 public enum TransferPath { Local, Internet, Store }
 
-/// <summary>How an attempt's files moved: its input files, to the worker, and its output files, back. Null where none moved: there were none, or all were in the worker's cache.</summary>
+/// <summary>How an attempt's files moved, its todos' documents among them: its input files, to the worker, and its output files, back. Null where none moved: there were none, or all were in the worker's cache.</summary>
 public sealed record TransferRecord(TransferPath? Inputs, TransferPath? Outputs);
 
 /// <summary>The model a run used, as "name@version", with its files' hashes.</summary>
@@ -79,12 +123,14 @@ internal sealed class WaitingReasonConverter : JsonConverter<WaitingReason>
 }
 
 /// <summary>
-/// A job as the server holds it. <c>ClientAwaySeconds</c>: how long it waits for its client once the client has gone, while
-/// only that client has its input files, as posted (<see cref="JobOptions.ClientAwaySeconds"/>); null when it takes its
-/// tAIvern's setting. <c>Error</c>: why it failed, or why the server cancelled it; null when someone cancelled it.
+/// A job as the server holds it: its todos, each input and output by hash. <c>ClientAwaySeconds</c>: how long it waits for
+/// its client once the client has gone, while only that client has its input files, as posted
+/// (<see cref="JobOptions.ClientAwaySeconds"/>); null when it takes its tAIvern's setting. <c>TimeoutSeconds</c>: how long
+/// each todo may run. <c>Error</c>: why it failed, or why the server cancelled it; null when someone cancelled it. A job
+/// whose todos all failed failed, with the first todo's error, and keeps its result.
 /// </summary>
 public sealed record Job(
-    string Id, string Pool, string AccountId, string KeyId, string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int? TimeoutSeconds, int MaxAttempts, string? IdempotencyKey,
+    string Id, string Pool, string AccountId, string KeyId, string Kind, IReadOnlyList<Todo> Todos, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int? TimeoutSeconds, int MaxAttempts, string? IdempotencyKey,
     JobState State, string? Worker, DateTimeOffset? LeaseExpiresAt, Progress? Progress, JobResult? Result, JobError? Error, Waiting? Waiting, IReadOnlyList<Attempt> Attempts, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt,
     int? ClientAwaySeconds = null)
 {
@@ -98,9 +144,9 @@ public static class JobStates
     public static IReadOnlyList<JobState> Open { get; } = [JobState.Queued, JobState.Leased, JobState.Running];
 }
 
-/// <summary>A job without its input, result and attempts, as <see cref="TaivernsClient.ListAsync"/> gives it; <see cref="TaivernsClient.FindAsync"/> gets the whole of it.</summary>
+/// <summary>A job without its todos, result and attempts, but with how many todos it has, as <see cref="TaivernsClient.ListAsync"/> gives it; <see cref="TaivernsClient.FindAsync"/> gets the whole of it.</summary>
 public sealed record JobSummary(
-    string Id, string AccountId, string KeyId, string Kind, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, JobState State, string? Worker, int AttemptCount, int MaxAttempts, Progress? Progress, JobError? Error, Waiting? Waiting, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt)
+    string Id, string AccountId, string KeyId, string Kind, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int TodoCount, JobState State, string? Worker, int AttemptCount, int MaxAttempts, Progress? Progress, JobError? Error, Waiting? Waiting, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt)
 {
     [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 }
@@ -109,7 +155,7 @@ public sealed record JobSummary(
 internal sealed record JobPage(IReadOnlyList<JobSummary> Jobs, string? Next);
 
 /// <summary>What <c>POST /pools/{pool}/jobs</c> takes. Null fields are left out, and take the server's defaults.</summary>
-internal sealed record PostJobRequest(string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ClientAwaySeconds);
+internal sealed record PostJobRequest(string Kind, IReadOnlyList<Todo> Todos, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ClientAwaySeconds);
 
 /// <summary>What <c>GET /pools/{pool}/jobs/{id}/events</c> sends: the state now and at each change, progress, then the end.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]

@@ -22,9 +22,9 @@ internal sealed record ModelSettings(string? Rng, bool? FlashAttention, bool Alp
 }
 
 /// <summary>
-/// One image asked for: a job's input over its model version's defaults, the input's settings winning. Absent settings are
+/// One image asked for: a todo's input over its model version's defaults, the input's settings winning. Absent settings are
 /// left to the engine, which picks them for the model, but the size: given, or the input image's shape at about
-/// <see cref="Megapixels"/>, or a square of it. The LoRAs are the input's alone: each is one of the job's files.
+/// <see cref="Megapixels"/>, or a square of it. The LoRAs are the input's alone: each is one of the todo's files.
 /// </summary>
 internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long? Seed, int? Width, int? Height, double Megapixels, int? Steps, double? Cfg, string? Sampler, string? Scheduler, double? Strength, bool? VaeTiling, IReadOnlyList<Lora> Loras)
 {
@@ -34,9 +34,9 @@ internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long?
     /// <summary>Above this many pixels the VAE works in tiles unless told otherwise: in one piece it needs more GPU memory than 8 GB holds.</summary>
     public const long TiledAbovePixels = 1_200_000;
 
-    public const string InputWhat = "the job's input", DefaultsWhat = "the model's defaults";
+    public const string InputWhat = "the todo's input", DefaultsWhat = "the model's defaults";
 
-    /// <summary>The keys of a job's input.</summary>
+    /// <summary>The keys of a todo's input.</summary>
     public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "prompt", "negativePrompt", "seed", "width", "height", "megapixels", "steps", "cfg", "sampler", "scheduler", "strength", "vaeTiling", "loras" };
 
     /// <summary>The keys of a model version's defaults for its images: an input's, but the prompt, the seed and the LoRAs, and with a prefix for every prompt.</summary>
@@ -79,38 +79,38 @@ internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long?
 }
 
 /// <summary>
-/// A LoRA a job asks for, in its input's <c>loras</c>: one of the job's input files, named by its sha256 (<c>file</c>), and
-/// how strongly it applies (<c>strength</c>), 1 as trained, from -2 to 2. It applies to the job's image alone: the engine
+/// A LoRA a todo asks for, in its input's <c>loras</c>: one of the todo's input files, named by its sha256 (<c>file</c>), and
+/// how strongly it applies (<c>strength</c>), 1 as trained, from -2 to 2. It applies to the todo's image alone: the engine
 /// keeps nothing of it in the loaded model for the next.
 /// </summary>
 internal sealed record Lora(string Sha256, double Strength)
 {
     public const double MinStrength = -2, MaxStrength = 2, AsTrained = 1;
 
-    /// <summary>The keys of a LoRA in a job's input.</summary>
+    /// <summary>The keys of a LoRA in a todo's input.</summary>
     public static IReadOnlySet<string> Keys { get; } = new HashSet<string> { "file", "strength" };
 
-    /// <summary>The LoRAs a job's input names, in its order; none when it names none. A LoRA named twice fails as invalid input.</summary>
+    /// <summary>The LoRAs a todo's input names, in its order; none when it names none. A LoRA named twice fails as invalid input.</summary>
     public static IReadOnlyList<Lora> Parse(JsonObject input)
     {
         if (!input.TryGetPropertyValue("loras", out var node) || node is null) return [];
-        if (node is not JsonArray items) throw Fields.Invalid($"loras in {ImageRequest.InputWhat} must be a list of LoRAs, each {{ \"file\": the sha256 of one of the job's files, \"strength\": from {MinStrength} to {MaxStrength} }}.");
+        if (node is not JsonArray items) throw Fields.Invalid($"loras in {ImageRequest.InputWhat} must be a list of LoRAs, each {{ \"file\": the sha256 of one of the todo's files, \"strength\": from {MinStrength} to {MaxStrength} }}.");
         var loras = items.Select((item, index) =>
         {
             var what = $"LoRA {index + 1} of {ImageRequest.InputWhat}";
             var fields = Fields.Of(item, what, Keys);
-            var file = Fields.Text(fields, "file", what) ?? throw Fields.Invalid($"{what} names no file: give the sha256 of one of the job's files.");
+            var file = Fields.Text(fields, "file", what) ?? throw Fields.Invalid($"{what} names no file: give the sha256 of one of the todo's files.");
             return new Lora(file, Fields.Number(fields, "strength", what, MinStrength, MaxStrength) ?? AsTrained);
         }).ToList();
         if (loras.GroupBy(lora => lora.Sha256).FirstOrDefault(same => same.Count() > 1) is { } twice) throw Fields.Invalid($"loras in {ImageRequest.InputWhat} names {twice.Key} {twice.Count()} times: give each LoRA once, with the strength it applies at.");
         return loras;
     }
 
-    /// <summary>This LoRA's file, among the job's input files. A LoRA the job hasn't sent fails it as invalid input.</summary>
-    public LoraFile In(Job job) => new(this, job.FileWithHash(Sha256) ?? throw Fields.Invalid($"loras in {ImageRequest.InputWhat} names {Sha256}, which isn't one of the job's files: send each LoRA as one of the quest's files, and name it by its sha256."));
+    /// <summary>This LoRA's file, among the todo's input files. A LoRA not among the todo's files fails it as invalid input.</summary>
+    public LoraFile In(Todo todo) => new(this, todo.FileWithHash(Sha256) ?? throw Fields.Invalid($"loras in {ImageRequest.InputWhat} names {Sha256}, which isn't one of the todo's files: send each LoRA as one of the todo's files, and name it by its sha256."));
 }
 
-/// <summary>A LoRA as the engine applies it: what the job asked for, and its file.</summary>
+/// <summary>A LoRA as the engine applies it: what the todo asked for, and its file.</summary>
 internal sealed record LoraFile(Lora Lora, FileInfo File);
 
 /// <summary>
@@ -120,7 +120,7 @@ internal sealed record LoraFile(Lora Lora, FileInfo File);
 /// </summary>
 internal sealed record Pass(string Prompt, string? NegativePrompt, int Width, int Height, long Seed, int? Steps, double? Cfg, string? Sampler, string? Scheduler, double? Strength, bool VaeTiling, IReadOnlyList<Picture> Images, IReadOnlyList<LoraFile> Loras)
 {
-    /// <summary>What the record keeps of the pass, to make it again: every setting, each LoRA by its sha256 with its strength, but the images, which the job's files are.</summary>
+    /// <summary>What the todo's output document keeps of the pass, to make it again: every setting, each LoRA by its sha256 with its strength, but the images, which the todo's files are.</summary>
     public JsonObject Parameters() => new()
     {
         ["prompt"] = Prompt,

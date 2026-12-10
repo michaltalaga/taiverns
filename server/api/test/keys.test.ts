@@ -21,7 +21,7 @@ describe("keys", () => {
         const user = await newUser();
         const jobs = `/pools/${user.pool.id}/jobs`;
         const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
-        const doneReport = { attempt: 1, result: { output: null, files: [] }, record };
+        const doneReport = { attempt: 1, result: { todos: [{ output: null, files: [], error: null }] }, record };
         const refusals: [string, string, string, unknown][] = [
             [user.worker.secret, "POST", jobs, { kind: "test.echo" }],
             [user.key.secret, "POST", jobs, { kind: "test.echo" }],
