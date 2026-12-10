@@ -357,7 +357,7 @@ Each was met in practice before tAIverns was thought of:
     - **In the watchdog, not the peon.** The page outlives the peon's crashes, keeps its log and history across them, and shows the quest a crash lost. The maintainer chose it ("web ui should be hosted in parent") once it was clear why there are two processes: a native crash ends the peon's process, and .NET can't catch it (decision 35).
     - **How the peon tells it:** over a named pipe that only the same user can open, which the watchdog names to the peon. The peon's console stays its own, since native engines write to it too. Under `--no-watchdog`, the peon serves the page itself.
     - **This machine only.** It listens on localhost, at port 8790 unless `--ui-port` gives another, and `--no-ui` turns it off. It answers only requests addressed to localhost, so a web page elsewhere can't read it through a name of its own pointed at 127.0.0.1.
-    - **It only shows.** Controls, such as stopping the quest in hand or pausing, can come later. Since decision 41, it can start the download of a plugin's engine.
+    - **It only shows.** Controls, such as stopping the quest in hand or pausing, can come later. Since decision 41, it can start the download of a plugin's engine. Since decision 48, it also turns plugins on and off and fetches models ahead, on a Setup tab, so that what a person needs to get a peon working is on the page and not only on the command line.
     - **Not against decision 2:** the server still never calls a peon, and a peon still needs no open port. Only a browser on the same machine reaches the page.
     - **Weighed:**
       - the page in the peon: simpler, with no pipe, but it goes dark at each crash and loses what came before;
@@ -372,7 +372,7 @@ Each was met in practice before tAIverns was thought of:
     - **It still needs one.** A tAIvern's id is no secret: it is in the dashboard's addresses and on its pages. Something only the peon holds must say which peon it is and whose, or anyone could connect one and take the tAIvern's quests, inputs and all (principle 7). A link can stop a key being copied around, but can't stand in for one.
     - **A join link** is for a user's own machine. The tAIvern's owner makes one on its Peons tab, and runs `taiverns worker join <link>` on the machine.
       - The link names the server and the tAIvern, and carries a code that works once and expires after an hour. It can be revoked while unused, and the dashboard shows which machine used it.
-      - The peon's first run trades the code for a peon key of its own, in the account of the link's maker and named after the machine. The peon keeps the key, the server and the tAIvern in its folder in the user's profile, and from then on `taiverns worker` alone starts it.
+      - The peon's first run trades the code for a peon key of its own, in the account of the link's maker and named after the machine. The peon keeps the key, the server and the tAIvern in its folder in the user's profile, and from then on `taiverns worker` alone starts it. Since decision 48, that folder is the peon's home, which `TAIVERNS_HOME` can move, and the plugins turned on are kept there too, apart from the key.
       - The code sits after the link's `#`. A browser, or a chat's link preview, that opens the link never sends it to the server, so it reaches no log. Only the peon's POST uses it up, so a preview can't use it up either.
     - **Pairing** is for any machine, and for another user's peon above all, as in `gh auth login`.
       - `taiverns worker --server <origin>`, with no key, asks the server for a pairing, and shows a short code and the address of the dashboard's page that approves it. The code expires after 15 minutes.
@@ -438,7 +438,7 @@ Each was met in practice before tAIverns was thought of:
 41. **The `stable-diffusion-cpp` plugin's engine is one release of stable-diffusion.cpp, fixed by the plugin, which the peon fetches for its GPU while the person watches** (DESIGN.md, "The peon"). The plugin names one release and the sha256 of each of its builds. The peon picks the build for the machine's GPUs (decision 35), fetches it into a folder beside the worker's executable, checks it and loads it. In the maintainer's words: "fine lets fix the version for now", and "just make the user experience nice".
     - **The release** is `master-1127-79dc7ca`, the one the existing engine's bindings were written against ("Code to reuse"), so moving the engine into the plugin needs no change to its API.
     - **Beside the executable,** in `engines/` there, not in the cache of model files: "stable diffusion should download to where the worker executable is", in the maintainer's words; for a build from source that is its `bin` folder, for the .NET tool the tool's folder. Where that folder can't be written (an executable installed in a folder of the system's), the user's local application data. This replaced "into its cache".
-    - **Always asked, with its size:** "always ask about download and show size", in the maintainer's words. The command line asks every time, and says how big it is; the peon's page can say yes instead; `--yes` says it ahead, for scripts. Without a terminal it never asks there.
+    - **Always asked, with its size:** "always ask about download and show size", in the maintainer's words. The command line asks every time, and says how big it is; the peon's page can say yes instead; `--yes` says it ahead, for scripts. Without a terminal it never asks there. Since decision 48, turning a plugin on, on the page or with `taiverns worker plugin on`, asks once, for the plugin and its engine, with the engine's size.
     - **CUDA by default** for an NVIDIA GPU ("default to cuda"), with Vulkan's build offered instead: CUDA's comes with NVIDIA's runtime, about 930 MB against Vulkan's 30 MB.
     - **The watchdog gets it,** before it starts the peon, so that a crash never asks again; the peon loads it, so that a native engine never loads into the watchdog.
     - **Why one release:** stable-diffusion.cpp has no stable release. It publishes one for every commit to its main branch, several a day, none marked stable, and its C API changes often: its header changed three times in the week to 2026-12-07, and some of the changes rewrote it. The plugin calls that API directly, so it works with the release it was written for.
@@ -545,6 +545,35 @@ Each was met in practice before tAIverns was thought of:
       - a fourth way to keep working, beside three (decision 40);
       - an image of about 480 MB unpacked, most of it Mesa's drivers;
       - Docker Desktop on Windows hands a container NVIDIA's GPU for CUDA alone, so the image's engine runs on the CPU there: on Windows, the executable is the way, and the dashboard says so.
+
+48. **A peon keeps the plugins it turns on, and its page and its command line show what it lacks to take its tAIverns' waiting quests, and get it: plugins, their engines and models, each with its size and a yes** (DESIGN.md, "The peon's setup"). The maintainer found that nobody could use a peon: started from a join link or by pairing, it turned on no plugin unless `--plugin` was given at every start, and nothing said what to do. In their words: "human cannot use peon it starts with no plugins and no human can figure out what to do". Settled with the maintainer.
+    - **The choice is kept,** in `plugins.json` in the peon's home, so that `taiverns worker` alone starts the plugins chosen before. The page and `taiverns worker plugin on|off` change it; `--plugin` turns on exactly the plugins it names, and keeps that. With nothing kept, the first start asks at the terminal and on the page at once, and `--yes` turns on every plugin that can run here.
+      - **A file of its own,** beside `worker.json`, not in it: joining or pairing again replaces what `worker.json` holds, and the key and the plugins change for different reasons.
+      - **Weighed:**
+        - the plugins in `worker.json`: one file, but joining again would forget them;
+        - a config file the person writes: they would still have to know what to write in it;
+        - every plugin that can run here, on by default: a plugin's engine can be close to a gigabyte, which decision 41 asks a yes for.
+    - **What it lacks, read from the queue.** The peon reads what its tAIverns' waiting quests need with its own key, `GET /pools/{pool}/queue`: each quest's kind, model version, requirements, priority and why it waits. It matches them against its plugins, their engines, its machine and its cache, and says what is missing, what it can get itself first, each with the action and its size. In the maintainer's words: "peon joins a taivern which give it access to quests", and "quests have requirements why can't we read that?"
+      - **Not against decision 3:** the server says only what each quest asked for, as its board already does; the peon, which knows its plugins, does the matching. A new kind of AI work still changes nothing on the server.
+      - **Not against "a tAIvern's work stays in it":** only a peon that has joined the tAIvern reads it, and that peon would take those quests, input and all. It reads less: no input, no files, not who posted it.
+      - **Weighed:**
+        - the board, `GET /pools/{pool}/board`, which the dashboard reads: it is for account keys, and carries the other peons and the latest quests to end, more than a peon needs;
+        - the tAIvern's models alone: the person would see every model, but not which ones the waiting quests need, nor that a plugin is off;
+        - the server working out what a peon lacks: it knows only the plugins a peon turned on, not those built in but off, nor the engines and the machine as the peon sees them.
+    - **A change applies once the peon is idle.** The watchdog follows `plugins.json`. When the plugins on change, it asks the peon to end once its quest in hand is done, with the line `drain` on the peon's standard input, and starts it again with them at once, counting no crash. The peon takes no new quest meanwhile.
+      - **Why a restart:** the watchdog names the plugins to the peon as it starts, after getting their engines ready (decision 41), and a native engine, once loaded, stays in the peon's process.
+      - **Weighed:**
+        - turning plugins on and off inside the running peon: every plugin would have to load and unload cleanly while the peon runs, and a native engine can't be unloaded for sure;
+        - applying it only at the next start: the person would have to stop the peon and start it again, which is what they couldn't figure out;
+        - restarting at once: the quest in hand would be lost, and come back only when its lease ran out.
+    - **The same on the page and the command line:** the page's Setup tab, and `taiverns worker plugins`, `plugin on|off`, `models` and `model fetch`, with the same sizes, the same questions and `--yes`. A first start with no plugin on opens the page on Setup, which says what to do.
+    - **Fetching a model ahead** downloads its files by hash into the peon's cache, as a quest would (decision 32), so that the first quest doesn't wait for them. The watchdog and the peon share the cache: a lock beside each file being downloaded, and making room passes over a file another holds open. The peon tells its tAIverns again what its cache holds when it changes.
+    - **The peon's home,** `taiverns` in the user's local application data as before, can be another folder, `TAIVERNS_HOME`: for a second peon on one machine, or one tried apart from the machine's own.
+    - **It changes decisions 37, 38 and 41:** the page no longer only shows (37); what the peon keeps is kept in its home, the plugins apart from the key (38); and turning a plugin on asks once, for the plugin and its engine (41).
+    - **Costs accepted:**
+      - a peon's key reads what its tAIverns' waiting quests need, beyond the quests it is offered;
+      - a peon starts again when its plugins change, and the change waits for the quest in hand;
+      - the watchdog reads the tAIverns and fills the cache, as well as watching the peon.
 
 ## Research: what exists (December 2026)
 

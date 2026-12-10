@@ -1,0 +1,99 @@
+using Taiverns.Worker.Engines;
+using Taiverns.Worker.Page;
+
+namespace Taiverns.Worker.Setup;
+
+/// <summary>What the peon's page can change of the peon's setup, and the setup view it shows (CONTEXT.md, decision 48).</summary>
+public interface ISetupActions
+{
+    Task<SetupView> ViewAsync(CancellationToken cancellation);
+
+    /// <summary>
+    /// Turns a plugin off, or starts turning it on: its engine downloads first, if it isn't on the machine, with how it goes on
+    /// the board. Throws <see cref="SetupException"/> for a change that can't be made.
+    /// </summary>
+    Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation);
+
+    /// <summary>Starts fetching a model version ahead of its quests, the model's current one unless named, with how it goes on the board.</summary>
+    Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation);
+}
+
+/// <summary>What became of a change asked for on the page: done already, or started, with a few words on it.</summary>
+public sealed record SetupAnswer(bool Started, string Message);
+
+/// <summary>
+/// The page's changes to the peon's setup, made in the process that serves the page: the watchdog's, whose follower then
+/// starts the peon again with the plugins now on, or the peon's own under <c>--no-watchdog</c>. A click on the page is the
+/// person's yes to a download, whose size the page showed on the button.
+/// </summary>
+/// <param name="running">The plugins the running peon runs, or null where that isn't known.</param>
+/// <param name="engineSetup">Gets an engine ready, showing how it goes on the board.</param>
+/// <param name="stopping">Stops what the page started, as the peon's process stops.</param>
+public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnlySet<string>?> running, SetupApplies applies, EngineSetup engineSetup, Action<string> log, CancellationToken stopping) : ISetupActions
+{
+    /// <summary>How often a fetch's progress goes to the board at most.</summary>
+    public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromMilliseconds(250);
+
+    public Task<SetupView> ViewAsync(CancellationToken cancellation) => setup.ViewAsync(running(), applies, cancellation);
+
+    public async Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation)
+    {
+        var when = applies == SetupApplies.OnceIdle ? "the peon starts again with it once its job is done" : "it applies the next time the peon starts";
+        if (!on)
+        {
+            setup.TurnOff(plugin);
+            log($"{plugin} was turned off on the peon's page: {when}.");
+            return new SetupAnswer(false, $"{plugin} is off: {when}.");
+        }
+        // What can't be done fails before anything downloads, and is answered at once.
+        var turning = setup.TurnOnAsync(plugin, build, null, engineSetup, approved: true, stopping);
+        if (turning.IsFaulted) await turning;
+        log($"{plugin} was turned on on the peon's page.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (await turning) log($"{plugin} is on: {when}.");
+                else log($"{plugin} stays off: its engine didn't come.");
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+            catch (Exception error) when (error is SetupException or EngineException or IOException) { log($"{plugin} stays off: {error.Message}"); }
+        }, CancellationToken.None);
+        return new SetupAnswer(true, turning.IsCompleted ? $"{plugin} is on: {when}." : $"Getting {plugin}'s engine ready; {when}.");
+    }
+
+    public async Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation)
+    {
+        var found = await setup.FindVersionAsync(pool, model, version, cancellation);
+        var size = SetupPlanner.SizeOf(found);
+        var since = DateTimeOffset.UtcNow;
+        var shown = DateTimeOffset.MinValue;
+        void Show(long bytes, FetchPhase phase, string? error = null) => board.Fetch(new FetchState(pool, found.Name, found.Version, size, bytes, phase, since, error));
+        var got = 0L;
+        var fetching = setup.FetchAsync(pool, found, bytes =>
+        {
+            got = bytes;
+            if (DateTimeOffset.UtcNow - shown < ProgressEvery && bytes < size) return;
+            shown = DateTimeOffset.UtcNow;
+            Show(bytes, FetchPhase.Fetching);
+        }, stopping);
+        if (fetching.IsFaulted) await fetching;
+        log($"{pool}: fetching {found.Name}@{found.Version} ahead, {Words.Bytes(size)}, as asked on the peon's page.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await fetching;
+                Show(size, FetchPhase.Done);
+                log($"{pool}: {found.Name}@{found.Version} is in the cache.");
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or CacheFullException or Client.TaivernsException or SetupException or TaskCanceledException)
+            {
+                Show(got, FetchPhase.Failed, error.Message);
+                log($"{pool}: {found.Name}@{found.Version} didn't come: {error.Message}");
+            }
+        }, CancellationToken.None);
+        return new SetupAnswer(true, $"Fetching {found.Name}@{found.Version}, {Words.Bytes(size)}.");
+    }
+}

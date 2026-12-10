@@ -329,4 +329,30 @@ public sealed class WatchedPeonTests
         Assert.Equal([pool], board.Snapshot().Worker!.Pools.Select(status => status.Pool));
         try { cache.Delete(recursive: true); } catch (IOException) { }
     }
+
+    [Fact]
+    public async Task A_watched_peon_asked_to_drain_with_no_job_in_hand_ends_on_its_own()
+    {
+        using var stop = new CancellationTokenSource();
+        using var drain = new CancellationTokenSource();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var cache = Directory.CreateTempSubdirectory("taiverns-watched-");
+        var board = new StatusBoard(watched: true);
+        var arguments = new[] { typeof(TaivernsWorker).Assembly.Location, "worker", "--server", "http://127.0.0.1:9", "--key", "a worker key", "--pool", "my-pool", "--cache", cache.FullName, "--watched" };
+        var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+
+        board.PeonStarted();
+        var running = Watchdog.RunProcessAsync(host, arguments, TimeSpan.FromSeconds(10), stop.Token, board, drain.Token);
+        while (board.Snapshot().Worker is null)
+        {
+            Assert.False(running.IsCompleted, "The peon ended before it said anything.");
+            await board.WaitForChangeAsync(board.Version, timeout.Token);
+        }
+        await drain.CancelAsync();
+        var exitCode = await running.WaitAsync(timeout.Token);
+
+        Assert.Equal(0, exitCode);
+        Assert.False(stop.IsCancellationRequested);
+        try { cache.Delete(recursive: true); } catch (IOException) { }
+    }
 }

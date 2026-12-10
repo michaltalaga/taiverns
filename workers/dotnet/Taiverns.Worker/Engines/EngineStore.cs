@@ -33,8 +33,8 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
 
     private const string Downloads = ".downloads", Unpacking = ".unpacking";
 
-    /// <summary>Beside the executable first, then in the user's local application data.</summary>
-    public static EngineStore Default { get; } = new([new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "engines")), new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "taiverns", "engines"))]);
+    /// <summary>Beside the executable first, then in the peon's home (<see cref="WorkerHome"/>).</summary>
+    public static EngineStore Default { get; } = new([new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "engines")), new DirectoryInfo(Path.Combine(WorkerHome.Folder.FullName, "engines"))]);
 
     public IReadOnlyList<DirectoryInfo> Roots { get; } = roots;
 

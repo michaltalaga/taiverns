@@ -1,0 +1,184 @@
+using System.Text.Json;
+using Taiverns.Client;
+using Taiverns.Worker.Engines;
+
+namespace Taiverns.Worker.Setup;
+
+/// <summary>
+/// What a peon can do and what its tAIverns ask of it, for the setup view of its page and for <c>taiverns worker plugins</c>
+/// and <c>taiverns worker models</c> (CONTEXT.md, decision 48): the plugins built in, each on or off, with its engine; and, for
+/// each tAIvern it serves, its models and what its waiting quests need that this peon lacks, the needs it can meet first.
+/// </summary>
+/// <param name="Chosen">Whether the plugins turned on were ever chosen: false on a first start, when nobody has yet.</param>
+/// <param name="Applies">When a change of the plugins turned on reaches the running peon.</param>
+public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies);
+
+/// <summary>When a change of the plugins turned on reaches the peon.</summary>
+public enum SetupApplies
+{
+    /// <summary>The watchdog starts the peon again once its job is done.</summary>
+    OnceIdle,
+    /// <summary>The next time the peon starts: under <c>--no-watchdog</c>, or from the command line with no peon running.</summary>
+    NextStart,
+}
+
+/// <summary>
+/// A plugin built in: whether it is turned on (<see cref="On"/>, as saved), whether the running peon runs it (null where that
+/// isn't known), whether it can run on this machine at all, and its engine, for a plugin with one.
+/// </summary>
+public sealed record PluginView(string Name, string Version, IReadOnlyList<string> Kinds, bool On, bool? Running, bool CanRun, string? Why, EngineView? Engine);
+
+/// <summary>
+/// A plugin's engine on this machine: the release the plugin is written for, the build chosen and why (null where none fits,
+/// which <see cref="Why"/> says), whether it is on the machine, how much of a download that broke off is here, and the smaller
+/// builds that would run here instead. <see cref="Folder"/>: a build of the person's own, or the build's folder once it is here.
+/// </summary>
+public sealed record EngineView(string Engine, string Release, EngineOffer? Build, string Why, bool Ready, long Downloaded, IReadOnlyList<EngineOffer> Others, string? Folder = null, bool Own = false);
+
+/// <summary>
+/// A tAIvern the peon serves: its models (each one's current version), how many quests wait, and what they need that this
+/// peon lacks, grouped, what the peon can do something about first. <see cref="Error"/>: why the server didn't answer.
+/// </summary>
+public sealed record PoolView(string Pool, IReadOnlyList<ModelView> Models, int Waiting, IReadOnlyList<NeedView> Needs, string? Error = null);
+
+/// <summary>
+/// A model version of the tAIvern: the plugin it runs on, its kinds, how big its files are and how much of them the cache
+/// holds (<see cref="Here"/> once all), how many waiting quests ask for it, and what the peon lacks to run it.
+/// </summary>
+public sealed record ModelView(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<string> Kinds, long Size, long InCache, bool Here, int Waiting, Lack Lack);
+
+/// <summary>
+/// Waiting quests that need the same thing: of a kind, with a model version or none, on a plugin, at a version, with
+/// requirements; and what this peon lacks to take them. <see cref="ModelSize"/> and <see cref="ModelInCache"/>: for a model's
+/// quests, how big its files are and how much of them the cache holds.
+/// </summary>
+public sealed record NeedView(Lack Lack, int Quests, string Kind, ModelRef? Model, string? Plugin, string? PluginVersion, Requirements Requirements, long? ModelSize = null, long? ModelInCache = null);
+
+/// <summary>What a peon lacks to take a quest, in the order the page shows them: first what it can get from its page.</summary>
+public enum Lack
+{
+    /// <summary>A plugin built in runs it, but it is off: turn it on.</summary>
+    PluginOff,
+    /// <summary>The plugin is on, and the model's files aren't all in the cache yet: the peon downloads them when it takes the quest, or ahead.</summary>
+    ModelNotCached,
+    /// <summary>The model needs a newer version of the plugin than this worker has built in: a newer worker has it.</summary>
+    PluginTooOld,
+    /// <summary>No plugin built in runs it.</summary>
+    NoPlugin,
+    /// <summary>The plugin can't run on this machine: no build of its engine fits it, for one.</summary>
+    CantRunHere,
+    /// <summary>The machine doesn't meet the quest's requirements: its GPU or its memory.</summary>
+    Requirements,
+    /// <summary>The quest waits for its quest giver to come back, not for a peon.</summary>
+    ClientAway,
+    /// <summary>The peon lacks nothing for it: it waits its turn.</summary>
+    Nothing,
+}
+
+/// <summary>What the server said about one of the peon's tAIverns, or why it didn't answer.</summary>
+public sealed record PoolRead(string Pool, IReadOnlyList<Model> Models, QueueView? Queue, string? Error = null);
+
+/// <summary>Makes the <see cref="SetupView"/> from the plugins built in, the machine, what is chosen, and what the server said.</summary>
+public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine, PluginChoices choices, IReadOnlyDictionary<string, EngineView> engines)
+{
+    /// <summary>
+    /// The view. <paramref name="cached"/> gives how many of a file's bytes the cache holds, by its sha256 and size;
+    /// <paramref name="running"/>, the plugins the running peon runs, or null where that isn't known.
+    /// </summary>
+    public SetupView Plan(IReadOnlyList<PoolRead> pools, Func<string, long, long> cached, IReadOnlySet<string>? running, bool chosen, SetupApplies applies)
+    {
+        var views = plugins.Select(plugin => View(plugin, running)).ToList();
+        return new SetupView(views, pools.Select(pool => PoolView(pool, cached)).ToList(), chosen, applies);
+    }
+
+    private PluginView View(IPlugin plugin, IReadOnlySet<string>? running)
+    {
+        var name = PluginNames.Of(plugin);
+        var engine = engines.GetValueOrDefault(name);
+        var (canRun, why) = CanRun(plugin, engine);
+        return new PluginView(name, plugin.Version, plugin.Kinds, choices.IsOn(name), running?.Contains(name), canRun, why, engine);
+    }
+
+    /// <summary>Whether the plugin can run here: it says the machine will do, and, with an engine, a build of it fits the machine or the person gave their own.</summary>
+    private (bool CanRun, string? Why) CanRun(IPlugin plugin, EngineView? engine)
+    {
+        if (!plugin.CanRunOn(machine)) return (false, "it can't run on this machine");
+        if (engine is { Build: null, Own: false }) return (false, engine.Why);
+        return (true, null);
+    }
+
+    private PoolView PoolView(PoolRead read, Func<string, long, long> cached)
+    {
+        if (read.Queue is not { } queue) return new PoolView(read.Pool, read.Models.Select(model => ModelView(model.Current, 0, cached)).ToList(), 0, [], read.Error);
+        var versions = queue.Models.ToDictionary(Key);
+        var models = read.Models.Select(model => ModelView(model.Current, queue.Jobs.Count(job => job.Model is { } wanted && wanted.Name == model.Name && wanted.Version == model.Current.Version), cached)).ToList();
+        var needs = queue.Jobs
+            .Select(job =>
+            {
+                var version = job.Model is { } wanted ? versions.GetValueOrDefault($"{wanted.Name}@{wanted.Version}") : null;
+                var lack = job.Waiting.Reason == WaitingReason.ClientAway ? Lack.ClientAway : LackFor(job.Kind, version, job.Requirements, cached);
+                return (Lack: lack, Job: job, Version: version);
+            })
+            .GroupBy(need => (need.Lack, need.Job.Kind, Model: need.Job.Model?.ToString(), Requirements: JsonSerializer.Serialize(need.Job.Requirements, Wire.Json)))
+            .Select(group =>
+            {
+                var (lack, job, version) = group.First();
+                var plugin = version?.Plugin ?? (plugins.FirstOrDefault(candidate => candidate.Kinds.Contains(job.Kind)) is { } runs ? PluginNames.Of(runs) : null);
+                return new NeedView(lack, group.Count(), job.Kind, job.Model, plugin, version?.PluginVersion, job.Requirements, version is null ? null : SizeOf(version), version is null ? null : InCache(version, cached));
+            })
+            .OrderBy(need => need.Lack)
+            .ThenByDescending(need => need.Quests)
+            .ToList();
+        return new PoolView(read.Pool, models, queue.Count, needs, read.Error);
+    }
+
+    private ModelView ModelView(ModelVersion version, int waiting, Func<string, long, long> cached)
+    {
+        var size = SizeOf(version);
+        var inCache = InCache(version, cached);
+        return new ModelView(version.Name, version.Version, version.Plugin, version.PluginVersion, version.Kinds, size, inCache, inCache >= size, waiting, LackFor(null, version, version.Requirements, cached));
+    }
+
+    /// <summary>
+    /// What the peon lacks for a quest of a kind (any of the model's, when null), with a model version or none, as the server
+    /// matches them (DESIGN.md, "The innkeeper"): a plugin that runs the kind, the plugin the model names at its version or
+    /// newer; requirements met by the machine's totals; and, beyond what the server asks, the model's files in the cache.
+    /// </summary>
+    public Lack LackFor(string? kind, ModelVersion? version, Requirements requirements, Func<string, long, long> cached)
+    {
+        List<IPlugin> candidates;
+        if (version is not null)
+        {
+            if (plugins.FirstOrDefault(plugin => PluginNames.Of(plugin) == version.Plugin) is not { } named) return Lack.NoPlugin;
+            if (kind is not null && !named.Kinds.Contains(kind)) return Lack.NoPlugin;
+            if (version.PluginVersion is { } least && Versions.Compare(named.Version, least) < 0) return Lack.PluginTooOld;
+            candidates = [named];
+        }
+        else
+        {
+            candidates = plugins.Where(plugin => kind is null || plugin.Kinds.Contains(kind)).ToList();
+            if (candidates.Count == 0) return Lack.NoPlugin;
+        }
+        var runnable = candidates.Where(plugin => CanRun(plugin, engines.GetValueOrDefault(PluginNames.Of(plugin))).CanRun).ToList();
+        if (runnable.Count == 0) return Lack.CantRunHere;
+        if (!Meets(machine, requirements)) return Lack.Requirements;
+        if (!runnable.Any(plugin => choices.IsOn(PluginNames.Of(plugin)))) return Lack.PluginOff;
+        if (version is not null && InCache(version, cached) < SizeOf(version)) return Lack.ModelNotCached;
+        return Lack.Nothing;
+    }
+
+    /// <summary>Whether the machine meets requirements, by its totals, as the server matches them (CONTEXT.md, decision 15).</summary>
+    public static bool Meets(Machine machine, Requirements requirements)
+    {
+        if (requirements.RamGb is { } ram && machine.RamTotalGb < ram) return false;
+        if (requirements.Gpu is null && requirements.VramGb is null) return true;
+        var vram = requirements.VramGb ?? 0;
+        return machine.Gpus.Any(gpu => (requirements.Gpu is not { } backends || gpu.Backends.Any(backends.Contains)) && gpu.VramTotalGb >= vram);
+    }
+
+    public static long SizeOf(ModelVersion version) => version.Files.DistinctBy(file => file.Sha256).Sum(file => file.Size);
+
+    private static long InCache(ModelVersion version, Func<string, long, long> cached) => version.Files.DistinctBy(file => file.Sha256).Sum(file => cached(file.Sha256, file.Size));
+
+    private static string Key(ModelVersion version) => $"{version.Name}@{version.Version}";
+}

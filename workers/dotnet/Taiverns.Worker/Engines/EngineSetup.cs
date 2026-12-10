@@ -58,9 +58,10 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
 
     /// <summary>
     /// The chosen build's folder, once it is on the machine; null when no build fits the machine, or its download was turned
-    /// down, and the plugin stays off.
+    /// down, and the plugin stays off. <paramref name="approved"/>: the person already said yes to the chosen build's
+    /// download, as when they turned the plugin on, having seen its size; a download that fails is still offered again.
     /// </summary>
-    public async Task<ReadyEngine?> ReadyAsync(string plugin, EngineRelease release, EngineChoice choice, CancellationToken stop)
+    public async Task<ReadyEngine?> ReadyAsync(string plugin, EngineRelease release, EngineChoice choice, CancellationToken stop, bool approved = false)
     {
         EngineState State(EngineBuild? build, EnginePhase phase, IEnumerable<EngineBuild>? others = null, long? bytes = null, string? folder = null, string? error = null) =>
             new(plugin, release.Engine, release.Tag, build is null ? null : EngineOffer.Of(build), choice.Why, phase, DateTimeOffset.UtcNow, (others ?? []).Select(EngineOffer.Of).ToList(), Ask is not null, bytes, folder, error);
@@ -80,13 +81,13 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
 
         var here = store.Downloaded(plugin, build);
         log($"{plugin} runs on {release.Engine} {release.Tag}: the {build.Label} build, {choice.Why}.\nIt isn't on this machine yet: {Words.Bytes(build.Size)} to download{Includes(build)}{(here > 0 ? $"; {Words.Bytes(here)} of it came before, and the download goes on from there" : "")}.");
-        if (Ask is null && !Yes && Page is not null) log($"Waiting for a yes: start the download on the peon's page{(PageUrl is null ? "" : $", {PageUrl}")}, or start taiverns worker with --yes.");
+        if (!approved && Ask is null && !Yes && Page is not null) log($"Waiting for a yes: start the download on the peon's page{(PageUrl is null ? "" : $", {PageUrl}")}, or start taiverns worker with --yes.");
         string? failure = null;
         for (var failures = 0; ; )
         {
             var offered = new[] { build }.Concat(choice.Others).ToList();
             show(State(build, failure is null ? EnginePhase.Waiting : EnginePhase.Failed, choice.Others, bytes: store.Downloaded(plugin, build) is > 0 and var came ? came : null, error: failure));
-            var answer = await AnswerAsync(plugin, offered, failures, stop);
+            var answer = approved && failures == 0 ? build : await AnswerAsync(plugin, offered, failures, stop);
             if (answer is null)
             {
                 log($"Not downloaded: {plugin} stays off. Start taiverns worker again to download it.");

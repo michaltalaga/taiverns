@@ -2,17 +2,29 @@
 //   taiverns worker join https://…/#/join/<code> [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
 //   taiverns worker [--server https://…] [--key … --pool … [--pool …]] [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
 //     the engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
+//   taiverns worker plugins [--server … --key … --pool …]
+//   taiverns worker plugin on <name> [--yes] [--engine-build <build>] [--engine <folder>]
+//   taiverns worker plugin off <name>
+//   taiverns worker models [--pool <pool>] [--server … --key …] [--cache <folder>] [--models <folder> …]
+//   taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--server … --key …] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
 //   taiverns engine check <folder> [--plugin <name>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 //   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
 // The worker runs with a worker key, which reaches its machine in one of three ways (CONTEXT.md, decision 38): a join link,
 // which taiverns worker join trades once for a key of its own; pairing, which taiverns worker --server with no key asks
 // for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key, the
-// server and the pools in taiverns/worker.json in the user's local application data, and from then on taiverns worker
-// alone starts the peon. Models are added with the tAIvern's owner's account key or one of the owner's quest giver keys: a
-// peon's key adds none, since a peon only reports what it has and runs what it is given. The key may come from
-// TAIVERNS_KEY instead, which keeps it out of the list of processes; a Hugging Face token, for gated or private models,
-// from HF_TOKEN.
+// server and the pools in worker.json in the peon's home (taiverns in the user's local application data, or the folder
+// TAIVERNS_HOME names), and from then on taiverns worker alone starts the peon. Models are added with the tAIvern's owner's
+// account key or one of the owner's quest giver keys: a peon's key adds none, since a peon only reports what it has and runs
+// what it is given. The key may come from TAIVERNS_KEY instead, which keeps it out of the list of processes; a Hugging Face
+// token, for gated or private models, from HF_TOKEN.
+// The plugins turned on are kept in plugins.json in the peon's home (CONTEXT.md, decision 48). --plugin turns on exactly the
+// plugins it names, and keeps that. With nothing kept, the first start asks at the terminal, for each plugin that can run on
+// the machine, while the peon's page offers the same; --yes turns them all on. The page and taiverns worker plugin on|off
+// change them later: the watchdog follows the file, and starts the peon again with the plugins now on once its job is done.
+// taiverns worker plugins and taiverns worker models say what the page's setup view shows: the plugins and their engines, and
+// each tAIvern's models and what its waiting quests need that this peon lacks; taiverns worker model fetch fills the cache
+// with a model ahead of its quests. They read the tAIverns with the peon's own key.
 // By default taiverns worker is the peon's watchdog: it runs the peon as a child process, started with --watched, and starts
 // it again whenever it crashes. --no-watchdog runs the peon in this process, for a machine where the system restarts it.
 // The peon's page, at http://localhost:8790 unless --ui-port gives another port and off with --no-ui, is served by the
@@ -37,6 +49,7 @@ using Taiverns.Worker;
 using Taiverns.Worker.Engines;
 using Taiverns.Worker.Page;
 using Taiverns.Worker.Plugins;
+using Taiverns.Worker.Setup;
 
 var usage = $"""
     Usage:
@@ -44,13 +57,24 @@ var usage = $"""
       taiverns worker [--server <url>] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
       taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
         engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
+      taiverns worker plugins
+      taiverns worker plugin on <name> [--yes] [--engine-build <build>] [--engine <folder>]
+      taiverns worker plugin off <name>
+      taiverns worker models [--pool <pool>] [--cache <folder>] [--models <folder> …]
+      taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
       taiverns engine check <folder> [--plugin <name>]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
     taiverns worker join trades a tAIvern's join link for a worker key of this machine's own. taiverns worker --server <url>,
     with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key, the server and
     the pools are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
-    The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN.
+    The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN. {WorkerHome.Variable} names another folder
+    to keep the peon's key, plugins, cache and engines in, for a second peon on the machine.
+    The plugins turned on are kept in {PluginChoices.DefaultFile.FullName}. The first start asks which to
+    turn on, here or on the peon's page; --yes turns on all that can run here, and --plugin exactly those it names. The page,
+    and taiverns worker plugin on|off, change them later: a running peon starts again with them once its job is done.
+    taiverns worker plugins and models show the plugins, their engines, the tAIverns' models, and what their waiting quests
+    need that this peon lacks; taiverns worker model fetch fills the cache with a model ahead of its quests.
     The peon's page is at http://localhost:<ui port>, 8790 unless --ui-port gives another; --no-ui turns it off.
     --ui-address, or TAIVERNS_UI_ADDRESS, gives it another address to listen on than localhost, such as 0.0.0.0 in a
     container whose port is published to the host's localhost: it answers only requests addressed to localhost.
@@ -69,11 +93,16 @@ var noUi = args.Contains("--no-ui");
 var yes = args.Contains("--yes");
 var line = args.Where(argument => argument is not ("--no-watchdog" or "--watched" or "--no-ui" or "--yes")).ToArray();
 if (line.Length == 0) return Fail();
-// A command is a word or two; worker join is followed by its link, engine check by its folder.
+// A command is a word or a few; worker join is followed by its link, engine check by its folder, worker plugin on|off by
+// the plugin's name, worker model fetch by the model's.
 var (command, first) = line switch
 {
     ["model", var what, ..] => ($"model {what}", 2),
     ["worker", "join", ..] => ("worker join", 3),
+    ["worker", "plugins", ..] => ("worker plugins", 2),
+    ["worker", "plugin", "on" or "off", ..] => ($"worker plugin {line[2]}", 4),
+    ["worker", "models", ..] => ("worker models", 2),
+    ["worker", "model", "fetch", ..] => ("worker model fetch", 4),
     ["engine", "check", ..] => ("engine check", 3),
     _ => (line[0], 1),
 };
@@ -91,13 +120,21 @@ IReadOnlyList<string> All(string name) => options.TryGetValue(name, out var valu
 var server = One("--server") is { } url ? new Uri(url) : null;
 var key = One("--key") ?? Environment.GetEnvironmentVariable("TAIVERNS_KEY");
 var hubToken = Environment.GetEnvironmentVariable("HF_TOKEN");
-var available = BuiltInPlugins.All.Select(create => create()).ToDictionary(PluginNames.Of);
+var builtIn = BuiltInPlugins.All.Select(create => create()).ToList();
+var available = builtIn.ToDictionary(PluginNames.Of);
 var terminal = Terminal.Console;
+var choicesFile = PluginChoices.DefaultFile;
+Func<Uri, AuthenticationHeaderValue?> urlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null;
 
 switch (command)
 {
     case "worker": return await WorkerAsync(joinLink: null);
     case "worker join": return await WorkerAsync(joinLink: line[2]);
+    case "worker plugins": return await ShowPluginsAsync();
+    case "worker plugin on": return await PluginOnAsync(line[3]);
+    case "worker plugin off": return PluginOff(line[3]);
+    case "worker models": return await ShowModelsAsync();
+    case "worker model fetch": return await FetchModelAsync(line[3]);
     case "model add-hf": return await AddModelAsync(local: false);
     case "model add-local": return await AddModelAsync(local: true);
     case "engine check": return CheckEngine(new DirectoryInfo(line[2]));
@@ -112,11 +149,27 @@ async Task<int> WorkerAsync(string? joinLink)
     if (One("--ui-port") is { } port && (!int.TryParse(port, out uiPort) || uiPort is < 1 or > 65535)) return Fail($"--ui-port takes a port, 1 to 65535, not {port}.");
     IPAddress? uiAddress = null;
     if ((One("--ui-address") ?? Environment.GetEnvironmentVariable("TAIVERNS_UI_ADDRESS")) is { Length: > 0 } listen && listen != "localhost" && !IPAddress.TryParse(listen, out uiAddress)) return Fail($"--ui-address, or TAIVERNS_UI_ADDRESS, takes localhost or an IP address, such as 0.0.0.0 for every address, not {listen}.");
-    var cache = One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "taiverns", "worker"));
+    var cache = CacheFolder();
     var unknown = All("--plugin").Where(name => !available.ContainsKey(name)).ToList();
     if (unknown.Count > 0) return Fail($"No such plugin: {string.Join(", ", unknown)}. Built in: {(available.Count == 0 ? "none yet" : string.Join(", ", available.Keys))}.");
-    var turnedOn = All("--plugin").Distinct().Select(name => available[name]).ToList();
-    var engineNames = turnedOn.OfType<IEnginePlugin>().Select(PluginNames.Of).ToList();
+    // The plugins turned on: those --plugin names, which the watched peon takes from its watchdog and the others keep, or
+    // those kept; null while nobody has chosen, and the first start asks.
+    PluginChoices? choices;
+    var named = All("--plugin").Count > 0;
+    if (watched) choices = PluginChoices.None.Exactly(All("--plugin"));
+    else
+    {
+        try { choices = PluginChoices.Load(choicesFile); }
+        catch (InvalidDataException error) { return Fail(error.Message); }
+        if (named)
+        {
+            var exactly = (choices ?? PluginChoices.None).Exactly(All("--plugin"));
+            if (!exactly.SameAs(choices)) exactly.Save(choicesFile);
+            choices = exactly;
+        }
+    }
+    // --engine and --engine-build are for this run, over what is kept; a bare value is for the one plugin with an engine.
+    var engineNames = (named ? All("--plugin").Distinct().Select(name => available[name]) : builtIn).OfType<IEnginePlugin>().Select(PluginNames.Of).ToList();
     IReadOnlyDictionary<string, string> ownEngines, askedBuilds;
     try
     {
@@ -196,12 +249,12 @@ async Task<int> WorkerAsync(string? joinLink)
         }
     }
 
-    var workerOptions = new WorkerOptions(identity.Server, identity.Key, identity.Pools, cache)
+    var workerOptions = new WorkerOptions(identity.Server, identity.Key, identity.Pools, cache.Folder)
     {
-        UrlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null,
+        UrlAuthorization = urlAuthorization,
         ModelFolders = modelFolders,
     };
-    if (One("--cache-gb") is { } gb) workerOptions = workerOptions with { CacheBudgetBytes = (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) };
+    if (cache.BudgetBytes is { } budget) workerOptions = workerOptions with { CacheBudgetBytes = budget };
     // Log lines go to the console and, once there is one, to the page's board or the watchdog's pipe.
     IStatusSink? status = null;
     void Log(string text)
@@ -210,11 +263,11 @@ async Task<int> WorkerAsync(string? joinLink)
         status?.Log(new LogLine(DateTimeOffset.Now, text));
     }
     // A page that doesn't open, as when another peon on the machine has the port, leaves the peon running without one.
-    async Task<StatusPage?> OpenPageAsync(StatusBoard board)
+    async Task<StatusPage?> OpenPageAsync(StatusBoard board, ISetupActions? setup)
     {
         try
         {
-            var page = await StatusPage.StartAsync(board, uiPort, stop.Token, uiAddress);
+            var page = await StatusPage.StartAsync(board, uiPort, stop.Token, uiAddress, setup);
             Log($"The peon's page: {page.Url}");
             return page;
         }
@@ -229,8 +282,10 @@ async Task<int> WorkerAsync(string? joinLink)
     {
         Log($"A peon of {identity.Server}, serving {string.Join(", ", identity.Pools)}.");
         Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM.")));
-        if (turnedOn.Count == 0) Log("No plugins are turned on: this peon will take no jobs. Turn one on with --plugin.");
     }
+    // The page's setup view and its changes, in the process that serves the page.
+    PeonSetup SetupOf(Machine machine, HttpClient http) => new(builtIn, machine, EngineStore.Default, choicesFile, identity, TaivernsWorker.CacheIn(workerOptions.Cache, workerOptions.CacheBudgetBytes, workerOptions.ModelFolders, Log), http, urlAuthorization);
+    PageSetup PageSetupOf(PeonSetup setup, StatusBoard board, SetupApplies applies, HttpClient http) => new(setup, board, () => RunningOf(board), applies, EngineSetupOf(board, null, http), Log, stop.Token);
 
     if (watchdog)
     {
@@ -243,25 +298,25 @@ async Task<int> WorkerAsync(string? joinLink)
         Console.WriteLine($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.");
         var board = noUi ? null : new StatusBoard(watched: true);
         status = board;
-        await using var watchdogPage = board is null ? null : await OpenPageAsync(board);
         Machine machine;
         using (var gpus = new SystemMachineProbe(Log)) machine = gpus.Describe();
+        using var http = new HttpClient();
+        var setup = SetupOf(machine, http);
+        await using var watchdogPage = board is null ? null : await OpenPageAsync(board, PageSetupOf(setup, board, SetupApplies.OnceIdle, http));
         Introduce(machine);
+        choices ??= await ChooseAsync(setup, board, watchdogPage?.Url, http);
+        var turnedOn = TurnedOn(choices);
         // The watchdog gets the engines ready before the peon starts, so that a crash never asks again.
-        if (await ReadyEnginesAsync(machine, board, watchdogPage?.Url, watchedPeon: false) is not { } engines) return 1;
-        var plugins = turnedOn.Where(plugin => plugin is not IEnginePlugin engine || engines.ContainsKey(engine)).ToList();
-        if (turnedOn.Count > 0 && plugins.Count == 0) return NothingToRun();
-        // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets the
-        // plugins whose engines are ready, and each engine's build.
-        var childArguments = self.Append("worker")
-            .Concat(options.Where(option => option.Key is not ("--plugin" or "--engine" or "--engine-build")).SelectMany(option => option.Value.SelectMany(value => new[] { option.Key, value })))
-            .Concat(plugins.SelectMany(plugin => new[] { "--plugin", PluginNames.Of(plugin) }))
-            .Concat(engines.SelectMany(engine => engine.Value.Build is { } build ? new[] { "--engine-build", $"{PluginNames.Of(engine.Key)}={build.Name}" } : ["--engine", $"{PluginNames.Of(engine.Key)}={engine.Value.Folder.FullName}"]))
-            .Concat(noUi ? ["--no-ui"] : []).Append("--watched").ToList();
-        var peon = new Watchdog(async token =>
+        if (await ReadyEnginesAsync(machine, turnedOn, choices, board, watchdogPage?.Url, watchedPeon: false) is not { } engines) return 1;
+        var plan = turnedOn.Where(plugin => plugin is not IEnginePlugin engine || engines.ContainsKey(engine)).Select(plugin => new Planned(plugin, plugin is IEnginePlugin engine ? engines[engine] : null)).ToList();
+        if (named && plan.Count == 0) return NothingToRun();
+        if (plan.Count == 0) NothingOn(watchdogPage?.Url, follows: true);
+        var peon = new Watchdog(async (token, drain) =>
         {
             board?.PeonStarted();
-            var exitCode = await Watchdog.RunProcessAsync(host, childArguments, TimeSpan.FromSeconds(10), token, board);
+            // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets
+            // the plugins whose engines are ready, and each engine's build, as planned when it starts.
+            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain);
             board?.PeonExited(exitCode);
             return exitCode;
         }, Log, wait: (delay, token) =>
@@ -269,27 +324,48 @@ async Task<int> WorkerAsync(string? joinLink)
             board?.Restarting(delay);
             return Task.Delay(delay, token);
         });
-        return await peon.RunAsync(stop.Token);
+        // The watchdog follows the plugins kept: a change made on the page, or with taiverns worker plugin on|off, starts the
+        // peon again with the plugins now on, once its job is done.
+        using var following = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        var follower = FollowAsync(choices, setup, () => Volatile.Read(ref plan), next =>
+        {
+            Volatile.Write(ref plan, next);
+            Log(next.Count == 0 ? "The plugins turned on changed: none is on now. The peon starts again once its job is done." : $"The plugins turned on changed: {string.Join(", ", next.Select(planned => PluginNames.Of(planned.Plugin)))}. The peon starts again with them once its job is done.");
+            peon.Restart();
+        }, following.Token);
+        var exit = await peon.RunAsync(stop.Token);
+        await following.CancelAsync();
+        await follower;
+        return exit;
     }
-    if (watched) Watchdog.StopWhenInputCloses(stop);
+    using var drain = new CancellationTokenSource();
+    if (watched) Watchdog.HearWatchdog(stop, drain);
 
     // Watched, the peon tells its watchdog over the pipe it names; on its own, it serves its page itself.
     await using var pipe = One(StatusPipe.Option) is { } pipeName ? await ConnectPipeAsync(pipeName, stop.Token) : null;
     var ownBoard = pipe is null && !watched && !noUi ? new StatusBoard(watched: false) : null;
     ownBoard?.PeonStarted();
     status = (IStatusSink?)pipe ?? ownBoard;
-    await using var ownPage = ownBoard is null ? null : await OpenPageAsync(ownBoard);
-
     using var probe = new SystemMachineProbe(Log);
     var found = probe.Describe();
-    // Watched, the watchdog has said who the peon is and got its engines; the peon only finds them.
-    if (!watched) Introduce(found);
-    if (await ReadyEnginesAsync(found, ownBoard, ownPage?.Url, watchedPeon: watched) is not { } ready) return 1;
-    if (!watched && turnedOn.Count > 0 && turnedOn.All(plugin => plugin is IEnginePlugin engine && !ready.ContainsKey(engine))) return NothingToRun();
+    using var ownHttp = new HttpClient();
+    var ownSetup = watched ? null : SetupOf(found, ownHttp);
+    await using var ownPage = ownBoard is null ? null : await OpenPageAsync(ownBoard, PageSetupOf(ownSetup!, ownBoard, SetupApplies.NextStart, ownHttp));
+
+    // Watched, the watchdog has said who the peon is, chosen its plugins and got their engines; the peon only finds them.
+    if (!watched)
+    {
+        Introduce(found);
+        choices ??= await ChooseAsync(ownSetup!, ownBoard, ownPage?.Url, ownHttp);
+    }
+    var plugins = TurnedOn(choices);
+    if (await ReadyEnginesAsync(found, plugins, choices, ownBoard, ownPage?.Url, watchedPeon: watched) is not { } ready) return 1;
+    if (!watched && named && plugins.Count > 0 && plugins.All(plugin => plugin is IEnginePlugin engine && !ready.ContainsKey(engine))) return NothingToRun();
+    if (!watched && !plugins.Any(plugin => plugin is not IEnginePlugin engine || ready.ContainsKey(engine))) NothingOn(ownPage?.Url, follows: false);
     // Each engine is loaded once, here, into the peon's process: a plugin whose engine doesn't load stays off.
     var loads = new List<EngineLoad>();
     var running = new List<IPlugin>();
-    foreach (var plugin in turnedOn)
+    foreach (var plugin in plugins)
     {
         if (plugin is not IEnginePlugin engine) running.Add(plugin);
         else if (ready.TryGetValue(engine, out var readied))
@@ -300,7 +376,7 @@ async Task<int> WorkerAsync(string? joinLink)
         }
     }
     var worker = new TaivernsWorker(workerOptions, running, probe, log: Log, status: status, engines: loads);
-    await worker.RunAsync(stop.Token);
+    await worker.RunAsync(stop.Token, drain.Token);
     return 0;
 
     int NothingToRun()
@@ -309,16 +385,165 @@ async Task<int> WorkerAsync(string? joinLink)
         return 1;
     }
 
-    // The engines of the plugins turned on, each ready in its folder: a build of the person's own, the build already on the
-    // machine, or, but in the watched peon, the one downloaded once someone says yes. A plugin left out stays off. Null when
-    // the worker stops, or nobody can say yes.
-    async Task<Dictionary<IEnginePlugin, ReadyEngine>?> ReadyEnginesAsync(Machine machine, StatusBoard? board, Uri? pageUrl, bool watchedPeon)
+    // Says that no plugin is on, and how to turn one on: the watchdog follows a change, the peon alone takes it at its next start.
+    void NothingOn(Uri? pageUrl, bool follows) => Log($"No plugin is on: this peon takes no quests. Turn one on {(pageUrl is null ? "" : $"on its page, {pageUrl}, or ")}with taiverns worker plugin on <name>{(follows ? "; the peon starts again with it" : ", and start the peon again")}.");
+
+    // The plugins turned on, built in, in the order kept.
+    List<IPlugin> TurnedOn(PluginChoices? chosen) => (chosen?.On ?? []).Select(plugin => available.GetValueOrDefault(plugin.Name)).OfType<IPlugin>().ToList();
+
+    // The build of an engine for this run: the one --engine-build names, else the one kept.
+    string? AskedBuild(string name, PluginChoices? chosen) => askedBuilds.GetValueOrDefault(name) ?? chosen?.Of(name)?.Build;
+
+    // A folder of the person's own for an engine: the one --engine names, else the one kept.
+    string? OwnEngine(string name, PluginChoices? chosen) => ownEngines.GetValueOrDefault(name) ?? chosen?.Of(name)?.Engine;
+
+    // The first start, with no plugins kept: asks at the terminal whether to turn on each plugin that can run here, while
+    // the page can choose too, and stops asking once it has; --yes turns them all on. What is chosen is kept; nothing is kept
+    // when nothing is on, so that the next start asks again. Gives what is kept.
+    async Task<PluginChoices?> ChooseAsync(PeonSetup setup, StatusBoard? board, Uri? pageUrl, HttpClient http)
     {
-        var ready = new Dictionary<IEnginePlugin, ReadyEngine>();
-        var store = EngineStore.Default;
-        using var http = new HttpClient();
+        var candidates = setup.PluginViews().Where(plugin => plugin.CanRun).ToList();
+        if (candidates.Count == 0)
+        {
+            Log("No plugin built into this worker can run on this machine.");
+            return null;
+        }
+        var engineSetup = EngineSetupOf(board, pageUrl, http);
+        if (yes)
+        {
+            Log($"No plugins were turned on yet: turning on {string.Join(", ", candidates.Select(plugin => plugin.Name))}, as --yes says.");
+            foreach (var plugin in candidates)
+            {
+                try { await setup.TurnOnAsync(plugin.Name, null, null, engineSetup, approved: true, stop.Token); }
+                catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}"); }
+            }
+            return setup.Saved();
+        }
+        if (!terminal.CanAsk)
+        {
+            Log($"No plugins are turned on yet: choose them on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker plugin on <name>, or start taiverns worker with --yes to turn on all that can run here.");
+            return null;
+        }
+        Log($"No plugins are turned on yet: choose them here{(pageUrl is null ? "" : $", or on the peon's page, {pageUrl}")}. Change them later on the page, or with taiverns worker plugin on|off <name>.");
+        // A choice made elsewhere, on the page or in another terminal, ends the questions.
+        using var elsewhere = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        PluginChoices? mine = null;
+        var turning = false;
+        var watching = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), elsewhere.Token);
+                    PluginChoices? now;
+                    try { now = PluginChoices.Load(choicesFile); }
+                    catch (InvalidDataException) { continue; }
+                    if (!Volatile.Read(ref turning) && now is not null && !now.SameAs(Volatile.Read(ref mine))) await elsewhere.CancelAsync();
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+        try
+        {
+            foreach (var plugin in candidates)
+            {
+                var engine = plugin.Engine is { } view ? $" {SetupText.Engine(view)}" : "";
+                if (!await YesAsync($"Turn on {plugin.Name}, which runs {string.Join(", ", plugin.Kinds)}?{engine} [Y]es, [n]o: ", elsewhere.Token)) continue;
+                Volatile.Write(ref turning, true);
+                try
+                {
+                    if (await setup.TurnOnAsync(plugin.Name, null, null, engineSetup, approved: true, stop.Token)) Log($"{plugin.Name} is on.");
+                }
+                catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}"); }
+                finally
+                {
+                    Volatile.Write(ref mine, setup.Saved());
+                    Volatile.Write(ref turning, false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            terminal.EndLine();
+            Log("The plugins were chosen elsewhere: on the peon's page, or with taiverns worker plugin.");
+        }
+        finally
+        {
+            await elsewhere.CancelAsync();
+            await watching;
+        }
+        return setup.Saved();
+    }
+
+    // The watchdog's follower: each second it reads the plugins kept, and when they change, it plans the peon's next start
+    // with those whose engines are on the machine, and has the peon start again if that differs from the plan it runs.
+    async Task FollowAsync(PluginChoices? started, PeonSetup setup, Func<List<Planned>> current, Action<List<Planned>> restart, CancellationToken token)
+    {
+        var seen = started;
+        string? bad = null;
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), token);
+                PluginChoices? now;
+                try { now = PluginChoices.Load(choicesFile); }
+                catch (InvalidDataException error)
+                {
+                    if (bad != error.Message) Log(bad = error.Message);
+                    continue;
+                }
+                bad = null;
+                if (now is null || now.SameAs(seen)) continue;
+                seen = now;
+                var next = Found(now, setup);
+                var running = current();
+                if (next.Count == running.Count && next.Zip(running).All(pair => pair.First.Plugin == pair.Second.Plugin && pair.First.Engine?.Folder.FullName == pair.Second.Engine?.Folder.FullName)) continue;
+                restart(next);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    // The plugins kept whose engines are on the machine, each with its engine; the others stay off, and the person hears why.
+    List<Planned> Found(PluginChoices chosen, PeonSetup setup)
+    {
+        var plan = new List<Planned>();
+        foreach (var plugin in TurnedOn(chosen))
+        {
+            var name = PluginNames.Of(plugin);
+            if (!plugin.CanRunOn(setup.Machine)) continue;
+            if (plugin is not IEnginePlugin engine)
+            {
+                plan.Add(new Planned(plugin, null));
+                continue;
+            }
+            if (OwnEngine(name, chosen) is { } own)
+            {
+                if (Directory.Exists(own)) plan.Add(new Planned(plugin, new ReadyEngine(new DirectoryInfo(own), null)));
+                else Log($"{name} stays off: its engine of your own, in {own}, isn't there.");
+                continue;
+            }
+            var choice = setup.ChoiceFor(engine, AskedBuild(name, chosen));
+            if (choice.Build is { } build && EngineStore.Default.Find(name, engine.Release, build) is { } folder) plan.Add(new Planned(plugin, new ReadyEngine(folder, build)));
+            else Log($"{name} stays off: its engine isn't on this machine. Turn it on on the peon's page, or with taiverns worker plugin on {name}, which downloads it.");
+        }
+        return plan;
+    }
+
+    // The watched peon's arguments: the options, but the plugins and engines, which are those planned.
+    List<string> ChildArguments(IEnumerable<string> self, IReadOnlyList<Planned> plan) => self.Append("worker")
+        .Concat(options.Where(option => option.Key is not ("--plugin" or "--engine" or "--engine-build")).SelectMany(option => option.Value.SelectMany(value => new[] { option.Key, value })))
+        .Concat(plan.SelectMany(planned => new[] { "--plugin", PluginNames.Of(planned.Plugin) }))
+        .Concat(plan.Where(planned => planned.Engine is not null).SelectMany(planned => planned.Engine!.Build is { } build ? new[] { "--engine-build", $"{PluginNames.Of(planned.Plugin)}={build.Name}" } : ["--engine", $"{PluginNames.Of(planned.Plugin)}={planned.Engine.Folder.FullName}"]))
+        .Concat(noUi ? ["--no-ui"] : []).Append("--watched").ToList();
+
+    // Gets engines ready, showing how it goes on the board, if there is one, and the terminal.
+    EngineSetup EngineSetupOf(StatusBoard? board, Uri? pageUrl, HttpClient http)
+    {
         var pace = new Pace();
-        var setup = new EngineSetup(store, http, Log, state =>
+        return new EngineSetup(EngineStore.Default, http, Log, state =>
         {
             board?.Engine(state);
             if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size);
@@ -329,13 +554,24 @@ async Task<int> WorkerAsync(string? joinLink)
             PageUrl = pageUrl,
             Yes = yes,
         };
+    }
+
+    // The engines of the plugins turned on, each ready in its folder: a build of the person's own, the build already on the
+    // machine, or, but in the watched peon, the one downloaded once someone says yes. A plugin left out stays off. Null when
+    // the worker stops, or nobody can say yes.
+    async Task<Dictionary<IEnginePlugin, ReadyEngine>?> ReadyEnginesAsync(Machine machine, IReadOnlyList<IPlugin> turnedOn, PluginChoices? chosen, StatusBoard? board, Uri? pageUrl, bool watchedPeon)
+    {
+        var ready = new Dictionary<IEnginePlugin, ReadyEngine>();
+        var store = EngineStore.Default;
+        using var http = new HttpClient();
+        var setup = EngineSetupOf(board, pageUrl, http);
         try
         {
             foreach (var plugin in turnedOn.OfType<IEnginePlugin>())
             {
                 var name = PluginNames.Of(plugin);
                 var release = plugin.Release;
-                if (ownEngines.TryGetValue(name, out var own))
+                if (OwnEngine(name, chosen) is { } own)
                 {
                     var folder = new DirectoryInfo(own);
                     if (!watchedPeon) Log($"{name} runs on a build of {release.Engine} of your own, in {folder.FullName}, at your own risk: it is only checked to load. The plugin is written for {release.Tag}.");
@@ -343,12 +579,14 @@ async Task<int> WorkerAsync(string? joinLink)
                     ready[plugin] = new ReadyEngine(folder, null);
                     continue;
                 }
-                var choice = EngineChooser.Choose(release, Platform.Current, machine.Gpus, askedBuilds.GetValueOrDefault(name));
+                // A build --engine-build names must exist; one kept from before falls back to the machine's own.
+                var kept = chosen?.Of(name)?.Build is { } build && Platform.Current is { } platform && release.For(platform).Any(other => other.Name == build) ? build : null;
+                var choice = EngineChooser.Choose(release, Platform.Current, machine.Gpus, askedBuilds.GetValueOrDefault(name) ?? kept);
                 if (!watchedPeon)
                 {
                     if (await setup.ReadyAsync(name, release, choice, stop.Token) is { } readied) ready[plugin] = readied;
                 }
-                else if (choice.Build is { } build && store.Find(name, release, build) is { } folder) ready[plugin] = new ReadyEngine(folder, build);
+                else if (choice.Build is { } found && store.Find(name, release, found) is { } folder) ready[plugin] = new ReadyEngine(folder, found);
                 else Log($"{name} stays off: its engine isn't on this machine{(choice.Build is null ? $" ({choice.Why})" : "")}.");
             }
             return ready;
@@ -381,6 +619,181 @@ async Task<int> WorkerAsync(string? joinLink)
             return new EngineLoad(name, plugin.Release.Tag, engine.Build?.Name, engine.Folder.FullName, null, error.Message);
         }
     }
+}
+
+// The plugins the running peon runs, as it last said; null while no run is going, or it hasn't said.
+static IReadOnlySet<string>? RunningOf(StatusBoard board) => board.Snapshot() is { RunningSince: not null, Worker: { } worker } ? worker.Plugins.Select(plugin => plugin.Name).ToHashSet() : null;
+
+// Asks a yes or no at the terminal: yes unless the answer is no.
+async Task<bool> YesAsync(string question, CancellationToken cancellation)
+{
+    while (true)
+    {
+        var answer = (await terminal.AskAsync(question, cancellation)).Trim().ToLowerInvariant();
+        if (answer is "" or "y" or "yes") return true;
+        if (answer is "n" or "no") return false;
+        question = "Answer y or n: ";
+    }
+}
+
+// Where the peon keeps its model cache, and its budget where --cache-gb gives one.
+(DirectoryInfo Folder, long? BudgetBytes) CacheFolder() => (
+    One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(WorkerHome.Folder.FullName, "worker")),
+    One("--cache-gb") is { } gb ? (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) : null);
+
+// The setup as the commands see it, with the peon's server, key and pools as given or kept; without them, the plugins alone.
+PeonSetup CommandSetup(HttpClient http, SavedWorker? identity)
+{
+    Machine machine;
+    using (var probe = new SystemMachineProbe(Console.Error.WriteLine)) machine = probe.Describe();
+    var (folder, budget) = CacheFolder();
+    var cache = TaivernsWorker.CacheIn(folder, budget ?? WorkerOptions.DefaultCacheBudgetBytes, All("--models").Select(path => new DirectoryInfo(path)).ToList(), Console.Error.WriteLine);
+    return new PeonSetup(builtIn, machine, EngineStore.Default, choicesFile, identity, cache, http, urlAuthorization);
+}
+
+// The peon's server, key and pools for the commands that read its tAIverns: as given (--server, --key, --pool), or as kept.
+SavedWorker? CommandIdentity()
+{
+    var saved = SavedWorker.Load(SavedWorker.DefaultFile);
+    var at = server ?? saved?.Server;
+    if (at is null) return null;
+    if (key is not null) return All("--pool").Count > 0 ? new SavedWorker(at, key, All("--pool")) : null;
+    if (saved is null || !SavedWorker.SameServer(saved.Server, at)) return null;
+    return All("--pool").Count > 0 ? saved with { Pools = saved.Pools.Where(All("--pool").Contains).ToList() } : saved;
+}
+
+// taiverns worker plugins: the plugins built in, on or off, their engines, and the quests a plugin turned on would take.
+async Task<int> ShowPluginsAsync()
+{
+    if (options.Keys.Except(["--server", "--key", "--pool", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
+    using var http = new HttpClient();
+    var setup = CommandSetup(http, CommandIdentity());
+    try
+    {
+        foreach (var text in SetupText.Plugins(await setup.ViewAsync(null, SetupApplies.NextStart, CancellationToken.None))) Console.WriteLine(text);
+        return 0;
+    }
+    catch (InvalidDataException error) { return Fail(error.Message); }
+}
+
+// taiverns worker models: each tAIvern's waiting quests and what they need that this peon lacks, then its models.
+async Task<int> ShowModelsAsync()
+{
+    if (options.Keys.Except(["--server", "--key", "--pool", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
+    if (CommandIdentity() is not { } identity) return Fail($"This machine isn't a peon of a tAIvern{(server is null ? "" : $" of {server}")} yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
+    using var http = new HttpClient();
+    var setup = CommandSetup(http, identity);
+    try
+    {
+        foreach (var text in SetupText.Pools(await setup.ViewAsync(null, SetupApplies.NextStart, CancellationToken.None))) Console.WriteLine(text);
+        return 0;
+    }
+    catch (InvalidDataException error) { return Fail(error.Message); }
+}
+
+// taiverns worker plugin on <name>: gets its engine ready, asking first with its size unless --yes, and turns it on.
+async Task<int> PluginOnAsync(string name)
+{
+    if (options.Keys.Except(["--engine-build", "--engine", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    using var http = new HttpClient();
+    var setup = CommandSetup(http, null);
+    if (setup.Plugin(name) is not { } plugin) return Fail($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
+    var view = (await setup.ViewAsync(null, SetupApplies.NextStart, stop.Token)).Plugins.First(other => other.Name == name);
+    if (!view.CanRun && One("--engine") is null) return Fail($"{name} can't run on this machine: {view.Why}.");
+    var approved = yes;
+    if (plugin is IEnginePlugin engine && One("--engine") is null)
+    {
+        var choice = One("--engine-build") is { } asked ? setup.ChoiceFor(engine, asked) : setup.ChoiceFor(engine, setup.Saved()?.Of(name)?.Build);
+        if (One("--engine-build") is { } build && choice.Build?.Name != build) return Fail($"{engine.Release.Engine} {engine.Release.Tag} has no build {build} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", engine.Release.For(platform).Select(other => other.Name)) : "none")}.");
+        var here = choice.Build is { } chosen && EngineStore.Default.Find(name, engine.Release, chosen) is not null;
+        if (!here && !approved)
+        {
+            if (!terminal.CanAsk) return Fail($"{name}'s engine, {Words.Bytes(choice.Build?.Size ?? 0)}, isn't on this machine: add --yes to download it.");
+            Console.WriteLine($"{name} runs on {engine.Release.Engine} {engine.Release.Tag}: the {choice.Build?.Label} build ({choice.Build?.Name}), {choice.Why}. It isn't on this machine yet: {Words.Bytes(choice.Build?.Size ?? 0)} to download.");
+            if (!await YesAsync($"Download it, and turn {name} on? [Y]es, [n]o: ", stop.Token)) return 1;
+        }
+        approved = true;
+    }
+    var pace = new Pace();
+    var engineSetup = new EngineSetup(EngineStore.Default, http, Console.WriteLine, state =>
+    {
+        if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size);
+    })
+    {
+        Ask = terminal.CanAsk ? terminal.AskAsync : null,
+        Yes = yes,
+    };
+    try
+    {
+        if (!await setup.TurnOnAsync(name, One("--engine-build"), One("--engine"), engineSetup, approved, stop.Token)) return 1;
+    }
+    catch (Exception error) when (error is SetupException or EngineException) { return Fail(error.Message); }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { terminal.EndLine(); return 1; }
+    Console.WriteLine($"{name} is on. A peon running on this machine starts again with it once its job is done; else the next taiverns worker starts with it.");
+    return 0;
+}
+
+// taiverns worker plugin off <name>.
+int PluginOff(string name)
+{
+    if (options.Count > 0) return Fail($"Unknown option {options.Keys.First()}.");
+    if (!available.ContainsKey(name)) return Fail($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
+    try { (PluginChoices.Load(choicesFile) ?? PluginChoices.None).Without(name).Save(choicesFile); }
+    catch (InvalidDataException error) { return Fail(error.Message); }
+    Console.WriteLine($"{name} is off. A peon running on this machine starts again without it once its job is done.");
+    return 0;
+}
+
+// taiverns worker model fetch <name>[@<version>]: fills the cache with a model version of one of the peon's tAIverns, asking
+// first with its size unless --yes.
+async Task<int> FetchModelAsync(string named)
+{
+    if (options.Keys.Except(["--server", "--key", "--pool", "--cache", "--cache-gb", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
+    var at = named.LastIndexOf('@');
+    int? version = null;
+    if (at > 0)
+    {
+        if (!int.TryParse(named[(at + 1)..], out var number)) return Fail($"{named} isn't a model's name, or a name@version.");
+        version = number;
+        named = named[..at];
+    }
+    if (CommandIdentity() is not { } identity) return Fail("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
+    if (identity.Pools is not [var pool]) return Fail(identity.Pools.Count == 0 ? $"This peon doesn't serve {One("--pool")}." : $"Say which tAIvern's model it is: --pool {string.Join(" or --pool ", identity.Pools)}.");
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
+    using var http = new HttpClient();
+    var setup = CommandSetup(http, identity);
+    try
+    {
+        var found = await setup.FindVersionAsync(pool, named, version, stop.Token);
+        var size = SetupPlanner.SizeOf(found);
+        var files = setup.Cache.Files().ToHashSet();
+        var here = found.Files.DistinctBy(file => file.Sha256).Sum(file => files.Contains(file.Sha256) ? file.Size : setup.Cache.BytesOf(file.Sha256, file.Size));
+        if (here >= size)
+        {
+            Console.WriteLine($"{found.Name}@{found.Version} is in the cache already.");
+            return 0;
+        }
+        if (!yes)
+        {
+            if (!terminal.CanAsk) return Fail($"{found.Name}@{found.Version} is {Words.Bytes(size - here)} to download: add --yes to fetch it.");
+            if (!await YesAsync($"Fetch {found.Name}@{found.Version} of {pool}, for {found.Plugin}: {Words.Bytes(size - here)} to download{(here > 0 ? $", {Words.Bytes(here)} of it here already" : "")}? [Y]es, [n]o: ", stop.Token)) return 1;
+        }
+        var pace = new Pace();
+        await setup.FetchAsync(pool, found, bytes => terminal.Progress((double)bytes / size, Pace.Words(bytes, size, pace.Add(DateTimeOffset.UtcNow, bytes)), done: bytes >= size), stop.Token);
+        Console.WriteLine($"{found.Name}@{found.Version} is in the cache, {setup.Cache.PathOf(found.Files[0].Sha256).DirectoryName}. A peon running on this machine tells {pool} within seconds.");
+        return 0;
+    }
+    catch (SetupException error) { return Fail(error.Message); }
+    catch (Exception error) when (error is TaivernsException or HttpRequestException or IOException or InvalidDataException or CacheFullException)
+    {
+        terminal.EndLine();
+        Console.Error.WriteLine($"{named} didn't come: {error.Message}");
+        return 1;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { terminal.EndLine(); return 1; }
 }
 
 // Loads the engine in a folder as its plugin would, and says what it found: for a build of one's own, and for the check of
@@ -462,3 +875,6 @@ int Fail(string? message = null)
     Console.Error.WriteLine(message is null ? usage : $"{message}\n{usage}");
     return 2;
 }
+
+/// <summary>A plugin the watchdog starts the peon with, and its engine, ready on the machine; none for a plugin without one.</summary>
+internal sealed record Planned(IPlugin Plugin, ReadyEngine? Engine);

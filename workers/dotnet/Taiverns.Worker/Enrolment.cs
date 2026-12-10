@@ -11,8 +11,8 @@ namespace Taiverns.Worker;
 /// </summary>
 public sealed record SavedWorker(Uri Server, string Key, IReadOnlyList<string> Pools)
 {
-    /// <summary>Where a machine keeps it: taiverns/worker.json in the user's local application data, beside the folder of model files.</summary>
-    public static FileInfo DefaultFile { get; } = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "taiverns", "worker.json"));
+    /// <summary>Where a machine keeps it: worker.json in the peon's home (<see cref="WorkerHome"/>), beside the folder of model files.</summary>
+    public static FileInfo DefaultFile => new(Path.Combine(WorkerHome.Folder.FullName, "worker.json"));
 
     /// <summary>The saved worker, or null if there is none.</summary>
     public static SavedWorker? Load(FileInfo file) => File.Exists(file.FullName) ? JsonSerializer.Deserialize<SavedWorker>(File.ReadAllText(file.FullName), Wire.Json) : null;

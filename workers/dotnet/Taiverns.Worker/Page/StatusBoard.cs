@@ -1,4 +1,5 @@
 using Taiverns.Worker.Engines;
+using Taiverns.Worker.Setup;
 
 namespace Taiverns.Worker.Page;
 
@@ -6,7 +7,8 @@ namespace Taiverns.Worker.Page;
 /// What the peon's page shows (DESIGN.md, "The peon's page"): the peon as its watchdog sees it (its runs and crashes),
 /// and what the peon itself said: its status, the jobs it ended, and its log. The watchdog holds it, so it outlives the
 /// peon's crashes, and a job the peon was on when it crashed is recorded as lost. Without a watchdog, the peon holds its own.
-/// It also holds how getting each plugin's engine goes, and passes on the page's requests to download one.
+/// It also holds how getting each plugin's engine goes, and passes on the page's requests to download one, and how the
+/// fetches of models ahead of their quests go.
 /// </summary>
 public sealed class StatusBoard : IStatusSink, IEngineRequests
 {
@@ -19,6 +21,7 @@ public sealed class StatusBoard : IStatusSink, IEngineRequests
     private readonly List<EndedJob> jobs = [];
     private readonly List<Crash> crashes = [];
     private readonly List<EngineState> engines = [];
+    private readonly List<FetchState> fetches = [];
     private readonly Dictionary<string, TaskCompletionSource<string>> requests = [];
     private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long version;
@@ -99,6 +102,14 @@ public sealed class StatusBoard : IStatusSink, IEngineRequests
         if (state.Phase is not (EnginePhase.Waiting or EnginePhase.Failed)) requests.Remove(state.Plugin);
     });
 
+    /// <summary>How fetching a model version ahead goes now, in place of how it went before.</summary>
+    public void Fetch(FetchState state) => Change(() =>
+    {
+        var index = fetches.FindIndex(fetch => fetch.Pool == state.Pool && fetch.Model == state.Model && fetch.Version == state.Version);
+        if (index >= 0) fetches.RemoveAt(index);
+        Add(fetches, state, Jobs);
+    });
+
     /// <summary>
     /// Asks for one of the builds offered for a plugin's engine to be downloaded, as the page does. It is taken only while the
     /// engine waits for a yes, or its download failed, and only for a build offered.
@@ -131,7 +142,7 @@ public sealed class StatusBoard : IStatusSink, IEngineRequests
 
     public BoardState Snapshot()
     {
-        lock (gate) return new(Watched, now(), StartedAt, runs, runningSince, restartAt, status, jobs.ToList(), crashes.ToList(), logged, engines.ToList());
+        lock (gate) return new(Watched, now(), StartedAt, runs, runningSince, restartAt, status, jobs.ToList(), crashes.ToList(), logged, engines.ToList(), fetches.ToList());
     }
 
     /// <summary>The log lines kept after line <paramref name="number"/>, oldest first.</summary>
@@ -183,9 +194,14 @@ public sealed class StatusBoard : IStatusSink, IEngineRequests
 /// <summary>
 /// The board at a glance, as the page shows it: the peon's runs, when the watchdog starts it again after a crash, its
 /// latest status (null until it first says; from its last run while it isn't running), the jobs it ended and its crashes,
-/// newest first, how many lines it has logged, and how getting each plugin's engine goes.
+/// newest first, how many lines it has logged, how getting each plugin's engine goes, and the fetches of models ahead, newest first.
 /// </summary>
-public sealed record BoardState(bool Watched, DateTimeOffset Now, DateTimeOffset StartedAt, int Runs, DateTimeOffset? RunningSince, DateTimeOffset? RestartAt, WorkerStatus? Worker, IReadOnlyList<EndedJob> Jobs, IReadOnlyList<Crash> Crashes, long Logged, IReadOnlyList<EngineState> Engines);
+public sealed record BoardState(bool Watched, DateTimeOffset Now, DateTimeOffset StartedAt, int Runs, DateTimeOffset? RunningSince, DateTimeOffset? RestartAt, WorkerStatus? Worker, IReadOnlyList<EndedJob> Jobs, IReadOnlyList<Crash> Crashes, long Logged, IReadOnlyList<EngineState> Engines, IReadOnlyList<FetchState> Fetches);
+
+/// <summary>A model version fetched ahead of its quests, from the page: how many of its bytes are in the cache, and how it went.</summary>
+public sealed record FetchState(string Pool, string Model, int Version, long Size, long Bytes, FetchPhase Phase, DateTimeOffset Since, string? Error = null);
+
+public enum FetchPhase { Fetching, Done, Failed }
 
 /// <summary>What became of a request to download an engine: taken, or refused since no plugin has that engine, or since that build isn't offered now.</summary>
 public enum EngineRequest { Taken, NoSuchEngine, NotOffered }
