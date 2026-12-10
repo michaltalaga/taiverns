@@ -1,11 +1,11 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import type { JoinLink, Me, Requirements, Role, WaitingReason } from "@taiverns/shared";
+import { type CreatedKey, type JoinLink, type Me, parseConnectionString, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
-import { type KeyForm, keyRequest } from "../src/key-form";
+import { type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
@@ -102,6 +102,21 @@ describe("making a key", () => {
 
     it("waits for a name", () => {
         for (const role of ["worker", "client", "account"] as const) expect([role, keyRequest({ ...filled, role, name: " " })]).toEqual([role, null]);
+    });
+
+    describe("a new quest giver key's connection string", () => {
+        const created: CreatedKey = { id: "key-1", accountId: "account-1", role: "client", name: "My image app", pool: "0b5c1f0e-1111-4222-8333-944445555666", createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, secret: "taiverns_Ab3-x_Yz09-QWERTYuiop_asdfghjklZXCVbnm1234567" };
+
+        it("is what the clients read as this server, the key's tAIvern and the key", () => {
+            for (const origin of ["https://taiverns.example", "http://localhost:5173", "http://127.0.0.1:8787", "http://[::1]:8787", "https://my-taiverns.example:8443"]) {
+                const connection = questGiverConnection(origin, created);
+                expect([origin, connection === null ? null : parseConnectionString(connection)]).toEqual([origin, { server: origin, pool: created.pool, key: created.secret }]);
+            }
+        });
+
+        it("is none for any other key", () => {
+            for (const role of ["worker", "account"] as const) expect([role, questGiverConnection("https://taiverns.example", { ...created, role, pool: null })]).toEqual([role, null]);
+        });
     });
 });
 

@@ -6,7 +6,7 @@ import preact from "@preact/preset-vite";
 import { defineConfig } from "vite";
 import { buildLabel, readBuildFacts } from "./build-facts";
 
-const api = process.env.TAIVERNS_URL ?? "http://localhost:8787";
+const api = process.env.TAIVERNS_TEST_SERVER ?? "http://localhost:8787";
 
 export default defineConfig(({ command }) => {
     // The build the footer names (src/components/footer.tsx): the server's folder, which the dashboard is deployed with.

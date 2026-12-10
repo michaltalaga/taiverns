@@ -35,7 +35,9 @@ public sealed class NpmClientTests(Server server) : IAsyncLifetime
         await File.WriteAllBytesAsync(picture.FullName, bytes, Cancellation);
         var loot = Directory.CreateTempSubdirectory("taiverns-npm-loot-");
 
-        var said = await RunAsync(Path.Combine(Server.RepositoryRoot().FullName, "workers", "dotnet", "tests", "Taiverns.ContractTests", "npm-quest-giver.mjs"), BuiltClient(), server.Url.ToString(), pool, await user.NewKeyAsync("client", "a quest giver on npm", pool), picture.FullName, loot.FullName);
+        var connection = ConnectionString.Make(server.Url, pool, await user.NewKeyAsync("client", "a quest giver on npm", pool));
+
+        var said = await RunAsync(Path.Combine(Server.RepositoryRoot().FullName, "workers", "dotnet", "tests", "Taiverns.ContractTests", "npm-quest-giver.mjs"), connection, BuiltClient(), picture.FullName, loot.FullName);
 
         var job = said.GetProperty("job").Deserialize<Job>(Wire.Json)!;
         Assert.Equal(JobState.Succeeded, job.State);
@@ -51,10 +53,10 @@ public sealed class NpmClientTests(Server server) : IAsyncLifetime
         return built;
     }
 
-    /// <summary>Runs a script with node, and reads the one line of JSON it prints.</summary>
-    private async Task<JsonElement> RunAsync(string script, params string[] arguments)
+    /// <summary>Runs a script with node, with a connection string in the variable the clients read it from, and reads the one line of JSON it prints.</summary>
+    private async Task<JsonElement> RunAsync(string script, string connection, params string[] arguments)
     {
-        using var node = Process.Start(new ProcessStartInfo("node", [script, .. arguments]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+        using var node = Process.Start(new ProcessStartInfo("node", [script, .. arguments]) { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [TaivernsClient.ConnectionStringVariable] = connection } })!;
         var output = node.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var errors = node.StandardError.ReadToEndAsync(CancellationToken.None);
         var ended = true;

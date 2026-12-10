@@ -128,10 +128,10 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
                         Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>.{" "}
                         {newQuestGiver === null ? (
                             <>
-                                Make one on <a href={href({ page: "keys" })}>your keys</a>, and give it to the project.
+                                Make one on <a href={href({ page: "keys" })}>your keys</a>, and give the project its connection string.
                             </>
                         ) : (
-                            "Make one here, and give it to the project."
+                            "Make one here, and give the project its connection string."
                         )}
                     </p>
                     {newQuestGiver}
@@ -390,7 +390,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                     <code class="id">{pool.id}</code>
                     <Copy text={pool.id} />
                 </div>
-                <p class="muted small">Opened {when(pool.createdAt)}. Quest givers and peons name it by this id.</p>
+                <p class="muted small">Opened {when(pool.createdAt)}. Peons name it by this id, and a quest giver's connection string carries it.</p>
             </Section>
         </>
     );

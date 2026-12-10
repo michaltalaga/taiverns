@@ -489,7 +489,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 - **Why WebSockets** (CONTEXT.md, decision 18): a Durable Object is billed while it holds a request open, and a hibernating WebSocket costs nothing while it idles. The peon still opens the connection: the server never calls anyone.
 - **Accounts, tAIverns and keys.** Each person is a user, with an account (`/accounts`) (CONTEXT.md, decision 33), and an email of their own, which they sign in with.
   - A user opens a tAIvern and owns it.
-  - Each of a user's quest givers has its own key, which posts to one tAIvern: its own owner's, or another's that lets it in.
+  - Each of a user's quest givers has its own key, which posts to one tAIvern: its own owner's, or another's that lets it in. The project gets it as a connection string, with the server and the tAIvern ("The clients").
   - Each of a user's peons has its own key, and serves the tAIverns it has joined: its owner's own, and others' where both owners agreed. The key reaches the peon's machine through a join link or pairing, not by being copied there ("The peon", "Getting its key").
   - A user manages their own keys and tAIverns with an account key: it makes and revokes the account's other keys, opens tAIverns and lets peons and quest givers in, reads their boards and cancels the user's own quests, but neither posts quests nor runs them. It is also the user's password: they sign in with their email and any of their account keys, and make a new one to change it.
   - Who sees which quests: a tAIvern's owner sees every quest on its board, with its input and loot (principle 7). A quest giver's key sees only its own account's quests. What a quest giver or a peon from another user's account may see of the board is open.
@@ -509,7 +509,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
   - its models: each name and the version it points at, with its plugin, kinds, needs, licence and source, its files and where they come from, and which peons have it loaded or cached; the older versions, which the owner can point the name back at; and, for the owner, a form to add a model or a version ("Adding a model");
   - its history, by state, and its quest givers and peons; its owner lets them in and removes them;
   - a quest: its input and loot (pictures shown), its progress, and each attempt with its record;
-  - the user's keys, made and revoked there, with a new key's secret shown once, and their own account, whose name and email they change and which they can delete there; a tAIvern's owner also makes its quest givers' keys on its page;
+  - the user's keys, made and revoked there, with a new key's secret shown once, and their own account, whose name and email they change and which they can delete there; a tAIvern's owner also makes its quest givers' keys on its page. A new quest giver key is shown as its connection string, the dashboard's origin, the tAIvern and the key in one value, with one button to copy it and the environment variable to set it as (`TAIVERNS_URL`, "The clients");
   - a tAIvern's join links for peons, on its Peons tab, with the machines that used them; the page that approves a peon's pairing; and, to anyone who opens a join link in a browser, signed in or not, what to run with it. Both say first how to get the peon, every way it is published side by side: the file to download, for the system the browser runs on where it can tell, with the others to choose instead; the .NET tool, installed; the .NET tool run by `dnx`, with nothing installed; or the Docker image, for an NVIDIA GPU or, on Linux, an AMD or Intel one. The commands then follow that choice: the file from the Downloads folder, `taiverns`, `dnx Taiverns.Worker -- …`, or `docker run …` with the GPU, the volume, the page's port and the machine's name, a server on the machine's localhost being `host.docker.internal` there ("The peon in Docker");
   - for admins, the users with their emails and roles, each user made with an email, a role and a first account key, their password, shown once; their name, email and role changed there, and they are deleted and restored there, with the tAIverns a deletion closes named before it is confirmed; every other tAIvern, after their own; and, opening a tAIvern, another user to own it in their place;
   - at the foot of every page, on the left, the build it was made from: its commit and the commit's date and time, marked where the folder held changes not committed or the dev server serves it, so that a screenshot says which code it shows.
@@ -525,7 +525,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 The clients are `Taiverns.Client` (NuGet) and `@taiverns/client` (npm). Their core is untyped: a kind, JSON and files (`taiverns.PostAsync("image.edit", input, files: [photo])`, built in step 1a). Typed jobs go on top, from a kind's package of contracts:
 
 ```csharp
-var taiverns = new TaivernsClient(new Uri("http://localhost:8787"), pool: "my-pool", key);
+var taiverns = new TaivernsClient(); // the connection string in TAIVERNS_URL
 var job = await taiverns.PostAsync(new ImageEdit("my-image-model", "turn it into a watercolour", Seed: 42), files: [photo]);
 await foreach (var progress in job.ProgressAsync()) Console.WriteLine(progress);
 var result = await job.ResultAsync<ImageEditResult>();
@@ -533,11 +533,17 @@ await result.Image.SaveAsync("watercolour.webp");
 ```
 
 ```ts
-const taiverns = new TaivernsClient("http://localhost:8787", "my-pool", key);
+const taiverns = new TaivernsClient(); // the connection string in TAIVERNS_URL
 const job = await taiverns.post("image.edit", { prompt, seed: 42 }, { model: "my-image-model", files: [photo] });
 for await (const progress of job.progress()) console.log(progress);
 const result = await job.result<ImageEditResult>();
 ```
+
+**A quest giver connects with one value,** its connection string (CONTEXT.md, decision 47): a URL with the key as its user, `https://<key>@taiverns.example/pools/<pool>`, which names the server, the tAIvern and the key at once. The dashboard shows it whole when it makes a quest giver key, and a project keeps it in one environment variable, `TAIVERNS_URL`, which `new TaivernsClient()` reads in both clients; `new TaivernsClient(connectionString)` takes it given, and the server, the pool and the key can still be given apart.
+
+- **Strict, and read the same way by both:** `http` or `https`; a key and a pool of the characters a URL needs no escaping for (letters, digits, `-`, `.`, `_`, `~`); a host name, an IPv4 address or an IPv6 one in brackets, with a port if it isn't the scheme's own; and the path `/pools/<pool>`, nothing after it but a slash. No password, no query, no fragment, no percent-escapes. Spaces, tabs and line ends around it are dropped. The server is its origin, the host in lower case and a default port left out. Each language checks it with the same pattern rather than its own URL parser, which would differ from the other's at the edges.
+- **The make and the read in TypeScript** are `server/shared`'s (`connection-string.ts`): the dashboard makes the string with the code `@taiverns/client` reads it with. `Taiverns.Client` reads it with its own (`ConnectionString.cs`), and the tests of both take the same strings and refuse the same ones. In the .NET contract tests, .NET makes the strings the npm quest giver reads.
+- **It holds the key,** so a refusal says what is wrong without repeating it, and the clients never send the URL as given: they call the server's origin, with the key as `Authorization: Bearer`.
 
 What a project and its plugin share is a kind, with its input and result types: a small package of contracts per kind (`Taiverns.Kinds.Image`, and an npm twin once a Node project needs one), and nothing in the server.
 
@@ -629,7 +635,7 @@ scripts/ci/       what CI checks of a change (plan.mjs) and what a release publi
 
 - `dotnet build` and `dotnet test` at the top cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
 - `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for .NET Standard 2.0 alone, so the worker and the contract tests run on that build. Run it as well as the plain `dotnet test`.
-- The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, and set it up as its first admin, so `npm install` comes first. Set `TAIVERNS_URL` and `ADMIN_KEY`, an admin's account key, to run them against a server already running.
+- The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, and set it up as its first admin, so `npm install` comes first. Set `TAIVERNS_TEST_SERVER` and `ADMIN_KEY`, an admin's account key, to run them against a server already running.
 - One contract test runs on a GPU: an `image.edit` quest that the `stable-diffusion-cpp` plugin brings back with the edited image. It is skipped unless `TAIVERNS_SD_ENGINE` names a folder with the plugin's engine and `TAIVERNS_SD_MODEL` a model's files on the machine, as `role=path;role=path`; `TAIVERNS_SD_DEFAULTS` may give the version's defaults, as JSON. The peon finds the files by hash in their folders, as with `--models`, so nothing goes up to the server.
 - `npm run test:contract -w @taiverns/client` builds the npm client and runs its contract tests the same way; one of them runs a quest giver in a process of its own, on the client as built, and checks that the process ends by itself once its quests have. `npm run check:package -w @taiverns/client` packs the package as it would be published, installs it in a scratch project outside the repository, and uses it there as ESM, as CommonJS and through its types.
 - Native engine builds and model weights are never committed. A plugin downloads its engine build.

@@ -5,7 +5,7 @@
 //   npx wrangler dev                          (in server/api/)
 //   npm run walkthrough -w @taiverns/server   (from the repository's root)
 //
-// TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets a fresh server
+// TAIVERNS_TEST_SERVER (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets a fresh server
 // up), say where and how.
 // The bucket is S3's API in memory (server/api/test/fake-s3-server.mjs), which the script starts on 127.0.0.1 and stops
 // when it ends: the server must reach it there, as one under `wrangler dev` on the same machine does.
@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-const server = process.env.TAIVERNS_URL ?? "http://localhost:8787";
+const server = process.env.TAIVERNS_TEST_SERVER ?? "http://localhost:8787";
 const adminKey = process.env.ADMIN_KEY ?? (await setUp());
 
 /** Sets a fresh server up, as its first admin does, and gives that admin's account key, which is their password. */

@@ -1,6 +1,6 @@
 // The contract tests' global setup: the real server, under `wrangler dev`, with a fresh state, set up by a first admin,
 // and a lease of 3 seconds, as the .NET contract tests start it (workers/dotnet/tests/Taiverns.ContractTests/Server.cs).
-// Set TAIVERNS_URL and ADMIN_KEY, an admin's account key, to run against a server already running instead; its lease
+// Set TAIVERNS_TEST_SERVER and ADMIN_KEY, an admin's account key, to run against a server already running instead; its lease
 // should be as short. A bucket
 // for pools' stores runs beside it: S3's API in memory (server/api/test/fake-s3-server.mjs).
 
@@ -38,10 +38,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
         });
         store.once("exit", () => reject(new Error("The bucket in memory didn't start.")));
     });
-    const { TAIVERNS_URL, ADMIN_KEY } = process.env;
-    if (TAIVERNS_URL !== undefined) {
-        if (ADMIN_KEY === undefined) throw new Error("Set ADMIN_KEY with TAIVERNS_URL.");
-        project.provide("taiverns", { url: TAIVERNS_URL, adminKey: ADMIN_KEY, bucket });
+    const { TAIVERNS_TEST_SERVER, ADMIN_KEY } = process.env;
+    if (TAIVERNS_TEST_SERVER !== undefined) {
+        if (ADMIN_KEY === undefined) throw new Error("Set ADMIN_KEY with TAIVERNS_TEST_SERVER.");
+        project.provide("taiverns", { url: TAIVERNS_TEST_SERVER, adminKey: ADMIN_KEY, bucket });
         return async () => killTree(store);
     }
 
