@@ -302,6 +302,24 @@ public sealed class PeonSetupTests : IDisposable
     }
 
     [Fact]
+    public async Task A_plugin_turned_off_and_on_again_takes_the_build_left_on_the_machine_without_a_download()
+    {
+        if (Platform.Current is not { } platform || EngineChooser.Choose(served.Release, platform, Machine.Gpus) is not { Others: [var other, ..] }) return;
+        var server = FakeServer.Files(served.Files);
+        using var http = new HttpClient(server);
+        var setup = Setup(http, new MyEnginePlugin(served.Release));
+        Assert.True(await setup.TurnOnAsync("my-engine", other.Name, null, EngineSetup(http), approved: true, CancellationToken.None));
+        setup.TurnOff("my-engine");
+        var asked = server.Requests.Count;
+
+        Assert.True(await setup.TurnOnAsync("my-engine", null, null, EngineSetup(http), approved: false, CancellationToken.None));
+
+        Assert.Equal(other.Name, setup.Saved()!.Of("my-engine")!.Build);
+        Assert.Equal(asked, server.Requests.Count);
+        Assert.Empty(questions);
+    }
+
+    [Fact]
     public async Task An_engine_download_turned_down_leaves_the_plugin_off()
     {
         if (Platform.Current is not { } platform || !served.Release.For(platform).Any()) return;

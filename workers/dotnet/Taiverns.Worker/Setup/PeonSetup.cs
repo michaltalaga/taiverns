@@ -50,15 +50,23 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
 
     public IPlugin? Plugin(string name) => plugins.FirstOrDefault(plugin => PluginNames.Of(plugin) == name);
 
-    /// <summary>The build of a plugin's engine for this machine: the one named, where the release has it, else the one chosen for the machine's GPUs.</summary>
-    public EngineChoice ChoiceFor(IEnginePlugin plugin, string? build)
+    /// <summary>
+    /// The build of a plugin's engine for this machine: the one named, kept for the plugin or asked for, where the release has
+    /// it; else the one chosen for the machine's GPUs, unless that one isn't on the machine and another that runs here is, as
+    /// after the plugin was turned off, which then needs no download.
+    /// </summary>
+    public EngineChoice ChoiceFor(IEnginePlugin plugin, string? build, string why = "as chosen for this peon")
     {
         if (build is not null)
         {
-            try { return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, build); }
+            try { return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, build) with { Why = why }; }
             catch (EngineException) { }
         }
-        return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus);
+        var choice = EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus);
+        var name = PluginNames.Of(plugin);
+        if (choice.Build is { } best && store.Find(name, plugin.Release, best) is null && choice.Others.FirstOrDefault(other => store.Find(name, plugin.Release, other) is not null) is { } here)
+            return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, here.Name) with { Why = "as it is on this machine already" };
+        return choice;
     }
 
     /// <summary>Each engine plugin's engine on this machine, with the build chosen for it.</summary>

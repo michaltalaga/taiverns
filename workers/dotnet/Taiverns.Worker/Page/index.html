@@ -565,29 +565,39 @@ function requires(requirements) {
 
 let setup = null;
 let setupError = null;
-// The page's own changes, by what they change: whether one is on its way, what the peon said, or why it refused.
+// The page's own changes, by what they change: whether one is on its way, what the peon said, or why it refused, and how to
+// tell from the setup view that it is done, once the peon's words about it are no longer news.
 const changes = new Map();
 let setupDrawn = null;
 const fetchSpeed = speedOf();
 
+// The setup is asked for at once from several places, as when the peon starts again: the answer to the latest ask wins.
+let setupAsked = 0, setupHeard = 0;
+
 async function loadSetup() {
+    const asked = ++setupAsked;
+    let view = null, error = null;
     try {
         const response = await fetch("setup");
-        if (response.ok) {
-            setup = await response.json();
-            setupError = null;
-        } else {
-            setupError = response.status === 404 ? "This peon's page has no setup." : `The peon said ${response.status}.`;
-        }
+        if (response.ok) view = await response.json();
+        else error = response.status === 404 ? "This peon's page has no setup." : `The peon said ${response.status}.`;
     } catch {
-        setupError = "The peon didn't answer: is it still running?";
+        error = "The peon didn't answer: is it still running?";
+    }
+    if (asked < setupHeard) return;
+    setupHeard = asked;
+    if (view === null) setupError = error;
+    else {
+        setup = view;
+        setupError = null;
+        for (const [what, state] of changes) if (!state.pending && state.error === null && state.done(setup)) changes.delete(what);
     }
     if (tab === null && setup !== null) show(setup.plugins.some((plugin) => plugin.on) ? "now" : "setup");
     drawSetup();
 }
 
-async function change(what, path, body) {
-    changes.set(what, { pending: true, error: null, message: null });
+async function change(what, path, body, done) {
+    changes.set(what, { pending: true, error: null, message: null, done });
     drawSetup();
     let error = null, message = null;
     try {
@@ -601,7 +611,7 @@ async function change(what, path, body) {
     } catch {
         error = "The peon didn't answer: is it still running?";
     }
-    changes.set(what, { pending: false, error, message });
+    changes.set(what, { pending: false, error, message, done });
     await loadSetup();
 }
 
@@ -750,14 +760,17 @@ function drawSetup() {
 document.getElementById("setup").addEventListener("click", (event) => {
     const turn = event.target.closest("button[data-turn]");
     if (turn !== null && !turn.disabled) {
-        const on = turn.dataset.on === "true";
-        change(`plugin:${turn.dataset.turn}`, `plugins/${encodeURIComponent(turn.dataset.turn)}`, on ? { on, build: turn.dataset.build || null } : { on });
+        const on = turn.dataset.on === "true", name = turn.dataset.turn;
+        // Done once the plugin is as asked, and the peon runs it so, where the page knows what the peon runs.
+        const done = (view) => view.plugins.some((plugin) => plugin.name === name && plugin.on === on && (plugin.running === null || plugin.running === on));
+        change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build: turn.dataset.build || null } : { on }, done);
         return;
     }
     const fetchOne = event.target.closest("button[data-fetch-model]");
     if (fetchOne !== null && !fetchOne.disabled) {
         const { fetchPool: pool, fetchModel: model, fetchVersion: version } = fetchOne.dataset;
-        change(`model:${pool}/${model}@${version}`, `models/${encodeURIComponent(pool)}/${encodeURIComponent(model)}/fetch`, { version: Number(version) });
+        const done = (view) => view.pools.some((each) => each.pool === pool && each.models.some((one) => one.name === model && one.version === Number(version) && one.here));
+        change(`model:${pool}/${model}@${version}`, `models/${encodeURIComponent(pool)}/${encodeURIComponent(model)}/fetch`, { version: Number(version) }, done);
     }
 });
 

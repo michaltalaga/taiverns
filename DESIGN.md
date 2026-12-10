@@ -353,7 +353,7 @@ What a person needs to take a peon from nothing to taking its tAIverns' quests, 
   - `--plugin`, once for each, turns on exactly the plugins named, and keeps that.
   - With nothing kept, the first start asks at a terminal, for each plugin that can run on the machine, whether to turn it on, with its kinds and its engine's size where it has one to download. The peon's page offers the same at once, and opens on it. `--yes` turns on every plugin that can run here. Without a terminal, the choice waits for the page.
   - A peon with no plugin on still connects, and takes no quests: its page says so, and what to do.
-  - A plugin with an engine is turned on once its engine is on the machine ("Getting the engine", above). A plugin that can't run on the machine, or whose engine has no build for it and no build of one's own, isn't turned on, and says why.
+  - A plugin with an engine is turned on once its engine is on the machine ("Getting the engine", above). With no build kept for it, as after it was turned off, a build already on the machine that runs here is taken before the one chosen for the GPU, which would need a download. A plugin that can't run on the machine, or whose engine has no build for it and no build of one's own, isn't turned on, and says why.
 - **The setup view** says, for the person at the machine:
   - the plugins built in: each one's version and kinds, whether it is on and whether the peon runs it now, and its engine: the build chosen and why, its size, and whether it is on the machine;
   - each tAIvern's models: each one's current version, its plugin, its size, how much of it the cache holds, and how many waiting quests need it;

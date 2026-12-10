@@ -38,7 +38,7 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
 
     public async Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation)
     {
-        var when = applies == SetupApplies.OnceIdle ? "the peon starts again with it once its job is done" : "it applies the next time the peon starts";
+        var when = applies == SetupApplies.OnceIdle ? $"the peon starts again {(on ? "with" : "without")} it once its job is done" : "it applies the next time the peon starts";
         if (!on)
         {
             setup.TurnOff(plugin);

@@ -160,7 +160,7 @@ async Task<int> WorkerAsync(string? joinLink)
     else
     {
         try { choices = PluginChoices.Load(choicesFile); }
-        catch (InvalidDataException error) { return Fail(error.Message); }
+        catch (InvalidDataException error) { return Refuse(error.Message); }
         if (named)
         {
             var exactly = (choices ?? PluginChoices.None).Exactly(All("--plugin"));
@@ -581,7 +581,9 @@ async Task<int> WorkerAsync(string? joinLink)
                 }
                 // A build --engine-build names must exist; one kept from before falls back to the machine's own.
                 var kept = chosen?.Of(name)?.Build is { } build && Platform.Current is { } platform && release.For(platform).Any(other => other.Name == build) ? build : null;
-                var choice = EngineChooser.Choose(release, Platform.Current, machine.Gpus, askedBuilds.GetValueOrDefault(name) ?? kept);
+                var choice = askedBuilds.GetValueOrDefault(name) is { } asked ? EngineChooser.Choose(release, Platform.Current, machine.Gpus, asked)
+                    : kept is not null ? EngineChooser.Choose(release, Platform.Current, machine.Gpus, kept) with { Why = "as chosen for this peon" }
+                    : EngineChooser.Choose(release, Platform.Current, machine.Gpus);
                 if (!watchedPeon)
                 {
                     if (await setup.ReadyAsync(name, release, choice, stop.Token) is { } readied) ready[plugin] = readied;
@@ -673,14 +675,14 @@ async Task<int> ShowPluginsAsync()
         foreach (var text in SetupText.Plugins(await setup.ViewAsync(null, SetupApplies.NextStart, CancellationToken.None))) Console.WriteLine(text);
         return 0;
     }
-    catch (InvalidDataException error) { return Fail(error.Message); }
+    catch (InvalidDataException error) { return Refuse(error.Message); }
 }
 
 // taiverns worker models: each tAIvern's waiting quests and what they need that this peon lacks, then its models.
 async Task<int> ShowModelsAsync()
 {
     if (options.Keys.Except(["--server", "--key", "--pool", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
-    if (CommandIdentity() is not { } identity) return Fail($"This machine isn't a peon of a tAIvern{(server is null ? "" : $" of {server}")} yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
+    if (CommandIdentity() is not { } identity) return Refuse($"This machine isn't a peon of a tAIvern{(server is null ? "" : $" of {server}")} yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
     using var http = new HttpClient();
     var setup = CommandSetup(http, identity);
     try
@@ -688,7 +690,7 @@ async Task<int> ShowModelsAsync()
         foreach (var text in SetupText.Pools(await setup.ViewAsync(null, SetupApplies.NextStart, CancellationToken.None))) Console.WriteLine(text);
         return 0;
     }
-    catch (InvalidDataException error) { return Fail(error.Message); }
+    catch (InvalidDataException error) { return Refuse(error.Message); }
 }
 
 // taiverns worker plugin on <name>: gets its engine ready, asking first with its size unless --yes, and turns it on.
@@ -699,18 +701,18 @@ async Task<int> PluginOnAsync(string name)
     Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
     using var http = new HttpClient();
     var setup = CommandSetup(http, null);
-    if (setup.Plugin(name) is not { } plugin) return Fail($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
+    if (setup.Plugin(name) is not { } plugin) return Refuse($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
     var view = (await setup.ViewAsync(null, SetupApplies.NextStart, stop.Token)).Plugins.First(other => other.Name == name);
-    if (!view.CanRun && One("--engine") is null) return Fail($"{name} can't run on this machine: {view.Why}.");
+    if (!view.CanRun && One("--engine") is null) return Refuse($"{name} can't run on this machine: {view.Why}.");
     var approved = yes;
     if (plugin is IEnginePlugin engine && One("--engine") is null)
     {
-        var choice = One("--engine-build") is { } asked ? setup.ChoiceFor(engine, asked) : setup.ChoiceFor(engine, setup.Saved()?.Of(name)?.Build);
-        if (One("--engine-build") is { } build && choice.Build?.Name != build) return Fail($"{engine.Release.Engine} {engine.Release.Tag} has no build {build} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", engine.Release.For(platform).Select(other => other.Name)) : "none")}.");
+        var choice = One("--engine-build") is { } asked ? setup.ChoiceFor(engine, asked, "as --engine-build asked") : setup.ChoiceFor(engine, setup.Saved()?.Of(name)?.Build);
+        if (One("--engine-build") is { } build && choice.Build?.Name != build) return Refuse($"{engine.Release.Engine} {engine.Release.Tag} has no build {build} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", engine.Release.For(platform).Select(other => other.Name)) : "none")}.");
         var here = choice.Build is { } chosen && EngineStore.Default.Find(name, engine.Release, chosen) is not null;
         if (!here && !approved)
         {
-            if (!terminal.CanAsk) return Fail($"{name}'s engine, {Words.Bytes(choice.Build?.Size ?? 0)}, isn't on this machine: add --yes to download it.");
+            if (!terminal.CanAsk) return Refuse($"{name}'s engine, {Words.Bytes(choice.Build?.Size ?? 0)}, isn't on this machine: add --yes to download it.");
             Console.WriteLine($"{name} runs on {engine.Release.Engine} {engine.Release.Tag}: the {choice.Build?.Label} build ({choice.Build?.Name}), {choice.Why}. It isn't on this machine yet: {Words.Bytes(choice.Build?.Size ?? 0)} to download.");
             if (!await YesAsync($"Download it, and turn {name} on? [Y]es, [n]o: ", stop.Token)) return 1;
         }
@@ -729,7 +731,7 @@ async Task<int> PluginOnAsync(string name)
     {
         if (!await setup.TurnOnAsync(name, One("--engine-build"), One("--engine"), engineSetup, approved, stop.Token)) return 1;
     }
-    catch (Exception error) when (error is SetupException or EngineException) { return Fail(error.Message); }
+    catch (Exception error) when (error is SetupException or EngineException) { return Refuse(error.Message); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { terminal.EndLine(); return 1; }
     Console.WriteLine($"{name} is on. A peon running on this machine starts again with it once its job is done; else the next taiverns worker starts with it.");
     return 0;
@@ -739,9 +741,9 @@ async Task<int> PluginOnAsync(string name)
 int PluginOff(string name)
 {
     if (options.Count > 0) return Fail($"Unknown option {options.Keys.First()}.");
-    if (!available.ContainsKey(name)) return Fail($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
+    if (!available.ContainsKey(name)) return Refuse($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
     try { (PluginChoices.Load(choicesFile) ?? PluginChoices.None).Without(name).Save(choicesFile); }
-    catch (InvalidDataException error) { return Fail(error.Message); }
+    catch (InvalidDataException error) { return Refuse(error.Message); }
     Console.WriteLine($"{name} is off. A peon running on this machine starts again without it once its job is done.");
     return 0;
 }
@@ -759,8 +761,8 @@ async Task<int> FetchModelAsync(string named)
         version = number;
         named = named[..at];
     }
-    if (CommandIdentity() is not { } identity) return Fail("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
-    if (identity.Pools is not [var pool]) return Fail(identity.Pools.Count == 0 ? $"This peon doesn't serve {One("--pool")}." : $"Say which tAIvern's model it is: --pool {string.Join(" or --pool ", identity.Pools)}.");
+    if (CommandIdentity() is not { } identity) return Refuse("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
+    if (identity.Pools is not [var pool]) return Refuse(identity.Pools.Count == 0 ? $"This peon doesn't serve {One("--pool")}." : $"Say which tAIvern's model it is: --pool {string.Join(" or --pool ", identity.Pools)}.");
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, pressed) => { pressed.Cancel = true; stop.Cancel(); };
     using var http = new HttpClient();
@@ -778,15 +780,22 @@ async Task<int> FetchModelAsync(string named)
         }
         if (!yes)
         {
-            if (!terminal.CanAsk) return Fail($"{found.Name}@{found.Version} is {Words.Bytes(size - here)} to download: add --yes to fetch it.");
+            if (!terminal.CanAsk) return Refuse($"{found.Name}@{found.Version} is {Words.Bytes(size - here)} to download: add --yes to fetch it.");
             if (!await YesAsync($"Fetch {found.Name}@{found.Version} of {pool}, for {found.Plugin}: {Words.Bytes(size - here)} to download{(here > 0 ? $", {Words.Bytes(here)} of it here already" : "")}? [Y]es, [n]o: ", stop.Token)) return 1;
         }
         var pace = new Pace();
-        await setup.FetchAsync(pool, found, bytes => terminal.Progress((double)bytes / size, Pace.Words(bytes, size, pace.Add(DateTimeOffset.UtcNow, bytes)), done: bytes >= size), stop.Token);
+        // The fetch reports its last file's end and its own: the line is drawn once whole.
+        var whole = false;
+        await setup.FetchAsync(pool, found, bytes =>
+        {
+            if (whole) return;
+            whole = bytes >= size;
+            terminal.Progress((double)bytes / size, Pace.Words(bytes, size, pace.Add(DateTimeOffset.UtcNow, bytes)), done: whole);
+        }, stop.Token);
         Console.WriteLine($"{found.Name}@{found.Version} is in the cache, {setup.Cache.PathOf(found.Files[0].Sha256).DirectoryName}. A peon running on this machine tells {pool} within seconds.");
         return 0;
     }
-    catch (SetupException error) { return Fail(error.Message); }
+    catch (SetupException error) { return Refuse(error.Message); }
     catch (Exception error) when (error is TaivernsException or HttpRequestException or IOException or InvalidDataException or CacheFullException)
     {
         terminal.EndLine();
@@ -874,6 +883,13 @@ int Fail(string? message = null)
 {
     Console.Error.WriteLine(message is null ? usage : $"{message}\n{usage}");
     return 2;
+}
+
+// A command understood but not done, such as a download nobody said yes to: why, and what to do, without the usage.
+int Refuse(string message)
+{
+    Console.Error.WriteLine(message);
+    return 1;
 }
 
 /// <summary>A plugin the watchdog starts the peon with, and its engine, ready on the machine; none for a plugin without one.</summary>
