@@ -101,6 +101,25 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Every_stage_the_plugin_reports_reaches_the_quest_giver_in_order_each_with_its_last_step()
+    {
+        var (user, pool, client) = await NewPoolAsync("quick stages");
+        string[] stages = ["loading", "preparing", "sampling", "decoding"];
+        const int steps = 4;
+        var job = await client.PostAsync(TestPlugin.Kind, new { stages, steps, stepMs = 0 }, cancellation: Cancellation);
+
+        // The quest giver follows the job before a peon takes it, so that it hears all the peon reports.
+        await using var events = client.EventsAsync(job.Id, Cancellation).GetAsyncEnumerator(Cancellation);
+        Assert.True(await events.MoveNextAsync());
+        await StartWorkerAsync(user, pool);
+        var heard = new List<Progress>();
+        while (await events.MoveNextAsync()) if (events.Current is JobProgressEvent progress) heard.Add(progress.Progress);
+
+        Assert.Equal(JobState.Succeeded, (await job.RefreshAsync(Cancellation)).State);
+        Assert.Equal(StageRuns.Expected(stages, steps), StageRuns.Of(heard));
+    }
+
+    [Fact]
     public async Task A_jobs_files_go_directly_between_quest_giver_and_peon_with_no_store()
     {
         var (user, pool, client) = await NewPoolAsync("no store");

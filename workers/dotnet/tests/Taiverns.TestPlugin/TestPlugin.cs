@@ -10,6 +10,7 @@ namespace Taiverns.Testing;
 /// with the sha256 of each input file; each input file comes back as an output file. The input may ask for:
 /// <list type="bullet">
 /// <item><c>steps</c> (default 3), each reported as progress, <c>stepMs</c> apart (default 0);</item>
+/// <item><c>stages</c>, the stages to report the steps in, one after another (default one, <see cref="DefaultStage"/>);</item>
 /// <item><c>seed</c>, recorded as the run's seed;</item>
 /// <item><c>fail</c>: <c>{ "message", "code", "retryable" }</c>, to fail after the steps.</item>
 /// </list>
@@ -18,6 +19,9 @@ namespace Taiverns.Testing;
 public sealed class TestPlugin : IPlugin
 {
     public const string Kind = "test.echo";
+
+    /// <summary>The stage it reports its steps in, unless the input names others.</summary>
+    public const string DefaultStage = "echo";
 
     /// <summary>The version it declares, unless a test gives another.</summary>
     public const string DefaultVersion = "1.2.0";
@@ -80,11 +84,13 @@ public sealed class TestPlugin : IPlugin
             var input = job.Input as JsonObject;
             var steps = input?["steps"]?.Deserialize<int>() ?? 3;
             var stepMs = input?["stepMs"]?.Deserialize<int>() ?? 0;
-            for (var step = 1; step <= steps; step++)
-            {
-                await Task.Delay(stepMs, context.Cancellation);
-                context.Report(new Progress("echo", step, steps, $"step {step} of {steps}"));
-            }
+            var stages = input?["stages"]?.Deserialize<string[]>() ?? [DefaultStage];
+            foreach (var stage in stages)
+                for (var step = 1; step <= steps; step++)
+                {
+                    await Task.Delay(stepMs, context.Cancellation);
+                    context.Report(new Progress(stage, step, steps, $"step {step} of {steps}"));
+                }
             if (input?["fail"] is JsonObject fail) throw new PluginException(fail["message"]?.Deserialize<string>() ?? "asked to fail", fail["code"]?.Deserialize<string>(), fail["retryable"]?.Deserialize<bool>() ?? false);
 
             var outputs = new List<FileInfo>();
