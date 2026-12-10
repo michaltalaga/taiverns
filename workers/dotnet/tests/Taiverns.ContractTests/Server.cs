@@ -11,7 +11,7 @@ namespace Taiverns.ContractTests;
 
 /// <summary>
 /// The real server, under <c>wrangler dev</c>, with a fresh state, set up by a first admin, and a lease of 3 seconds, so
-/// that a lost job comes back quickly. Set TAIVERNS_URL and ADMIN_KEY, an admin's account key, to run against a server
+/// that a lost job comes back quickly. Set TAIVERNS_TEST_SERVER and ADMIN_KEY, an admin's account key, to run against a server
 /// already running instead; its lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs).
 /// </summary>
 public sealed class Server : IAsyncLifetime
@@ -40,10 +40,10 @@ public sealed class Server : IAsyncLifetime
     {
         bucket = Process.Start(new ProcessStartInfo("node", [Path.Combine(RepositoryRoot().FullName, "server", "api", "test", "fake-s3-server.mjs")]) { RedirectStandardOutput = true })!;
         Bucket = JsonDocument.Parse(await bucket.StandardOutput.ReadLineAsync() ?? throw new InvalidOperationException("The bucket in memory didn't start.")).RootElement.Clone();
-        if (Environment.GetEnvironmentVariable("TAIVERNS_URL") is { } url)
+        if (Environment.GetEnvironmentVariable("TAIVERNS_TEST_SERVER") is { } url)
         {
             Url = new Uri(url);
-            AdminKey = Environment.GetEnvironmentVariable("ADMIN_KEY") ?? throw new InvalidOperationException("Set ADMIN_KEY with TAIVERNS_URL.");
+            AdminKey = Environment.GetEnvironmentVariable("ADMIN_KEY") ?? throw new InvalidOperationException("Set ADMIN_KEY with TAIVERNS_TEST_SERVER.");
             return;
         }
         var port = FreePort();
@@ -162,8 +162,8 @@ public sealed class User(Server server, string accountId, string accountKey)
 
     public async Task<string> NewKeyAsync(string role, string name, string? pool = null) => (await server.CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{AccountId}/keys", AccountKey, new { role, name, pool })).GetProperty("secret").GetString()!;
 
-    /// <summary>A quest giver: a client key of the pool, in a client with a loot folder of its own.</summary>
-    public async Task<TaivernsClient> NewClientAsync(string pool) => new(server.Url, pool, await NewKeyAsync("client", "a quest giver", pool), server.Http) { LootFolder = Directory.CreateTempSubdirectory("taiverns-loot-") };
+    /// <summary>A quest giver: a client key of the pool, in a client made from its connection string, with a loot folder of its own.</summary>
+    public async Task<TaivernsClient> NewClientAsync(string pool) => new(ConnectionString.Make(server.Url, pool, await NewKeyAsync("client", "a quest giver", pool)), server.Http) { LootFolder = Directory.CreateTempSubdirectory("taiverns-loot-") };
 
     /// <summary>Connects the server's bucket in memory as the pool's store.</summary>
     public Task ConnectStoreAsync(string pool) => server.CallAsync<JsonElement>(HttpMethod.Put, $"/pools/{pool}/store", AccountKey, server.Bucket);

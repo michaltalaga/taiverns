@@ -26,11 +26,30 @@ public sealed class TaivernsClient : IDisposable
     private readonly HttpClient? ownHttp;
     private readonly CancellationTokenSource stopping = new();
 
+    /// <summary>The environment variable a client made with no connection string reads one from.</summary>
+    public const string ConnectionStringVariable = "TAIVERNS_URL";
+
+    /// <summary>A client of the tAIvern that the environment variable <c>TAIVERNS_URL</c> (<see cref="ConnectionStringVariable"/>) names, as a connection string.</summary>
+    public TaivernsClient() : this(ConnectionString.FromEnvironment(), null) { }
+
+    /// <param name="connectionString">The tAIvern to post to, and the key to post with, as the dashboard gives them when it makes a quest giver key: <c>https://&lt;key&gt;@taiverns.example/pools/&lt;pool&gt;</c>.</param>
+    /// <param name="http">The HttpClient to call the server with; one of the client's own when left out.</param>
+    /// <exception cref="FormatException">It isn't a connection string; the message says why.</exception>
+    public TaivernsClient(string connectionString, HttpClient? http = null) : this(ConnectionString.Parse(connectionString), http) { }
+
+    private TaivernsClient(ConnectionString connection, HttpClient? http) : this(connection.Server, connection.Pool, connection.Key, http) { }
+
+    /// <param name="server">The server's address, such as https://taiverns.example.</param>
+    /// <param name="pool">The pool (the tAIvern) to post to, by id.</param>
+    /// <param name="key">A client key of that pool: a quest giver's.</param>
+    /// <param name="http">The HttpClient to call the server with; one of the client's own when left out.</param>
     public TaivernsClient(Uri server, string pool, string key, HttpClient? http = null)
     {
         ownHttp = http is null ? new HttpClient() : null;
         api = new Api(server, pool, key, http ?? ownHttp!);
     }
+
+    public Uri Server => api.Server;
 
     public string Pool => api.Pool;
 

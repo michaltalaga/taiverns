@@ -5,13 +5,13 @@
 //   npx wrangler dev                   (in server/api/)
 //   npm run demo -w @taiverns/server   (from the repository's root), then open the address it prints
 //
-// It runs until stopped (Ctrl+C). TAIVERNS_URL (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets
+// It runs until stopped (Ctrl+C). TAIVERNS_TEST_SERVER (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets
 // a fresh server up), say where and how. Each run adds new users: restart `wrangler dev` with a clean .wrangler/ to start over.
 
 import { createHash } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
-const server = process.env.TAIVERNS_URL ?? "http://localhost:8787";
+const server = process.env.TAIVERNS_TEST_SERVER ?? "http://localhost:8787";
 const adminKey = process.env.ADMIN_KEY ?? (await setUp());
 
 /** Sets a fresh server up, as its first admin does, and gives that admin's account key, which is their password. */

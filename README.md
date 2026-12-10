@@ -8,18 +8,18 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
 2. **Open a tAIvern.** Open the server's address in a browser, sign in with your key, and press **Open a tAIvern**.
 3. **Add a peon.** On the tAIvern's **Peons** tab, press **Make a join link**, and do what it says on the machine with the GPU: download one file, run one command. The first time, the peon asks to download the AI engine for its GPU: say yes. To start it again later, run the same file with `worker` in place of `worker join <link>`. While it runs, http://localhost:8790 shows what it's doing.
 4. **Add a model.** On the **Models** tab, press **Add a model**, paste the model's Hugging Face link, and follow the form.
-5. **Post quests.** On the **Board** tab, or later under **Keys**, make a quest giver key for your project. It shows the server's address and the tAIvern's id too. Then, in .NET (`dotnet add package Taiverns.Client`):
+5. **Post quests.** On the **Board** tab, or later under **Keys**, make a quest giver key for your project. The dashboard shows its connection string, `https://<key>@<server>/pools/<tAIvern id>`: the one thing your project needs. Set it as the project's `TAIVERNS_URL` environment variable. Then, in .NET (`dotnet add package Taiverns.Client`):
 
    ```csharp
    using Taiverns.Client;
 
-   using var taiverns = new TaivernsClient(new Uri("<the server's address>"), "<the tAIvern's id>", "<the key>");
+   using var taiverns = new TaivernsClient(); // reads TAIVERNS_URL
    var job = await taiverns.PostAsync("image.edit", new { prompt = "turn it into a watercolour" }, [new FileInfo("photo.png")], new JobOptions(Model: "<the model's name>"));
    var loot = await job.ResultAsync();
    await taiverns.DownloadAsync(loot.Files[0], new FileInfo("watercolour.png"));
    ```
 
-   The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, as [its README](clients/npm/README.md) shows.
+   The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, and `new TaivernsClient()` there too, as [its README](clients/npm/README.md) shows. The connection string holds the key, so keep it where you keep secrets.
 
    A tAIvern can also keep files in a bucket of yours (R2's, or any S3-compatible one), connected on its **Storage** tab: then a project can hand files over and go, and model files from your computer have somewhere to live.
 
