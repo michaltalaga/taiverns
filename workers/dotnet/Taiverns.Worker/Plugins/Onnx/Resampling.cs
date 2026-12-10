@@ -3,7 +3,8 @@ namespace Taiverns.Worker.Plugins.Onnx;
 /// <summary>
 /// Pictures resized to a network's input, and what comes out shrunk back to the picture's size, each step done as the
 /// tools a network is commonly run with do it: for a matting network, as Skia draws (CONTEXT.md, decision 52); for an
-/// embedding network, as PIL resizes, which the models' own image processors use (decision 56).
+/// embedding network, as PIL resizes, which the models' own image processors use (decision 56); for a detection network,
+/// as OpenCV resizes, which their own code uses (decision 57).
 /// </summary>
 internal static class Resampling
 {
@@ -119,6 +120,83 @@ internal static class Resampling
     }
 
     private static byte Rounded(float value) => (byte)(int)(Math.Clamp(value, 0f, 255f) + 0.5f);
+
+    /// <summary>
+    /// The picture, of 4 channels (RGBA), resized to <paramref name="width"/> by <paramref name="height"/> as OpenCV resizes
+    /// with its bilinear filter (<c>INTER_LINEAR</c>), which detection networks' own code resizes with, and the window of
+    /// <paramref name="toWidth"/> by <paramref name="toHeight"/> at (<paramref name="left"/>, <paramref name="top"/>) of it
+    /// cut out, as RGB over <paramref name="fill"/>:
+    /// <list type="bullet">
+    /// <item>each pixel's centre is mapped back onto the picture, and the 2 by 2 pixels round it weighed by how near it is to
+    /// each, the picture's edge repeated beyond it. Shrinking doesn't widen the filter, as OpenCV's doesn't;</item>
+    /// <item>the colours are premultiplied by their alpha, so that a clear pixel's colour doesn't show, and each pixel laid
+    /// over the fill by its alpha;</item>
+    /// <item>and rounded to 8 bits, halves up; where the window reaches past the resized picture, a pixel is the fill.</item>
+    /// </list>
+    /// OpenCV works in fixed point, so a pixel may differ from its by a level.
+    /// </summary>
+    public static byte[] Linear(Picture picture, int width, int height, int left, int top, int toWidth, int toHeight, byte[] fill)
+    {
+        if (picture.Channels != 4) throw new ArgumentException("The picture must be RGBA.", nameof(picture));
+        var pixels = picture.Pixels;
+        var (columns, rows) = (Pairs(picture.Width, width, left, toWidth), Pairs(picture.Height, height, top, toHeight));
+        var window = new byte[toWidth * toHeight * 3];
+        Parallel.For(0, toHeight, y =>
+        {
+            for (var x = 0; x < toWidth; x++)
+            {
+                var to = (y * toWidth + x) * 3;
+                if (rows[y] is not { } row || columns[x] is not { } column)
+                {
+                    (window[to], window[to + 1], window[to + 2]) = (fill[0], fill[1], fill[2]);
+                    continue;
+                }
+                float red = 0, green = 0, blue = 0, alpha = 0;
+                for (var j = 0; j < 2; j++)
+                for (var i = 0; i < 2; i++)
+                {
+                    var weight = (j == 0 ? 1 - row.Far : row.Far) * (i == 0 ? 1 - column.Far : column.Far);
+                    var at = ((j == 0 ? row.Near : row.Next) * picture.Width + (i == 0 ? column.Near : column.Next)) * 4;
+                    var shown = weight * pixels[at + 3] * (1 / 255f);
+                    red += shown * pixels[at];
+                    green += shown * pixels[at + 1];
+                    blue += shown * pixels[at + 2];
+                    alpha += shown;
+                }
+                var behind = 1 - Math.Clamp(alpha, 0f, 1f);
+                window[to] = Rounded(red + fill[0] * behind);
+                window[to + 1] = Rounded(green + fill[1] * behind);
+                window[to + 2] = Rounded(blue + fill[2] * behind);
+            }
+        });
+        return window;
+    }
+
+    /// <summary>The two pixels of the source a pixel of a bilinear resize weighs, the second by <see cref="Far"/> and the first by the rest.</summary>
+    internal sealed record Pair(int Near, int Next, float Far);
+
+    /// <summary>
+    /// For each of the window's <paramref name="count"/> pixels from <paramref name="start"/> of a side resized from
+    /// <paramref name="length"/> to <paramref name="size"/>, its two pixels, as OpenCV works them out: the centre mapped back,
+    /// <c>(x + 0.5) × length / size − 0.5</c>, and clamped to the side; null for a pixel past the resized side, which is the fill's.
+    /// </summary>
+    internal static Pair?[] Pairs(int length, int size, int start, int count)
+    {
+        var pairs = new Pair?[count];
+        var scale = (double)length / size;
+        for (var at = 0; at < count; at++)
+        {
+            var pixel = start + at;
+            if (pixel < 0 || pixel >= size) continue;
+            var centre = (float)((pixel + 0.5) * scale - 0.5);
+            var near = (int)MathF.Floor(centre);
+            var far = centre - near;
+            if (near < 0) (near, far) = (0, 0);
+            if (near >= length - 1) (near, far) = (length - 1, 0);
+            pairs[at] = new Pair(near, Math.Min(near + 1, length - 1), far);
+        }
+        return pairs;
+    }
 
     /// <summary>
     /// The picture, of 4 channels (RGBA), stretched to a square of <paramref name="size"/> over <paramref name="fill"/>, as RGB,
