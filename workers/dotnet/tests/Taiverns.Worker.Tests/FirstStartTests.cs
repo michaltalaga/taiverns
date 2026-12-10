@@ -133,6 +133,14 @@ public sealed class ModelsToFetchTests
     }
 
     [Fact]
+    public void A_model_says_how_many_of_its_quests_wait_for_their_quest_giver_too()
+    {
+        var view = View(new PoolView("a tAIvern", [], 3, [Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 3) with { Away = 2 }]));
+
+        Assert.Equal((3, 2), SetupText.ModelsToFetch(view, new HashSet<string> { "my-plugin" }).Select(model => (model.Quests, model.Away)).Single());
+    }
+
+    [Fact]
     public void A_model_of_another_tAIvern_comes_on_its_own_and_none_comes_without_a_view_or_a_plugin()
     {
         var view = View(new PoolView("one", [], 1, [Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 1)]), new PoolView("two", [], 1, [Need(Lack.ModelNotCached, "my-image-model", "my-plugin", 1)]));
@@ -140,6 +148,79 @@ public sealed class ModelsToFetchTests
         Assert.Equal(["one", "two"], SetupText.ModelsToFetch(view, new HashSet<string> { "my-plugin" }).Select(model => model.Pool));
         Assert.Empty(SetupText.ModelsToFetch(view, new HashSet<string>()));
         Assert.Empty(SetupText.ModelsToFetch(null, new HashSet<string> { "my-plugin" }));
+    }
+}
+
+public sealed class SetupTextTests
+{
+    private static readonly Machine Machine = new([new Gpu("a GPU", ["vulkan"], 16, 15), new Gpu("a small GPU", ["vulkan", "cuda"], 4, 4)], 32, 20);
+
+    private static NeedView Need(Lack lack, int quests = 1, int away = 0) => new(lack, quests, "image.edit", new ModelRef("my-image-model", 1), "my-plugin", null, new Requirements(), 100, 0, away);
+
+    [Fact]
+    public void What_a_machine_falls_short_of_names_what_it_has_of_that_alone()
+    {
+        string Short(Requirements requirements) => SetupText.Unmet(Machine, requirements);
+
+        Assert.Equal("", Short(new Requirements(Gpu: ["vulkan"], VramGb: 16, RamGb: 32)));
+        Assert.Contains("16", Short(new Requirements(VramGb: 24)));
+        Assert.DoesNotContain("32", Short(new Requirements(VramGb: 24)));
+        Assert.Contains("32", Short(new Requirements(RamGb: 64)));
+        Assert.DoesNotContain("16", Short(new Requirements(RamGb: 64)));
+        // Only the GPUs that run what the quest names count: here the small one alone runs cuda.
+        Assert.Contains("4", Short(new Requirements(Gpu: ["cuda"], VramGb: 8)));
+        Assert.Contains("vulkan", Short(new Requirements(Gpu: ["metal"])));
+        Assert.NotEqual(Short(new Requirements(Gpu: ["metal"])), SetupText.Unmet(Machine with { Gpus = [] }, new Requirements(Gpu: ["metal"])));
+    }
+
+    [Fact]
+    public void Quests_that_lack_something_and_wait_for_their_quest_giver_too_say_both()
+    {
+        var alone = SetupText.Need("my-pool", Need(Lack.ModelNotCached));
+        var away = SetupText.Need("my-pool", Need(Lack.ModelNotCached, away: 1));
+
+        Assert.StartsWith(alone.TrimEnd('.'), away);
+        Assert.NotEqual(alone, away);
+        Assert.Equal(SetupText.Need("my-pool", Need(Lack.ClientAway)), SetupText.Need("my-pool", Need(Lack.ClientAway, away: 1)));
+        Assert.NotEqual(SetupText.Need("my-pool", Need(Lack.ModelNotCached, quests: 3, away: 1)), SetupText.Need("my-pool", Need(Lack.ModelNotCached, quests: 3, away: 3)));
+    }
+
+    [Fact]
+    public void A_need_this_machine_cant_meet_says_what_it_has_where_the_machine_is_known()
+    {
+        var need = Need(Lack.Requirements) with { Requirements = new Requirements(VramGb: 24) };
+
+        Assert.EndsWith(SetupText.Unmet(Machine, need.Requirements) + ".", SetupText.Need("my-pool", need, machine: Machine));
+        Assert.DoesNotContain(SetupText.Unmet(Machine, need.Requirements), SetupText.Need("my-pool", need));
+    }
+
+    [Fact]
+    public void A_tAIvern_is_shown_by_its_name_with_its_id_or_by_its_id_alone()
+    {
+        var named = SetupText.Label(new PoolView("my-pool", [], 0, [], Name: "My tAIvern"));
+
+        Assert.Contains("My tAIvern", named);
+        Assert.Contains("my-pool", named);
+        Assert.Equal("my-pool", SetupText.Label(new PoolView("my-pool", [], 0, [])));
+    }
+
+    [Fact]
+    public void A_start_says_what_waits_in_each_tAIvern_or_that_none_waits()
+    {
+        var waiting = new PoolView("my-pool", [], 2, [Need(Lack.ModelNotCached), Need(Lack.ClientAway)], Name: "My tAIvern");
+        var quiet = new PoolView("another-pool", [], 0, [], Name: "Another");
+        var failed = new PoolView("a-third-pool", [], 0, [], "unreachable");
+        SetupView View(params PoolView[] pools) => new([], pools, Chosen: true, SetupApplies.NextStart);
+
+        var lines = SetupText.Waiting(View(waiting, quiet, failed)).ToList();
+
+        Assert.Equal(4, lines.Count);
+        Assert.StartsWith(SetupText.Label(waiting), lines[0]);
+        Assert.Equal([SetupText.Need(waiting.Pool, waiting.Needs[0]), SetupText.Need(waiting.Pool, waiting.Needs[1])], lines.Skip(1).Take(2).Select(line => line.Trim()));
+        Assert.StartsWith(SetupText.Label(failed), lines[3]);
+        Assert.Contains("unreachable", lines[3]);
+        Assert.Contains(SetupText.Label(quiet), SetupText.Waiting(View(quiet)).Single());
+        Assert.Empty(SetupText.Waiting(View()));
     }
 }
 

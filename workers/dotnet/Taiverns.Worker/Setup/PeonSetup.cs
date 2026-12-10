@@ -135,7 +135,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         var choices = saved ?? PluginChoices.None;
         var pools = await ReadPoolsAsync(cancellation);
         var files = cache.Files().ToHashSet();
-        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels };
+        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels, CacheFolder = cache.Folder.FullName };
     }
 
     /// <summary>The plugins alone, as the view has them, without asking the server.</summary>
@@ -146,7 +146,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan([], (_, _) => 0, running, saved is not null, SetupApplies.NextStart).Plugins;
     }
 
-    /// <summary>What the server says of each of the peon's tAIverns: their models, and their waiting quests.</summary>
+    /// <summary>What the server says of each of the peon's tAIverns: their names, their models, and their waiting quests.</summary>
     public async Task<IReadOnlyList<PoolRead>> ReadPoolsAsync(CancellationToken cancellation)
     {
         if (identity is null) return [];
@@ -163,11 +163,15 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
 
     private static async Task<PoolRead> ReadPoolAsync(Api api, CancellationToken cancellation)
     {
+        // The name is for people to read: a tAIvern that doesn't say it is shown by its id.
+        string? name = null;
+        try { name = (await api.SendAsync<NamedPool>(HttpMethod.Get, api.PoolPath(), null, cancellation)).Name; }
+        catch (Exception error) when (Unanswered(error, cancellation)) { }
         IReadOnlyList<Model> models;
         try { models = await api.SendAsync<IReadOnlyList<Model>>(HttpMethod.Get, api.PoolPath("/models"), null, cancellation); }
-        catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, [], null, error.Message); }
-        try { return new PoolRead(api.Pool, models, await api.SendAsync<QueueView>(HttpMethod.Get, api.PoolPath("/queue"), null, cancellation)); }
-        catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, models, null, error.Message); }
+        catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, [], null, error.Message, name); }
+        try { return new PoolRead(api.Pool, models, await api.SendAsync<QueueView>(HttpMethod.Get, api.PoolPath("/queue"), null, cancellation), Name: name); }
+        catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, models, null, error.Message, name); }
     }
 
     private static bool Unanswered(Exception error, CancellationToken cancellation) => error is TaivernsException or HttpRequestException || error is TaskCanceledException && !cancellation.IsCancellationRequested;

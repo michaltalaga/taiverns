@@ -21,6 +21,9 @@ public sealed class ModelCache
     private readonly LocalModelFiles? local;
     private readonly Lock gate = new();
 
+    /// <summary>Where the files are kept, each by its sha256.</summary>
+    public DirectoryInfo Folder => folder;
+
     public ModelCache(DirectoryInfo folder, long budgetBytes, Func<DateTime>? now = null, LocalModelFiles? local = null)
     {
         this.folder = folder;

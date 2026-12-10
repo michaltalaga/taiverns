@@ -12,7 +12,9 @@ namespace Taiverns.Worker.Setup;
 /// <param name="Chosen">Whether the plugins turned on were ever chosen: false on a first start, when nobody has yet.</param>
 /// <param name="Applies">When a change of the plugins turned on reaches the running peon.</param>
 /// <param name="DownloadsModels">Whether the peon downloads the model of a quest it takes by itself, as with --yes; if not, a quest whose model isn't in the cache waits until someone fetches it.</param>
-public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false);
+/// <param name="Machine">The machine, by its totals, which a quest's requirements are matched against; null where not known.</param>
+/// <param name="CacheFolder">Where the peon keeps the models' files it downloads; null where not known.</param>
+public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false, Machine? Machine = null, string? CacheFolder = null);
 
 /// <summary>When a change of the plugins turned on reaches the peon.</summary>
 public enum SetupApplies
@@ -38,24 +40,26 @@ public sealed record EngineView(string Engine, string Release, EngineOffer? Buil
 
 /// <summary>
 /// A tAIvern the peon serves: its models (each one's current version), how many quests wait, and what they need that this
-/// peon lacks, grouped, what the peon can do something about first. <see cref="Error"/>: why the server didn't answer.
+/// peon lacks, grouped, what the peon can do something about first. <see cref="Error"/>: why the server didn't answer;
+/// <see cref="Name"/>: the tAIvern's name, null where the server didn't say it.
 /// </summary>
-public sealed record PoolView(string Pool, IReadOnlyList<ModelView> Models, int Waiting, IReadOnlyList<NeedView> Needs, string? Error = null);
+public sealed record PoolView(string Pool, IReadOnlyList<ModelView> Models, int Waiting, IReadOnlyList<NeedView> Needs, string? Error = null, string? Name = null);
 
 /// <summary>
 /// A model version of the tAIvern: the plugin it runs on, its kinds, how big its files are and how much of them the cache
-/// holds (<see cref="Here"/> once all), how many waiting quests ask for it, and what the peon lacks to run it.
+/// holds (<see cref="Here"/> once all), how many waiting quests ask for it, what the peon lacks to run it, and what it requires.
 /// </summary>
-public sealed record ModelView(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<string> Kinds, long Size, long InCache, bool Here, int Waiting, Lack Lack);
+public sealed record ModelView(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<string> Kinds, long Size, long InCache, bool Here, int Waiting, Lack Lack, Requirements? Requirements = null);
 
 /// <summary>
 /// Waiting quests that need the same thing: of a kind, with a model version or none, on a plugin, at a version, with
 /// requirements; and what this peon lacks to take them. <see cref="ModelSize"/> and <see cref="ModelInCache"/>: for a model's
-/// quests, how big its files are and how much of them the cache holds.
+/// quests, how big its files are and how much of them the cache holds. <see cref="Away"/>: how many of them wait for their
+/// quest giver too, which holds their files and isn't online to hand them over. <see cref="Oldest"/>: when the first was posted.
 /// </summary>
-public sealed record NeedView(Lack Lack, int Quests, string Kind, ModelRef? Model, string? Plugin, string? PluginVersion, Requirements Requirements, long? ModelSize = null, long? ModelInCache = null);
+public sealed record NeedView(Lack Lack, int Quests, string Kind, ModelRef? Model, string? Plugin, string? PluginVersion, Requirements Requirements, long? ModelSize = null, long? ModelInCache = null, int Away = 0, DateTimeOffset? Oldest = null);
 
-/// <summary>What a peon lacks to take a quest, in the order the page shows them: first what it can get from its page.</summary>
+/// <summary>What a peon lacks to take a quest, in the order the console lists them: first what it can get from its page.</summary>
 public enum Lack
 {
     /// <summary>A plugin built in runs it, but it is off: turn it on.</summary>
@@ -70,14 +74,14 @@ public enum Lack
     CantRunHere,
     /// <summary>The machine doesn't meet the quest's requirements: its GPU or its memory.</summary>
     Requirements,
-    /// <summary>The quest waits for its quest giver to come back, not for a peon.</summary>
+    /// <summary>The peon lacks nothing for it, but it waits for its quest giver, which holds its files, to come back.</summary>
     ClientAway,
     /// <summary>The peon lacks nothing for it: it waits its turn.</summary>
     Nothing,
 }
 
-/// <summary>What the server said about one of the peon's tAIverns, or why it didn't answer.</summary>
-public sealed record PoolRead(string Pool, IReadOnlyList<Model> Models, QueueView? Queue, string? Error = null);
+/// <summary>What the server said about one of the peon's tAIverns, or why it didn't answer; and its name, where it said it.</summary>
+public sealed record PoolRead(string Pool, IReadOnlyList<Model> Models, QueueView? Queue, string? Error = null, string? Name = null);
 
 /// <summary>Makes the <see cref="SetupView"/> from the plugins built in, the machine, what is chosen, and what the server said.</summary>
 public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine, PluginChoices choices, IReadOnlyDictionary<string, EngineView> engines)
@@ -89,7 +93,7 @@ public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine
     public SetupView Plan(IReadOnlyList<PoolRead> pools, Func<string, long, long> cached, IReadOnlySet<string>? running, bool chosen, SetupApplies applies)
     {
         var views = plugins.Select(plugin => View(plugin, running)).ToList();
-        return new SetupView(views, pools.Select(pool => PoolView(pool, cached)).ToList(), chosen, applies);
+        return new SetupView(views, pools.Select(pool => PoolView(pool, cached)).ToList(), chosen, applies, Machine: machine);
     }
 
     private PluginView View(IPlugin plugin, IReadOnlySet<string>? running)
@@ -110,34 +114,37 @@ public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine
 
     private PoolView PoolView(PoolRead read, Func<string, long, long> cached)
     {
-        if (read.Queue is not { } queue) return new PoolView(read.Pool, read.Models.Select(model => ModelView(model.Current, 0, cached)).ToList(), 0, [], read.Error);
+        if (read.Queue is not { } queue) return new PoolView(read.Pool, read.Models.Select(model => ModelView(model.Current, 0, cached)).ToList(), 0, [], read.Error, read.Name);
         var versions = queue.Models.ToDictionary(Key);
         var models = read.Models.Select(model => ModelView(model.Current, queue.Jobs.Count(job => job.Model is { } wanted && wanted.Name == model.Name && wanted.Version == model.Current.Version), cached)).ToList();
         var needs = queue.Jobs
             .Select(job =>
             {
                 var version = job.Model is { } wanted ? versions.GetValueOrDefault($"{wanted.Name}@{wanted.Version}") : null;
-                var lack = job.Waiting.Reason == WaitingReason.ClientAway ? Lack.ClientAway : LackFor(job.Kind, version, job.Requirements, cached);
-                return (Lack: lack, Job: job, Version: version);
+                // A quest whose quest giver is away still says what this peon lacks for it, such as its model, to get ready
+                // for when the quest giver is back; only where the peon lacks nothing is the quest giver all it waits for.
+                var away = job.Waiting.Reason == WaitingReason.ClientAway;
+                var lack = LackFor(job.Kind, version, job.Requirements, cached);
+                return (Lack: lack == Lack.Nothing && away ? Lack.ClientAway : lack, Job: job, Version: version, Away: away);
             })
             .GroupBy(need => (need.Lack, need.Job.Kind, Model: need.Job.Model?.ToString(), Requirements: JsonSerializer.Serialize(need.Job.Requirements, Wire.Json)))
             .Select(group =>
             {
-                var (lack, job, version) = group.First();
+                var (lack, job, version, _) = group.First();
                 var plugin = version?.Plugin ?? (plugins.FirstOrDefault(candidate => candidate.Kinds.Contains(job.Kind)) is { } runs ? PluginNames.Of(runs) : null);
-                return new NeedView(lack, group.Count(), job.Kind, job.Model, plugin, version?.PluginVersion, job.Requirements, version is null ? null : SizeOf(version), version is null ? null : InCache(version, cached));
+                return new NeedView(lack, group.Count(), job.Kind, job.Model, plugin, version?.PluginVersion, job.Requirements, version is null ? null : SizeOf(version), version is null ? null : InCache(version, cached), group.Count(need => need.Away), group.Min(need => need.Job.CreatedAt));
             })
             .OrderBy(need => need.Lack)
             .ThenByDescending(need => need.Quests)
             .ToList();
-        return new PoolView(read.Pool, models, queue.Count, needs, read.Error);
+        return new PoolView(read.Pool, models, queue.Count, needs, read.Error, read.Name);
     }
 
     private ModelView ModelView(ModelVersion version, int waiting, Func<string, long, long> cached)
     {
         var size = SizeOf(version);
         var inCache = InCache(version, cached);
-        return new ModelView(version.Name, version.Version, version.Plugin, version.PluginVersion, version.Kinds, size, inCache, inCache >= size, waiting, LackFor(null, version, version.Requirements, cached));
+        return new ModelView(version.Name, version.Version, version.Plugin, version.PluginVersion, version.Kinds, size, inCache, inCache >= size, waiting, LackFor(null, version, version.Requirements, cached), version.Requirements);
     }
 
     /// <summary>

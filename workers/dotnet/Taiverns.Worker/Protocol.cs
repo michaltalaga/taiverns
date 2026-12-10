@@ -67,6 +67,9 @@ internal sealed record DoneRequest(int Attempt, Client.JobResult Result, RunReco
 
 internal sealed record FailedRequest(int Attempt, JobError Error, RunRecord? Record);
 
+/// <summary>A pool as <c>GET /pools/{pool}</c> names it, for people to read.</summary>
+public sealed record NamedPool(string Id, string Name);
+
 /// <summary><c>GET /pools/{pool}/queue</c>: what the pool's queued jobs need, the first of them in line order, with the model versions they run with.</summary>
 public sealed record QueueView(int Count, IReadOnlyList<QueuedJob> Jobs, IReadOnlyList<Client.ModelVersion> Models);
 

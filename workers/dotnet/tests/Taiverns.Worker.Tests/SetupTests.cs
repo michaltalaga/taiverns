@@ -188,10 +188,42 @@ public sealed class SetupPlannerTests
 
         var needs = Planner(PluginChoices.None).Plan([pool], NothingCached, null, chosen: false, SetupApplies.OnceIdle).Pools.Single().Needs;
 
-        Assert.Equal([Lack.PluginOff, Lack.NoPlugin, Lack.ClientAway], needs.Select(need => need.Lack));
-        Assert.Equal([2, 1, 1], needs.Select(need => need.Quests));
+        Assert.Equal([(Lack.PluginOff, 2, 0), (Lack.PluginOff, 1, 1), (Lack.NoPlugin, 1, 0)], needs.Select(need => (need.Lack, need.Quests, need.Away)));
         Assert.Equal(new ModelRef(model.Name, model.Version), needs[0].Model);
         Assert.Equal(("test", 10L, 0L), (needs[0].Plugin, needs[0].ModelSize, needs[0].ModelInCache));
+    }
+
+    [Fact]
+    public void A_quest_waiting_for_its_quest_giver_still_says_what_the_peon_lacks_for_it()
+    {
+        var a = "a".PadLeft(64, '0');
+        var model = Setups.Version("my-model", 1, "test", files: [(a, 10)]);
+        var pool = Setups.Pool([model], Setups.Job(TestPlugin.Kind, model, reason: WaitingReason.ClientAway), Setups.Job(TestPlugin.Kind, model, reason: WaitingReason.Busy));
+
+        PoolView Plan(Func<string, long, long> cached) => Planner(TestOn).Plan([pool], cached, null, chosen: true, SetupApplies.OnceIdle).Pools.Single();
+
+        Assert.Equal([(Lack.ModelNotCached, 2, 1)], Plan(NothingCached).Needs.Select(need => (need.Lack, need.Quests, need.Away)));
+        Assert.Equal([(Lack.ClientAway, 1, 1), (Lack.Nothing, 1, 0)], Plan((_, size) => size).Needs.Select(need => (need.Lack, need.Quests, need.Away)));
+    }
+
+    [Fact]
+    public void A_need_says_when_its_first_quest_was_posted()
+    {
+        var first = Setups.Job(TestPlugin.Kind) with { CreatedAt = Made.At.AddHours(-2) };
+        var pool = Setups.Pool([], Setups.Job(TestPlugin.Kind), first, Setups.Job(TestPlugin.Kind));
+
+        var need = Planner(TestOn).Plan([pool], NothingCached, null, chosen: true, SetupApplies.OnceIdle).Pools.Single().Needs.Single();
+
+        Assert.Equal((3, first.CreatedAt), (need.Quests, need.Oldest));
+    }
+
+    [Fact]
+    public void A_pool_keeps_the_name_the_server_gave_it_and_the_view_the_machine_its_quests_are_matched_against()
+    {
+        var view = Planner(TestOn).Plan([Setups.Pool([]) with { Name = "My tAIvern" }, new PoolRead("another-pool", [], null, "unreachable", "Another")], NothingCached, null, chosen: true, SetupApplies.OnceIdle);
+
+        Assert.Equal(["My tAIvern", "Another"], view.Pools.Select(pool => pool.Name));
+        Assert.Same(Machine, view.Machine);
     }
 
     [Fact]

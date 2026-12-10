@@ -43,6 +43,7 @@
 // the cache once it is fetched ahead, which each start offers at the terminal for the models waiting quests need, the page
 // offers, and taiverns worker model fetch does. With --yes the peon downloads the models of the quests it takes by itself.
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
@@ -524,13 +525,14 @@ async Task<int> WorkerAsync(string? joinLink)
         return setup.Saved();
     }
 
-    // At each start: the models that waiting quests need, for the plugins the peon runs, which aren't in the cache; the peon
-    // takes those quests once they are. At a terminal it asks whether to fetch them now: all of them, some, or none. They
-    // download while the peon runs, shown on its page, and the peon hears of them as its cache changes. With --yes the peon
-    // downloads them itself as it takes their quests, so there is nothing to ask.
+    // At each start: the quests waiting in the peon's tAIverns, and what they need that it lacks, such as a model that isn't
+    // in the cache, or their quest giver to come back. Of the models, for the plugins the peon runs, it asks at a terminal
+    // whether to fetch them now: all of them, some, or none. They download while the peon runs, shown on its page, and the
+    // peon hears of them as its cache changes. With --yes the peon downloads them itself as it takes their quests, so there
+    // is nothing to ask.
     async Task FetchModelsAsync(PeonSetup setup, PageSetup fetcher, IReadOnlySet<string> running, Uri? pageUrl)
     {
-        if (yes || running.Count == 0) return;
+        if (running.Count == 0) return;
         SetupView? view = null;
         using (var reading = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
         {
@@ -538,9 +540,11 @@ async Task<int> WorkerAsync(string? joinLink)
             try { view = await setup.ViewAsync(null, SetupApplies.NextStart, reading.Token); }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
         }
+        if (view is null) return;
+        if (SetupText.Waiting(view).ToList() is { Count: > 0 } waiting) Log(string.Join("\n", waiting));
+        if (yes) return;
         var models = SetupText.ModelsToFetch(view, running);
         if (models.Count == 0) return;
-        Log(string.Join("\n", SetupText.ModelsWanted(models)));
         var page = $"on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker model fetch <name>";
         if (!terminal.CanAsk)
         {
@@ -548,26 +552,69 @@ async Task<int> WorkerAsync(string? joinLink)
             return;
         }
         var later = $"fetch {(models.Count == 1 ? "it" : "them")} later {page}";
-        var all = false;
-        if (models.Count > 1)
+        // A model fetched elsewhere, on the page or with taiverns worker model fetch, ends the questions, as a plugin chosen
+        // elsewhere does: so that the peon starts, and takes the quests it can.
+        using var elsewhere = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        var unanswered = new ConcurrentDictionary<(string Pool, ModelRef Model), bool>(models.Select(model => KeyValuePair.Create((model.Pool, model.Model), true)));
+        var before = fetcher.Started;
+        var ours = 0;
+        var watching = Task.Run(async () =>
         {
-            var how = await Menu.AskAsync(terminal.AskAsync, "Fetch them now? They download while the peon runs, and its page shows how it goes.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], stop.Token, no: 2);
-            if (how == 2)
+            try
             {
-                Log($"Skipped: {later}.");
-                return;
+                for (var second = 1; ; second++)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), elsewhere.Token);
+                    if (fetcher.Started > before + Volatile.Read(ref ours)) break;
+                    // The cache is read each second, but the server's quests only every few, as the setup keeps them.
+                    if (second % 5 != 0) continue;
+                    try
+                    {
+                        var left = SetupText.ModelsToFetch(await setup.ViewAsync(null, SetupApplies.NextStart, elsewhere.Token), running).Select(model => (model.Pool, model.Model)).ToHashSet();
+                        if (unanswered.Keys.Any(model => !left.Contains(model))) break;
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException) { }
+                }
+                await elsewhere.CancelAsync();
             }
-            all = how == 0;
+            catch (OperationCanceledException) { }
+        });
+        try
+        {
+            var all = false;
+            if (models.Count > 1)
+            {
+                var how = await Menu.AskAsync(terminal.AskAsync, "Fetch them now? They download while the peon runs, and its page shows how it goes.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token, no: 2);
+                if (how == 2)
+                {
+                    Log($"Skipped: {later}.");
+                    return;
+                }
+                all = how == 0;
+            }
+            foreach (var model in models)
+            {
+                var yes = all || await Menu.AskAsync(terminal.AskAsync, SetupText.FetchQuestion(model), [new($"Yes: {Words.Bytes(model.Left)} to download"), new(models.Count == 1 ? $"Skip: {later}" : $"Skip {model.Model}")], elsewhere.Token, no: 1) == 0;
+                unanswered.TryRemove((model.Pool, model.Model), out _);
+                if (!yes)
+                {
+                    if (models.Count == 1) Log($"Skipped: {later}.");
+                    continue;
+                }
+                Interlocked.Increment(ref ours);
+                try { await fetcher.FetchAsync(model.Pool, model.Model.Name, model.Model.Version, "as asked at the terminal", stop.Token); }
+                catch (Exception error) when (error is SetupException or TaivernsException or HttpRequestException) { Log($"{model.Pool}: {model.Model} didn't come: {error.Message}"); }
+            }
         }
-        foreach (var model in models)
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
-            if (!all && await Menu.AskAsync(terminal.AskAsync, SetupText.FetchQuestion(model), [new($"Yes: {Words.Bytes(model.Left)} to download"), new(models.Count == 1 ? $"Skip: {later}" : $"Skip {model.Model}")], stop.Token, no: 1) == 1)
-            {
-                if (models.Count == 1) Log($"Skipped: {later}.");
-                continue;
-            }
-            try { await fetcher.FetchAsync(model.Pool, model.Model.Name, model.Model.Version, "as asked at the terminal", stop.Token); }
-            catch (Exception error) when (error is SetupException or TaivernsException or HttpRequestException) { Log($"{model.Pool}: {model.Model} didn't come: {error.Message}"); }
+            terminal.EndLine();
+            Log("A model was fetched elsewhere: on the peon's page, or with taiverns worker model fetch. The peon starts now; the page has the rest.");
+        }
+        finally
+        {
+            await elsewhere.CancelAsync();
+            await watching;
         }
     }
 

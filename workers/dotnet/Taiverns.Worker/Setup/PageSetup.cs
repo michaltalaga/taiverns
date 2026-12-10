@@ -62,6 +62,11 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         return new SetupAnswer(true, turning.IsCompleted ? $"{plugin} is on: {when}." : $"Getting {plugin}'s engine ready; {when}.");
     }
 
+    private int started;
+
+    /// <summary>How many fetches ahead have started, from the page or not: a question at the terminal ends at one it didn't ask for.</summary>
+    public int Started => Volatile.Read(ref started);
+
     public Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation) => FetchAsync(pool, model, version, "as asked on the peon's page", cancellation);
 
     /// <summary>
@@ -85,6 +90,7 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         }, stopping);
         // A refusal is the answer; a download that failed at once is shown as failed, as one that fails later is.
         if (fetching.IsFaulted && fetching.Exception?.InnerException is SetupException) await fetching;
+        Interlocked.Increment(ref started);
         log($"{pool}: fetching {found.Name}@{found.Version} ahead, {Words.Bytes(size)}, {asked}.");
         _ = Task.Run(async () =>
         {
