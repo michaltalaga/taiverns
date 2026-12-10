@@ -183,7 +183,7 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
     }
 
     /// <summary>What comes in the download besides the engine, worth saying.</summary>
-    private static string Includes(EngineBuild build) => build.Backend == EngineBackend.Cuda && build.Archives.Count > 1 ? ", NVIDIA's CUDA runtime included" : "";
+    private static string Includes(EngineBuild build) => build.Backend == EngineBackend.Cuda && build.Archives.Count > 1 ? ", NVIDIA's CUDA libraries included" : "";
 }
 
 /// <summary>The engine options of the command line, <c>--engine</c> and <c>--engine-build</c>, which each give a value for a plugin.</summary>

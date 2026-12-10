@@ -3,8 +3,8 @@ using System.Text.Json.Nodes;
 using StbImageSharp;
 using Taiverns.Client;
 using Taiverns.Worker;
+using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.StableDiffusionCpp;
-using WireModelFile = Taiverns.Client.ModelFile;
 
 namespace Taiverns.ContractTests;
 
@@ -63,7 +63,7 @@ public sealed class StableDiffusionCppTests(Server server)
     [GpuFact]
     public async Task An_edit_quest_comes_back_with_the_edited_image()
     {
-        await using var run = await GpuRun.StartAsync(server);
+        await using var run = await StartAsync();
         var cancellation = run.Cancellation;
         var seed = 42L;
         var input = new FileInfo(Path.Combine(run.Outputs.FullName, "input.png"));
@@ -77,7 +77,7 @@ public sealed class StableDiffusionCppTests(Server server)
         }
         var result = await job.ResultAsync(cancellation);
 
-        var image = await run.LootAsync(result, "loot");
+        var image = await ImageAsync(run, result, "loot");
         Assert.Equal((result.Output!["width"]!.GetValue<int>(), result.Output["height"]!.GetValue<int>()), (image.Width, image.Height));
         Assert.True(Spread(image.Data) > 10, "the loot is all one colour");
         var record = Assert.Single(job.Job.Attempts).Record!;
@@ -95,13 +95,13 @@ public sealed class StableDiffusionCppTests(Server server)
     [GpuLoraFact]
     public async Task A_lora_changes_its_quests_image_alone_and_comes_from_the_peons_cache_the_next_time()
     {
-        await using var run = await GpuRun.StartAsync(server);
+        await using var run = await StartAsync();
         var cancellation = run.Cancellation;
         var lora = GpuLoraFactAttribute.LoraFile();
         string sha256;
         await using (var bytes = lora.OpenRead()) sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(bytes, cancellation));
         // A copy left by an earlier run would spare the first fetch, which the test checks.
-        File.Delete(Path.Combine(GpuRun.Cache.FullName, "files", sha256));
+        File.Delete(Path.Combine(Cache.FullName, "files", sha256));
         var strength = 0.8;
 
         async Task<(ImageResult Image, RunRecord Record)> QuestAsync(string name, bool withLora)
@@ -110,7 +110,7 @@ public sealed class StableDiffusionCppTests(Server server)
             if (withLora) input["loras"] = new JsonArray(new JsonObject { ["file"] = sha256, ["strength"] = strength });
             var job = await run.Client.PostAsync(StableDiffusionCppPlugin.Generate, input, withLora ? [lora] : [], new JobOptions(Model: run.Model.Name), cancellation);
             var result = await job.ResultAsync(cancellation);
-            return (await run.LootAsync(result, name), Assert.Single(job.Job.Attempts).Record!);
+            return (await ImageAsync(run, result, name), Assert.Single(job.Job.Attempts).Record!);
         }
 
         var before = await QuestAsync("without", withLora: false);
@@ -128,88 +128,19 @@ public sealed class StableDiffusionCppTests(Server server)
         Assert.Null(again.Record.Transfer?.Inputs);
     }
 
+    /// <summary>The peon's cache, kept between runs so that the model's files are hashed once.</summary>
+    private static readonly DirectoryInfo Cache = new(Path.Combine(Path.GetTempPath(), "taiverns-sd-contract"));
+
     /// <summary>A peon with the plugin, on this machine's GPU, serving a fresh tAIvern with the model of <c>TAIVERNS_SD_MODEL</c>, and a quest giver of it.</summary>
-    private sealed class GpuRun : IAsyncDisposable
+    private Task<PluginRun> StartAsync() => PluginRun.StartAsync(server, new StableDiffusionCppPlugin(), GpuFactAttribute.EngineFolder(), "my-image-model", [StableDiffusionCppPlugin.Edit, StableDiffusionCppPlugin.Generate], GpuFactAttribute.ModelFiles(), GpuFactAttribute.ModelDefaults(), Cache);
+
+    /// <summary>The loot's one image, kept with the run's outputs as <paramref name="name"/>.png.</summary>
+    private static async Task<ImageResult> ImageAsync(PluginRun run, Client.JobResult result, string name)
     {
-        private readonly CancellationTokenSource timeout = new(TimeSpan.FromMinutes(30));
-        private readonly CancellationTokenSource stop = new();
-        private readonly StableDiffusionCppPlugin plugin = new();
-        private readonly StreamWriter logFile;
-        private Task running = Task.CompletedTask;
-
-        private GpuRun(DirectoryInfo outputs)
-        {
-            Outputs = outputs;
-            logFile = new StreamWriter(Path.Combine(outputs.FullName, "peon.log")) { AutoFlush = true };
-        }
-
-        /// <summary>The peon's cache, kept between runs so that the model's files are hashed once.</summary>
-        public static DirectoryInfo Cache { get; } = new(Path.Combine(Path.GetTempPath(), "taiverns-sd-contract"));
-
-        public DirectoryInfo Outputs { get; }
-        public CancellationToken Cancellation => timeout.Token;
-        public TaivernsClient Client { get; private set; } = null!;
-        public ModelVersion Model { get; private set; } = null!;
-        public TaivernsWorker Worker { get; private set; } = null!;
-
-        public void Log(string line)
-        {
-            lock (logFile) logFile.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff} {line}");
-        }
-
-        public static async Task<GpuRun> StartAsync(Server server)
-        {
-            var run = new GpuRun(Directory.CreateTempSubdirectory("taiverns-sd-loot-"));
-            var cancellation = run.Cancellation;
-
-            // The model, by the hashes of files the machine has, through the index the peon reads.
-            var files = GpuFactAttribute.ModelFiles();
-            var folders = files.Select(file => file.File.Directory!).DistinctBy(folder => folder.FullName).ToList();
-            var local = new LocalModelFiles(folders, new FileInfo(Path.Combine(Cache.FullName, "local-models.json")), run.Log);
-            var versionFiles = new List<WireModelFile>();
-            foreach (var (role, file) in files)
-            {
-                var sha256 = await local.Sha256Async(file, cancellation);
-                versionFiles.Add(new WireModelFile(role, sha256, file.Length, $"https://models.invalid/{sha256}"));
-            }
-            var user = await server.NewUserAsync("an artist");
-            var pool = await user.OpenPoolAsync("pictures");
-            run.Client = await user.NewClientAsync(pool);
-            run.Model = await run.Client.AddModelVersionAsync("my-image-model", new NewModelVersion(PluginNames.Of(run.plugin), [StableDiffusionCppPlugin.Edit, StableDiffusionCppPlugin.Generate], versionFiles, run.plugin.Version, Defaults: GpuFactAttribute.ModelDefaults()), cancellation);
-
-            // The peon, with the plugin's engine loaded into this process, as the command loads it.
-            var engine = run.plugin.LoadEngine(GpuFactAttribute.EngineFolder(), run.Log);
-            run.Log($"Loaded {run.plugin.Release.Engine} {engine.Commit}, on {string.Join(", ", engine.Devices.Select(device => device.Name))}.");
-            var probe = new SystemMachineProbe(run.Log);
-            var options = new WorkerOptions(server.Url, await user.NewKeyAsync("worker", "a peon with a GPU"), [pool], Cache) { ModelFolders = folders };
-            run.Worker = new TaivernsWorker(options, [run.plugin], probe, server.Http, log: run.Log);
-            run.running = Task.Run(async () =>
-            {
-                using (probe) await run.Worker.RunAsync(run.stop.Token);
-            }, CancellationToken.None);
-            return run;
-        }
-
-        /// <summary>The loot's one image, kept in <see cref="Outputs"/> as <paramref name="name"/>.png.</summary>
-        public async Task<ImageResult> LootAsync(Client.JobResult result, string name)
-        {
-            var loot = new FileInfo(Path.Combine(Outputs.FullName, $"{name}.png"));
-            await Client.DownloadAsync(Assert.Single(result.Files), loot, Cancellation);
-            var image = ImageResult.FromMemory(await File.ReadAllBytesAsync(loot.FullName, Cancellation), ColorComponents.RedGreenBlue);
-            Log($"The loot: {loot.FullName}, {image.Width}x{image.Height}.");
-            return image;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await stop.CancelAsync();
-            try { await running; } catch (OperationCanceledException) { }
-            plugin.Unload();
-            Client?.Dispose();
-            await logFile.DisposeAsync();
-            stop.Dispose();
-            timeout.Dispose();
-        }
+        var loot = await run.LootAsync(Assert.Single(result.Files), name);
+        var image = ImageResult.FromMemory(await File.ReadAllBytesAsync(loot.FullName, run.Cancellation), ColorComponents.RedGreenBlue);
+        run.Log($"The loot is {image.Width}x{image.Height}.");
+        return image;
     }
 
     /// <summary>A small drawn landscape to edit: sky, a sun, hills, a house.</summary>
