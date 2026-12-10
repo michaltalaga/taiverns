@@ -13,8 +13,8 @@ internal readonly record struct DirectMessage(bool Binary, byte[] Payload);
 
 /// <summary>
 /// The layers under one side of a direct connection, from Keryx: ICE over UDP, DTLS 1.2 on the pair ICE selects, SCTP over
-/// DTLS, and one data channel. The worker offers: it is ICE's controlling side, DTLS's client and SCTP's initiator, and opens
-/// the channel, on stream 0. The client answers, and plays the other parts.
+/// DTLS through a <see cref="QueuedTransport"/>, and one data channel. The worker offers: it is ICE's controlling side, DTLS's
+/// client and SCTP's initiator, and opens the channel, on stream 0. The client answers, and plays the other parts.
 /// </summary>
 internal sealed class DirectLink : IAsyncDisposable
 {
@@ -43,6 +43,8 @@ internal sealed class DirectLink : IAsyncDisposable
     private readonly TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DirectDescription? remote;
     private DtlsTransport? dtls;
+    // What SCTP takes from DTLS, handed on by a loop of its own.
+    private QueuedTransport? queued;
     private SctpAssociation? sctp;
     private DataChannel? channel;
     private int connecting;
@@ -149,6 +151,7 @@ internal sealed class DirectLink : IAsyncDisposable
         }
         sctp?.Dispose();
         dtls?.Dispose();
+        if (queued is not null) await queued.DisposeAsync();
         // It waits for its loops to stop.
         await Task.Run(ice.Dispose);
         certificate.Dispose();
@@ -176,8 +179,10 @@ internal sealed class DirectLink : IAsyncDisposable
         // Data only: no use_srtp, so no SRTP profiles.
         dtls = new DtlsTransport(ice.Transport, new DtlsConfig { Role = worker ? DtlsRole.Client : DtlsRole.Server, Certificate = certificate, ExpectedRemoteFingerprintSha256 = fingerprint, SrtpProfiles = [], HandshakeTimeout = options.Timeout });
         dtls.OnStateChanged += (_, state) => { if (state is DtlsTransportState.Closed or DtlsTransportState.Failed) End(); };
+        // Not straight on DTLS: SCTP would take datagrams on the thread that sends, in the middle of its own send.
+        queued = new QueuedTransport(dtls, error => Break(new DirectPathException("SCTP failed on a datagram that came.", error)));
         // No I-DATA, not even with a peer that offers it: the npm client's SCTP has none, and the wire is the same with both.
-        sctp = new SctpAssociation(dtls, new SctpAssociationConfig { LocalPort = SctpPort, RemotePort = SctpPort, IsInitiator = worker, UsesEvenStreamIds = worker, EnableInterleaving = false });
+        sctp = new SctpAssociation(queued, new SctpAssociationConfig { LocalPort = SctpPort, RemotePort = SctpPort, IsInitiator = worker, UsesEvenStreamIds = worker, EnableInterleaving = false });
         sctp.OnClosed += End;
         if (worker)
         {
@@ -240,6 +245,13 @@ internal sealed class DirectLink : IAsyncDisposable
         inbox.Writer.TryComplete();
         opened.TrySetResult(null);
         ended.TrySetResult();
+    }
+
+    /// <summary>Ends the link because <paramref name="error"/> broke it: what reads the inbox hears why.</summary>
+    private void Break(Exception error)
+    {
+        inbox.Writer.TryComplete(error);
+        End();
     }
 
     /// <summary>The hex of a "sha-256 AB:CD:…" fingerprint, as Keryx compares it, or null when it isn't one.</summary>
