@@ -107,7 +107,7 @@ public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine
     /// <summary>Whether the plugin can run here: it says the machine will do, and, with an engine, a build of it fits the machine or the person gave their own.</summary>
     private (bool CanRun, string? Why) CanRun(IPlugin plugin, EngineView? engine)
     {
-        if (!plugin.CanRunOn(machine)) return (false, "it can't run on this machine");
+        if (!plugin.CanRunOn(machine)) return (false, plugin.WhyNotOn(machine));
         if (engine is { Build: null, Own: false }) return (false, engine.Why);
         return (true, null);
     }

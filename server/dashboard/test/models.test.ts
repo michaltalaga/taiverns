@@ -7,8 +7,8 @@ import type { Model, ModelVersion, Plugin, PluginRole, UploadPart, UploadRespons
 import { modelNamePattern } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { serially } from "../src/hashing";
-import { fileSha256, fileUrl, type HubModel, hubSource, kindsOfTask, maxHashedBytes, metadataUrl, parseMetadata, parseRepo, readModel, sourcePage, taskKinds } from "../src/hub";
-import { choosePlugin, fillDraft, fit, guessRoles, kindsFor, mainPath, matches, modelName, nameFromFile, nameFromRepo, proposal, roleFor } from "../src/model-guesses";
+import { fileSha256, fileUrl, type HubModel, hubSource, inFolder, kindsOfTask, maxHashedBytes, metadataUrl, parseMetadata, parseRepo, readModel, sourcePage, taskKinds } from "../src/hub";
+import { choosePlugin, fillDraft, fit, folderOf, guessRoles, kindsFor, mainPath, matches, modelName, nameFromFile, nameFromRepo, proposal, roleFor } from "../src/model-guesses";
 import { LocalFile, type LocalFileWork } from "../src/local-file";
 import { draftFrom, emptyDraft, type FileRow, holders, missingRoles, type PluginChoice, pluginChoices, splitList, type VersionDraft, versionRequest } from "../src/model-versions";
 import { hashBlob, Sha256 } from "../src/sha256";
@@ -282,11 +282,22 @@ describe("the hub", () => {
 
     it("reads a repository from its name or its page's address, with the revision the address names", () => {
         const repo = model.repo;
-        expect(parseRepo(` ${repo} `)).toEqual({ repo, revision: null });
-        expect(parseRepo(`https://huggingface.co/${repo}`)).toEqual({ repo, revision: null });
-        expect(parseRepo(`https://huggingface.co/${repo}/tree/v2`)).toEqual({ repo, revision: "v2" });
-        expect(parseRepo(`https://huggingface.co/${repo}/blob/${model.commit}/model.safetensors`)).toEqual({ repo, revision: model.commit });
+        expect(parseRepo(` ${repo} `)).toEqual({ repo, revision: null, folder: null });
+        expect(parseRepo(`https://huggingface.co/${repo}`)).toEqual({ repo, revision: null, folder: null });
+        expect(parseRepo(`https://huggingface.co/${repo}/tree/v2`)).toEqual({ repo, revision: "v2", folder: null });
+        expect(parseRepo(`https://huggingface.co/${repo}/blob/${model.commit}/model.safetensors`)).toEqual({ repo, revision: model.commit, folder: null });
         for (const typed of ["my-image-model", "https://example.com/my-org/my-image-model", "my-org/my image model", ""]) expect([typed, parseRepo(typed)]).toEqual([typed, null]);
+    });
+
+    it("reads the folder a repository's address names, and keeps only the files in it", () => {
+        const [folder, inner] = ["small weights", "q4"];
+        expect(parseRepo(`https://huggingface.co/${model.repo}/tree/main/${encodeURIComponent(folder)}/${inner}`)).toEqual({ repo: model.repo, revision: "main", folder: `${folder}/${inner}` });
+
+        const files = ["README.md", "model.gguf", `${inner}/model.gguf`, `${inner}/more/vae.gguf`, `${inner}-other/model.gguf`].map((path) => ({ path, size: 1, sha256: null }));
+        const read = inFolder({ ...model, files }, inner);
+        expect(read.files.map((file) => file.path)).toEqual([files[2]!.path, files[3]!.path]);
+        expect(read.folder).toBe(inner);
+        expect(() => inFolder({ ...model, files }, "q8")).toThrow();
     });
 
     it("pins each file's URL to the commit, escaping the path but not its folders", () => {
@@ -525,6 +536,19 @@ describe("what the form guesses", () => {
         const [readme, small, big, vae, encoder] = files;
         expect(proposal(files, roles, new Set())).toEqual({ chosen: [{ role: roles[0], file: vae }, { role: roles[1], file: encoder }], choices: [{ role: roles[2], files: [small, big] }], others: [readme] });
         expect(proposal(files, roles, new Set(["vae", "weights"]))).toEqual({ chosen: [{ role: roles[1], file: encoder }], choices: [], others: [readme, small, big, vae] });
+    });
+
+    it("chooses, of several files a role recognises, the one in the folder of a file already picked, if only one is there", () => {
+        const sizes = ["", "q4/", "q8/"];
+        const files = sizes.flatMap((folder) => [`${folder}model.gguf`, `${folder}vae.safetensors`]).map((path) => ({ path }));
+        const [weights, vae] = [roles[2]!, roles[0]!];
+        for (const folder of sizes) {
+            const picked = files.find((file) => file.path === `${folder}model.gguf`)!;
+            expect(proposal(files, roles, new Set([weights.role]), [picked.path]).chosen).toEqual([{ role: vae, file: files.find((file) => file.path === `${folder}vae.safetensors`) }]);
+        }
+        expect(proposal(files, roles, new Set(), []).choices.map((choice) => choice.files.length)).toEqual([sizes.length, sizes.length]);
+        expect(proposal([...files, { path: "q4/vae-fp16.safetensors" }], roles, new Set([weights.role]), ["q4/model.gguf"]).chosen).toEqual([]);
+        expect([folderOf("q4/more/model.gguf"), folderOf("model.gguf")]).toEqual(["q4/more", ""]);
     });
 
     it("says how well a plugin fits files: whether they hold all it needs, and how many of its roles they fill", () => {

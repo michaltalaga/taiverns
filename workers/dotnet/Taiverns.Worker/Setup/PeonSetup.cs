@@ -191,7 +191,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     public async Task<bool> TurnOnAsync(string name, string? build, string? ownEngine, EngineSetup setup, bool approved, CancellationToken cancellation)
     {
         if (Plugin(name) is not { } plugin) throw new SetupException($"No plugin is built in by the name {name}: built in are {string.Join(", ", plugins.Select(PluginNames.Of))}.", SetupProblem.NotFound);
-        if (!plugin.CanRunOn(machine)) throw new SetupException($"{name} can't run on this machine.", SetupProblem.Refused);
+        if (!plugin.CanRunOn(machine)) throw new SetupException($"{name} can't run on this machine: {plugin.WhyNotOn(machine)}.", SetupProblem.Refused);
         using var held = Hold($"plugin {name}", $"{name} is being turned on or off already.");
         var chosen = new ChosenPlugin(name);
         if (plugin is IEnginePlugin engine)
