@@ -11,6 +11,7 @@ import { WorkerCard } from "../components/workers";
 import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
 import { InvitePeon } from "./peons";
+import { SettingsTab } from "./settings";
 import { StorageTab } from "./storage";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago, when } from "../format";
@@ -25,6 +26,7 @@ const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
     { tab: "jobs", label: "History" },
     { tab: "members", label: "Members" },
     { tab: "storage", label: "Storage", ownerOnly: true },
+    { tab: "settings", label: "Settings", ownerOnly: true },
 ];
 
 export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
@@ -76,7 +78,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                 ))}
             </nav>
             {created !== null && <CreatedNotice created={created} poolName={pool.data.name} onDone={() => setCreated(null)} />}
-            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" ? (
+            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" && tab !== "settings" ? (
                 board.error === null ? <Loading /> : <ErrorNote error={board.error} />
             ) : (
                 <>
@@ -86,6 +88,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
                     {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
                     {tab === "storage" && <StorageTab pool={pool.data} />}
+                    {tab === "settings" && <SettingsTab pool={pool.data} />}
                 </>
             )}
         </main>

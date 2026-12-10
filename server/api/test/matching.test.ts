@@ -112,7 +112,7 @@ describe("assign", () => {
         id, accountId: "an account", connectionId: `connection of ${id}`, version: "0.1.0", plugins: [testPlugin], machine, loadedFiles: loaded?.files.map((file) => file.sha256) ?? [], filesOnDisk: [], cache: null, downloadsModels: true, readySince: 0, lastSeenAt: 0,
     });
     const job = (id: string, seq: number, changes: Partial<JobRow> = {}): JobRow => ({
-        id, seq, poolId: "a pool", accountId: "an account", keyId: "a key", kind: "test.echo", input: null, files: [], model: null, modelVersion: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, idempotencyKey: null,
+        id, seq, poolId: "a pool", accountId: "an account", keyId: "a key", kind: "test.echo", input: null, files: [], model: null, modelVersion: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, idempotencyKey: null, clientAwaySeconds: null, clientAwayEndsAt: null,
         state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: 0, updatedAt: 0, endedAt: null, ...changes,
     });
     const pairs = (offers: ReturnType<typeof assign>) => offers.map((offer) => [offer.worker.id, offer.job.id]);

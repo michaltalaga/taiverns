@@ -4,10 +4,10 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Waiting, WaitingReason, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
-import { queuedShown, recentShown } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import { clientAwayDefaultSeconds, queuedShown, recentShown } from "@taiverns/shared";
 import type { Principal } from "./auth";
-import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
 import type { S3Credentials } from "./presign";
@@ -58,6 +58,7 @@ const errors = {
     abandoned: (): JobError => ({ code: "lost", message: "The worker said it was free while it held the job.", retryable: true }),
     timedOut: (seconds: number | null): JobError => ({ code: "timedOut", message: `The attempt ran past the job's timeout of ${seconds} seconds.`, retryable: true }),
     lostTwice: (): JobError => ({ code: "lostTwice", message: `The job was lost ${lostAttemptsLimit} times; it may be what crashes its workers, so it isn't tried again.`, retryable: false }),
+    clientAway: (): JobError => ({ code: "clientAway", message: "Its client went away with the only copy of its input files, and didn't come back in the time the job waits for it.", retryable: false }),
 };
 
 export class Board {
@@ -82,8 +83,11 @@ export class Board {
         const modelVersion = request.model === null ? null : await this.models.resolve(request.model);
         if (modelVersion !== null && !modelVersion.kinds.includes(request.kind)) throw new BoardError("invalid", `The model ${modelVersion.name}, version ${modelVersion.version}, is for ${modelVersion.kinds.join(", ")}, not ${request.kind}.`);
         const resolved = { model: modelVersion?.name ?? null, modelVersion, requirements: { ...modelVersion?.requirements, ...request.requirements } };
-        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
+        // Its client is there, and comes to serve its files once it has the job's id: the time it may be away starts now, and stops when it comes.
+        const clientAwayEndsAt = (await this.onlyClientHas(request.files)) ? now + (await this.clientAwaySecondsOf(request)) * 1000 : null;
+        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, clientAwayEndsAt, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
         await this.dispatch();
+        if (clientAwayEndsAt !== null) await this.alarm.wakeAt(clientAwayEndsAt, false);
         return { job: await this.view(await this.mustGetJob(job.id)), created: true };
     }
 
@@ -127,8 +131,8 @@ export class Board {
             lastDay: { succeeded: lastDay.succeeded ?? 0, failed: lastDay.failed ?? 0, cancelled: lastDay.cancelled ?? 0 },
             workers: statuses,
             active: active.map((job) => summary(job, null)),
-            queued: shown.map((job, index) => summary(job, { reason: reasonOf(connected, away, job), position: index + 1 })),
-            recent: (await this.store.listJobs({ states: endedStates, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
+            queued: shown.map((job, index) => summary(job, waitingFor(connected, away, job, index + 1))),
+            recent: (await this.store.listJobs({ states: endedStates, accountId: null, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
         };
     }
 
@@ -144,21 +148,26 @@ export class Board {
             count: queued.length,
             jobs: shown.map((job, index) => ({
                 id: job.id, kind: job.kind, model: job.modelVersion === null ? null : { name: job.modelVersion.name, version: job.modelVersion.version }, requirements: job.requirements, priority: job.priority,
-                waiting: { reason: reasonOf(connected, away, job), position: index + 1 }, createdAt: instant(job.createdAt),
+                waiting: waitingFor(connected, away, job, index + 1), createdAt: instant(job.createdAt),
             })),
             models: [...models.values()],
         };
     }
 
-    /** The pool's jobs, newest first, a page at a time. A queued job's place in line is counted among all queued jobs. */
-    async listJobs(states: readonly JobState[] | null, before: string | null, limit: number): Promise<JobPage> {
+    /**
+     * The jobs the caller may see, newest first, a page at a time: a client key's own account's, so that a quest giver
+     * that started again finds what it left; every job of the pool for an account key, whose account belongs to it (the
+     * directory checked); any for an admin. A queued job's place in line is counted among all queued jobs, as `getJob` says it.
+     */
+    async listJobs(principal: Principal, states: readonly JobState[] | null, before: string | null, limit: number): Promise<JobPage> {
+        const accountId = principal.admin || principal.role === "account" ? null : principal.accountId;
         let beforeSeq: number | null = null;
         if (before !== null) {
             const after = await this.store.getJob(before);
-            if (after === null) throw new BoardError("invalid", `before names no job of the pool: ${before}.`);
+            if (after === null || (accountId !== null && after.accountId !== accountId)) throw new BoardError("invalid", `before names no job of the pool that this key sees: ${before}.`);
             beforeSeq = after.seq;
         }
-        const jobs = await this.store.listJobs({ states, beforeSeq, limit: limit + 1 });
+        const jobs = await this.store.listJobs({ states, accountId, beforeSeq, limit: limit + 1 });
         const page = jobs.slice(0, limit);
         const waiting = page.some((job) => job.state === "queued") ? await this.waitingOf() : new Map<string, Waiting>();
         return { jobs: page.map((job) => summary(job, waiting.get(job.id) ?? null)), next: jobs.length > limit ? page[page.length - 1]!.id : null };
@@ -169,7 +178,7 @@ export class Board {
         const connected = (await this.store.listWorkers()).filter((worker) => this.isConnected(worker));
         const queued = (await this.store.listQueuedJobs()).sort(lineOrder);
         const away = await this.waitingForClient(queued);
-        return new Map(queued.map((job, index) => [job.id, { reason: reasonOf(connected, away, job), position: index + 1 }]));
+        return new Map(queued.map((job, index) => [job.id, waitingFor(connected, away, job, index + 1)]));
     }
 
     /**
@@ -184,6 +193,32 @@ export class Board {
             if (!hasStore || (await this.store.missingFiles(job.files)).length > 0) away.add(job);
         }
         return away;
+    }
+
+    /** Whether only a client can hand over some of these input files: the pool has no store, or its store lacks some. */
+    private async onlyClientHas(files: readonly Sha256[]): Promise<boolean> {
+        if (files.length === 0) return false;
+        return (await this.store.getStoreConfig()) === null || (await this.store.missingFiles(files)).length > 0;
+    }
+
+    /** How long a job waits for its client once it has gone: as the job says, or else as the pool's owner set, or else the server's default. */
+    private async clientAwaySecondsOf(job: { clientAwaySeconds: number | null }): Promise<number> {
+        return job.clientAwaySeconds ?? (await this.store.getSettings()).clientAwaySeconds ?? clientAwayDefaultSeconds;
+    }
+
+    /** The job's client is away from now on: unless one comes back within the job's time to wait, the job is cancelled if it is queued then. */
+    private async startClientAway(job: JobRow): Promise<void> {
+        const endsAt = this.clock.now() + (await this.clientAwaySecondsOf(job)) * 1000;
+        await this.store.updateJob({ ...job, clientAwayEndsAt: endsAt });
+        await this.alarm.wakeAt(endsAt, false);
+    }
+
+    /**
+     * Starts the time for the queued jobs that wait for their client with none running: their client went unseen, as when
+     * the server started again and dropped its connections, or their files left with the pool's store.
+     */
+    private async startClientAwayFor(away: ReadonlySet<JobRow>): Promise<void> {
+        for (const job of away) if (job.clientAwayEndsAt === null) await this.startClientAway(job);
     }
 
     private workerStatus(worker: WorkerRow, job: JobRow | null, stats: WorkerStatsRow | null, versions: readonly ModelVersionRow[]): WorkerStatus {
@@ -287,18 +322,24 @@ export class Board {
         this.connections.sendToWorker(job.workerId, signal);
     }
 
-    /** The last client serving the job has gone: the worker holding it hears `clientAway`, so that it stops waiting for an answer. */
+    /**
+     * The last client serving the job has gone. The time it may be away starts, for a job whose files only it has: queued
+     * when it runs out, the job is cancelled. The worker holding the job hears `clientAway`, so that it stops waiting for an answer.
+     */
     async clientGone(jobId: string): Promise<void> {
         if (this.connections.isServing(jobId)) return;
         const job = await this.store.getJob(jobId);
-        if (job?.workerId == null || (job.state !== "leased" && job.state !== "running")) return;
-        this.send(job.workerId, { type: "clientAway", jobId, attempt: job.attempts });
+        if (job === null || isEnded(job.state)) return;
+        if (await this.onlyClientHas(job.files)) await this.startClientAway(job);
+        if (job.workerId !== null && (job.state === "leased" || job.state === "running")) this.send(job.workerId, { type: "clientAway", jobId, attempt: job.attempts });
     }
 
-    /** A client follows the job with `?serve=1` now: if the job waited for it, it can go to a worker. */
+    /** A client follows the job with `?serve=1` now: the time it may be away stops, and if the job waited for it, it can go to a worker. */
     async clientServing(jobId: string): Promise<void> {
         const job = await this.store.getJob(jobId);
-        if (job?.state === "queued") await this.dispatch();
+        if (job === null || isEnded(job.state)) return;
+        if (job.clientAwayEndsAt !== null) await this.store.updateJob({ ...job, clientAwayEndsAt: null });
+        if (job.state === "queued") await this.dispatch();
     }
 
     /** Closes workers' connections, when their key was revoked or their account left the pool. */
@@ -338,6 +379,7 @@ export class Board {
             const queued: JobRow = { ...job, state: "queued", attempts: attempt - 1, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
             await this.store.updateJob(queued);
             await this.notify(queued);
+            if (queued.clientAwayEndsAt !== null) await this.alarm.wakeAt(queued.clientAwayEndsAt, false);
         }
         this.send(worker.id, { type: "declineAck" });
         await this.dispatch();
@@ -367,7 +409,8 @@ export class Board {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // Time: the alarm expires leases and attempts that ran past their timeout.
+    // Time: the alarm expires leases and attempts that ran past their timeout, and ends the queued jobs whose client was
+    // away too long with the only copy of their files.
 
     async expire(): Promise<void> {
         const now = this.clock.now();
@@ -375,6 +418,11 @@ export class Board {
             const timedOut = job.deadlineAt !== null && job.deadlineAt <= now;
             if (job.workerId !== null) this.connections.sendToWorker(job.workerId, { type: "cancel", jobId: job.id, attempt: job.attempts, reason: timedOut ? "timedOut" : "lost" });
             await this.retryOrFail(job, timedOut ? "timedOut" : "lost", timedOut ? errors.timedOut(job.timeoutSeconds) : errors.lost(), null);
+        }
+        for (const job of await this.store.listClientAwayEnded(now)) {
+            // One that no longer waits for its client, its files now in the pool's store, has nothing to end.
+            if ((await this.waitingForClient([job])).has(job)) await this.finish(job, "cancelled", null, errors.clientAway());
+            else await this.store.updateJob({ ...job, clientAwayEndsAt: null });
         }
         await this.store.deleteUploadsExpiredBy(now);
         await this.dispatch();
@@ -406,10 +454,23 @@ export class Board {
         return { store, created };
     }
 
+    /** The pool's settings, a null where the owner set none. */
+    async poolSettings(): Promise<SettingsRow> {
+        return this.store.getSettings();
+    }
+
+    /** Changes the settings given, and keeps the rest. A job whose client is already away keeps the time it was given. */
+    async updatePoolSettings(change: Partial<SettingsRow>): Promise<SettingsRow> {
+        const settings = { ...(await this.store.getSettings()), ...change };
+        await this.store.putSettings(settings);
+        return settings;
+    }
+
     /** Disconnects the pool's bucket, and returns what it was; null when none was connected. */
     async disconnectStore(): Promise<StoreConfigRow | null> {
         const store = await this.store.getStoreConfig();
         if (store !== null) await this.store.deleteStoreConfig();
+        await this.startClientAwayFor(await this.waitingForClient(await this.store.listQueuedJobs()));
         return store;
     }
 
@@ -453,6 +514,7 @@ export class Board {
         if (workers.length === 0) return new Set();
         const queued = await this.store.listQueuedJobs();
         const away = await this.waitingForClient(queued);
+        await this.startClientAwayFor(away);
         const offers = assign(workers, queued.filter((job) => !away.has(job)));
         for (const { worker, job } of offers) await this.lease(job, worker);
         if (offers.length > 0) await this.alarm.wakeAt(await this.store.nextDue(), false);
@@ -483,6 +545,8 @@ export class Board {
         await this.store.updateJob(queued);
         await this.notify(queued);
         await this.dispatch();
+        // Its client may have gone while it ran: the time left, if any, runs on here.
+        if (queued.clientAwayEndsAt !== null) await this.alarm.wakeAt(queued.clientAwayEndsAt, false);
         return (await this.store.getJob(job.id)) ?? queued;
     }
 
@@ -541,15 +605,16 @@ export class Board {
         const waiting = job.state === "queued" ? ((await this.waitingOf()).get(job.id) ?? null) : null;
         return {
             id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, input: job.input, files: job.files, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
-            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
+            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
             attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
         };
     }
 }
 
-/** Why a queued job waits: for its client, or for a worker that can run it. */
-function reasonOf(connected: readonly WorkerRow[], away: ReadonlySet<JobRow>, job: JobRow): WaitingReason {
-    return away.has(job) ? "clientAway" : waitingReason(connected, job);
+/** Why a queued job waits, at its place in line: for its client, until when, or for a worker that can run it. */
+function waitingFor(connected: readonly WorkerRow[], away: ReadonlySet<JobRow>, job: JobRow, position: number): Waiting {
+    if (away.has(job)) return { reason: "clientAway", position, until: nullableInstant(job.clientAwayEndsAt) };
+    return { reason: waitingReason(connected, job), position };
 }
 
 function notLeased(job: JobRow, attempt: number, outcome: AttemptOutcome): BoardError {

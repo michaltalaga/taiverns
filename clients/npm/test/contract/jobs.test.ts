@@ -6,8 +6,8 @@ import { join } from "node:path";
 import type { Progress } from "@taiverns/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { JobFailedError, TaivernsError } from "../../src/api";
-import { TaivernsClient } from "../../src/client";
-import { closeClients, type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
+import { openStates, TaivernsClient } from "../../src/client";
+import { closeClients, newClient, type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
 
 let folder: string;
 const peons: Peon[] = [];
@@ -123,6 +123,24 @@ describe("a job", () => {
         expect(found.job).toMatchObject({ id: posted.id, state: "queued", priority: options.priority, maxAttempts: options.maxAttempts, idempotencyKey: options.idempotencyKey });
     });
 
+    it("left by a quest giver that started again is found among its open ones, and cancelled", async () => {
+        const { user, pool } = await newPool("started again");
+        const key = await user.newKey("client", "a quest giver", pool);
+        const before = await newClient(pool, key);
+        const cancelled = await before.post(testKind, { text: "cancelled" });
+        await cancelled.cancel();
+        const left = [await before.post(testKind, { text: "first" }), await before.post(testKind, { text: "second" })].map((job) => job.id).reverse();
+        before.close();
+
+        const again = await newClient(pool, key);
+        const open = await all(again.list({ states: openStates }));
+        for (const job of open) await again.cancel(job.id);
+
+        expect(open.map((job) => [job.id, job.state])).toEqual(left.map((id) => [id, "queued"]));
+        expect(await all(again.list({ states: openStates }))).toEqual([]);
+        expect((await all(again.list())).map((job) => [job.id, job.state])).toEqual([...left, cancelled.id].map((id) => [id, "cancelled"]));
+    });
+
     it("waits with the reason the server gives while no peon can run it", async () => {
         const { client } = await newPool("nobody home");
 
@@ -157,3 +175,9 @@ describe("keys", () => {
         expect((refused as TaivernsError).status).toBe(403);
     });
 });
+
+async function all<T>(items: AsyncIterable<T>): Promise<T[]> {
+    const taken: T[] = [];
+    for await (const item of items) taken.push(item);
+    return taken;
+}

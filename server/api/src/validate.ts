@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, TransferPath, TransferRecord, UpdateAccountRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { jobPageLimit } from "@taiverns/shared";
+import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -16,6 +16,7 @@ export interface NewJob {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    clientAwaySeconds: number | null;
 }
 
 /** A failure as reported, with its defaults filled in. */
@@ -57,6 +58,7 @@ export function parsePostJob(body: unknown): NewJob {
         timeoutSeconds: nullable(fields.timeoutSeconds, "timeoutSeconds", (value, path) => number(value, path, { integer: true, min: 1 })),
         maxAttempts: optional(fields.maxAttempts, "maxAttempts", defaultMaxAttempts, (value, path) => number(value, path, { integer: true, min: 1, max: maxAttemptsLimit })),
         idempotencyKey: nullable(fields.idempotencyKey, "idempotencyKey", (value, path) => string(value, path)),
+        clientAwaySeconds: nullable(fields.clientAwaySeconds, "clientAwaySeconds", clientAwaySeconds),
     };
 }
 
@@ -174,6 +176,19 @@ export function parseCompleteUpload(body: unknown): CompleteUploadRequest {
 const bucketPattern = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 
 /** A bucket to connect as a pool's store: an S3 endpoint's origin, the bucket, and an access key. */
+/** `PATCH /pools/{pool}/settings`: what is left out stays, and a null goes back to the server's default. */
+export function parseUpdateSettings(body: unknown): UpdatePoolSettingsRequest {
+    const fields = object(body, "the settings");
+    const changes: UpdatePoolSettingsRequest = {};
+    if (fields.clientAwaySeconds !== undefined) changes.clientAwaySeconds = nullable(fields.clientAwaySeconds, "clientAwaySeconds", clientAwaySeconds);
+    return changes;
+}
+
+/** How long a job waits for its client once it has gone: whole seconds, from a minute to a week. */
+function clientAwaySeconds(value: unknown, path: string): number {
+    return number(value, path, { integer: true, min: clientAwayMinSeconds, max: clientAwayMaxSeconds });
+}
+
 export function parseConnectStore(body: unknown): S3Credentials {
     const fields = object(body, "the store");
     const endpoint = new URL(url(fields.endpoint, "endpoint"));

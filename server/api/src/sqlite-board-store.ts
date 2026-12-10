@@ -2,7 +2,7 @@
 // only to fit the BoardStore interface.
 
 import type { JobState, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -22,6 +22,8 @@ create table if not exists jobs (
     timeout_seconds integer,
     max_attempts integer not null,
     idempotency_key text,
+    client_away_seconds integer,
+    client_away_ends_at integer,
     state text not null,
     attempts integer not null,
     worker_id text,
@@ -38,6 +40,7 @@ create unique index if not exists jobs_by_idempotency_key on jobs(account_id, id
 create index if not exists jobs_by_state on jobs(state, seq);
 create index if not exists jobs_by_worker on jobs(worker_id) where state in ('leased', 'running');
 create index if not exists jobs_by_end on jobs(ended_at) where ended_at is not null;
+create index if not exists jobs_by_account on jobs(account_id, seq);
 create table if not exists attempts (
     job_id text not null,
     number integer not null,
@@ -78,6 +81,10 @@ create table if not exists uploads (
     object_key text not null default '',
     multipart_id text,
     part_bytes integer
+);
+create table if not exists settings (
+    id integer primary key check (id = 1),
+    client_away_seconds integer
 );
 create table if not exists file_store (
     id integer primary key check (id = 1),
@@ -122,14 +129,17 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         dropColumns(sql, "workers", ["loaded_model", "models_on_disk"]);
         // Tables made before a peon could leave its models to a person's yes.
         addMissingColumns(sql, "workers", { downloads_models: "integer not null default 1" });
+        // Tables made before a job waited for its client only so long. Their jobs start the time when the board next sees them wait.
+        addMissingColumns(sql, "jobs", { client_away_seconds: "integer", client_away_ends_at: "integer" });
+        sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
     }
 
     async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
         this.sql.exec(
-            `insert into jobs (id, pool_id, account_id, key_id, kind, input, files, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.input), JSON.stringify(job.files), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey,
+            `insert into jobs (id, pool_id, account_id, key_id, kind, input, files, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.input), JSON.stringify(job.files), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey, job.clientAwaySeconds, job.clientAwayEndsAt,
             job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.createdAt, job.updatedAt, job.endedAt,
         );
         const stored = await this.getJob(job.id);
@@ -139,8 +149,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async updateJob(job: JobRow): Promise<void> {
         this.sql.exec(
-            "update jobs set state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, deadline_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
-            job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.updatedAt, job.endedAt, job.id,
+            "update jobs set state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, deadline_at = ?, client_away_ends_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
+            job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, job.clientAwayEndsAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.updatedAt, job.endedAt, job.id,
         );
     }
 
@@ -164,9 +174,14 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         return this.all("select * from jobs where state in ('leased', 'running') and (lease_expires_at <= ? or deadline_at <= ?) order by seq", [now, now], toJob);
     }
 
+    async listClientAwayEnded(now: number): Promise<JobRow[]> {
+        return this.all("select * from jobs where state = 'queued' and client_away_ends_at <= ? order by seq", [now], toJob);
+    }
+
     async nextDue(): Promise<number | null> {
-        const row = this.sql.exec<{ due: number | null }>("select min(min(lease_expires_at, coalesce(deadline_at, lease_expires_at))) as due from jobs where state in ('leased', 'running')").one();
-        return row.due;
+        const leases = this.sql.exec<{ due: number | null }>("select min(min(lease_expires_at, coalesce(deadline_at, lease_expires_at))) as due from jobs where state in ('leased', 'running')").one().due;
+        const away = this.sql.exec<{ due: number | null }>("select min(client_away_ends_at) as due from jobs where state = 'queued' and client_away_ends_at is not null").one().due;
+        return leases === null ? away : away === null ? leases : Math.min(leases, away);
     }
 
     async listActiveJobs(): Promise<JobRow[]> {
@@ -179,6 +194,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         if (query.states !== null) {
             conditions.push(`state in (${query.states.map(() => "?").join(", ") || "null"})`);
             bindings.push(...query.states);
+        }
+        if (query.accountId !== null) {
+            conditions.push("account_id = ?");
+            bindings.push(query.accountId);
         }
         if (query.beforeSeq !== null) {
             conditions.push("seq < ?");
@@ -293,6 +312,14 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec("delete from file_store");
     }
 
+    async getSettings(): Promise<SettingsRow> {
+        return this.first("select * from settings where id = 1", [], (row) => ({ clientAwaySeconds: nullableInteger(row.client_away_seconds) })) ?? { clientAwaySeconds: null };
+    }
+
+    async putSettings(settings: SettingsRow): Promise<void> {
+        this.sql.exec("insert into settings (id, client_away_seconds) values (1, ?) on conflict (id) do update set client_away_seconds = excluded.client_away_seconds", settings.clientAwaySeconds);
+    }
+
     async putModel(model: ModelRow): Promise<void> {
         this.sql.exec(
             "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, updated_at = excluded.updated_at",
@@ -348,6 +375,7 @@ function toJob(row: Row): JobRow {
     return {
         id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), input: fromJson(row.input), files: fromJson(row.files), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
         requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key),
+        clientAwaySeconds: nullableInteger(row.client_away_seconds), clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
         state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),
         progress: fromNullableJson(row.progress), result: fromNullableJson(row.result), error: fromNullableJson(row.error), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at), endedAt: nullableInteger(row.ended_at),
     };

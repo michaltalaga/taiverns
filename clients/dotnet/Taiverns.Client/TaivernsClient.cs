@@ -7,8 +7,13 @@ using Taiverns.Client.Transfer;
 
 namespace Taiverns.Client;
 
-/// <summary>How a job is to be run. Null fields take the server's defaults: no model, no requirements, batch priority, no timeout, three attempts.</summary>
-public sealed record JobOptions(string? Model = null, Requirements? Requirements = null, Priority? Priority = null, int? TimeoutSeconds = null, int? MaxAttempts = null, string? IdempotencyKey = null);
+/// <summary>
+/// How a job is to be run. Null fields take the server's defaults: no model, no requirements, batch priority, no timeout,
+/// three attempts, the tAIvern's time for a client away. <c>ClientAwaySeconds</c>: how long the job waits for this client
+/// once it has gone, while only this client has the job's input files; the job is then cancelled, with the reason
+/// <c>clientAway</c>, rather than wait for ever. From a minute to a week; null for the tAIvern's own setting, or else an hour.
+/// </summary>
+public sealed record JobOptions(string? Model = null, Requirements? Requirements = null, Priority? Priority = null, int? TimeoutSeconds = null, int? MaxAttempts = null, string? IdempotencyKey = null, int? ClientAwaySeconds = null);
 
 /// <summary>
 /// A quest giver: posts jobs to one pool (a tAIvern) with a client key of that pool, follows them, and collects their results.
@@ -89,7 +94,7 @@ public sealed class TaivernsClient : IDisposable
     private async Task<PostedJob> PostAsync(string kind, object? input, IReadOnlyList<string> files, IReadOnlyDictionary<string, FileInfo> inputs, JobOptions? options, CancellationToken cancellation)
     {
         options ??= new();
-        var request = new PostJobRequest(kind, input is null ? null : JsonSerializer.SerializeToNode(input, input.GetType(), Wire.Json), files, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey);
+        var request = new PostJobRequest(kind, input is null ? null : JsonSerializer.SerializeToNode(input, input.GetType(), Wire.Json), files, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey, options.ClientAwaySeconds);
         var job = await api.SendAsync<Job>(HttpMethod.Post, api.PoolPath("/jobs"), request, cancellation);
 #if NET
         // Until the job ends, the client serves it: its input files, and its loot.
@@ -109,6 +114,27 @@ public sealed class TaivernsClient : IDisposable
     public async Task<PostedJob> FindAsync(string jobId, CancellationToken cancellation = default) => new(this, await GetAsync(jobId, cancellation));
 
     public Task<Job> CancelAsync(string jobId, CancellationToken cancellation = default) => api.SendAsync<Job>(HttpMethod.Post, api.PoolPath($"/jobs/{Uri.EscapeDataString(jobId)}/cancel"), null, cancellation);
+
+    /// <summary>
+    /// The jobs of this key's account in the pool, newest first: those in <paramref name="states"/>, or all of them when left
+    /// out. A quest giver that started again finds the jobs it left this way, such as those still open
+    /// (<see cref="JobStates.Open"/>), to follow them (<see cref="FindAsync"/>) or cancel them. It asks for a page at a time, as it goes.
+    /// </summary>
+    public async IAsyncEnumerable<JobSummary> ListAsync(IEnumerable<JobState>? states = null, [EnumeratorCancellation] CancellationToken cancellation = default)
+    {
+        var filter = string.Concat((states ?? []).Distinct().Select(state => $"&state={JsonNamingPolicy.CamelCase.ConvertName(state.ToString())}"));
+        string? before = null;
+        do
+        {
+            var page = await api.SendAsync<JobPage>(HttpMethod.Get, api.PoolPath($"/jobs?limit={JobPageLimit}{filter}{(before is null ? "" : $"&before={Uri.EscapeDataString(before)}")}"), null, cancellation);
+            foreach (var job in page.Jobs) yield return job;
+            before = page.Next;
+        }
+        while (before is not null);
+    }
+
+    /// <summary>The most jobs the server gives in a page (<c>jobPageLimit</c> in server/shared).</summary>
+    private const int JobPageLimit = 100;
 
     /// <summary>Uploads a file to the pool's store, unless it holds it already, and returns its sha256. A pool with no store refuses it (<c>noStore</c>).</summary>
     public Task<string> UploadAsync(FileInfo file, CancellationToken cancellation = default) => api.UploadAsync(file, cancellation);
@@ -238,8 +264,8 @@ public sealed class PostedJob(TaivernsClient client, Job job)
     public async Task<Job> RefreshAsync(CancellationToken cancellation = default) => Job = await client.GetAsync(Id, cancellation);
 }
 
-/// <summary>The job failed or was cancelled.</summary>
-public sealed class JobFailedException(Job job) : Exception(job.State == JobState.Cancelled ? $"The job {job.Id} was cancelled." : $"The job {job.Id} failed: {job.Error?.Message}")
+/// <summary>The job failed or was cancelled: its <see cref="Job.Error"/> says why it failed, or why the server cancelled it.</summary>
+public sealed class JobFailedException(Job job) : Exception(job.State != JobState.Cancelled ? $"The job {job.Id} failed: {job.Error?.Message}" : job.Error is null ? $"The job {job.Id} was cancelled." : $"The job {job.Id} was cancelled: {job.Error.Message}")
 {
     public Job Job { get; } = job;
 }

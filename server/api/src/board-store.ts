@@ -28,6 +28,16 @@ export interface JobRow {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    /**
+     * How long the job waits for its client once the client has gone, while only that client has its input files, as its
+     * client posted it; null to take the pool's setting (`SettingsRow`), or else the server's default.
+     */
+    clientAwaySeconds: number | null;
+    /**
+     * When the job is cancelled if it is still queued and still waits for its client then: its time to wait after the last
+     * client serving it went, or after the post if none came. Null while a client serves it, or no client need serve it.
+     */
+    clientAwayEndsAt: number | null;
     state: JobState;
     /** How many attempts have started. */
     attempts: number;
@@ -94,6 +104,8 @@ export interface WorkerStatsRow extends WorkerStats {
 export interface JobQuery {
     /** Only jobs in these states; null for all. */
     states: readonly JobState[] | null;
+    /** Only jobs this account posted; null for every account's. */
+    accountId: string | null;
     /** Only jobs posted before this `seq`; null to start at the newest. */
     beforeSeq: number | null;
     limit: number;
@@ -119,6 +131,12 @@ export interface UploadRow {
 /** The bucket the pool's owner connected as its store (CONTEXT.md, decision 36); a pool has at most one. */
 export interface StoreConfigRow extends S3Credentials {
     connectedAt: number;
+}
+
+/** The pool's settings, which its owner changes. A null is the server's default. */
+export interface SettingsRow {
+    /** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job says. */
+    clientAwaySeconds: number | null;
 }
 
 /** A model of the pool: its name, and the version the name points at. */
@@ -158,7 +176,9 @@ export interface BoardStore {
     getActiveJob(workerId: string): Promise<JobRow | null>;
     /** Leased or running jobs whose lease or deadline is at or before `now`. */
     listDueJobs(now: number): Promise<JobRow[]>;
-    /** The earliest lease expiry or deadline among leased and running jobs. */
+    /** Queued jobs whose `clientAwayEndsAt` is at or before `now`, in the order they were posted. */
+    listClientAwayEnded(now: number): Promise<JobRow[]>;
+    /** The earliest lease expiry or deadline among leased and running jobs, or `clientAwayEndsAt` among queued ones. */
     nextDue(): Promise<number | null>;
     /** Leased and running jobs, in the order they were posted. */
     listActiveJobs(): Promise<JobRow[]>;
@@ -196,6 +216,10 @@ export interface BoardStore {
     /** Connects the bucket, in place of any connected before. */
     putStoreConfig(config: StoreConfigRow): Promise<void>;
     deleteStoreConfig(): Promise<void>;
+
+    /** All null while the owner set none. */
+    getSettings(): Promise<SettingsRow>;
+    putSettings(settings: SettingsRow): Promise<void>;
 
     putModel(model: ModelRow): Promise<void>;
     getModel(name: string): Promise<ModelRow | null>;

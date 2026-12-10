@@ -174,6 +174,26 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_job_whose_quest_giver_went_with_the_only_copy_of_its_files_waits_only_its_time_for_it()
+    {
+        // The .NET Standard client can't post files to a pool with no store at all (above).
+        if (!Server.ClientConnectsDirectly) return;
+        var (user, pool, client) = await NewPoolAsync("left alone");
+        var away = TimeSpan.FromMinutes(10);
+        var before = DateTimeOffset.UtcNow;
+        var posted = await client.PostAsync(TestPlugin.Kind, new { text = "left alone" }, [await TempFileAsync("an input picture only its quest giver has"u8.ToArray())], new JobOptions(ClientAwaySeconds: (int)away.TotalSeconds), Cancellation);
+        Assert.Equal((int)away.TotalSeconds, posted.Job.ClientAwaySeconds);
+        client.Dispose();
+
+        using var later = await user.NewClientAsync(pool);
+        var job = await later.FindAsync(posted.Id, Cancellation);
+        while ((await job.RefreshAsync(Cancellation)).Waiting is not { Reason: WaitingReason.ClientAway, Until: not null }) await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation);
+
+        Assert.InRange(job.Job.Waiting!.Until!.Value, before + away, DateTimeOffset.UtcNow + away);
+        await job.CancelAsync(Cancellation);
+    }
+
+    [Fact]
     public async Task The_loot_of_a_quest_giver_that_has_gone_waits_in_the_store()
     {
         var (user, pool, client) = await NewPoolAsync("gone", store: true);
@@ -312,6 +332,45 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal(JobState.Cancelled, (await job.RefreshAsync(Cancellation)).State);
         Assert.Equal(text, result.Output!["input"]!["text"]!.GetValue<string>());
         Assert.Equal([job.Id, next.Id], worker.Plugin.Started);
+    }
+
+    [Fact]
+    public async Task A_quest_giver_that_started_again_finds_the_jobs_it_left_and_cancels_them()
+    {
+        var user = await server.NewUserAsync("a project's owner");
+        var pool = await user.OpenPoolAsync("started again");
+        var fellow = await server.NewUserAsync("a fellow user");
+        await user.AddMemberAsync(pool, fellow);
+        using var fellowsClient = new TaivernsClient(ConnectionString.Make(server.Url, pool, await fellow.NewKeyAsync("client", "the fellow's quest giver", pool)), server.Http);
+        await fellowsClient.PostAsync(TestPlugin.Kind, new { text = "the fellow's" }, [], null, Cancellation);
+        var connection = ConnectionString.Make(server.Url, pool, await user.NewKeyAsync("client", "a quest giver", pool));
+        string ended;
+        string[] left;
+        using (var before = new TaivernsClient(connection, server.Http))
+        {
+            var cancelled = await before.PostAsync(TestPlugin.Kind, new { text = "cancelled" }, [], null, Cancellation);
+            await cancelled.CancelAsync(Cancellation);
+            ended = cancelled.Id;
+            var first = await before.PostAsync(TestPlugin.Kind, new { text = "first" }, [], null, Cancellation);
+            var second = await before.PostAsync(TestPlugin.Kind, new { text = "second" }, [], null, Cancellation);
+            left = [second.Id, first.Id];
+        }
+
+        using var again = new TaivernsClient(connection, server.Http);
+        var open = await ListAsync(again, JobStates.Open);
+        foreach (var job in open) await again.CancelAsync(job.Id, Cancellation);
+
+        Assert.Equal(left, open.Select(job => job.Id));
+        Assert.All(open, job => Assert.Equal(JobState.Queued, job.State));
+        Assert.Empty(await ListAsync(again, JobStates.Open));
+        Assert.Equal([.. left, ended], (await ListAsync(again)).Select(job => job.Id));
+    }
+
+    private async Task<List<JobSummary>> ListAsync(TaivernsClient client, IEnumerable<JobState>? states = null)
+    {
+        var listed = new List<JobSummary>();
+        await foreach (var job in client.ListAsync(states, Cancellation)) listed.Add(job);
+        return listed;
     }
 
     [Fact]
