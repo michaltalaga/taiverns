@@ -21,9 +21,9 @@
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-    <PackageReference Include="System.Text.Json" Version="10.0.15" />
-    <PackageReference Include="System.Net.Http.Json" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <PackageReference Include="System.Net.Http.Json" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
     <!-- The direct transfer stands on Keryx, which is for net10.0 and up: .NET Standard has none, and files go through the store. -->
     <Compile Remove="Transfer/**" />
   </ItemGroup>
