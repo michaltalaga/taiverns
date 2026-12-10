@@ -100,6 +100,56 @@ public sealed class EngineChooserTests
         Assert.Same(release.Build(Engines.Linux, "vulkan"), EngineChooser.Choose(release, Engines.Linux, [Engines.Nvidia]).Build);
     }
 
+    /// <summary>The release with a second CUDA build for Windows, as engines publish one for older drivers and cards: the first needs CUDA 13 and a card of 7.5, the second, smaller, CUDA 12 and 6.0.</summary>
+    private EngineRelease TwoCudas()
+    {
+        var first = release.Build(Engines.Windows, "cuda");
+        var newer = first with { Cuda = new CudaNeeds(13, new Version(7, 5)) };
+        var older = first with { Name = "cuda12", Label = "CUDA 12", Archives = [first.Archives[0]], Cuda = new CudaNeeds(12, new Version(6, 0)) };
+        return release with { Builds = [.. release.Builds.Select(build => ReferenceEquals(build, first) ? newer : build), older] };
+    }
+
+    private static Gpu NvidiaWith(string? cuda, string? capability) => Engines.Nvidia with { Cuda = cuda is null ? null : Version.Parse(cuda), Capability = capability is null ? null : Version.Parse(capability) };
+
+    [Theory]
+    [InlineData("13.1", "8.9", "cuda")]
+    [InlineData("13.0", "7.5", "cuda")]
+    [InlineData("12.8", "8.9", "cuda12")]
+    [InlineData("13.1", "6.1", "cuda12")]
+    [InlineData(null, null, "cuda")]
+    [InlineData(null, "6.1", "cuda12")]
+    public void Of_several_CUDA_builds_an_NVIDIA_GPU_gets_the_newest_its_driver_and_card_run(string? cuda, string? capability, string chosen)
+    {
+        var twoCudas = TwoCudas();
+
+        Assert.Same(twoCudas.Build(Engines.Windows, chosen), EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith(cuda, capability)]).Build);
+    }
+
+    [Fact]
+    public void The_older_CUDA_build_is_offered_beside_the_newer_where_both_run_and_not_where_it_doesnt()
+    {
+        var twoCudas = TwoCudas();
+
+        Assert.Contains(twoCudas.Build(Engines.Windows, "cuda12"), EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith("13.1", "8.9")]).Others);
+        Assert.DoesNotContain(twoCudas.Build(Engines.Windows, "cuda12"), EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith("13.1", "5.2")]).Others);
+    }
+
+    [Theory]
+    [InlineData("11.8", "8.9")]
+    [InlineData("13.1", "5.2")]
+    public void Where_no_CUDA_build_runs_on_the_NVIDIA_GPU_it_gets_the_Vulkan_build_and_is_told_why(string cuda, string capability)
+    {
+        var twoCudas = TwoCudas();
+        var gpu = NvidiaWith(cuda, capability);
+
+        var choice = EngineChooser.Choose(twoCudas, Engines.Windows, [gpu]);
+
+        Assert.Same(twoCudas.Build(Engines.Windows, "vulkan"), choice.Build);
+        Assert.Contains(Version.Parse(cuda) < new Version(12, 0) ? cuda : capability, choice.Why, StringComparison.Ordinal);
+        Assert.DoesNotContain(choice.Others, build => build.Backend == EngineBackend.Cuda);
+        Assert.Null(EngineChooser.Choose(twoCudas with { Builds = [.. twoCudas.Builds.Where(build => build.Backend == EngineBackend.Cuda)] }, Engines.Windows, [gpu]).Build);
+    }
+
     [Fact]
     public void A_Mac_gets_the_Metal_build()
     {
@@ -142,6 +192,32 @@ public sealed class EngineChooserTests
         Assert.Contains(offered.Build(Engines.Windows, "cpu"), choice.Others);
         Assert.Contains(offered.Build(Engines.Windows, "vulkan"), choice.Others);
         Assert.DoesNotContain(release.Build(Engines.Windows, "cpu"), EngineChooser.Choose(release, Engines.Windows, [Engines.Nvidia]).Others);
+    }
+
+    [Fact]
+    public void A_build_runs_on_the_GPU_it_was_chosen_for_the_NVIDIA_one_for_CUDA_and_for_Vulkan_and_else_the_first_Vulkan_lists()
+    {
+        var cuda = release.Build(Engines.Windows, "cuda");
+        var vulkan = release.Build(Engines.Windows, "vulkan");
+        var secondAmd = Engines.Amd with { Name = "another AMD GPU" };
+
+        Assert.Same(Engines.Nvidia, EngineChooser.GpuFor(cuda, [Engines.Amd, Engines.Nvidia]));
+        Assert.Same(Engines.Nvidia, EngineChooser.GpuFor(vulkan, [Engines.Amd, Engines.Nvidia]));
+        Assert.Same(Engines.Amd, EngineChooser.GpuFor(vulkan, [Engines.Amd, secondAmd]));
+        Assert.Same(Engines.Nvidia, EngineChooser.GpuFor(null, [Engines.Amd, Engines.Nvidia]));
+        Assert.Null(EngineChooser.GpuFor(release.Build(Engines.Windows, "cpu"), [Engines.Nvidia]));
+        Assert.Null(EngineChooser.GpuFor(cuda, [Engines.Amd]));
+        Assert.Null(EngineChooser.GpuFor(vulkan, []));
+    }
+
+    [Fact]
+    public void The_GPU_a_build_runs_on_is_the_one_its_choice_names()
+    {
+        foreach (var gpus in new[] { [Engines.Nvidia], [Engines.Amd], new[] { Engines.Amd, Engines.Nvidia } })
+        {
+            var choice = EngineChooser.Choose(release, Engines.Windows, gpus);
+            Assert.Contains(EngineChooser.GpuFor(choice.Build, gpus)!.Name, choice.Why);
+        }
     }
 
     [Fact]

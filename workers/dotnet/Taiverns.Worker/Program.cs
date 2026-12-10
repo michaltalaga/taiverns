@@ -296,7 +296,7 @@ async Task<int> WorkerAsync(string? joinLink)
     void Introduce(Machine machine)
     {
         Log($"A peon of {identity.Server}, serving {string.Join(", ", identity.Pools)}.");
-        Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM.")));
+        Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM{(gpu.Cuda is { } cuda ? $", a driver for CUDA {cuda}" : "")}{(gpu.Capability is { } capability ? $", compute capability {capability}" : "")}.")));
     }
     // The page's setup view and its changes, in the process that serves the page.
     PeonSetup SetupOf(Machine machine, HttpClient http) => new(builtIn, machine, EngineStore.Default, choicesFile, identity, TaivernsWorker.CacheIn(workerOptions.Cache, workerOptions.CacheBudgetBytes, workerOptions.ModelFolders, Log), http, urlAuthorization) { DownloadsModels = yes };
@@ -397,7 +397,7 @@ async Task<int> WorkerAsync(string? joinLink)
         if (plugin is not IEnginePlugin engine) running.Add(plugin);
         else if (ready.TryGetValue(engine, out var readied))
         {
-            var load = LoadEngine(engine, readied);
+            var load = LoadEngine(engine, readied, found);
             loads.Add(load);
             if (load.Loaded is not null) running.Add(plugin);
         }
@@ -729,13 +729,13 @@ async Task<int> WorkerAsync(string? joinLink)
         }
     }
 
-    // Loads a plugin's engine, and says how that went.
-    EngineLoad LoadEngine(IEnginePlugin plugin, ReadyEngine engine)
+    // Loads a plugin's engine, for the GPU its build runs on, and says how that went.
+    EngineLoad LoadEngine(IEnginePlugin plugin, ReadyEngine engine, Machine machine)
     {
         var name = PluginNames.Of(plugin);
         try
         {
-            var loaded = plugin.LoadEngine(engine.Folder, Log);
+            var loaded = plugin.LoadEngine(engine.Folder, EngineChooser.GpuFor(engine.Build, machine.Gpus), Log);
             Log($"{name}: loaded {plugin.Release.Engine}{(loaded.Commit is { } commit ? $" {commit}" : "")}, on {Words.Devices(loaded)}.");
             return new EngineLoad(name, plugin.Release.Tag, engine.Build?.Name, engine.Folder.FullName, loaded);
         }
@@ -966,7 +966,7 @@ int CheckEngine(DirectoryInfo folder)
     if (!folder.Exists) return Fail($"No such folder: {folder.FullName}.");
     try
     {
-        var loaded = plugin.LoadEngine(folder, Console.Error.WriteLine);
+        var loaded = plugin.LoadEngine(folder, null, Console.Error.WriteLine);
         Console.WriteLine($"""
             {plugin.Release.Engine} loaded from {folder.FullName}, with every function {PluginNames.Of(plugin)} uses.
             Commit: {loaded.Commit ?? "unknown"}

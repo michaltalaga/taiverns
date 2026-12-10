@@ -13,7 +13,10 @@ public interface IGpuSource : IDisposable
 
 /// <summary>
 /// NVIDIA's GPUs, through NVML, the management library that comes with NVIDIA's driver (nvml.dll on Windows,
-/// libnvidia-ml.so.1 on Linux). An NVIDIA GPU runs both CUDA and Vulkan builds of an engine.
+/// libnvidia-ml.so.1 on Linux). An NVIDIA GPU runs both CUDA and Vulkan builds of an engine; which CUDA builds, its driver
+/// and the card say: the newest CUDA the driver runs, and the card's compute capability. A driver too old to say either
+/// leaves it null, and the GPU is then taken to run any CUDA build. Each GPU's UUID tells an engine to run on it, and finds
+/// it among Vulkan's devices.
 /// </summary>
 public sealed unsafe class NvmlGpus : IGpuSource
 {
@@ -37,19 +40,26 @@ public sealed unsafe class NvmlGpus : IGpuSource
             var getHandle = (delegate* unmanaged<uint, nint*, int>)NativeLibrary.GetExport(library, "nvmlDeviceGetHandleByIndex_v2");
             var getName = (delegate* unmanaged<nint, byte*, uint, int>)NativeLibrary.GetExport(library, "nvmlDeviceGetName");
             getMemoryInfo = (delegate* unmanaged<nint, NvmlMemory*, int>)NativeLibrary.GetExport(library, "nvmlDeviceGetMemoryInfo");
+            var cuda = CudaOfDriver();
+            var getCapability = NativeLibrary.TryGetExport(library, "nvmlDeviceGetCudaComputeCapability", out var capabilityExport) ? (delegate* unmanaged<nint, int*, int*, int>)capabilityExport : null;
+            var getUuid = NativeLibrary.TryGetExport(library, "nvmlDeviceGetUUID", out var uuidExport) ? (delegate* unmanaged<nint, byte*, uint, int>)uuidExport : null;
 
             uint count;
             if (getCount(&count) != Success) count = 0;
             var gpus = new List<Gpu>();
             var name = stackalloc byte[NameLength];
+            var uuid = stackalloc byte[NameLength];
             for (uint index = 0; index < count; index++)
             {
                 nint device;
                 NvmlMemory memory;
                 if (getHandle(index, &device) != Success || getMemoryInfo(device, &memory) != Success) continue;
                 var named = getName(device, name, NameLength) == Success;
+                int major, minor;
+                var capability = getCapability != null && getCapability(device, &major, &minor) == Success ? new Version(major, minor) : null;
+                var id = getUuid != null && getUuid(device, uuid, NameLength) == Success ? Encoding.ASCII.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(uuid)) : null;
                 devices.Add(device);
-                gpus.Add(new Gpu(named ? Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(name)) : $"NVIDIA GPU {index}", ["cuda", "vulkan"], Math.Round(memory.Total / SystemMachineProbe.Gb, 1), Math.Round(memory.Free / SystemMachineProbe.Gb, 1)));
+                gpus.Add(new Gpu(named ? Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(name)) : $"NVIDIA GPU {index}", ["cuda", "vulkan"], Math.Round(memory.Total / SystemMachineProbe.Gb, 1), Math.Round(memory.Free / SystemMachineProbe.Gb, 1), cuda, capability, Uuid: id));
             }
             Gpus = gpus;
         }
@@ -74,6 +84,17 @@ public sealed unsafe class NvmlGpus : IGpuSource
     }
 
     public void Dispose() => Close();
+
+    /// <summary>The newest CUDA the driver runs, which NVML gives as one number, 1000 for each major version and 10 for each minor one (13010 for 13.1).</summary>
+    private Version? CudaOfDriver()
+    {
+        if (!NativeLibrary.TryGetExport(library, "nvmlSystemGetCudaDriverVersion_v2", out var export) && !NativeLibrary.TryGetExport(library, "nvmlSystemGetCudaDriverVersion", out export)) return null;
+        int version;
+        return ((delegate* unmanaged<int*, int>)export)(&version) == Success ? CudaVersion(version) : null;
+    }
+
+    /// <summary>A CUDA version as NVML numbers it (13010) in its two parts (13.1).</summary>
+    internal static Version? CudaVersion(int number) => number > 0 ? new Version(number / 1000, number % 1000 / 10) : null;
 
     private void Close()
     {

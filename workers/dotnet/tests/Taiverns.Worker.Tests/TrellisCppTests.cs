@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
+using Taiverns.Worker.Engines;
 using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.TrellisCpp;
 
@@ -238,11 +240,11 @@ public sealed class TrellisCppPluginTests : IDisposable
         public void Report(Progress progress) => Reported.Add(progress);
     }
 
-    private TrellisCppPlugin Plugin() => new((start, _, _) =>
+    private TrellisCppPlugin Plugin(Gpu? gpu = null) => new((start, _, _) =>
     {
         servers.Add(new FakeServer(start, (ask, line, cancellation) => make(ask, line, cancellation)));
         return Task.FromResult<IMeshServer>(servers[^1]);
-    }, engine);
+    }, engine, gpu: gpu);
 
     /// <summary>A model of the roles given, its files in the cache's way: named by their sha256, in one folder.</summary>
     private ModelFiles Model(IEnumerable<string> roles, JsonNode? defaults = null)
@@ -292,18 +294,56 @@ public sealed class TrellisCppPluginTests : IDisposable
     private static bool Matches(string pattern, string name) => System.Text.RegularExpressions.Regex.IsMatch(name, "^" + string.Join(".*", pattern.Split('*').Select(System.Text.RegularExpressions.Regex.Escape)) + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     [Fact]
-    public void Only_windows_with_an_nvidia_gpu_runs_it_and_elsewhere_it_says_why()
+    public void A_machine_with_a_GPU_runs_it_and_one_without_says_why()
     {
+        var plugin = new TrellisCppPlugin();
         var nvidia = new Machine([new Gpu("my GPU", ["cuda", "vulkan"], 16, null)], 32, 16);
         var other = new Machine([new Gpu("my other GPU", ["vulkan"], 16, null)], 32, 16);
+        var none = new Machine([], 32, 16);
 
-        Assert.Null(TrellisCppPlugin.WhyNot(nvidia, windows: true));
-        Assert.NotNull(TrellisCppPlugin.WhyNot(other, windows: true));
-        Assert.NotNull(TrellisCppPlugin.WhyNot(new Machine([], 32, 16), windows: true));
-        Assert.NotNull(TrellisCppPlugin.WhyNot(nvidia, windows: false));
-        Assert.NotEqual(TrellisCppPlugin.WhyNot(other, windows: true), TrellisCppPlugin.WhyNot(nvidia, windows: false));
-        Assert.Equal(OperatingSystem.IsWindows(), new TrellisCppPlugin().CanRunOn(nvidia));
-        Assert.False(new TrellisCppPlugin().CanRunOn(other));
+        Assert.True(plugin.CanRunOn(nvidia));
+        Assert.True(plugin.CanRunOn(other));
+        Assert.Equal("", plugin.WhyNotOn(other));
+        Assert.False(plugin.CanRunOn(none));
+        Assert.NotEqual("", plugin.WhyNotOn(none));
+    }
+
+    [Fact]
+    public void Each_system_has_every_build_trellis_cpp_publishes_for_it_each_checked_by_its_hash()
+    {
+        var release = TrellisCppPlugin.PinnedRelease;
+
+        foreach (var system in release.Builds.GroupBy(build => build.Platform))
+        {
+            Assert.Equal([EngineBackend.Cuda, EngineBackend.Cuda, EngineBackend.Vulkan, EngineBackend.Rocm], system.Select(build => build.Backend).Order());
+            Assert.Equal(system.Count(), system.Select(build => build.Name).Distinct().Count());
+            var cuda = system.Where(build => build.Backend == EngineBackend.Cuda).ToList();
+            Assert.All(cuda, build => Assert.NotNull(build.Cuda));
+            Assert.Equal(cuda.Count, cuda.Select(build => build.Cuda!.Cuda).Distinct().Count());
+        }
+        Assert.Equal([EngineOs.Windows, EngineOs.Linux], release.Builds.Select(build => build.Platform.Os).Distinct().Order());
+        Assert.All(release.Builds.SelectMany(build => build.Archives), archive =>
+        {
+            Assert.Matches("^[0-9a-f]{64}$", archive.Sha256);
+            Assert.True(archive.Size > 0);
+            Assert.Contains($"/{release.Tag}/", archive.Url.AbsolutePath, StringComparison.Ordinal);
+        });
+        Assert.Equal(release.Builds.Count, release.Builds.SelectMany(build => build.Archives).Select(archive => archive.Url).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData("13.1", "8.9", 13)]
+    [InlineData("13.0", "7.5", 13)]
+    [InlineData("12.4", "8.9", 12)]
+    [InlineData("13.1", "6.1", 12)]
+    [InlineData("13.0", "7.0", 12)]
+    [InlineData("12.0", "6.0", 12)]
+    public void An_NVIDIA_GPU_gets_the_newest_CUDA_build_its_driver_and_card_run(string cuda, string capability, int chosen)
+    {
+        var gpu = new Gpu("my GPU", ["cuda", "vulkan"], 16, null, Version.Parse(cuda), Version.Parse(capability));
+
+        foreach (var system in TrellisCppPlugin.PinnedRelease.Builds.Select(build => build.Platform).Distinct())
+            Assert.Equal(chosen, EngineChooser.Choose(TrellisCppPlugin.PinnedRelease, system, [gpu]).Build?.Cuda?.Cuda);
     }
 
     [Fact]
@@ -314,6 +354,40 @@ public sealed class TrellisCppPluginTests : IDisposable
         Assert.Equal(required.ToHashSet(), TrellisCppPlugin.RolesOf(Model(required)));
         Assert.Throws<PluginException>(() => TrellisCppPlugin.RolesOf(Model(required.Skip(1))));
         Assert.Throws<PluginException>(() => TrellisCppPlugin.RolesOf(Model([.. required, "upscaler"])));
+    }
+
+    [Fact]
+    public async Task The_server_runs_on_the_GPU_its_build_was_chosen_for()
+    {
+        var gpu = new Gpu("an NVIDIA GPU", ["cuda", "vulkan"], 16, 15, Vulkan: 1, Uuid: "GPU-1");
+        var plugin = Plugin(gpu);
+        var model = RequiredModel();
+        await plugin.LoadAsync(model, CancellationToken.None);
+
+        await plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext());
+
+        Assert.Same(gpu, Assert.Single(servers).Start.Gpu);
+    }
+
+    [Fact]
+    public void A_server_is_told_the_GPU_to_run_on_by_its_UUID_for_CUDA_and_its_place_for_Vulkan_and_left_to_choose_without_one()
+    {
+        var models = folder.CreateSubdirectory("models");
+        var temp = folder.CreateSubdirectory("temp");
+        var gpu = new Gpu("an NVIDIA GPU", ["cuda", "vulkan"], 16, 15, Vulkan: 2, Uuid: "GPU-1");
+
+        var told = TrellisServer.Environment(new ServerStart(engine, models, temp, gpu));
+        Assert.Equal(gpu.Uuid, told["CUDA_VISIBLE_DEVICES"]);
+        Assert.Equal(gpu.Vulkan, int.Parse(told["GGML_VK_VISIBLE_DEVICES"], CultureInfo.InvariantCulture));
+
+        var amd = TrellisServer.Environment(new ServerStart(engine, models, temp, new Gpu("an AMD GPU", ["vulkan"], 16, 15, Vulkan: 0)));
+        Assert.False(amd.ContainsKey("CUDA_VISIBLE_DEVICES"));
+        Assert.Equal(0, int.Parse(amd["GGML_VK_VISIBLE_DEVICES"], CultureInfo.InvariantCulture));
+
+        var none = TrellisServer.Environment(new ServerStart(engine, models, temp));
+        Assert.False(none.ContainsKey("CUDA_VISIBLE_DEVICES"));
+        Assert.False(none.ContainsKey("GGML_VK_VISIBLE_DEVICES"));
+        Assert.Equal(temp.FullName, none["TMPDIR"]);
     }
 
     [Fact]

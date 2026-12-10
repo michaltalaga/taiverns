@@ -57,20 +57,35 @@ public sealed record EngineFiles(string Pattern, string Into = "")
 }
 
 /// <summary>
-/// One build of an engine's release: its name, as <c>--engine-build</c> takes it and its folder is named; a few words for
-/// people ("CUDA 12"); what it runs on; and the archives it comes in, which are unpacked into one folder.
+/// What a CUDA build needs of an NVIDIA GPU: a driver that runs its CUDA, by the major version alone, since CUDA lets a driver
+/// for 13.0 run what was built with 13.1; and a card whose compute capability is at least the lowest the build was compiled
+/// for, since what is compiled for one capability runs on the newer ones too.
 /// </summary>
-public sealed record EngineBuild(string Name, string Label, Platform Platform, EngineBackend Backend, IReadOnlyList<EngineArchive> Archives)
+public sealed record CudaNeeds(int Cuda, Version Capability)
+{
+    /// <summary>Why <paramref name="gpu"/> can't run the build, in a few words; null where it can, or where its driver doesn't say.</summary>
+    public string? WhyNot(Gpu gpu) =>
+        gpu.Cuda is { } driver && driver.Major < Cuda ? $"needs a driver for CUDA {Cuda}, and the {gpu.Name}'s runs CUDA {driver} at most"
+        : gpu.Capability is { } capability && capability < Capability ? $"needs a card of compute capability {Capability} or newer, and the {gpu.Name} is {capability}"
+        : null;
+}
+
+/// <summary>
+/// One build of an engine's release: its name, as <c>--engine-build</c> takes it and its folder is named; a few words for
+/// people ("CUDA 12"); what it runs on; and the archives it comes in, which are unpacked into one folder. A CUDA build may say
+/// what it needs of the GPU (<see cref="Cuda"/>), where a release has several, for different drivers and cards.
+/// </summary>
+public sealed record EngineBuild(string Name, string Label, Platform Platform, EngineBackend Backend, IReadOnlyList<EngineArchive> Archives, CudaNeeds? Cuda = null)
 {
     public long Size => Archives.Sum(archive => archive.Size);
 
     /// <summary>
-    /// Whether a GPU of the machine can run this build, by the backends found for it (DESIGN.md, "Finding the GPUs"). A Mac's
-    /// GPU, which the peon doesn't look for, is the chooser's to know.
+    /// Whether a GPU of the machine can run this build, by the backends found for it (DESIGN.md, "Finding the GPUs"), and for a
+    /// CUDA build, by its driver and its card. A Mac's GPU, which the peon doesn't look for, is the chooser's to know.
     /// </summary>
     public bool RunsOn(Gpu gpu) => Backend switch
     {
-        EngineBackend.Cuda => gpu.Backends.Contains("cuda"),
+        EngineBackend.Cuda => gpu.Backends.Contains("cuda") && Cuda?.WhyNot(gpu) is null,
         EngineBackend.Vulkan => gpu.Backends.Contains("vulkan"),
         _ => false,
     };
@@ -97,9 +112,10 @@ public sealed class EngineException(string message) : Exception(message);
 public static class EngineChooser
 {
     /// <summary>
-    /// The build to use: the one <paramref name="asked"/> names, if any; else on a Mac, Metal's, or Core ML's; CUDA's for
-    /// an NVIDIA GPU; Vulkan's for any other GPU (AMD's, Intel's, and NVIDIA's where there is no CUDA build); and the CPU's
-    /// with no GPU, or none the release has a build for. A build ROCm's is only ever asked for: Vulkan runs on more of AMD's
+    /// The build to use: the one <paramref name="asked"/> names, if any; else on a Mac, Metal's, or Core ML's; for an NVIDIA
+    /// GPU, the newest of the CUDA builds that its driver and its card run; Vulkan's for any other GPU (AMD's, Intel's, and
+    /// NVIDIA's where no CUDA build runs on it); and the CPU's with no GPU, or none the release has a build for. A build ROCm's
+    /// is only ever asked for: Vulkan runs on more of AMD's
     /// GPUs. Null, with why, where the release has no build for this system.
     /// </summary>
     public static EngineChoice Choose(EngineRelease release, Platform? platform, IReadOnlyList<Gpu> gpus, string? asked = null)
@@ -114,19 +130,38 @@ public static class EngineChooser
 
         EngineBuild? Of(EngineBackend backend) => builds.FirstOrDefault(build => build.Backend == backend);
         var nvidia = gpus.FirstOrDefault(gpu => gpu.Backends.Contains("cuda"));
-        var vulkanGpu = gpus.Where(gpu => gpu.Backends.Contains("vulkan")).OrderByDescending(gpu => gpu == nvidia).FirstOrDefault();
-        var (chosen, why) = (Of(EngineBackend.Metal), Of(EngineBackend.CoreMl), nvidia, Of(EngineBackend.Cuda), vulkanGpu, Of(EngineBackend.Vulkan), Of(EngineBackend.Cpu)) switch
+        var cudaBuilds = builds.Where(build => build.Backend == EngineBackend.Cuda).ToList();
+        var cuda = nvidia is null ? null : cudaBuilds.Where(build => build.RunsOn(nvidia)).MaxBy(build => build.Cuda?.Cuda ?? 0);
+        // Why no CUDA build runs on the NVIDIA GPU: there is none, or what each needs that the GPU hasn't.
+        string NoCuda(Gpu gpu) => cudaBuilds.Count == 0 ? $"there is no CUDA build for {platform}, but one of your own can be given with --engine"
+            : string.Join("; ", cudaBuilds.Select(build => $"{build.Label} {build.Cuda?.WhyNot(gpu)}"));
+        var vulkanGpu = VulkanGpu(gpus);
+        var (chosen, why) = (Of(EngineBackend.Metal), Of(EngineBackend.CoreMl), nvidia, cuda, vulkanGpu, Of(EngineBackend.Vulkan), Of(EngineBackend.Cpu)) switch
         {
             ({ } metal, _, _, _, _, _, _) => (metal, "for Apple silicon's GPU, through Metal"),
             (_, { } coreMl, _, _, _, _, _) => (coreMl, "for Apple silicon's GPU and Neural Engine, through Core ML"),
-            (_, _, { } gpu, { } cuda, _, _, _) => (cuda, $"for the {gpu.Name}"),
-            (_, _, { } gpu, null, _, { } vulkan, _) => (vulkan, $"for the {gpu.Name}, through Vulkan: there is no CUDA build for {platform}, but one of your own can be given with --engine"),
+            (_, _, { } gpu, { } fits, _, _, _) => (fits, $"for the {gpu.Name}"),
+            (_, _, { } gpu, null, _, { } vulkan, _) => (vulkan, $"for the {gpu.Name}, through Vulkan: {NoCuda(gpu)}"),
             (_, _, _, _, { } gpu, { } vulkan, _) => (vulkan, $"for the {gpu.Name}"),
             (_, _, _, _, _, _, { } cpu) => (cpu, gpus.Count == 0 ? "since no GPU was found: it works, but slowly" : "since no build for this machine's GPU was found: it works, but slowly"),
-            _ => ((EngineBuild?)null, $"{release.Engine} publishes no build for this machine's GPU: give one of your own with --engine"),
+            _ => ((EngineBuild?)null, nvidia is not null && cudaBuilds.Count > 0 ? $"none of {release.Engine}'s builds runs on the {nvidia.Name}: {NoCuda(nvidia)}" : $"{release.Engine} publishes no build for this machine's GPU: give one of your own with --engine"),
         };
         return new(chosen, why, chosen is null ? [] : Others(release, chosen, builds, gpus));
     }
+
+    /// <summary>
+    /// The GPU a build runs on, which the engine is told where it can be: the NVIDIA GPU for a CUDA build; for a Vulkan build,
+    /// the NVIDIA GPU, else the first GPU Vulkan lists. A build of the person's own (null), of no known kind, is taken as a
+    /// Vulkan build. Null for the other builds, and where no such GPU is found.
+    /// </summary>
+    public static Gpu? GpuFor(EngineBuild? build, IReadOnlyList<Gpu> gpus) => build?.Backend switch
+    {
+        EngineBackend.Cuda => gpus.FirstOrDefault(gpu => gpu.Backends.Contains("cuda")),
+        EngineBackend.Vulkan or null => VulkanGpu(gpus),
+        _ => null,
+    };
+
+    private static Gpu? VulkanGpu(IReadOnlyList<Gpu> gpus) => gpus.Where(gpu => gpu.Backends.Contains("vulkan")).OrderByDescending(gpu => gpu.Backends.Contains("cuda")).FirstOrDefault();
 
     /// <summary>The builds smaller than the one chosen that would run on one of the machine's GPUs too, and the CPU's where the release offers it.</summary>
     private static List<EngineBuild> Others(EngineRelease release, EngineBuild chosen, IReadOnlyList<EngineBuild> builds, IReadOnlyList<Gpu> gpus) =>

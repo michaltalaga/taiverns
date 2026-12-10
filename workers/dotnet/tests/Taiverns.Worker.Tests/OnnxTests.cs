@@ -274,7 +274,7 @@ public sealed class MattingTests : IDisposable
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-onnx-");
     private readonly OnnxPlugin plugin = new();
 
-    public MattingTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), _ => { });
+    public MattingTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, _ => { });
 
     public void Dispose()
     {
