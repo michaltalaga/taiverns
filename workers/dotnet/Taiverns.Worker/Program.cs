@@ -391,9 +391,6 @@ async Task<int> WorkerAsync(string? joinLink)
     // The plugins turned on, built in, in the order kept.
     List<IPlugin> TurnedOn(PluginChoices? chosen) => (chosen?.On ?? []).Select(plugin => available.GetValueOrDefault(plugin.Name)).OfType<IPlugin>().ToList();
 
-    // The build of an engine for this run: the one --engine-build names, else the one kept.
-    string? AskedBuild(string name, PluginChoices? chosen) => askedBuilds.GetValueOrDefault(name) ?? chosen?.Of(name)?.Build;
-
     // A folder of the person's own for an engine: the one --engine names, else the one kept.
     string? OwnEngine(string name, PluginChoices? chosen) => ownEngines.GetValueOrDefault(name) ?? chosen?.Of(name)?.Engine;
 
@@ -497,39 +494,14 @@ async Task<int> WorkerAsync(string? joinLink)
                 bad = null;
                 if (now is null || now.SameAs(seen)) continue;
                 seen = now;
-                var next = Found(now, setup);
+                // The plugins kept whose engines are on the machine, each with its engine; the others stay off, and the person hears why.
+                var next = setup.PlanStart(now, askedBuilds, ownEngines, Log);
                 var running = current();
                 if (next.Count == running.Count && next.Zip(running).All(pair => pair.First.Plugin == pair.Second.Plugin && pair.First.Engine?.Folder.FullName == pair.Second.Engine?.Folder.FullName)) continue;
                 restart(next);
             }
         }
         catch (OperationCanceledException) { }
-    }
-
-    // The plugins kept whose engines are on the machine, each with its engine; the others stay off, and the person hears why.
-    List<Planned> Found(PluginChoices chosen, PeonSetup setup)
-    {
-        var plan = new List<Planned>();
-        foreach (var plugin in TurnedOn(chosen))
-        {
-            var name = PluginNames.Of(plugin);
-            if (!plugin.CanRunOn(setup.Machine)) continue;
-            if (plugin is not IEnginePlugin engine)
-            {
-                plan.Add(new Planned(plugin, null));
-                continue;
-            }
-            if (OwnEngine(name, chosen) is { } own)
-            {
-                if (Directory.Exists(own)) plan.Add(new Planned(plugin, new ReadyEngine(new DirectoryInfo(own), null)));
-                else Log($"{name} stays off: its engine of your own, in {own}, isn't there.");
-                continue;
-            }
-            var choice = setup.ChoiceFor(engine, AskedBuild(name, chosen));
-            if (choice.Build is { } build && EngineStore.Default.Find(name, engine.Release, build) is { } folder) plan.Add(new Planned(plugin, new ReadyEngine(folder, build)));
-            else Log($"{name} stays off: its engine isn't on this machine. Turn it on on the peon's page, or with taiverns worker plugin on {name}, which downloads it.");
-        }
-        return plan;
     }
 
     // The watched peon's arguments: the options, but the plugins and engines, which are those planned.
@@ -891,6 +863,3 @@ int Refuse(string message)
     Console.Error.WriteLine(message);
     return 1;
 }
-
-/// <summary>A plugin the watchdog starts the peon with, and its engine, ready on the machine; none for a plugin without one.</summary>
-internal sealed record Planned(IPlugin Plugin, ReadyEngine? Engine);

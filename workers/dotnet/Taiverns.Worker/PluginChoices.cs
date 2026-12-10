@@ -5,9 +5,9 @@ namespace Taiverns.Worker;
 
 /// <summary>
 /// Where the peon keeps what it keeps on a machine: its key (<c>worker.json</c>), the plugins turned on (<c>plugins.json</c>),
-/// its model cache, and its engines where the folder beside the executable can't be written. That is <c>taiverns</c> in the
-/// user's local application data, or the folder <c>TAIVERNS_HOME</c> names, for a second peon on one machine or a peon tried
-/// apart from the machine's own.
+/// its model cache, and its plugins' engines (<c>engines</c>), for every copy of the worker that shares it. That is
+/// <c>taiverns</c> in the user's local application data, or the folder <c>TAIVERNS_HOME</c> names, for a second peon on one
+/// machine or a peon tried apart from the machine's own.
 /// </summary>
 public static class WorkerHome
 {

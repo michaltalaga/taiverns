@@ -239,13 +239,17 @@ public sealed class PeonSetupTests : IDisposable
 
     private EngineStore Store => new([new DirectoryInfo(Path.Combine(folder.FullName, "engines"))]);
 
-    private PeonSetup Setup(HttpClient http, params IPlugin[] plugins) =>
-        new(plugins, Machine, Store, ChoicesFile, null, new ModelCache(new DirectoryInfo(Path.Combine(folder.FullName, "cache")), 1L << 30), http);
+    private PeonSetup Setup(HttpClient http, params IPlugin[] plugins) => Setup(http, Store, plugins);
 
-    private EngineSetup EngineSetup(HttpClient http, params string[] answers)
+    private PeonSetup Setup(HttpClient http, EngineStore store, params IPlugin[] plugins) =>
+        new(plugins, Machine, store, ChoicesFile, null, new ModelCache(new DirectoryInfo(Path.Combine(folder.FullName, "cache")), 1L << 30), http);
+
+    private EngineSetup EngineSetup(HttpClient http, params string[] answers) => EngineSetup(http, Store, answers);
+
+    private EngineSetup EngineSetup(HttpClient http, EngineStore store, params string[] answers)
     {
         var next = new Queue<string>(answers);
-        return new EngineSetup(Store, http, _ => { }, _ => { })
+        return new EngineSetup(store, http, _ => { }, _ => { })
         {
             Ask = (question, cancellation) =>
             {
@@ -286,6 +290,51 @@ public sealed class PeonSetupTests : IDisposable
         Assert.Equal(new ChosenPlugin(PluginNames.Of(plugin)), setup.Saved()!.Of(PluginNames.Of(plugin)));
         Assert.NotEmpty(server.Requests);
         Assert.Empty(questions);
+    }
+
+    [Fact]
+    public async Task A_plugin_turned_on_from_one_copy_of_the_worker_is_started_by_another_that_shares_its_home()
+    {
+        if (Platform.Current is not { } platform || !served.Release.For(platform).Any()) return;
+        var server = FakeServer.Files(served.Files);
+        using var http = new HttpClient(server);
+        var plugin = new MyEnginePlugin(served.Release);
+        var name = PluginNames.Of(plugin);
+        var home = new DirectoryInfo(Path.Combine(folder.FullName, "home"));
+        var oneStore = EngineStore.Of(home, new DirectoryInfo(Path.Combine(folder.FullName, "one")));
+        var anotherStore = EngineStore.Of(home, new DirectoryInfo(Path.Combine(folder.FullName, "another")));
+        var one = Setup(http, oneStore, plugin);
+        var another = Setup(http, anotherStore, plugin);
+        Assert.True(await one.TurnOnAsync(name, null, null, EngineSetup(http, oneStore), approved: true, CancellationToken.None));
+        var downloads = server.Requests.Count;
+        var stayOff = new List<string>();
+
+        var plan = another.PlanStart(another.Saved()!, new Dictionary<string, string>(), new Dictionary<string, string>(), stayOff.Add);
+        // Asked for a download, the other copy hears no, and its peon would start without the plugin.
+        var started = await EngineSetup(http, anotherStore, "n").ReadyAsync(name, served.Release, another.ChoiceFor(plugin, null), CancellationToken.None);
+
+        var planned = Assert.Single(plan);
+        Assert.Same(plugin, planned.Plugin);
+        Assert.Empty(stayOff);
+        Assert.Equal(planned.Engine?.Folder.FullName, started?.Folder.FullName);
+        Assert.True(another.Engines(another.Saved()!)[name].Ready);
+        Assert.Equal(downloads, server.Requests.Count);
+        Assert.Empty(questions);
+    }
+
+    [Fact]
+    public void A_plugin_kept_whose_engine_isnt_on_the_machine_stays_off_and_says_why()
+    {
+        if (Platform.Current is not { } platform || !served.Release.For(platform).Any()) return;
+        using var http = new HttpClient(FakeServer.Files(served.Files));
+        var test = new TestPlugin();
+        var setup = Setup(http, test, new MyEnginePlugin(served.Release));
+        var stayOff = new List<string>();
+
+        var plan = setup.PlanStart(PluginChoices.None.With(new ChosenPlugin("my-engine")).With(new ChosenPlugin("test")), new Dictionary<string, string>(), new Dictionary<string, string>(), stayOff.Add);
+
+        Assert.Same(test, Assert.Single(plan).Plugin);
+        Assert.Single(stayOff);
     }
 
     [Fact]

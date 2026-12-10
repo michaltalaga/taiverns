@@ -10,6 +10,9 @@ public sealed class SetupException(string message, SetupProblem problem) : Excep
     public SetupProblem Problem { get; } = problem;
 }
 
+/// <summary>A plugin the watchdog starts the peon with, and its engine, ready on the machine; none for a plugin without one.</summary>
+public sealed record Planned(IPlugin Plugin, ReadyEngine? Engine);
+
 public enum SetupProblem
 {
     /// <summary>No plugin, tAIvern or model by that name.</summary>
@@ -67,6 +70,38 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         if (choice.Build is { } best && store.Find(name, plugin.Release, best) is null && choice.Others.FirstOrDefault(other => store.Find(name, plugin.Release, other) is not null) is { } here)
             return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, here.Name) with { Why = "as it is on this machine already" };
         return choice;
+    }
+
+    /// <summary>
+    /// The plugins kept that can run here and whose engines are on the machine, each with its engine, in the order kept: those
+    /// the watchdog starts the peon with, as they change, whichever copy of the worker changed them. An engine is the build
+    /// <see cref="ChoiceFor"/> picks, found in the engines' folders, or a build of the person's own. <paramref name="builds"/>
+    /// and <paramref name="ownEngines"/>, by plugin, are those the command line gives, which come before those kept.
+    /// <paramref name="log"/> hears why each other plugin kept stays off.
+    /// </summary>
+    public List<Planned> PlanStart(PluginChoices chosen, IReadOnlyDictionary<string, string> builds, IReadOnlyDictionary<string, string> ownEngines, Action<string> log)
+    {
+        var plan = new List<Planned>();
+        foreach (var plugin in chosen.On.Select(kept => Plugin(kept.Name)).OfType<IPlugin>())
+        {
+            var name = PluginNames.Of(plugin);
+            if (!plugin.CanRunOn(machine)) continue;
+            if (plugin is not IEnginePlugin engine)
+            {
+                plan.Add(new Planned(plugin, null));
+                continue;
+            }
+            if ((ownEngines.GetValueOrDefault(name) ?? chosen.Of(name)?.Engine) is { } own)
+            {
+                if (Directory.Exists(own)) plan.Add(new Planned(plugin, new ReadyEngine(new DirectoryInfo(own), null)));
+                else log($"{name} stays off: its engine of your own, in {own}, isn't there.");
+                continue;
+            }
+            var choice = ChoiceFor(engine, builds.GetValueOrDefault(name) ?? chosen.Of(name)?.Build);
+            if (choice.Build is { } build && store.Find(name, engine.Release, build) is { } folder) plan.Add(new Planned(plugin, new ReadyEngine(folder, build)));
+            else log($"{name} stays off: its engine isn't on this machine. Turn it on on the peon's page, or with taiverns worker plugin on {name}, which downloads it.");
+        }
+        return plan;
     }
 
     /// <summary>Each engine plugin's engine on this machine, with the build chosen for it.</summary>

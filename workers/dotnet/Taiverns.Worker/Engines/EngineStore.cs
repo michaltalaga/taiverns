@@ -19,22 +19,26 @@ public enum EnginePhase
 }
 
 /// <summary>
-/// Where engine builds are kept: in a folder <c>engines</c> beside the worker's executable, where the maintainer wants them,
-/// or in the user's local application data where that folder can't be written (an executable in a folder of the system's).
-/// Each build is unpacked into a folder of its own, <c>engines/&lt;plugin&gt;/&lt;release&gt;-&lt;build&gt;</c>, which holds a
-/// record of what is in it once it is complete; only then is it found. Archives are downloaded into
-/// <c>engines/&lt;plugin&gt;/.downloads</c> by their sha256, resumed where they broke off, checked against their hash, and
-/// deleted once unpacked. Installing a release takes the plugin's other releases away: this worker never loads them again.
+/// Where engine builds are kept: in a folder <c>engines</c> in the peon's home, so that every copy of the worker that shares
+/// the home finds them, as it finds the plugins turned on (CONTEXT.md, decision 41). An engine beside the worker's executable,
+/// in a folder <c>engines</c> there, is found too. Each build is unpacked into a folder of its own,
+/// <c>engines/&lt;plugin&gt;/&lt;release&gt;-&lt;build&gt;</c>, which holds a record of what is in it once it is complete;
+/// only then is it found. Archives are downloaded into <c>engines/&lt;plugin&gt;/.downloads</c> by their sha256, resumed where
+/// they broke off, checked against their hash, and deleted once unpacked. Installing a release leaves the plugin's other
+/// releases where they are: another copy of the worker, of another version, may still load them.
 /// </summary>
 public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
 {
     /// <summary>The record of a complete build, in its folder.</summary>
     public const string Record = "taiverns-engine.json";
 
-    private const string Downloads = ".downloads", Unpacking = ".unpacking";
+    private const string Folder = "engines", Downloads = ".downloads", Unpacking = ".unpacking";
 
-    /// <summary>Beside the executable first, then in the peon's home (<see cref="WorkerHome"/>).</summary>
-    public static EngineStore Default { get; } = new([new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "engines")), new DirectoryInfo(Path.Combine(WorkerHome.Folder.FullName, "engines"))]);
+    /// <summary>The engines of a peon whose home is <paramref name="home"/>, run from an executable in <paramref name="executable"/>: those in its home first, where they are downloaded, then those beside the executable.</summary>
+    public static EngineStore Of(DirectoryInfo home, DirectoryInfo executable) => new([new DirectoryInfo(Path.Combine(home.FullName, Folder)), new DirectoryInfo(Path.Combine(executable.FullName, Folder))]);
+
+    /// <summary>This peon's: in its home (<see cref="WorkerHome"/>), and beside this executable.</summary>
+    public static EngineStore Default { get; } = Of(WorkerHome.Folder, new DirectoryInfo(AppContext.BaseDirectory));
 
     public IReadOnlyList<DirectoryInfo> Roots { get; } = roots;
 
@@ -90,7 +94,7 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         if (folder.Exists) folder.Delete(recursive: true);
         unpacked.MoveTo(folder.FullName);
         foreach (var file in files) file.Delete();
-        RemoveOtherReleases(home, release);
+        RemoveLeftovers(home);
         return new DirectoryInfo(folder.FullName);
     }
 
@@ -144,13 +148,11 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         return request;
     }
 
-    /// <summary>Takes away the folders of the plugin's other releases, and what was left of unpacking them.</summary>
-    private static void RemoveOtherReleases(DirectoryInfo home, EngineRelease release)
+    /// <summary>Takes away what is left of unpacking that broke off: while the lock is held, nothing else is unpacked there.</summary>
+    private static void RemoveLeftovers(DirectoryInfo home)
     {
-        foreach (var folder in home.EnumerateDirectories())
+        foreach (var folder in home.EnumerateDirectories($"*{Unpacking}"))
         {
-            var leftOver = folder.Name.EndsWith(Unpacking, StringComparison.Ordinal);
-            if (!leftOver && (folder.Name == Downloads || ReadRecord(folder) is not { } record || record.Release == release.Tag)) continue;
             try { folder.Delete(recursive: true); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
