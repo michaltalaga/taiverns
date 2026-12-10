@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
-using Taiverns.Worker.Plugins.StableDiffusionCpp;
+using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.TrellisCpp;
 
 namespace Taiverns.Worker.Tests;

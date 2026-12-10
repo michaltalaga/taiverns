@@ -19,8 +19,39 @@ public sealed record Platform(EngineOs Os, Architecture Architecture)
     public override string ToString() => $"{Os switch { EngineOs.MacOS => "macOS", var os => os.ToString() }} on {Architecture.ToString().ToLowerInvariant()}";
 }
 
-/// <summary>One file of a build, as published: where it is, its sha256 and its size.</summary>
-public sealed record EngineArchive(Uri Url, string Sha256, long Size);
+/// <summary>
+/// One file of a build, as published: where it is, its sha256 and its size. It is a zip (a NuGet package is one too) or a
+/// tar compressed with gzip. <see cref="Take"/> says which of its files the build needs; null takes the whole archive as it is.
+/// </summary>
+public sealed record EngineArchive(Uri Url, string Sha256, long Size, IReadOnlyList<EngineFiles>? Take = null);
+
+/// <summary>
+/// Some files of an archive, which a build needs from it: those whose path in the archive matches <see cref="Pattern"/>, each
+/// put into <see cref="Into"/>, a folder of the build's ("" for the build's own), under its own name. In a pattern, * stands
+/// for any run of characters but /, and the case is ignored: <c>runtimes/win-x64/native/*.dll</c>, or <c>*/bin/*.dll</c>
+/// for the libraries in an archive's one top folder. A build made of several archives, as one with NVIDIA's libraries beside
+/// the engine, takes the libraries of each into one folder, where they find each other, and their licences beside them.
+/// </summary>
+public sealed record EngineFiles(string Pattern, string Into = "")
+{
+    /// <summary>Whether the file at <paramref name="path"/> in an archive (with / between its folders) is one of these.</summary>
+    public bool Matches(string path) => Matches(Pattern.AsSpan(), path.AsSpan());
+
+    private static bool Matches(ReadOnlySpan<char> pattern, ReadOnlySpan<char> path)
+    {
+        if (pattern.IsEmpty) return path.IsEmpty;
+        if (pattern[0] == '*')
+        {
+            for (var skip = 0; skip <= path.Length; skip++)
+            {
+                if (Matches(pattern[1..], path[skip..])) return true;
+                if (skip < path.Length && path[skip] == '/') return false;
+            }
+            return false;
+        }
+        return !path.IsEmpty && char.ToLowerInvariant(pattern[0]) == char.ToLowerInvariant(path[0]) && Matches(pattern[1..], path[1..]);
+    }
+}
 
 /// <summary>
 /// One build of an engine's release: its name, as <c>--engine-build</c> takes it and its folder is named; a few words for
@@ -42,8 +73,10 @@ public sealed record EngineBuild(string Name, string Label, Platform Platform, E
 /// <summary>
 /// The release of an engine a plugin was written for, with each build it may use (CONTEXT.md, decision 41): the engine's
 /// name, the release's tag, the commit it was built from (which a loaded library reports), and its builds.
+/// <see cref="CpuOffered"/>: its CPU build is offered beside a bigger one for the GPU, for an engine whose work the CPU does
+/// well enough, so that a person can choose its small download over the GPU's.
 /// </summary>
-public sealed record EngineRelease(string Engine, string Tag, string Commit, IReadOnlyList<EngineBuild> Builds)
+public sealed record EngineRelease(string Engine, string Tag, string Commit, IReadOnlyList<EngineBuild> Builds, bool CpuOffered = false)
 {
     public IEnumerable<EngineBuild> For(Platform platform) => Builds.Where(build => build.Platform == platform);
 }
@@ -69,7 +102,7 @@ public static class EngineChooser
         if (asked is not null)
         {
             var named = builds.FirstOrDefault(build => build.Name == asked) ?? throw new EngineException(builds.Count == 0 ? $"{release.Engine} {release.Tag} has no build for {platform?.ToString() ?? "this system"}." : $"{release.Engine} {release.Tag} has no build {asked} for {platform}: it has {string.Join(", ", builds.Select(build => build.Name))}.");
-            return new(named, "as --engine-build asked", Others(named, builds, gpus));
+            return new(named, "as --engine-build asked", Others(release, named, builds, gpus));
         }
         if (builds.Count == 0) return new(null, $"{release.Engine} publishes no build for {platform?.ToString() ?? "this system"}: give one of your own with --engine", []);
 
@@ -85,10 +118,10 @@ public static class EngineChooser
             (_, _, _, _, _, { } cpu) => (cpu, gpus.Count == 0 ? "since no GPU was found: it works, but slowly" : "since no build for this machine's GPU was found: it works, but slowly"),
             _ => ((EngineBuild?)null, $"{release.Engine} publishes no build for this machine's GPU: give one of your own with --engine"),
         };
-        return new(chosen, why, chosen is null ? [] : Others(chosen, builds, gpus));
+        return new(chosen, why, chosen is null ? [] : Others(release, chosen, builds, gpus));
     }
 
-    /// <summary>The builds smaller than the one chosen that would run on one of the machine's GPUs too.</summary>
-    private static List<EngineBuild> Others(EngineBuild chosen, IReadOnlyList<EngineBuild> builds, IReadOnlyList<Gpu> gpus) =>
-        builds.Where(build => build != chosen && build.Size < chosen.Size && gpus.Any(build.RunsOn)).OrderBy(build => build.Size).ToList();
+    /// <summary>The builds smaller than the one chosen that would run on one of the machine's GPUs too, and the CPU's where the release offers it.</summary>
+    private static List<EngineBuild> Others(EngineRelease release, EngineBuild chosen, IReadOnlyList<EngineBuild> builds, IReadOnlyList<Gpu> gpus) =>
+        builds.Where(build => build != chosen && build.Size < chosen.Size && (gpus.Any(build.RunsOn) || release.CpuOffered && build.Backend == EngineBackend.Cpu)).OrderBy(build => build.Size).ToList();
 }

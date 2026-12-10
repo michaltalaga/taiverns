@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 using Taiverns.Client;
 
@@ -85,7 +84,7 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         var unpacked = new DirectoryInfo(folder.FullName + Unpacking);
         if (unpacked.Exists) unpacked.Delete(recursive: true);
         unpacked.Create();
-        foreach (var file in files) await Task.Run(() => ZipFile.ExtractToDirectory(file.FullName, unpacked.FullName, overwriteFiles: true), cancellation);
+        foreach (var (archive, file) in build.Archives.Zip(files)) await Task.Run(() => EngineArchives.Unpack(file, archive.Take, unpacked), cancellation);
         await File.WriteAllTextAsync(Path.Combine(unpacked.FullName, Record), JsonSerializer.Serialize(new BuildRecord(release.Tag, build.Name, build.Archives.Select(archive => archive.Sha256).ToList()), Wire.Json), cancellation);
         if (folder.Exists) folder.Delete(recursive: true);
         unpacked.MoveTo(folder.FullName);

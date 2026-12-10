@@ -3,14 +3,13 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Worker.Engines;
-using Taiverns.Worker.Plugins.StableDiffusionCpp;
 
 namespace Taiverns.Worker.Plugins.TrellisCpp;
 
 /// <summary>
 /// trellis.cpp, a port of TRELLIS.2 to ggml, making a textured mesh of one picture (DESIGN.md, "The first plugins").
 /// Unlike stable-diffusion-cpp, it runs beside the peon, not in its process: trellis.cpp has no library to call, but a server
-/// of its own, trellis-server, which the plugin starts on this machine's loopback, tied to the peon (CONTEXT.md, decision 52).
+/// of its own, trellis-server, which the plugin starts on this machine's loopback, tied to the peon (CONTEXT.md, decision 53).
 /// <list type="bullet">
 /// <item><c>mesh.generate</c> takes one picture, the subject cut out with transparency, and hands back a GLB: the mesh with
 /// its UVs and PBR textures in WebP. Its input is <see cref="MeshRequest"/>; its output, the mesh's triangles and vertices

@@ -4,7 +4,7 @@ namespace Taiverns.Worker.Plugins.TrellisCpp;
 
 /// <summary>
 /// The folder trellis-server reads a model from, each file under its role's name ("ss_flow.gguf"), and a folder beside it
-/// for the server's own files (CONTEXT.md, decision 52). The cache names files by their sha256, so the folder holds a link to
+/// for the server's own files (CONTEXT.md, decision 53). The cache names files by their sha256, so the folder holds a link to
 /// each of the model's: a hard link where the file is on the folder's drive, as the cache's are, without copying gigabytes;
 /// else a symbolic link, which Windows lets a person make only with Developer Mode on. A model whose files are already named
 /// so, alone in one folder, as the machine's own files may be, is read from there. Made at load, and deleted at unload: a

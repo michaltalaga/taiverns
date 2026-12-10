@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace Taiverns.Worker;
 
 /// <summary>
-/// The programs a plugin starts beside the peon, such as an engine's own server (CONTEXT.md, decision 52). On Windows each is
+/// The programs a plugin starts beside the peon, such as an engine's own server (CONTEXT.md, decision 53). On Windows each is
 /// put in a job object of the peon's that ends them when the peon ends, however it ends: one left behind would hold the GPU
 /// and its memory, and the peon started again would find them taken. Each one's output and errors are handed on line by line.
 /// </summary>

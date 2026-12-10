@@ -46,7 +46,7 @@ internal sealed class MeshServerException(string message, IReadOnlyList<string> 
 }
 
 /// <summary>
-/// trellis.cpp's own server, trellis-server, run beside the peon (CONTEXT.md, decision 52): on a free port of this machine
+/// trellis.cpp's own server, trellis-server, run beside the peon (CONTEXT.md, decision 53): on a free port of this machine
 /// only, with --require-gpu, so that a GPU that can't be used fails the job rather than leaving it to the CPU for hours. It
 /// reads the model's files from a folder at every mesh, so it holds no GPU memory between jobs, and starts in a second.
 /// One mesh is a POST /generate: the picture, the seed, the resolution and, when asked, the server's own removal of the

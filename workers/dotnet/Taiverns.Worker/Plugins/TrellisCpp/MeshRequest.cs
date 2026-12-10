@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using StbImageSharp;
-using Taiverns.Worker.Plugins.StableDiffusionCpp;
 
 namespace Taiverns.Worker.Plugins.TrellisCpp;
 
