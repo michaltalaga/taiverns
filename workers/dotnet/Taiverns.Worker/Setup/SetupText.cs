@@ -18,11 +18,11 @@ public static class SetupText
             if (plugin.Engine is { } engine) yield return $"    {Engine(engine)}";
         }
         if (!view.Chosen) yield return "Nobody has chosen the plugins yet: the next start of taiverns worker asks.";
-        var off = view.Pools.SelectMany(pool => pool.Needs.Where(need => need.Lack == Lack.PluginOff).Select(need => (pool.Pool, Need: need))).ToList();
+        var off = view.Pools.SelectMany(pool => pool.Needs.Where(need => need.Lack == Lack.PluginOff).Select(need => (Pool: pool, Need: need))).ToList();
         if (off.Count > 0)
         {
             yield return "Waiting quests that a plugin turned on would take:";
-            foreach (var (pool, need) in off) yield return $"  {pool}: {Need(pool, need)}";
+            foreach (var (pool, need) in off) yield return $"  {Label(pool)}: {Need(pool.Pool, need, view.DownloadsModels, view.Machine)}";
         }
         yield return "Turn one on with taiverns worker plugin on <name>, or off with taiverns worker plugin off <name>.";
     }
@@ -35,48 +35,82 @@ public static class SetupText
         {
             if (pool.Error is { } error && pool.Models.Count == 0)
             {
-                yield return $"{pool.Pool}: the server didn't answer: {error}";
+                yield return $"{Label(pool)}: the server didn't answer: {error}";
                 continue;
             }
-            yield return $"{pool.Pool}: {Count(pool.Waiting, "quest")} waiting.";
+            yield return $"{Label(pool)}: {Count(pool.Waiting, "quest")} waiting.";
             if (pool.Error is { } queueError) yield return $"  The server didn't show its waiting quests: {queueError}";
             if (pool.Needs.Count > 0)
             {
                 yield return "  What they need:";
-                foreach (var need in pool.Needs) yield return $"    {Need(pool.Pool, need, view.DownloadsModels)}";
+                foreach (var need in pool.Needs) yield return $"    {Need(pool.Pool, need, view.DownloadsModels, view.Machine)}";
             }
             if (pool.Models.Count == 0) yield return "  It has no models.";
             else
             {
                 yield return "  Its models:";
-                foreach (var model in pool.Models) yield return $"    {Model(pool.Pool, model)}";
+                foreach (var model in pool.Models) yield return $"    {Model(pool.Pool, model, view.Machine)}";
             }
         }
     }
 
     /// <summary>
-    /// A need, in words: how many quests, what they ask for, and what this peon lacks to take them. <paramref name="downloads"/>:
-    /// whether the peon downloads a quest's model by itself, as with --yes.
+    /// A need, in words: how many quests, what they ask for, what this peon lacks to take them, and whether they wait for
+    /// their quest giver too. <paramref name="downloads"/>: whether the peon downloads a quest's model by itself, as with
+    /// --yes. <paramref name="machine"/>: where known, what it has of what they require, where it falls short.
     /// </summary>
-    public static string Need(string pool, NeedView need, bool downloads = false)
+    public static string Need(string pool, NeedView need, bool downloads = false, Machine? machine = null)
     {
         var what = $"{Count(need.Quests, "quest")} of {need.Kind}{(need.Model is { } model ? $" with {model}" : "")}{Requires(need.Requirements)}";
+        var (them, they) = need.Quests == 1 ? ("it", "it") : ("them", "they");
         var lack = need.Lack switch
         {
             Lack.PluginOff => $"turn on {need.Plugin}",
             Lack.ModelNotCached => downloads ? $"{need.Model?.Name} isn't all in the cache: {Words.Bytes(Left(need))} to fetch, which the peon does as it takes one, or ahead with taiverns worker model fetch {need.Model} --pool {pool}"
-                : $"{need.Model?.Name} isn't all in the cache, and the peon takes them once it is: {Words.Bytes(Left(need))} to fetch, with taiverns worker model fetch {need.Model} --pool {pool}, or on the peon's page",
+                : $"{need.Model?.Name} isn't all in the cache, and the peon takes {them} once it is: {Words.Bytes(Left(need))} to fetch, with taiverns worker model fetch {need.Model} --pool {pool}, or on the peon's page",
             Lack.PluginTooOld => $"it needs {need.Plugin} {need.PluginVersion} or newer: a newer taiverns worker has it",
             Lack.NoPlugin => need.Plugin is null ? $"no plugin built in runs {need.Kind}" : $"{need.Plugin} isn't built in, or doesn't run {need.Kind}",
             Lack.CantRunHere => $"{need.Plugin} can't run on this machine",
-            Lack.Requirements => "this machine doesn't meet its requirements",
-            Lack.ClientAway => "it waits for its quest giver to come back",
-            _ => "nothing: it waits its turn",
+            Lack.Requirements => machine is null ? $"this machine doesn't meet what {they} require{(need.Quests == 1 ? "s" : "")}" : $"this machine falls short: {Unmet(machine, need.Requirements)}",
+            Lack.ClientAway => $"{they} wait{(need.Quests == 1 ? "s" : "")} for {GiverOf(need.Quests)} to come back online and hand over the files",
+            _ => $"nothing: {they} wait{(need.Quests == 1 ? "s" : "")} {(need.Quests == 1 ? "its" : "their")} turn",
         };
-        return $"{what}: {lack}.";
+        return $"{what}: {lack}{AlsoAway(need)}.";
     }
 
-    public static string Model(string pool, ModelView model)
+    /// <summary>For a need that lacks more than its quest giver, which of its quests wait for their quest giver too; else nothing.</summary>
+    private static string AlsoAway(NeedView need)
+    {
+        if (need.Away == 0 || need.Lack == Lack.ClientAway) return "";
+        var who = need.Away == need.Quests ? (need.Quests == 1 ? "it" : "they") : $"{need.Away} of them";
+        return $"; {who} also wait{(need.Away == 1 ? "s" : "")} for {GiverOf(need.Away)} to come back online and hand over the files";
+    }
+
+    private static string GiverOf(int quests) => quests == 1 ? "its quest giver" : "their quest givers";
+
+    /// <summary>
+    /// What the machine has of what <paramref name="requirements"/> ask, where it falls short, as the server matches them, by
+    /// the machine's totals: its RAM, and its GPUs that run what they ask, if they name it.
+    /// </summary>
+    public static string Unmet(Machine machine, Requirements requirements)
+    {
+        var parts = new List<string>();
+        if (requirements.RamGb is { } ram && machine.RamTotalGb < ram) parts.Add(string.Create(CultureInfo.InvariantCulture, $"it has {machine.RamTotalGb:0.#} GB of RAM"));
+        if (requirements.Gpu is not null || requirements.VramGb is not null)
+        {
+            var fitting = machine.Gpus.Where(gpu => requirements.Gpu is not { } backends || gpu.Backends.Any(backends.Contains)).ToList();
+            if (machine.Gpus.Count == 0) parts.Add("it has no GPU");
+            else if (fitting.Count == 0) parts.Add($"its GPUs run {string.Join(", ", machine.Gpus.SelectMany(gpu => gpu.Backends).Distinct())}");
+            else if (requirements.VramGb is { } vram && fitting.MaxBy(gpu => gpu.VramTotalGb) is { } biggest && biggest.VramTotalGb < vram)
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"its biggest {(requirements.Gpu is { } named ? $"{string.Join(" or ", named)} " : "")}GPU, {biggest.Name}, has {biggest.VramTotalGb:0.#} GB of VRAM"));
+        }
+        return string.Join(", and ", parts);
+    }
+
+    /// <summary>A tAIvern for people to read: its name, with its id, which the command line takes; its id alone where its name isn't known.</summary>
+    public static string Label(PoolView pool) => pool.Name is { } name ? $"{name} ({pool.Pool})" : pool.Pool;
+
+    public static string Model(string pool, ModelView model, Machine? machine = null)
     {
         var cached = model.Here ? "in the cache" : model.InCache > 0 ? $"{Words.Bytes(model.InCache)} of it in the cache" : "not in the cache";
         var lack = model.Lack switch
@@ -86,7 +120,7 @@ public static class SetupText
             Lack.PluginTooOld => $"; it needs {model.Plugin} {model.PluginVersion} or newer",
             Lack.NoPlugin => $"; {model.Plugin} isn't built in",
             Lack.CantRunHere => $"; {model.Plugin} can't run on this machine",
-            Lack.Requirements => "; this machine doesn't meet its requirements",
+            Lack.Requirements => machine is null || model.Requirements is null ? "; this machine doesn't meet what it requires" : $"; this machine doesn't meet what it requires{Requires(model.Requirements)}: {Unmet(machine, model.Requirements)}",
             _ => "",
         };
         return $"{model.Name}@{model.Version}, on {model.Plugin}, for {string.Join(", ", model.Kinds)}: {Words.Bytes(model.Size)}, {cached}{(model.Waiting > 0 ? $", {Count(model.Waiting, "quest")} waiting" : "")}{lack}.";
@@ -113,7 +147,7 @@ public static class SetupText
         if (wanted.Count > 0)
         {
             yield return "Quests waiting in your tAIverns need:";
-            foreach (var (pool, need) in wanted) yield return $"  {need.Plugin}, for {Count(need.Quests, "quest")} of {need.Kind}{(need.Model is { } model ? $" with {model}" : "")}{Requires(need.Requirements)}, in {pool}";
+            foreach (var (pool, need) in wanted) yield return $"  {need.Plugin}, for {Count(need.Quests, "quest")} of {need.Kind}{(need.Model is { } model ? $" with {model}" : "")}{Requires(need.Requirements)}, in {Label(pool)}";
         }
         else if (view is { Pools.Count: > 0 })
             yield return view.Pools.All(pool => pool.Error is not null) ? "The server didn't say what the quests waiting in your tAIverns need."
@@ -128,30 +162,46 @@ public static class SetupText
 
     /// <summary>
     /// The models of waiting quests that one of <paramref name="plugins"/> runs, and whose files aren't all in the cache: one
-    /// for each model version of each tAIvern, with how much of it is left to download and how many quests wait for it.
+    /// for each model version of each tAIvern, with how much of it is left to download, how many quests wait for it, and how
+    /// many of those wait for their quest giver too.
     /// </summary>
     public static List<ModelToFetch> ModelsToFetch(SetupView? view, IReadOnlyCollection<string> plugins) =>
         view is null ? [] : view.Pools.SelectMany(pool => pool.Needs
             .Where(need => need is { Lack: Lack.ModelNotCached, Model: not null, Plugin: { } plugin } && plugins.Contains(plugin))
             .GroupBy(need => need.Model!)
-            .Select(same => new ModelToFetch(pool.Pool, same.Key, Left(same.First()), same.Sum(need => need.Quests)))).ToList();
+            .Select(same => new ModelToFetch(pool.Pool, same.Key, Left(same.First()), same.Sum(need => need.Quests), same.Sum(need => need.Away)))).ToList();
 
-    /// <summary>What a start says of the models waiting quests need that aren't in the cache, which this peon takes once they are.</summary>
-    public static IEnumerable<string> ModelsWanted(IReadOnlyList<ModelToFetch> models)
+    /// <summary>
+    /// What a start says of the quests waiting in the peon's tAIverns: for each tAIvern, how many, and what they need that
+    /// this peon lacks, as <c>taiverns worker models</c> says it; or that none waits.
+    /// </summary>
+    public static IEnumerable<string> Waiting(SetupView view)
     {
-        yield return "Quests waiting in your tAIverns need models that aren't in the cache. This peon takes them once their model is here, and downloads a model only when you say so:";
-        foreach (var model in models) yield return $"  {model.Model}, {Words.Bytes(model.Left)} to download, for {Count(model.Quests, "quest")}, in {model.Pool}";
+        if (view.Pools.Count == 0) yield break;
+        foreach (var pool in view.Pools)
+        {
+            if (pool.Error is { } error)
+            {
+                yield return $"{Label(pool)}: the server didn't show its waiting quests: {error}";
+                continue;
+            }
+            if (pool.Waiting == 0) continue;
+            yield return $"{Label(pool)}: {Count(pool.Waiting, "quest")} waiting.";
+            foreach (var need in pool.Needs) yield return $"  {Need(pool.Pool, need, view.DownloadsModels, view.Machine)}";
+        }
+        if (view.Pools.All(pool => pool.Error is null && pool.Waiting == 0)) yield return $"No quests are waiting in {string.Join(", ", view.Pools.Select(Label))} now: the peon takes the next as it comes.";
     }
 
-    /// <summary>The question that fetches a model ahead: how many waiting quests need it. The yes says its size.</summary>
-    public static string FetchQuestion(ModelToFetch model) => $"Fetch {model.Model} now? {Count(model.Quests, "waiting quest")} {(model.Quests == 1 ? "needs" : "need")} it.";
+    /// <summary>The question that fetches a model ahead: how many waiting quests need it, and whether they wait for their quest giver too. The yes says its size.</summary>
+    public static string FetchQuestion(ModelToFetch model) =>
+        $"Fetch {model.Model} now? {Count(model.Quests, "waiting quest")} {(model.Quests == 1 ? "needs" : "need")} it{(model.Away == model.Quests ? $", once {GiverOf(model.Quests)} {(model.Quests == 1 ? "is" : "are")} back online" : "")}.";
 
     /// <summary>How much of a need's model is left to download.</summary>
     private static long Left(NeedView need) => Math.Max(0, (need.ModelSize ?? 0) - (need.ModelInCache ?? 0));
 
     /// <summary>The needs of waiting quests that one of <paramref name="plugins"/> would meet once on, each with its tAIvern.</summary>
-    public static List<(string Pool, NeedView Need)> Wanted(SetupView? view, IReadOnlyList<PluginView> plugins) =>
-        view is null ? [] : view.Pools.SelectMany(pool => pool.Needs.Where(need => need.Lack == Lack.PluginOff && plugins.Any(plugin => plugin.Name == need.Plugin)).Select(need => (pool.Pool, need))).ToList();
+    public static List<(PoolView Pool, NeedView Need)> Wanted(SetupView? view, IReadOnlyList<PluginView> plugins) =>
+        view is null ? [] : view.Pools.SelectMany(pool => pool.Needs.Where(need => need.Lack == Lack.PluginOff && plugins.Any(plugin => plugin.Name == need.Plugin)).Select(need => (pool, need))).ToList();
 
     /// <summary>The question that installs a plugin: what it runs, and how many waiting quests need it.</summary>
     public static string InstallQuestion(PluginView plugin, SetupView? view)
@@ -195,5 +245,5 @@ public static class SetupText
 /// <summary>A yes that installs a plugin: the build of its engine it downloads, or null where it downloads none.</summary>
 public sealed record Install(string? Build, MenuOption Option);
 
-/// <summary>A model that waiting quests need, not all in the cache: its tAIvern, how much of it is left to download, and how many quests wait for it.</summary>
-public sealed record ModelToFetch(string Pool, ModelRef Model, long Left, int Quests);
+/// <summary>A model that waiting quests need, not all in the cache: its tAIvern, how much of it is left to download, how many quests wait for it, and how many of those wait for their quest giver too.</summary>
+public sealed record ModelToFetch(string Pool, ModelRef Model, long Left, int Quests, int Away = 0);

@@ -2,9 +2,9 @@
 <!--
     The peon's page (DESIGN.md, "The peon's page"): what this machine's peon is doing, served by its watchdog on localhost.
     One file, no build: the worker embeds it. It listens to /events and draws the board; the theme's words are for here.
-    Its Setup tab reads /setup: the plugins, their engines, the tAIverns' models and what their waiting quests need. What it
-    changes is the peon's setup alone: a plugin on or off, an engine's download, a model fetched ahead, each sent with the token
-    it is served with, and each download's size on the button that starts it.
+    Its Quests and Setup tabs read /setup: the quests waiting in its tAIverns and what each needs, the plugins, their engines,
+    and the tAIverns' models. What it changes is the peon's setup alone: a plugin on or off, an engine's download, a model
+    fetched ahead, each sent with the token it is served with, and each download's size on the button that starts it.
 -->
 <html lang="en">
 <head>
@@ -73,6 +73,7 @@ body {
 h1, h2, h3 { line-height: 1.2; margin: 0; }
 h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 12px; }
 code, .mono { font-family: var(--mono); font-size: 13px; }
+.path { overflow-wrap: anywhere; }
 .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
 
 header.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -99,7 +100,7 @@ header.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; mar
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
 .card { grid-column: span 4; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
 .card.wide { grid-column: span 8; }
-.card.full { grid-column: 1 / -1; }
+.card.full, .grid > .full { grid-column: 1 / -1; }
 @media (max-width: 900px) { .card, .card.wide { grid-column: span 6; } }
 @media (max-width: 640px) { .card, .card.wide { grid-column: 1 / -1; } }
 
@@ -165,6 +166,9 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
 .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 8px 14px; }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .tabs .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--waiting); margin-left: 6px; vertical-align: middle; }
+.tabs .count { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 6px; border-radius: 9px; font-size: 12px; line-height: 18px; text-align: center; background: var(--surface-2); color: var(--muted); }
+.tabs .count.needs { background: var(--waiting); color: var(--surface); }
+.quest-group + .quest-group { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 .lead { border-color: var(--waiting); }
 .lead .big { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
 .lead p { margin: 0; }
@@ -188,10 +192,12 @@ td.actions-cell button { font-size: 13px; padding: 5px 10px; }
     <div id="lost" class="banner" role="alert">Lost touch with the peon's watchdog. Trying again…</div>
     <nav class="tabs" role="tablist" aria-label="What the page shows">
         <button type="button" role="tab" data-tab="now" aria-selected="true" aria-controls="board">Now</button>
+        <button type="button" role="tab" data-tab="quests" aria-selected="false" aria-controls="quests">Quests<span id="quests-count" class="count" hidden></span></button>
         <button type="button" role="tab" data-tab="setup" aria-selected="false" aria-controls="setup">Setup<span id="setup-dot" class="dot" hidden></span></button>
     </nav>
     <section id="engines" class="grid" aria-live="polite"></section>
     <main id="board" class="grid" role="tabpanel"></main>
+    <section id="quests" class="grid" role="tabpanel" hidden aria-live="polite"></section>
     <section id="setup" class="grid" role="tabpanel" hidden aria-live="polite"></section>
     <section class="card full" style="margin-top:16px">
         <div class="log-head">
@@ -348,7 +354,11 @@ function headline(state) {
     }
     if (worker === null) return { label: "Starting", tone: "quiet" };
     if (worker.job !== null) return { label: "On a quest", tone: "active" };
-    if (worker.pools.some((pool) => pool.state === "connected")) return { label: "Waiting for a quest", tone: "good" };
+    if (worker.pools.some((pool) => pool.state === "connected")) {
+        const here = waitingCounts().here;
+        if (here > 0) return { label: here === 1 ? "A quest needs something here" : `${here} quests need something here`, tone: "waiting" };
+        return { label: "Waiting for a quest", tone: "good" };
+    }
     return { label: "Connecting", tone: "waiting" };
 }
 
@@ -356,10 +366,24 @@ function questCard(state) {
     const worker = state.worker;
     const job = worker?.job ?? null;
     if (job === null) {
-        const waiting = state.runningSince === null ? "The peon isn't running."
-            : worker === null ? "The peon is starting."
-            : `Waiting for one from ${worker.pools.map((pool) => pool.pool).join(", ")}.`;
-        return card("Quest", "wide", h("p", { class: "empty" }, "No quest in hand. ", waiting));
+        const running = state.runningSince !== null && worker !== null;
+        const peon = state.runningSince === null ? "The peon isn't running yet. " : worker === null ? "The peon is starting. " : "";
+        if (setup === null) {
+            const waiting = running ? `Waiting for one from ${worker.pools.map((pool) => poolName(pool.pool)).join(", ")}.` : peon;
+            return card("Quest", "wide", h("p", { class: "empty" }, "No quest in hand. ", waiting));
+        }
+        const counts = waitingCounts();
+        const where = setup.pools.map((pool) => pool.name ?? pool.pool).join(", ");
+        if (counts.all === 0) return card("Quest", "wide", h("p", { class: "empty" }, `No quest in hand. ${peon}None waits in ${where}${running ? ": the peon takes the next as it comes" : ""}.`));
+        const parts = [
+            counts.ready > 0 ? `${counts.ready} this peon can take` : null,
+            counts.here > 0 ? `${counts.here} ${counts.here === 1 ? "needs" : "need"} something on this peon first` : null,
+            counts.giver > 0 ? `${counts.giver} ${counts.giver === 1 ? "waits for its quest giver" : "wait for their quest givers"} to come back online` : null,
+            counts.cant > 0 ? `${counts.cant} can't run here` : null,
+        ].filter((part) => part !== null);
+        return card("Quest", "wide",
+            h("p", { class: "empty" }, `No quest in hand. ${peon}${counts.all === 1 ? "1 quest waits" : `${counts.all} quests wait`} in ${where}${parts.length === 0 ? "" : `: ${parts.join("; ")}`}.`),
+            h("div", { class: "actions" }, h("button", { type: "button", class: counts.here > 0 ? "primary" : "", "data-tab": "quests" }, counts.here > 0 ? "See what they need" : "See the quests")));
     }
     const current = phases.findIndex(([phase]) => phase === job.phase);
     const steps = h("ol", { class: "phases", "aria-label": "Where the quest is" }, phases.map(([phase, label], index) =>
@@ -383,7 +407,7 @@ function questCard(state) {
     return card("Quest", "wide",
         h("div", { class: "quest-title" }, h("code", { class: "mono", style: "font-size:inherit" }, job.kind)),
         h("ul", { class: "facts" },
-            h("li", {}, "tAIvern ", h("b", {}, job.pool)),
+            h("li", {}, "tAIvern ", h("b", { title: job.pool }, poolName(job.pool))),
             job.model === null ? null : h("li", {}, "model ", h("b", {}, job.model)),
             h("li", {}, "quest ", h("b", { title: job.id }, shortId(job.id))),
             job.attempt > 1 ? h("li", {}, "attempt ", h("b", {}, job.attempt)) : null,
@@ -398,8 +422,8 @@ function poolsCard(worker) {
     return card("tAIverns", "", h("ul", { class: "plain" }, worker.pools.map((pool) => {
         const look = connections[pool.state] ?? { label: pool.state, tone: "quiet" };
         return h("li", {},
-            h("div", { class: "row" }, h("span", { class: "label" }, pool.pool), pill(look.label, look.tone)),
-            h("div", { class: "muted small" }, `for ${since(pool.since)}`),
+            h("div", { class: "row" }, h("span", { class: "label", title: pool.pool }, poolName(pool.pool)), pill(look.label, look.tone)),
+            h("div", { class: "muted small" }, `for ${since(pool.since)}`, poolName(pool.pool) === pool.pool ? "" : `, ${pool.pool}`),
             pool.error ? h("div", { class: "error" }, pool.state === "connected" ? `Last dropped: ${pool.error}` : pool.error) : null);
     })), h("p", { class: "muted small", style: "margin:12px 0 0" }, "Server: ", h("span", { class: "mono" }, worker.server)));
 }
@@ -422,7 +446,8 @@ function modelCard(worker) {
             ? h("p", { class: "empty" }, "No model loaded.")
             : h("div", {}, h("div", { class: "label" }, worker.loaded.id), h("div", { class: "muted small" }, `loaded by ${worker.loaded.plugin}`)),
         h("div", { style: "margin-top:14px" }, meter("Cache", `${bytes(worker.cache.usedBytes)} of ${bytes(worker.cache.budgetBytes)}`, worker.cache.usedBytes / worker.cache.budgetBytes)),
-        h("p", { class: "muted small", style: "margin:6px 0 0" }, worker.cachedFiles === 1 ? "1 model file" : `${worker.cachedFiles} model files`));
+        h("p", { class: "muted small", style: "margin:6px 0 0" }, worker.cachedFiles === 1 ? "1 model file" : `${worker.cachedFiles} model files`,
+            setup?.cacheFolder ? [", in ", h("span", { class: "mono path" }, setup.cacheFolder)] : ""));
 }
 
 function pluginsCard(state) {
@@ -533,8 +558,8 @@ document.getElementById("engines").addEventListener("click", (event) => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Tabs: Now, what the peon does; Setup, what it can do and what its tAIverns' quests ask of it. The page opens on Setup
-// while no plugin is on.
+// Tabs: Now, what the peon does; Quests, the quests waiting in its tAIverns, what each needs, and the buttons that get it;
+// Setup, its plugins, their engines, and the tAIverns' models. The page opens on Quests while no plugin is on.
 
 let tab = null;
 
@@ -542,6 +567,7 @@ function show(name) {
     tab = name;
     for (const button of document.querySelectorAll(".tabs [data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === name));
     document.getElementById("board").hidden = name !== "now";
+    document.getElementById("quests").hidden = name !== "quests";
     document.getElementById("setup").hidden = name !== "setup";
 }
 
@@ -551,28 +577,79 @@ document.addEventListener("click", (event) => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Setup: the plugins and their engines, and for each tAIvern what its waiting quests need and its models. It is read every
-// few seconds and after each change, and drawn again only when it changes, so that a button isn't swapped under the pointer.
+// Quests and Setup, from the setup view: for each tAIvern its waiting quests and what they need, and its models; and the
+// plugins and their engines. It is read every few seconds and after each change, and drawn again only when it changes, so
+// that a button isn't swapped under the pointer.
 
+// What waiting quests lack on this peon, in words: a pill, and what it means. A quest whose quest giver is away still says
+// what the peon lacks for it, such as its model, so that it can be got ready for when the quest giver is back. Each is one
+// of four sorts, in the order the Quests tab shows them: quests this peon can take; quests that need something on it first,
+// which a button gets; quests that wait for their quest giver; and quests that can't run here.
+const they = (need, one, many) => need.quests === 1 ? one : many;
 const lacks = {
-    pluginOff: { tone: "waiting", words: (need) => `They need ${need.plugin}, which is off on this peon.` },
-    modelNotCached: { tone: "waiting", words: (need) => setup?.downloadsModels
-        ? `${need.model.name}@${need.model.version} isn't all in the cache: the peon fetches it as it takes one, or now, ahead.`
-        : `${need.model.name}@${need.model.version} isn't all in the cache, and this peon downloads a model only when asked: they wait until you fetch it.` },
-    pluginTooOld: { tone: "bad", words: (need) => `They need ${need.plugin} ${need.pluginVersion} or newer: a newer taiverns worker has it.` },
-    noPlugin: { tone: "bad", words: (need) => need.plugin === null ? `No plugin built into this worker runs ${need.kind}.` : `${need.plugin} isn't built into this worker, or doesn't run ${need.kind}.` },
-    cantRunHere: { tone: "bad", words: (need) => `${need.plugin} can't run on this machine.` },
-    requirements: { tone: "bad", words: (need) => `This machine doesn't meet what they require${requires(need.requirements)}.` },
-    clientAway: { tone: "quiet", words: () => "They wait for their quest giver to come back." },
-    nothing: { tone: "good", words: () => "Nothing: they wait their turn." },
+    nothing: { sort: "ready", label: "Can take", tone: "good", words: (need) => they(need, "This peon can take it: it waits its turn.", "This peon can take them: they wait their turn.") },
+    pluginOff: { sort: "here", label: "Needs a plugin", tone: "waiting", words: (need) => `${they(need, "It needs", "They need")} ${need.plugin}, which is off on this peon.` },
+    modelNotCached: { sort: "here", label: "Needs its model", tone: "waiting", words: (need) => setup?.downloadsModels
+        ? `${need.model.name}@${need.model.version} isn't all in the cache: the peon fetches it as it takes ${they(need, "it", "one")}, or now, ahead.`
+        : `${need.model.name}@${need.model.version} isn't all in the cache, and this peon downloads a model only when asked: ${they(need, "it waits", "they wait")} until you fetch it.` },
+    clientAway: { sort: "giver", label: "Quest giver away", tone: "quiet", words: (need) => they(need,
+        "This peon can take it, but its quest giver holds its files and isn't online to hand them over: it starts once its quest giver is back.",
+        "This peon can take them, but their quest givers hold their files and aren't online to hand them over: they start once their quest givers are back.") },
+    pluginTooOld: { sort: "cant", label: "Needs a newer worker", tone: "bad", words: (need) => `${they(need, "It needs", "They need")} ${need.plugin} ${need.pluginVersion} or newer: a newer taiverns worker has it.` },
+    noPlugin: { sort: "cant", label: "No plugin for it", tone: "bad", words: (need) => need.plugin === null ? `No plugin built into this worker runs ${need.kind}.` : `${need.plugin} isn't built into this worker, or doesn't run ${need.kind}.` },
+    cantRunHere: { sort: "cant", label: "Can't run here", tone: "bad", words: (need) => `${need.plugin} can't run on this machine.` },
+    requirements: { sort: "cant", label: "Can't run here", tone: "bad", words: (need) => `This machine doesn't meet what ${they(need, "it requires", "they require")}${requires(need.requirements)}${shortOf(need.requirements)}.` },
 };
+const sorts = ["ready", "here", "giver", "cant"];
+const sortOf = (need) => lacks[need.lack]?.sort ?? "cant";
+
+// For quests that lack something else, which of them wait for their quest giver too.
+function awayWords(need) {
+    if (!need.away || need.lack === "clientAway") return "";
+    const who = need.away === need.quests ? they(need, "It", "They") : `${need.away} of them`;
+    return ` ${who} also wait${need.away === 1 ? "s" : ""} for ${need.away === 1 ? "its quest giver, which holds the files and isn't" : "their quest givers, which hold the files and aren't"} online.`;
+}
+
+// How many quests wait in the peon's tAIverns, in all and of each sort.
+function waitingCounts() {
+    const counts = { all: 0, ready: 0, here: 0, giver: 0, cant: 0 };
+    for (const pool of setup?.pools ?? []) {
+        counts.all += pool.waiting;
+        for (const need of pool.needs) counts[sortOf(need)] += need.quests;
+    }
+    return counts;
+}
+
+// A tAIvern for people to read: its name, as the setup view has it; else its id.
+const poolName = (id) => setup?.pools.find((pool) => pool.pool === id)?.name ?? id;
+
+const given = (value) => value !== undefined && value !== null;
 
 function requires(requirements) {
     const parts = [];
-    if (requirements.gpu?.length) parts.push(`a GPU with ${requirements.gpu.join(" or ")}`);
-    if (requirements.vramGb !== undefined && requirements.vramGb !== null) parts.push(`${requirements.vramGb} GB of VRAM`);
-    if (requirements.ramGb !== undefined && requirements.ramGb !== null) parts.push(`${requirements.ramGb} GB of RAM`);
+    if (given(requirements.gpu)) parts.push(`a GPU with ${requirements.gpu.join(" or ")}`);
+    if (given(requirements.vramGb)) parts.push(`${requirements.vramGb} GB of VRAM`);
+    if (given(requirements.ramGb)) parts.push(`${requirements.ramGb} GB of RAM`);
     return parts.length === 0 ? "" : `: ${parts.join(", ")}`;
+}
+
+// What this machine has of what requirements ask, where it falls short, after a colon: by its totals, as the tAIvern
+// matches them, its RAM and its GPUs that run what they ask, if they name it.
+function shortOf(requirements) {
+    const machine = setup?.machine ?? null;
+    if (machine === null || !given(requirements)) return "";
+    const parts = [];
+    if (given(requirements.ramGb) && machine.ramTotalGb < requirements.ramGb) parts.push(`it has ${gb(machine.ramTotalGb)} of RAM`);
+    if (given(requirements.gpu) || given(requirements.vramGb)) {
+        const fitting = machine.gpus.filter((gpu) => !given(requirements.gpu) || gpu.backends.some((backend) => requirements.gpu.includes(backend)));
+        if (machine.gpus.length === 0) parts.push("it has no GPU");
+        else if (fitting.length === 0) parts.push(`its GPUs run ${[...new Set(machine.gpus.flatMap((gpu) => gpu.backends))].join(", ")}`);
+        else if (given(requirements.vramGb)) {
+            const biggest = fitting.reduce((most, gpu) => gpu.vramTotalGb > most.vramTotalGb ? gpu : most);
+            if (biggest.vramTotalGb < requirements.vramGb) parts.push(`its biggest ${given(requirements.gpu) ? `${requirements.gpu.join(" or ")} ` : ""}GPU, ${biggest.name}, has ${gb(biggest.vramTotalGb)} of VRAM`);
+        }
+    }
+    return parts.length === 0 ? "" : `, and ${parts.join(", and ")}`;
 }
 
 let setup = null;
@@ -604,8 +681,10 @@ async function loadSetup() {
         setupError = null;
         for (const [what, state] of changes) if (!state.pending && state.error === null && state.done(setup)) changes.delete(what);
     }
-    if (tab === null && setup !== null) show(setup.plugins.some((plugin) => plugin.on) ? "now" : "setup");
+    if (tab === null && setup !== null) show(setup.plugins.some((plugin) => plugin.on) ? "now" : "quests");
     drawSetup();
+    // The Now tab says what waits, and names the tAIverns, from the setup too.
+    draw();
 }
 
 async function change(what, path, body, done) {
@@ -709,47 +788,89 @@ function fetchProgress(pool, name, version) {
     return changeNote(`model:${pool}/${name}@${version}`);
 }
 
-function needsCard() {
-    if (setup.pools.length === 0) return card("What quests need", "full", h("p", { class: "empty" }, "This machine serves no tAIvern yet."));
-    return card("What quests need", "full", h("ul", { class: "plain" }, setup.pools.map((pool) => {
-        const head = h("div", { class: "row" }, h("span", { class: "label" }, pool.pool), h("span", { class: "muted small" }, pool.waiting === 1 ? "1 quest waiting" : `${pool.waiting} quests waiting`));
-        if (pool.error) return h("li", {}, head, h("div", { class: "error" }, `The server didn't show its quests: ${pool.error}`));
-        if (pool.needs.length === 0) return h("li", {}, head, h("p", { class: "empty small" }, "No quests are waiting."));
-        return h("li", {}, head, h("ul", { class: "plain", style: "margin-top:10px" }, pool.needs.map((need) => {
-            const look = lacks[need.lack] ?? { tone: "quiet", words: () => need.lack };
-            const plugin = setup.plugins.find((other) => other.name === need.plugin) ?? null;
-            const action = need.lack === "pluginOff" && plugin !== null && plugin.canRun ? turnOnButtons(plugin, true)
-                : need.lack === "modelNotCached" ? [fetchButton(pool.pool, need.model.name, need.model.version, need.modelSize - need.modelInCache)]
-                : [];
-            return h("li", {},
-                h("div", { class: "row" },
-                    h("span", {}, h("span", { class: "need-count" }, need.quests === 1 ? "1 quest" : `${need.quests} quests`), " of ", h("code", {}, need.kind), need.model === null ? "" : [" with ", h("b", {}, `${need.model.name}@${need.model.version}`)]),
-                    pill(need.lack === "nothing" ? "Can take" : need.lack === "clientAway" ? "Waiting" : "Lacking", look.tone)),
-                h("div", { class: "muted small" }, look.words(need), need.lack === "requirements" ? "" : requires(need.requirements) === "" ? "" : ` They require${requires(need.requirements)}.`),
-                action.length === 0 ? null : h("div", { class: "actions" }, action, need.lack === "modelNotCached" ? fetchProgress(pool.pool, need.model.name, need.model.version) : changeNote(`plugin:${need.plugin}`)));
-        })));
-    })), h("p", { class: "muted small note" }, "First what this peon can do something about.", setup.downloadsModels ? " A model's files come by themselves when the peon takes its quest, as --yes says; fetching them ahead saves the wait." : " A model comes only once fetched here: the peon takes its quests then. Started with --yes, it downloads the models of the quests it takes by itself."));
+// The Quests tab: for each tAIvern, its waiting quests, grouped by what they ask for, those this peon can take first, then
+// those that need something on it, with the buttons that get it, then those that wait for their quest giver, and last those
+// that can't run here and why.
+function questsCards() {
+    const cards = [];
+    if (!setup.plugins.some((plugin) => plugin.on)) {
+        cards.push(h("section", { class: "card full lead" },
+            h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
+            h("p", { class: "muted" }, setup.plugins.some((plugin) => plugin.canRun)
+                ? "Each quest below that a plugin would take has a button to install it, and the Setup tab has them all: each button says how much it downloads."
+                : "No plugin built into this worker can run on this machine.")));
+    }
+    if (setup.pools.length === 0) return [...cards, card("Waiting quests", "full", h("p", { class: "empty" }, "This machine serves no tAIvern yet."))];
+    cards.push(...setup.pools.map(poolQuestsCard));
+    cards.push(h("p", { class: "muted small note full" }, setup.downloadsModels
+        ? "A quest's model comes by itself when the peon takes it, as --yes says; fetching it ahead saves the wait."
+        : "A model comes only once fetched here, with its button, or with taiverns worker model fetch: the peon takes its quests then. Started with --yes, it downloads the models of the quests it takes by itself."));
+    return cards;
+}
+
+function poolQuestsCard(pool) {
+    const title = `Waiting in ${pool.name ?? pool.pool}`;
+    if (pool.error && pool.needs.length === 0) return card(title, "full", h("div", { class: "error" }, `The server didn't show its quests: ${pool.error}`));
+    if (pool.needs.length === 0) return card(title, "full", h("p", { class: "empty" }, "No quests are waiting: the peon takes the next as it comes."));
+    const needs = [...pool.needs].sort((a, b) => sorts.indexOf(sortOf(a)) - sorts.indexOf(sortOf(b)));
+    const shown = needs.reduce((sum, need) => sum + need.quests, 0);
+    return card(title, "full",
+        h("p", { class: "muted small", style: "margin:0 0 12px" }, pool.waiting === 1 ? "1 quest waiting." : `${pool.waiting} quests waiting${shown < pool.waiting ? `, the first ${shown} of them in line here` : ""}.`, pool.name ? ` ${pool.pool}` : ""),
+        h("ul", { class: "plain" }, needs.map((need) => questGroup(pool, need))));
+}
+
+function questGroup(pool, need) {
+    const look = lacks[need.lack] ?? { label: need.lack, tone: "quiet", words: () => "" };
+    const plugin = setup.plugins.find((other) => other.name === need.plugin) ?? null;
+    const turnOn = need.lack === "pluginOff" && plugin !== null && plugin.canRun;
+    // The model can be fetched ahead wherever this peon could run it once a plugin is on; while it comes, its progress shows.
+    const fetchable = need.model !== null && given(need.modelSize) && need.modelInCache < need.modelSize && ["pluginOff", "modelNotCached"].includes(need.lack);
+    const fetching = fetchable && fetchOf(pool.pool, need.model.name, need.model.version)?.phase === "fetching";
+    const required = need.lack === "requirements" || requires(need.requirements) === "" ? "" : ` ${they(need, "It requires", "They require")}${requires(need.requirements)}.`;
+    return h("li", { class: "quest-group" },
+        h("div", { class: "row" },
+            h("span", {}, h("span", { class: "need-count" }, need.quests === 1 ? "1 quest" : `${need.quests} quests`), " of ", h("code", {}, need.kind), need.model === null ? "" : [" with ", h("b", {}, `${need.model.name}@${need.model.version}`)]),
+            pill(look.label, look.tone)),
+        h("div", { class: "muted small" }, look.words(need), awayWords(need), required,
+            given(need.oldest) ? [` ${need.quests === 1 ? "Waiting" : "The first waiting"} for `, h("span", { "data-since": need.oldest }, since(need.oldest)), "."] : ""),
+        turnOn || fetchable ? h("div", { class: "actions" },
+            turnOn ? turnOnButtons(plugin, true) : null,
+            fetchable && !fetching ? fetchButton(pool.pool, need.model.name, need.model.version, need.modelSize - need.modelInCache) : null,
+            turnOn ? changeNote(`plugin:${need.plugin}`) : null,
+            fetchable ? fetchProgress(pool.pool, need.model.name, need.model.version) : null) : null);
+}
+
+// Why a model of the tAIvern can't run on this peon, where it can't.
+function modelLack(model) {
+    switch (model.lack) {
+        case "pluginOff": return "Off on this peon.";
+        case "pluginTooOld": return `It needs ${model.plugin} ${model.pluginVersion} or newer: a newer taiverns worker has it.`;
+        case "noPlugin": return `${model.plugin} isn't built into this worker.`;
+        case "cantRunHere": return `${model.plugin} can't run on this machine.`;
+        case "requirements": return `This machine doesn't meet what it requires${requires(model.requirements ?? {})}${shortOf(model.requirements)}.`;
+        default: return null;
+    }
 }
 
 function modelsCard(pool) {
-    const title = `Models of ${pool.pool}`;
+    const title = `Models of ${pool.name ?? pool.pool}`;
     if (pool.models.length === 0) return card(title, "full", pool.error ? h("div", { class: "error" }, `The server didn't answer: ${pool.error}`) : h("p", { class: "empty" }, "It has no models yet."));
     return card(title, "full", h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, ["Model", "Runs on", "Size", "In the cache", "Quests", ""].map((title) => h("th", {}, title)))),
         h("tbody", {}, pool.models.map((model) => {
             const remaining = model.size - model.inCache;
             const fetchable = !model.here && !["noPlugin", "pluginTooOld", "cantRunHere"].includes(model.lack);
-            const look = lacks[model.lack];
+            const why = modelLack(model);
             return h("tr", {},
                 h("td", {}, h("span", { class: "label" }, `${model.name}@${model.version}`), h("div", { class: "kinds" }, model.kinds.map((kind) => h("code", {}, kind)))),
                 h("td", {}, model.plugin, model.pluginVersion === null ? "" : h("span", { class: "muted small" }, ` ≥ ${model.pluginVersion}`),
-                    ["pluginOff", "pluginTooOld", "noPlugin", "cantRunHere", "requirements"].includes(model.lack) ? h("div", { class: "muted small" }, model.lack === "pluginOff" ? "Off on this peon." : look.words({ ...model, kind: model.kinds.join(", "), requirements: {} })) : null),
+                    why === null ? null : h("div", { class: "muted small" }, why)),
                 h("td", { class: "nowrap" }, bytes(model.size)),
                 h("td", {}, model.here ? pill("All here", "good") : model.inCache > 0 ? `${bytes(model.inCache)} of it` : h("span", { class: "muted" }, "None"), model.here ? null : fetchProgress(pool.pool, model.name, model.version)),
                 h("td", { class: "nowrap" }, model.waiting === 0 ? h("span", { class: "muted" }, "none") : `${model.waiting} waiting`),
                 h("td", { class: "actions-cell" }, fetchable ? fetchButton(pool.pool, model.name, model.version, remaining) : null));
         })))),
-        h("p", { class: "muted small note" }, "The command line does the same: taiverns worker models, and taiverns worker model fetch <name>."));
+        h("p", { class: "muted small note" }, "The command line does the same: taiverns worker models, and taiverns worker model fetch <name>.", setup.cacheFolder ? [" Fetched models are kept in ", h("span", { class: "mono path" }, setup.cacheFolder), ", each file by its sha256."] : ""));
 }
 
 function drawSetup() {
@@ -758,25 +879,32 @@ function drawSetup() {
     if (drawn === setupDrawn) return;
     setupDrawn = drawn;
     document.getElementById("setup-dot").hidden = setup === null || setup.plugins.some((plugin) => plugin.on);
+    const counts = waitingCounts();
+    const badge = document.getElementById("quests-count");
+    badge.hidden = counts.all === 0;
+    badge.textContent = String(counts.all);
+    badge.className = counts.here > 0 ? "count needs" : "count";
+    badge.title = counts.here > 0 ? `${counts.here} of them need something on this peon` : "";
     if (setup === null) {
-        document.getElementById("setup").replaceChildren(card("Setup", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…")));
+        for (const id of ["setup", "quests"]) document.getElementById(id).replaceChildren(card(id === "setup" ? "Setup" : "Waiting quests", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…")));
         return;
     }
-    const cards = [];
+    const failed = setupError ? [h("div", { class: "card full error", role: "alert" }, setupError)] : [];
+    document.getElementById("quests").replaceChildren(...failed, ...questsCards());
+    const cards = [...failed];
     if (!setup.plugins.some((plugin) => plugin.on)) {
-        const canRun = setup.plugins.some((plugin) => plugin.canRun);
         cards.push(h("section", { class: "card full lead" },
             h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
-            h("p", { class: "muted" }, canRun
-                ? "Install a plugin below: each button says how much it downloads, and turns the plugin on once its engine is here. What waiting quests need comes first."
+            h("p", { class: "muted" }, setup.plugins.some((plugin) => plugin.canRun)
+                ? "Install a plugin below: each button says how much it downloads, and turns the plugin on once its engine is here. The Quests tab says which the waiting quests need."
                 : "No plugin built into this worker can run on this machine.")));
     }
-    if (setupError) cards.push(h("div", { class: "card full error", role: "alert" }, setupError));
-    cards.push(needsCard(), setupPluginsCard(), ...setup.pools.map(modelsCard));
+    cards.push(setupPluginsCard(), ...setup.pools.map(modelsCard));
     document.getElementById("setup").replaceChildren(...cards);
 }
 
-document.getElementById("setup").addEventListener("click", (event) => {
+// The buttons of the Setup and Quests tabs: a plugin turned on or off, a model fetched ahead.
+function onSetupClick(event) {
     const turn = event.target.closest("button[data-turn]");
     if (turn !== null && !turn.disabled) {
         const on = turn.dataset.on === "true", name = turn.dataset.turn;
@@ -791,7 +919,9 @@ document.getElementById("setup").addEventListener("click", (event) => {
         const done = (view) => view.pools.some((each) => each.pool === pool && each.models.some((one) => one.name === model && one.version === Number(version) && one.here));
         change(`model:${pool}/${model}@${version}`, `models/${encodeURIComponent(pool)}/${encodeURIComponent(model)}/fetch`, { version: Number(version) }, done);
     }
-});
+}
+
+for (const id of ["setup", "quests"]) document.getElementById(id).addEventListener("click", onSetupClick);
 
 function watchdogCard(state) {
     if (!state.watched) return card("Watchdog", "", h("p", { class: "empty" }, "None: started with --no-watchdog, so the system starts the peon again after a crash."));
@@ -817,7 +947,7 @@ function questsCard(state) {
             return h("tr", {},
                 h("td", { class: "nowrap", title: clock(job.endedAt) }, ago(job.endedAt)),
                 h("td", {}, h("code", {}, job.kind), h("div", { class: "muted small", title: job.id }, shortId(job.id), job.attempt > 1 ? `, attempt ${job.attempt}` : "")),
-                h("td", {}, job.pool),
+                h("td", { title: job.pool }, poolName(job.pool)),
                 h("td", {}, job.model ?? h("span", { class: "muted" }, "none")),
                 h("td", {}, pill(look.label, look.tone)),
                 h("td", { class: "nowrap" }, duration(ms(job.endedAt) - ms(job.startedAt))),
@@ -835,12 +965,14 @@ function draw() {
     pillElement.className = `pill big tone-${look.tone}`;
     document.title = `Peon: ${look.label}`;
     document.getElementById("who").textContent = worker !== null
-        ? `taiverns worker ${worker.workerVersion}, serving ${worker.pools.map((pool) => pool.pool).join(", ")}`
+        ? `taiverns worker ${worker.workerVersion}, serving ${worker.pools.map((pool) => poolName(pool.pool)).join(", ")}`
         : state.engines.some((engine) => engine.phase !== "ready") ? "The peon starts once its engine is ready."
         : "Waiting to hear from the peon…";
     drawEngines();
     document.getElementById("board").replaceChildren(
         questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(state), watchdogCard(state), questsCard(state));
+    // How long quests have waited counts on, on the Quests tab too, which is drawn again only when it changes.
+    for (const element of document.querySelectorAll("[data-since]")) element.textContent = since(element.dataset.since);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
