@@ -7,8 +7,13 @@
 //
 // It runs until stopped (Ctrl+C). TAIVERNS_TEST_SERVER (default http://localhost:8787) and ADMIN_KEY, an admin's account key (by default it sets
 // a fresh server up), say where and how. Each run adds new users: restart `wrangler dev` with a clean .wrangler/ to start over.
+// The lab's store is a bucket in memory (test/fake-s3-server.mjs), which holds its quests' inputs and loot, pictures the
+// dashboard shows: the script starts it on 127.0.0.1, where the server must reach it, as one under `wrangler dev` on the
+// same machine does, and stops it when it ends, its files with it.
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
 const server = process.env.TAIVERNS_TEST_SERVER ?? "http://localhost:8787";
@@ -40,7 +45,29 @@ async function upload(poolId, key, bytes) {
         const response = await fetch(part.url, { method: part.method, headers: part.headers, body: bytes.subarray(part.offset, part.offset + part.length) });
         if (!response.ok) throw new Error(`Upload: ${response.status} ${await response.text()}`);
     }
+    // The plan's end: the pool holds the file once the store has its bytes. The files here go in one part, whose end takes no body.
+    if (asked.upload) {
+        const { method, url, headers } = asked.upload.complete;
+        const response = await fetch(url, { method, headers });
+        if (!response.ok) throw new Error(`Upload's end: ${response.status} ${await response.text()}`);
+    }
     return sha256;
+}
+
+/** Starts the bucket in memory, and gives its credentials, as `PUT /pools/{pool}/store` takes them, once it listens. */
+async function startBucket() {
+    const bucket = spawn(process.execPath, [fileURLToPath(new URL("../test/fake-s3-server.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
+    // Stopped however the script ends: Ctrl+C, a failure, or its end.
+    process.on("exit", () => bucket.kill());
+    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
+    return new Promise((resolve, reject) => {
+        let said = "";
+        bucket.stdout.on("data", (chunk) => {
+            said += chunk.toString();
+            if (said.includes("\n")) resolve(JSON.parse(said.split("\n")[0]));
+        });
+        bucket.once("exit", () => reject(new Error("The bucket in memory didn't start.")));
+    });
 }
 
 /** Uploads a JSON document, a todo's input or output, and gives it as the board names it: by sha256 and size. */
@@ -246,6 +273,7 @@ const lab = await call("POST", "/pools", adaKey.secret, { name: "Home lab" });
 await call("POST", "/pools", adaKey.secret, { name: "Night batch" });
 await call("POST", "/pools", bramKey.secret, { name: "Open studio", public: true });
 await call("POST", `/pools/${lab.id}/members`, adaKey.secret, { accountId: bram.id });
+await call("PUT", `/pools/${lab.id}/store`, adaKey.secret, await startBucket());
 
 const key = (owner, role, name, pool) => call("POST", `/accounts/${owner.account.id}/keys`, owner.secret, { role, name, pool });
 const adaOwner = { account: ada, secret: adaKey.secret };
@@ -308,10 +336,10 @@ await edit("print it as a poster", { requirements: { gpu: ["cuda"], vramGb: 24 }
 await generate("a lantern-lit street");
 
 console.log(`
-The demo is running. Open ${server}/ and paste an account key:
+The demo is running. Open ${server}/ and sign in with an email and its password, an account key:
 
-  Ada (owns "Home lab")   ${adaKey.secret}
-  Bram (a member)         ${bramKey.secret}
+  Ada (owns "Home lab")   ${ada.email}   ${adaKey.secret}
+  Bram (a member)         ${bram.email}   ${bramKey.secret}
 
 desktop-gpu works through the queue; photo-app posts a new quest now and then. Ctrl+C to stop.`);
 
