@@ -29,14 +29,32 @@ public sealed class TrellisCppPlugin : IEnginePlugin
 
     private const string Download = "https://github.com/pwilkin/trellis.cpp/releases/download/v0.8.1/";
 
+    private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64);
+
     /// <summary>
-    /// The release, as published on GitHub, with the sha256 GitHub gives its file. Its build for Windows and CUDA 13 carries
-    /// NVIDIA's runtime; the release's other builds are left for when the plugin runs beyond Windows.
+    /// The release, each build it publishes for Windows and Linux, as published on GitHub, with the sha256 GitHub gives each
+    /// file (CONTEXT.md, decision 53). Its CUDA builds carry NVIDIA's runtime, and need only the driver: CUDA 13's, compiled
+    /// for compute capability 7.5 (Turing) and newer; CUDA 12's, for the cards CUDA 13 left behind, 6.0 (Pascal) to 7.0
+    /// (Volta), which newer cards run too. Its ROCm builds need AMD's HIP runtime on the machine, and are made for AMD's
+    /// consumer GPUs from RDNA 2 on. The Linux builds were made on Ubuntu 22.04, and need its C library or a newer one.
     /// </summary>
     public static EngineRelease PinnedRelease { get; } = new("trellis.cpp", "v0.8.1", "c0bed38",
     [
-        new("cuda", "CUDA 13", new Platform(EngineOs.Windows, Architecture.X64), EngineBackend.Cuda, [new EngineArchive(new Uri(Download + "trellis-cuda-windows-x64.zip"), "d2ea7b57174d3bff438064faf0b5fbcc55c29c31e6bba5f41030936fa366ed48", 715_040_905)]),
+        new("cuda13", "CUDA 13", Windows, EngineBackend.Cuda, [Archive("trellis-cuda-windows-x64.zip", "d2ea7b57174d3bff438064faf0b5fbcc55c29c31e6bba5f41030936fa366ed48", 715_040_905)], Cuda13),
+        new("cuda12", "CUDA 12", Windows, EngineBackend.Cuda, [Archive("trellis-cuda12-windows-x64.zip", "8b948b62fc857cab0e064d0962b9f7961a246620bddabbc8a0c00521db78dfb5", 642_052_797)], Cuda12),
+        new("vulkan", "Vulkan", Windows, EngineBackend.Vulkan, [Archive("trellis-vulkan-windows-x64.zip", "d6c70678635f5367f9aa93261e9310e7c0c327ca8395399cf2ef869ccc2e72ba", 14_131_887)]),
+        new("rocm", "ROCm", Windows, EngineBackend.Rocm, [Archive("trellis-rocm-windows-x64.zip", "87c3b3eaf14f241fdccc4618430329dd5c74033de191ced189cd889d1288f145", 190_947_402)]),
+        new("cuda13", "CUDA 13", Linux, EngineBackend.Cuda, [Archive("trellis-cuda-linux-x64.tar.gz", "5257d222a7a4becb9a125aa80b24328f91da22987777d86b312bad4ab237edae", 715_328_705)], Cuda13),
+        new("cuda12", "CUDA 12", Linux, EngineBackend.Cuda, [Archive("trellis-cuda12-linux-x64.tar.gz", "00e7e459284af23bb529794d2fadffacb5905cd6400f2db43380c0f99f727656", 675_920_748)], Cuda12),
+        new("vulkan", "Vulkan", Linux, EngineBackend.Vulkan, [Archive("trellis-vulkan-linux-x64.tar.gz", "8c2ed7f76ab9f09d3e24dae82b1a52a75d308e853bdfd289e26d57b1f422f33b", 16_128_213)]),
+        new("rocm", "ROCm", Linux, EngineBackend.Rocm, [Archive("trellis-rocm-linux-x64.tar.gz", "128ec2abd7364186ca9b079855f3f4564d7589cef88ee0f62c380c644b4be884", 194_792_838)]),
     ]);
+
+    private static CudaNeeds Cuda13 => new(13, new Version(7, 5));
+
+    private static CudaNeeds Cuda12 => new(12, new Version(6, 0));
+
+    private static EngineArchive Archive(string file, string sha256, long size) => new(new Uri(Download + file), sha256, size);
 
     /// <summary>
     /// The files of a TRELLIS.2 model, each named after the file trellis-server reads it as, narrow patterns first. A model
@@ -59,17 +77,19 @@ public sealed class TrellisCppPlugin : IEnginePlugin
 
     private readonly Func<ServerStart, Action<string>, CancellationToken, Task<IMeshServer>> startServer;
     private DirectoryInfo? engine;
+    private Gpu? gpu;
     private Action<string> log = _ => { };
     private Loaded? loaded;
     private IMeshServer? server;
 
     public TrellisCppPlugin() => startServer = TrellisServer.StartAsync;
 
-    /// <summary>A plugin that starts its servers with <paramref name="startServer"/>, from <paramref name="engine"/> as it is: for tests.</summary>
-    internal TrellisCppPlugin(Func<ServerStart, Action<string>, CancellationToken, Task<IMeshServer>> startServer, DirectoryInfo engine, Action<string>? log = null)
+    /// <summary>A plugin that starts its servers with <paramref name="startServer"/>, from <paramref name="engine"/> as it is, for <paramref name="gpu"/>: for tests.</summary>
+    internal TrellisCppPlugin(Func<ServerStart, Action<string>, CancellationToken, Task<IMeshServer>> startServer, DirectoryInfo engine, Action<string>? log = null, Gpu? gpu = null)
     {
         this.startServer = startServer;
         this.engine = engine;
+        this.gpu = gpu;
         this.log = log ?? (_ => { });
     }
 
@@ -81,20 +101,21 @@ public sealed class TrellisCppPlugin : IEnginePlugin
 
     public EngineRelease Release => PinnedRelease;
 
-    public bool CanRunOn(Machine machine) => WhyNot(machine, OperatingSystem.IsWindows()) is null;
+    public bool CanRunOn(Machine machine) => WhyNot(machine) is null;
 
-    public string WhyNotOn(Machine machine) => WhyNot(machine, OperatingSystem.IsWindows()) ?? "";
+    public string WhyNotOn(Machine machine) => WhyNot(machine) ?? "";
 
-    /// <summary>Why the plugin can't run on a machine, on Windows or another system; null where it can.</summary>
-    internal static string? WhyNot(Machine machine, bool windows) =>
-        !windows ? "it runs on Windows only: its engine's server is tied to the peon by a Windows job object, and trellis.cpp's build for it is Windows'"
-        : !machine.Gpus.Any(gpu => gpu.Backends.Contains("cuda")) ? "it needs an NVIDIA GPU, through CUDA: trellis.cpp's build for Windows is CUDA's"
-        : null;
+    /// <summary>
+    /// Why the plugin can't run on a machine; null where it can. trellis-server runs its models on a GPU alone, as the plugin
+    /// starts it (--require-gpu), through CUDA, Vulkan or ROCm; and an AMD GPU that ROCm runs is found through Vulkan too.
+    /// Which build runs on the GPU found is the engine's choice (<see cref="EngineChooser"/>), which says why where none does.
+    /// </summary>
+    internal static string? WhyNot(Machine machine) => machine.Gpus.Any(gpu => gpu.Backends.Contains("cuda") || gpu.Backends.Contains("vulkan")) ? null
+        : "it needs a GPU, found through CUDA or Vulkan: trellis.cpp runs its models on a GPU, the CPU being far too slow for them";
 
-    /// <summary>Checks that the folder holds trellis-server and that it starts: its DLLs, NVIDIA's runtime among them, load.</summary>
-    public LoadedEngine LoadEngine(DirectoryInfo folder, Action<string> log)
+    /// <summary>Checks that the folder holds trellis-server and that it starts: its libraries, the GPU's runtime among them, load.</summary>
+    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log)
     {
-        if (!OperatingSystem.IsWindows()) throw new EngineException("trellis-cpp runs on Windows only.");
         var executable = Path.Combine(folder.FullName, TrellisServer.Executable);
         if (!File.Exists(executable)) throw new EngineException($"{folder.FullName} has no {TrellisServer.Executable}: it isn't a build of trellis.cpp.");
         var said = new List<string>();
@@ -109,6 +130,7 @@ public sealed class TrellisCppPlugin : IEnginePlugin
             if (process.ExitCode != 0) throw new EngineException($"{TrellisServer.Executable} didn't start (exit code {ChildProcesses.ExitCode(process.ExitCode)}){(said.Count > 0 ? $": {string.Join(" ", said.Take(3))}" : ".")}");
         }
         engine = folder;
+        this.gpu = gpu;
         this.log = log;
         return new LoadedEngine(null, null, []);
     }
@@ -228,7 +250,7 @@ public sealed class TrellisCppPlugin : IEnginePlugin
         context.Report(new Progress(starting));
         try
         {
-            server = await startServer(new ServerStart(engineFolder, model.Folder.Models, model.Folder.Temp), log, context.Cancellation);
+            server = await startServer(new ServerStart(engineFolder, model.Folder.Models, model.Folder.Temp, gpu), log, context.Cancellation);
         }
         catch (MeshServerException error)
         {
@@ -275,14 +297,14 @@ public sealed class TrellisCppPlugin : IEnginePlugin
     }
 }
 
-/// <summary>What engines say when memory runs out, on the GPU or in RAM: CUDA's, ggml's, the C++ library's and Windows'.</summary>
+/// <summary>What engines say when memory runs out, on the GPU or in RAM: CUDA's, HIP's, Vulkan's, ggml's, the C++ library's and Windows'.</summary>
 internal static class OutOfMemory
 {
     private static readonly string[] Signs =
     [
         "out of memory", "outofmemory", "out_of_memory", "cudaerrormemoryallocation", "erroroutofdevicememory", "error_out_of_device_memory", "out_of_host_memory",
         "failed to allocate", "bad_alloc", "e_outofmemory", "0x8007000e", "alloc_failed", "not enough memory", "insufficient memory", "allocation failed", "unable to allocate",
-        "cudamalloc failed", "exceeds the memory", "out of ram",
+        "cudamalloc failed", "exceeds the memory", "out of ram", "outofdevicememory", "memory allocation of size", "exceeds device memory",
     ];
 
     public static bool Says(string? text) => text is not null && Signs.Any(sign => text.Contains(sign, StringComparison.OrdinalIgnoreCase));

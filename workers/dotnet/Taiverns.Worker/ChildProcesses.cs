@@ -5,13 +5,35 @@ using System.Runtime.InteropServices;
 namespace Taiverns.Worker;
 
 /// <summary>
-/// The programs a plugin starts beside the peon, such as an engine's own server (CONTEXT.md, decision 53). On Windows each is
-/// put in a job object of the peon's that ends them when the peon ends, however it ends: one left behind would hold the GPU
-/// and its memory, and the peon started again would find them taken. Each one's output and errors are handed on line by line.
+/// The programs a plugin starts beside the peon, such as an engine's own server (CONTEXT.md, decision 53), each ended when the
+/// peon ends, however it ends: one left behind would hold the GPU and its memory, and the peon started again would find them
+/// taken. On Windows each is put in a job object of the peon's, which Windows closes when the peon ends, and that ends the
+/// job's processes. Elsewhere each is started by the system's shell (<see cref="Tie"/>), which ends it when its input, a pipe
+/// from the peon that the peon never writes to, closes: the system closes it when the peon ends. Each one's output and errors
+/// are handed on line by line.
 /// </summary>
 internal static unsafe partial class ChildProcesses
 {
     private static readonly Lazy<nint> Job = new(CreateJob);
+
+    /// <summary>
+    /// The shell's script for a program beside the peon, given as its arguments: the shell starts the program, with no input of
+    /// its own, and beside it a watcher that reads the shell's input until it closes, then kills the program; when the program
+    /// ends first, the shell ends the watcher, and ends with the program's exit code (128 and the signal's number, where a signal
+    /// ended it). The watcher reads a copy of the input (3), since a program a script starts in the background reads nothing.
+    /// Its lines are joined here, so that the script holds no carriage return however this file's lines end.
+    /// </summary>
+    internal static readonly string Tie = string.Join('\n',
+        "exec 3<&0",
+        "\"$@\" </dev/null 3<&- &",
+        "program=$!",
+        "{ while read -r line <&3; do :; done; kill -KILL \"$program\" 2>/dev/null; } &",
+        "watcher=$!",
+        "exec 3<&-",
+        "wait \"$program\"",
+        "status=$?",
+        "kill \"$watcher\" 2>/dev/null",
+        "exit \"$status\"");
 
     /// <summary>
     /// Starts <paramref name="file"/> with <paramref name="arguments"/> in <paramref name="folder"/>, with <paramref name="environment"/>
@@ -19,14 +41,16 @@ internal static unsafe partial class ChildProcesses
     /// </summary>
     public static Process Start(string file, IEnumerable<string> arguments, string folder, IReadOnlyDictionary<string, string> environment, Action<string> line)
     {
-        var info = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = folder };
+        var windows = OperatingSystem.IsWindows();
+        var info = new ProcessStartInfo(windows ? file : "/bin/sh") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = folder };
+        if (!windows) foreach (var argument in (string[])["-c", Tie, "taiverns-child", file]) info.ArgumentList.Add(argument);
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         foreach (var (key, value) in environment) info.Environment[key] = value;
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, said) => { if (said.Data is not null) line(said.Data); };
         process.ErrorDataReceived += (_, said) => { if (said.Data is not null) line(said.Data); };
         process.Start();
-        if (OperatingSystem.IsWindows() && Job.Value != 0) AssignProcessToJobObject(Job.Value, process.Handle);
+        if (windows && Job.Value != 0) AssignProcessToJobObject(Job.Value, process.Handle);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;
@@ -46,10 +70,17 @@ internal static unsafe partial class ChildProcesses
         }
     }
 
-    /// <summary>A process's exit code as Windows words a crash: an NTSTATUS in hex, with what the common ones mean.</summary>
-    public static string ExitCode(int code) => code < 0
+    /// <summary>
+    /// A process's exit code as its system words a crash: on Windows an NTSTATUS in hex, elsewhere the signal that ended it,
+    /// which the shell gives as 128 and its number; each with what the common ones mean.
+    /// </summary>
+    public static string ExitCode(int code) => ExitCode(code, OperatingSystem.IsWindows());
+
+    internal static string ExitCode(int code, bool windows) => windows && code < 0
         ? $"0x{code:X8}" + unchecked((uint)code) switch { 0xC0000005 => ", an access violation", 0xC0000409 => ", stopped by a failed check", 0xC00000FD => ", a stack overflow", 0xC0000135 => ", a DLL it needs is missing", _ => "" }
-        : code.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        : !windows && code is > 128 and < 128 + 65
+            ? $"{code}, ended by signal {code - 128}" + (code - 128) switch { 6 => ", stopped by a failed check", 9 => ", killed", 11 => ", a segmentation fault", 15 => ", asked to end", _ => "" }
+            : code.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static nint CreateJob()
     {

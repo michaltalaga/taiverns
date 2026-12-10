@@ -63,9 +63,10 @@ internal sealed class PluginRun : IAsyncDisposable
         run.Client = await user.NewClientAsync(pool);
         run.Model = await run.Client.AddModelVersionAsync(model, new NewModelVersion(PluginNames.Of(plugin), kinds, versionFiles, plugin.Version, Defaults: defaults), cancellation);
 
-        var loaded = plugin.LoadEngine(engine, run.Log);
-        run.Log($"Loaded {plugin.Release.Engine} {loaded.Version ?? loaded.Commit}, on {string.Join(", ", loaded.Devices.Select(device => device.Name))}.");
+        // The engine is one of the person's own to the test, as it would be to the peon: it runs where the peon runs such a build.
         var probe = new SystemMachineProbe(run.Log);
+        var loaded = plugin.LoadEngine(engine, EngineChooser.GpuFor(null, probe.Describe().Gpus), run.Log);
+        run.Log($"Loaded {plugin.Release.Engine} {loaded.Version ?? loaded.Commit}, on {string.Join(", ", loaded.Devices.Select(device => device.Name))}.");
         var options = new WorkerOptions(server.Url, await user.NewKeyAsync("worker", "a peon with a GPU"), [pool], cache) { ModelFolders = folders };
         run.Worker = new TaivernsWorker(options, [plugin], probe, server.Http, log: run.Log);
         run.running = Task.Run(async () =>

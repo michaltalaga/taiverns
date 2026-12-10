@@ -5,7 +5,7 @@ using Taiverns.Worker.Plugins.TrellisCpp;
 namespace Taiverns.ContractTests;
 
 /// <summary>
-/// Runs on an NVIDIA GPU under Windows, so only where the machine names an engine and a model:
+/// Runs on the machine's GPU, so only where the machine names an engine and a model:
 /// <list type="bullet">
 /// <item><c>TAIVERNS_TRELLIS_ENGINE</c>: a folder with a build of the trellis-cpp plugin's release of trellis.cpp;</item>
 /// <item><c>TAIVERNS_TRELLIS_MODEL</c>: the model's files, as <c>role=path</c> separated by <c>;</c> (<c>ss_flow=…;ss_dec=…;…</c>);</item>
@@ -19,7 +19,7 @@ public sealed class MeshGpuFactAttribute : FactAttribute
     public MeshGpuFactAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Engine)) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Model)))
-            Skip = $"Runs on an NVIDIA GPU under Windows: set {Engine} to a folder with the trellis-cpp plugin's engine, and {Model} to a model's files, as role=path;role=path.";
+            Skip = $"Runs on a GPU: set {Engine} to a folder with the trellis-cpp plugin's engine, and {Model} to a model's files, as role=path;role=path.";
     }
 
     public static DirectoryInfo EngineFolder() => new(Environment.GetEnvironmentVariable(Engine)!);

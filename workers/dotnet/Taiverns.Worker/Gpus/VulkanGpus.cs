@@ -6,7 +6,8 @@ namespace Taiverns.Worker.Gpus;
 /// <summary>
 /// GPUs through the Vulkan loader (vulkan-1.dll on Windows, libvulkan.so.1 on Linux): AMD's, Intel's, and NVIDIA's where NVML
 /// found none. VRAM is the device-local memory; free VRAM comes from VK_EXT_memory_budget, and is null without it. Software
-/// renderers (a CPU that Vulkan lists as a device) are left out.
+/// renderers (a CPU that Vulkan lists as a device) are left out. Each GPU keeps its place among the devices Vulkan lists, by
+/// which an engine built on ggml is told to run on it; NVIDIA's, found through NVML, are found here by their UUID.
 /// </summary>
 public sealed unsafe class VulkanGpus : IGpuSource
 {
@@ -21,12 +22,15 @@ public sealed unsafe class VulkanGpus : IGpuSource
     private const uint InstanceCreateInfoType = 1;
     private const uint MemoryProperties2Type = 1000059006;
     private const uint MemoryBudgetType = 1000237000;
+    private const uint Properties2Type = 1000059001;
+    private const uint IdPropertiesType = 1000071004;
 
     private nint library;
     private nint instance;
     private readonly delegate* unmanaged<nint, nint, void> destroyInstance;
     private readonly delegate* unmanaged<nint, void*, void> getMemoryProperties2;
     private readonly List<(nint Device, bool Budget)> devices = [];
+    private readonly List<string?> uuids = [];
 
     public VulkanGpus(bool skipNvidia, Action<string>? log = null)
     {
@@ -55,6 +59,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
             var getMemoryProperties = (delegate* unmanaged<nint, void*, void>)Proc(getProc, instance, "vkGetPhysicalDeviceMemoryProperties");
             var enumerateExtensions = (delegate* unmanaged<nint, byte*, uint*, void*, int>)Proc(getProc, instance, "vkEnumerateDeviceExtensionProperties");
             if (apiVersion >= Version11) getMemoryProperties2 = (delegate* unmanaged<nint, void*, void>)Proc(getProc, instance, "vkGetPhysicalDeviceMemoryProperties2");
+            var getProperties2 = apiVersion >= Version11 ? (delegate* unmanaged<nint, void*, void>)Proc(getProc, instance, "vkGetPhysicalDeviceProperties2") : null;
 
             uint count;
             if (enumerateDevices(instance, &count, null) != Success) count = 0;
@@ -68,6 +73,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
             {
                 var device = handles[index];
                 fixed (byte* buffer = properties) getProperties(device, buffer);
+                uuids.Add(getProperties2 != null && BitConverter.ToUInt32(properties, 0) >= Version11 ? Uuid(getProperties2, device) : null);
                 var vendor = BitConverter.ToUInt32(properties, 8);
                 var type = BitConverter.ToInt32(properties, 16);
                 if (type == CpuDeviceType || skipNvidia && vendor == NvidiaVendor) continue;
@@ -77,7 +83,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
                 var total = DeviceLocalHeaps(memory, 0).Sum(heap => (double)heap.Size);
                 var budget = getMemoryProperties2 != null && HasExtension(enumerateExtensions, device, "VK_EXT_memory_budget");
                 devices.Add((device, budget));
-                gpus.Add(new Gpu(deviceName, ["vulkan"], Math.Round(total / SystemMachineProbe.Gb, 1), FreeGb(device, budget)));
+                gpus.Add(new Gpu(deviceName, ["vulkan"], Math.Round(total / SystemMachineProbe.Gb, 1), FreeGb(device, budget), Vulkan: index));
             }
             Gpus = gpus;
         }
@@ -93,6 +99,34 @@ public sealed unsafe class VulkanGpus : IGpuSource
     public IReadOnlyList<double?> FreeVramGb() => devices.Select(device => FreeGb(device.Device, device.Budget)).ToList();
 
     public void Dispose() => Close();
+
+    /// <summary>The place among the devices Vulkan lists of the one with this UUID, written as NVML writes it; null where none has it.</summary>
+    public int? IndexOf(string uuid) => uuids.FindIndex(found => string.Equals(found, uuid, StringComparison.OrdinalIgnoreCase)) is var at and >= 0 ? at : null;
+
+    /// <summary>A device's UUID from VkPhysicalDeviceIDProperties, which for an NVIDIA GPU is the one NVML gives.</summary>
+    private static string Uuid(delegate* unmanaged<nint, void*, void> getProperties2, nint device)
+    {
+        // VkPhysicalDeviceProperties2 { sType, pNext, VkPhysicalDeviceProperties }, chained to
+        // VkPhysicalDeviceIDProperties { sType, pNext, deviceUUID[16], driverUUID[16], deviceLUID[8], deviceNodeMask, deviceLUIDValid }.
+        var properties = new byte[1024];
+        var id = new byte[64];
+        fixed (byte* buffer = properties)
+        fixed (byte* chained = id)
+        {
+            *(uint*)buffer = Properties2Type;
+            *(nint*)(buffer + 8) = (nint)chained;
+            *(uint*)chained = IdPropertiesType;
+            getProperties2(device, buffer);
+        }
+        return NvmlUuid(id.AsSpan(16, 16));
+    }
+
+    /// <summary>A GPU's 16 bytes of UUID as NVML writes them: "GPU-", then in hex, grouped 4, 2, 2, 2 and 6 bytes.</summary>
+    internal static string NvmlUuid(ReadOnlySpan<byte> bytes)
+    {
+        var hex = Convert.ToHexStringLower(bytes);
+        return $"GPU-{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..]}";
+    }
 
     /// <summary>The free device-local memory: each heap's budget less what is used of it, from VK_EXT_memory_budget.</summary>
     private double? FreeGb(nint device, bool budget)
@@ -158,6 +192,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
     private void Close()
     {
         devices.Clear();
+        uuids.Clear();
         Gpus = [];
         if (instance != 0 && destroyInstance != null) destroyInstance(instance, 0);
         instance = 0;

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using Taiverns.Worker.Gpus;
 
 namespace Taiverns.Worker;
@@ -7,8 +8,16 @@ namespace Taiverns.Worker;
 /// <summary>What the worker's machine has. Requirements are matched against the totals; free memory is reported for the dashboard (CONTEXT.md, decision 15).</summary>
 public sealed record Machine(IReadOnlyList<Gpu> Gpus, double RamTotalGb, double RamFreeGb);
 
-/// <summary>A GPU, with the backends an engine can use on it. Free VRAM is null where the driver doesn't say.</summary>
-public sealed record Gpu(string Name, IReadOnlyList<string> Backends, double VramTotalGb, double? VramFreeGb);
+/// <summary>
+/// A GPU, with the backends an engine can use on it. Free VRAM is null where the driver doesn't say. An NVIDIA GPU also says,
+/// through its driver, the newest CUDA the driver runs (<see cref="Cuda"/>, such as 13.1) and the card's compute capability
+/// (<see cref="Capability"/>, such as 8.9), which tell apart the CUDA builds of an engine that run on it; each is null where
+/// the driver doesn't say, and for other GPUs. What tells an engine which GPU to run on stays on this machine: the GPU's
+/// place among the devices Vulkan lists (<see cref="Vulkan"/>, as ggml's GGML_VK_VISIBLE_DEVICES takes it), and an NVIDIA
+/// GPU's UUID (<see cref="Uuid"/>, as NVML writes it and CUDA_VISIBLE_DEVICES takes it); each is null where it isn't found.
+/// </summary>
+public sealed record Gpu(string Name, IReadOnlyList<string> Backends, double VramTotalGb, double? VramFreeGb, Version? Cuda = null, Version? Capability = null,
+    [property: JsonIgnore] int? Vulkan = null, [property: JsonIgnore] string? Uuid = null);
 
 /// <summary>Free memory now: RAM, and VRAM on each GPU in the order of <see cref="Machine.Gpus"/>, null where the driver doesn't say.</summary>
 public sealed record FreeMemory(double RamGb, IReadOnlyList<double?> VramGb);
@@ -23,8 +32,8 @@ public interface IMachineProbe
 
 /// <summary>
 /// The machine as found: RAM from GlobalMemoryStatusEx on Windows, from /proc/meminfo on Linux, and from the runtime elsewhere;
-/// GPUs from each <see cref="IGpuSource"/>, NVIDIA's through NVML first and the others through Vulkan. A source whose library
-/// is missing, or fails, finds nothing.
+/// GPUs from each <see cref="IGpuSource"/>, NVIDIA's through NVML first and the others through Vulkan, which also gives each
+/// NVIDIA GPU its place among Vulkan's devices, found by its UUID. A source whose library is missing, or fails, finds nothing.
 /// </summary>
 public sealed unsafe partial class SystemMachineProbe : IMachineProbe, IDisposable
 {
@@ -36,8 +45,9 @@ public sealed unsafe partial class SystemMachineProbe : IMachineProbe, IDisposab
     public SystemMachineProbe(Action<string>? log = null)
     {
         var nvidia = new NvmlGpus(log);
-        sources = [nvidia, new VulkanGpus(skipNvidia: nvidia.Gpus.Count > 0, log)];
-        gpus = sources.SelectMany(source => source.Gpus.Select(gpu => (source, gpu))).ToList();
+        var vulkan = new VulkanGpus(skipNvidia: nvidia.Gpus.Count > 0, log);
+        sources = [nvidia, vulkan];
+        gpus = [.. nvidia.Gpus.Select(gpu => ((IGpuSource)nvidia, gpu with { Vulkan = gpu.Uuid is { } uuid ? vulkan.IndexOf(uuid) : null })), .. vulkan.Gpus.Select(gpu => ((IGpuSource)vulkan, gpu))];
     }
 
     public Machine Describe()

@@ -65,7 +65,7 @@ public sealed class OnnxPlugin : IEnginePlugin
 
     public bool CanRunOn(Machine machine) => true;
 
-    public LoadedEngine LoadEngine(DirectoryInfo folder, Action<string> log) => OnnxRuntimeEngine.Load(folder, log);
+    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log) => OnnxRuntimeEngine.Load(folder, log);
 
     public async Task LoadAsync(ModelFiles files, CancellationToken cancellation)
     {
