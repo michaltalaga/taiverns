@@ -36,6 +36,12 @@
     <ProjectReference Include="../../../clients/dotnet/Taiverns.Client/Taiverns.Client.csproj" />
     <!-- Reads the images a job hands in (PNG, JPEG, BMP, TGA, GIF…), in managed code: stb_image, ported (CONTEXT.md, decision 42). -->
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <!--
+      ONNX Runtime's managed API alone, for the onnx plugin: its native libraries are the plugin's engine, downloaded for the
+      machine's GPU and loaded from their folder (CONTEXT.md, decision 52), so the worker carries none. The version is the
+      engine's release (OnnxPlugin.PinnedRelease): the managed API asks the native library for its own version of the C API.
+    -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.26.0" />
     <InternalsVisibleTo Include="Taiverns.Worker.Tests" />
     <InternalsVisibleTo Include="Taiverns.ContractTests" />
   </ItemGroup>

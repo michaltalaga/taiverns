@@ -1,3 +1,4 @@
+using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
@@ -117,6 +118,19 @@ public sealed class EngineChooserTests
     {
         Assert.Null(EngineChooser.Choose(release, new Platform(EngineOs.Linux, Architecture.Arm64), [Engines.Nvidia]).Build);
         Assert.Null(EngineChooser.Choose(release, null, []).Build);
+    }
+
+    [Fact]
+    public void Where_the_release_offers_it_the_CPU_build_is_offered_beside_the_GPUs()
+    {
+        var offered = release with { CpuOffered = true };
+
+        var choice = EngineChooser.Choose(offered, Engines.Windows, [Engines.Nvidia]);
+
+        Assert.Same(offered.Build(Engines.Windows, "cuda"), choice.Build);
+        Assert.Contains(offered.Build(Engines.Windows, "cpu"), choice.Others);
+        Assert.Contains(offered.Build(Engines.Windows, "vulkan"), choice.Others);
+        Assert.DoesNotContain(release.Build(Engines.Windows, "cpu"), EngineChooser.Choose(release, Engines.Windows, [Engines.Nvidia]).Others);
     }
 
     [Fact]
@@ -613,5 +627,99 @@ public sealed class TerminalTests
         Assert.Null(pace.Add(at, 0));
         Assert.Equal(1000, pace.Add(at.AddSeconds(2), 2000));
         Assert.Null(pace.Add(at.AddSeconds(3), 10));
+    }
+}
+
+public sealed class EngineArchiveTests : IDisposable
+{
+    private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-archives-");
+
+    public void Dispose() => folder.Delete(recursive: true);
+
+    [Theory]
+    [InlineData("runtimes/win-x64/native/*.dll", "runtimes/win-x64/native/engine.dll", true)]
+    [InlineData("runtimes/win-x64/native/*.dll", "runtimes/win-x64/native/engine.lib", false)]
+    [InlineData("runtimes/win-x64/native/*.dll", "runtimes/linux-x64/native/engine.dll", false)]
+    [InlineData("*/bin/*.dll", "my-library-1.0-archive/bin/library64_1.dll", true)]
+    [InlineData("*/bin/*.dll", "my-library-1.0-archive/bin/x64/library64_1.dll", false)]
+    [InlineData("*/bin/*.dll", "bin/library64_1.dll", false)]
+    [InlineData("*/lib/libengine*.so*", "engine-1.0/lib/libengine.so.1.0", true)]
+    [InlineData("*/lib/libengine*.so*", "engine-1.0/lib/libengine_extra.so", true)]
+    [InlineData("*/lib/libengine*.so*", "engine-1.0/lib/cmake/libengine.so", false)]
+    [InlineData("*/LICENSE", "engine-1.0/license", true)]
+    public void A_pattern_takes_the_files_it_names_and_a_star_stays_within_a_folder(string pattern, string path, bool taken)
+    {
+        Assert.Equal(taken, new EngineFiles(pattern).Matches(path));
+    }
+
+    [Fact]
+    public void A_zip_gives_only_the_files_taken_each_under_its_own_name_in_its_folder()
+    {
+        var archive = Zip(("package/runtimes/win-x64/native/engine.dll", "engine"), ("package/runtimes/win-x64/native/engine.lib", "lib"), ("package/LICENSE", "licence"), ("package/docs/README.md", "readme"));
+
+        EngineArchives.Unpack(archive, [new("*/runtimes/win-x64/native/*.dll"), new("*/LICENSE", "licenses/my-engine")], Into());
+
+        Assert.Equal(new[] { "engine.dll", Path.Combine("licenses", "my-engine", "LICENSE") }.Order(StringComparer.Ordinal), Files());
+        Assert.Equal("engine", File.ReadAllText(Path.Combine(folder.FullName, "into", "engine.dll")));
+    }
+
+    [Fact]
+    public void A_zip_with_nothing_taken_is_unpacked_whole()
+    {
+        var archive = Zip(("engine.dll", "engine"), ("cuda/runtime.dll", "runtime"));
+
+        EngineArchives.Unpack(archive, null, Into());
+
+        Assert.Equal(new[] { "engine.dll", Path.Combine("cuda", "runtime.dll") }.Order(StringComparer.Ordinal), Files());
+    }
+
+    [Fact]
+    public void A_tar_compressed_with_gzip_gives_its_files_and_its_links_to_them()
+    {
+        var archive = new FileInfo(Path.Combine(folder.FullName, "engine.tgz"));
+        using (var file = archive.Create())
+        using (var gzip = new GZipStream(file, CompressionMode.Compress))
+        using (var tar = new TarWriter(gzip))
+        {
+            // As a release's tar for Linux comes: the library under its full version, and links to it by shorter names, one through another.
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.Directory, "./engine-1.0/lib/"));
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, "./engine-1.0/lib/libengine.so") { LinkName = "libengine.so.1" });
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, "./engine-1.0/lib/libengine.so.1") { LinkName = "libengine.so.1.0" });
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "./engine-1.0/lib/libengine.so.1.0") { DataStream = new MemoryStream("engine"u8.ToArray()) });
+            tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "./engine-1.0/include/engine.h") { DataStream = new MemoryStream("header"u8.ToArray()) });
+        }
+
+        EngineArchives.Unpack(archive, [new("*/lib/libengine*.so*")], Into());
+
+        Assert.Equal(["libengine.so", "libengine.so.1", "libengine.so.1.0"], Files());
+        Assert.All(Files(), name => Assert.Equal("engine", File.ReadAllText(Path.Combine(folder.FullName, "into", name))));
+    }
+
+    [Fact]
+    public void Files_taken_outside_the_builds_folder_are_refused()
+    {
+        var archive = Zip(("package/LICENSE", "licence"));
+
+        Assert.Throws<EngineException>(() => EngineArchives.Unpack(archive, [new("*/LICENSE", "../elsewhere")], Into()));
+    }
+
+    private DirectoryInfo Into() => new(Path.Combine(folder.FullName, "into"));
+
+    private List<string> Files()
+    {
+        var into = Into();
+        return Directory.EnumerateFiles(into.FullName, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(into.FullName, file)).Order(StringComparer.Ordinal).ToList();
+    }
+
+    private FileInfo Zip(params (string Path, string Text)[] entries)
+    {
+        var file = new FileInfo(Path.Combine(folder.FullName, $"archive-{Guid.NewGuid():N}.zip"));
+        using var zip = ZipFile.Open(file.FullName, ZipArchiveMode.Create);
+        foreach (var (path, text) in entries)
+        {
+            using var writer = new StreamWriter(zip.CreateEntry(path).Open());
+            writer.Write(text);
+        }
+        return file;
     }
 }

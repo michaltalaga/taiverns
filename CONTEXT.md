@@ -637,6 +637,27 @@ Each was met in practice before tAIverns was thought of:
       - **Weighed:** ending it as `failed` with the code `clientAway`, which every client already shows; a field of its own for a cancel's reason, which older clients would ignore whole.
     - **The time** runs from the post, or from when the last client serving the quest went, stops while one serves it again, and is dropped when the files reach the store. A quest a peon holds is left to that peon; once it is back on the board, past its time and with its quest giver still away, it is cancelled. While the time runs, the quest says until when it waits (`waiting.until`), which an older client ignores. A change to the tAIvern's setting counts for times that start after it.
 
+52. **The `onnx` plugin runs ONNX models in the peon's process, through ONNX Runtime's .NET API, whose native library is a pinned engine, as stable-diffusion.cpp is; its first kind, `image.matte`, makes a matte as the maintainer's own matting code makes it** (DESIGN.md, "The first plugins" and "Getting the engine"). A project mattes its pictures with ONNX Runtime on its own GPU, outside tAIverns, and image-to-3D models on ONNX Runtime are to follow.
+    - **The .NET API in the worker, the native library as the engine** (decisions 21 and 41). The worker carries `Microsoft.ML.OnnxRuntime.Managed`, at the release's version, which holds no native library; the plugin hands it the library in the engine's folder, by its path, before anything of it loads.
+      - **Weighed:** the NuGet packages with the native library inside, `Microsoft.ML.OnnxRuntime` or its CUDA build. Every copy of the worker would carry ONNX Runtime, some 300 MB for CUDA's without NVIDIA's libraries, whether or not its machine turns the plugin on, and the build couldn't be chosen for the machine.
+    - **The builds:** CUDA 12's on Windows; the CPU's on Windows, Linux (x64 and arm64) and Apple silicon.
+      - **CUDA's** is ONNX Runtime's NuGet package for CUDA 12 on Windows, with NVIDIA's own archives of the CUDA runtime, cuBLAS, cuFFT and cuDNN 9 beside it, since ONNX Runtime's GPU builds carry none of them: some 1.5 GB in all. The package rather than the release's zip on GitHub, which carries the debug symbols too.
+      - **The CPU's** are the release's own on GitHub, under 80 MB.
+      - **Linux has no CUDA build, for now** (DESIGN.md, "Open questions"): NVIDIA publishes its Linux libraries as tars compressed with xz, which .NET doesn't unpack. Settled with the maintainer: the CPU's on Linux, and a CUDA build of one's own with `--engine`.
+    - **The CPU's build is offered beside CUDA's,** as a second answer with its size, CUDA's staying the first (`EngineRelease.CpuOffered`): a network of 1024 pixels square takes some twenty seconds a picture on a desktop's CPU, and a few on a GPU, and its download is a twentieth of CUDA's. Settled with the maintainer. `stable-diffusion-cpp`'s CPU build is still offered only where no GPU's build runs: an image takes minutes there.
+    - **A build of several archives, each giving some of its files.** Decision 41's builds were archives unpacked whole into one folder. A build now names, for each of its archives, the files it takes, by patterns: the libraries, flat in the build's folder, where they find each other, and each archive's licence, in a folder of its own. NVIDIA's archives and the NuGet package hold much more (headers, static libraries, other systems' builds), and each its licence under the same name. An archive is a zip, or a tar compressed with gzip, as ONNX Runtime publishes for Linux and macOS: told apart by its first bytes, since a download is kept by its sha256.
+    - **The engine apart from the kinds.** Loading ONNX Runtime and running a session are the plugin's; each kind is a task on the model loaded, what it hands the network and makes of what comes out, so that the image-to-3D models to come share the engine.
+    - **`image.matte` was ported from the maintainer's own matting code, and checked against it:** a project that matted its pictures with that code gets the same mattes from a peon, within a level of 255. The steps (DESIGN.md, "The first plugins") are that code's: the picture stretched to the network's square over mid grey with Mitchell's cubic filter, as Skia draws it; ImageNet's normalisation; the network's last output of one plane, through a sigmoid when it gives logits; shrunk back to the picture's size by area.
+      - **The stretch is written in the plugin,** to Skia's own arithmetic, rather than taking Skia into the worker, a native library of its own on every system.
+      - **A picture's colours are held premultiplied by their alpha to 8 bits before the stretch,** as Skia holds a picture with transparency, and as that code read them. Read as the file holds them, the colours under clear pixels bled into the edge, and the matte there moved by up to a third of its range; held as Skia holds them, a clear pixel is black whatever its file says.
+      - **The settings, by who knows them.** The steps are the kind's. What a network was trained with is its model version's, in the defaults: `mean`, `deviation`, the `fill` behind transparent parts and, for a network whose input leaves the size open, `size`. A quest may give `mean`, `deviation` and `fill` for its own pictures. Settled with the maintainer.
+      - **A grey PNG of 8 bits at the picture's size:** as that code writes its mattes, for the steps that follow it. **Weighed:** 16 bits, twice the loot.
+      - **Snapping the edge, mending the matte and cutting the subject out stay with the quest giver,** as what a project does with a matte (DESIGN.md, "Open questions", "How generic the kinds are").
+    - **Costs accepted:**
+      - CUDA's build is some 1.5 GB, NVIDIA's libraries most of it;
+      - a network whose weights are in a file of their own beside it (`.onnx.data`) can't be a model yet: the peon's cache names files by sha256, and ONNX Runtime looks for the weights by the name the network gives;
+      - the CUDA builds of stable-diffusion.cpp and ONNX Runtime bring NVIDIA's libraries under the same names, and in one process the first loaded serves both (DESIGN.md, "Open questions").
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
@@ -722,7 +743,8 @@ The first plugin's engine already exists in another of the maintainer's projects
 
 - model downloads that resume where they broke off;
 - a GPU lock, which tAIverns replaces;
-- a job runner, which becomes a quest giver.
+- a job runner, which becomes a quest giver;
+- matting pictures with ONNX Runtime, which the `onnx` plugin's `image.matte` was ported from (decision 52), and image-to-3D models on ONNX Runtime.
 
 Agents on the maintainer's machine find where these are, and what each file holds, in `CLAUDE.local.md`, which isn't committed.
 

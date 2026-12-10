@@ -2,20 +2,20 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using StbImageSharp;
 
-namespace Taiverns.Worker.Plugins.StableDiffusionCpp;
+namespace Taiverns.Worker.Plugins;
+
+/// <summary>An image as rows of interleaved channels: 1 (grey), 3 (RGB) or 4 (RGBA), 8 bits each.</summary>
+internal sealed record Picture(int Width, int Height, int Channels, byte[] Pixels);
 
 /// <summary>
-/// Reading a job's input images, and writing the image made as a PNG that records how it was made. Images are read with
-/// StbImageSharp, a C# port of the stb_image that the engine's own programs read with: PNG, JPEG, BMP, GIF, TGA, PSD and HDR. The PNG is
-/// written here: a few lines, and its pixels exactly as the engine gave them.
+/// Reading a job's input images, and writing images as PNGs, for the plugins that take or make pictures. Images are read with
+/// StbImageSharp, a C# port of stb_image (the one stable-diffusion.cpp's own programs read with): PNG, JPEG, BMP, GIF, TGA,
+/// PSD and HDR. The PNG is written here: a few lines, and its pixels exactly as given (CONTEXT.md, decision 42).
 /// </summary>
 internal static class ImageFiles
 {
-    /// <summary>
-    /// An input image, as RGB; or as RGBA when it has transparency and <paramref name="keepAlpha"/>, for a model that takes it.
-    /// Otherwise its transparent parts are put on white, the background such models were tried with.
-    /// </summary>
-    public static Picture Read(FileInfo file, bool keepAlpha)
+    /// <summary>An input image as RGBA, as it is, its transparency kept.</summary>
+    public static Picture ReadRgba(FileInfo file)
     {
         ImageResult image;
         try
@@ -27,7 +27,17 @@ internal static class ImageFiles
         {
             throw Fields.Invalid($"An input file isn't an image the plugin reads (PNG, JPEG, BMP, GIF, TGA, PSD or HDR): {error.Message}");
         }
-        var rgba = image.Data;
+        return new Picture(image.Width, image.Height, 4, image.Data);
+    }
+
+    /// <summary>
+    /// An input image, as RGB; or as RGBA when it has transparency and <paramref name="keepAlpha"/>, for a model that takes it.
+    /// Otherwise its transparent parts are put on white, the background such models were tried with.
+    /// </summary>
+    public static Picture Read(FileInfo file, bool keepAlpha)
+    {
+        var image = ReadRgba(file);
+        var rgba = image.Pixels;
         var transparent = false;
         for (var index = 3; index < rgba.Length && !transparent; index += 4) transparent = rgba[index] < 255;
         if (transparent && keepAlpha) return new Picture(image.Width, image.Height, 4, rgba);
