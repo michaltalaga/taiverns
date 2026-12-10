@@ -12,9 +12,10 @@ public sealed class CacheFullException(string message) : Exception(message);
 /// use is its last write time, so the cache needs no index besides the folder. A file the machine already has in its
 /// <see cref="LocalModelFiles"/> is used where it is, and never downloaded. Several processes may share the folder, the
 /// peon and the watchdog that fetches a model ahead for its page, or a command in another terminal: a file is downloaded
-/// by one of them at a time, and a file one holds open is never evicted.
+/// by one of them at a time, and a file one holds open is never evicted. The versions whose files have names get a folder
+/// of them under those names (ModelFolders.cs), whose copies count against the budget, and which goes with the files it links.
 /// </summary>
-public sealed class ModelCache
+public sealed partial class ModelCache
 {
     private readonly DirectoryInfo folder;
     private readonly Func<DateTime> now;
@@ -24,21 +25,23 @@ public sealed class ModelCache
     /// <summary>Where the files are kept, each by its sha256.</summary>
     public DirectoryInfo Folder => folder;
 
-    public ModelCache(DirectoryInfo folder, long budgetBytes, Func<DateTime>? now = null, LocalModelFiles? local = null)
+    /// <param name="link">Makes a hard link to a file, or says it can't: <see cref="HardLink"/> by default.</param>
+    public ModelCache(DirectoryInfo folder, long budgetBytes, Func<DateTime>? now = null, LocalModelFiles? local = null, Func<FileInfo, string, bool>? link = null)
     {
         this.folder = folder;
         BudgetBytes = budgetBytes;
         this.now = now ?? (() => DateTime.UtcNow);
         this.local = local;
+        this.link = link ?? HardLink;
         folder.Create();
     }
 
     public long BudgetBytes { get; }
 
-    /// <summary>The bytes the cache holds, broken-off downloads included, and not the machine's own files.</summary>
+    /// <summary>The bytes the cache holds, broken-off downloads and the folders' copies included, and not the machine's own files. A folder's links take no room.</summary>
     public long UsedBytes
     {
-        get { lock (gate) return Entries().Sum(file => file.Length); }
+        get { lock (gate) return Entries().Sum(file => file.Length) + CopiedBytes(); }
     }
 
     /// <summary>The complete files, by sha256, with those of the machine's own that are known by their hash.</summary>
@@ -78,7 +81,7 @@ public sealed class ModelCache
             return (path, false);
         }
         if (local is not null && await local.FindAsync(sha256, size, cancellation) is { } own) return (own, false);
-        using var held = await HoldAsync(sha256, cancellation);
+        using var held = await HoldAsync(Path.Combine(folder.FullName, sha256 + ".lock"), cancellation);
         path.Refresh();
         if (path.Exists)
         {
@@ -100,18 +103,50 @@ public sealed class ModelCache
         if (path.Exists) Touch(path);
     }
 
-    /// <summary>Evicts the least recently used files, but those in <paramref name="keep"/>, until <paramref name="size"/> more bytes fit in the budget.</summary>
-    private void MakeRoom(string sha256, long size, IReadOnlySet<string> keep)
+    /// <summary>
+    /// Evicts the least recently used files, and folders' copies, but those of <paramref name="keep"/>, until <paramref name="size"/>
+    /// more bytes fit in the budget: those of the download of <paramref name="sha256"/>, less what of it is on the disk, or of a copy
+    /// when it is null. A file goes with the folders that link to it, since a link would keep its bytes on the disk.
+    /// </summary>
+    private void MakeRoom(string? sha256, long size, IReadOnlySet<string> keep)
     {
         lock (gate)
         {
             var entries = Entries();
-            var partial = entries.FirstOrDefault(file => file.Name == sha256 + ".partial");
+            var partial = sha256 is null ? null : entries.FirstOrDefault(file => file.Name == sha256 + ".partial");
             var needed = size - (partial?.Length ?? 0);
-            var used = entries.Sum(file => file.Length);
-            foreach (var file in entries.Where(file => IsComplete(file) && !keep.Contains(file.Name)).OrderBy(file => file.LastWriteTimeUtc).ThenBy(file => file.Name, StringComparer.Ordinal))
+            var folders = FolderRecords();
+            var used = entries.Sum(file => file.Length) + folders.Sum(made => made.Record.CopiedBytes);
+            var gone = new HashSet<string>(StringComparer.Ordinal);
+            var files = entries.Where(file => IsComplete(file) && !keep.Contains(file.Name)).Select(file => (Used: file.LastWriteTimeUtc, Name: file.Name, File: (FileInfo?)file, Folder: (MadeFolder?)null));
+            var copies = folders.Where(made => made.Record.CopiedBytes > 0 && !made.Record.Files.Any(kept => keep.Contains(kept.Sha256))).Select(made => (Used: made.Used, Name: made.Id, File: (FileInfo?)null, Folder: (MadeFolder?)made));
+            foreach (var next in files.Concat(copies).OrderBy(next => next.Used).ThenBy(next => next.Name, StringComparer.Ordinal).ToList())
             {
                 if (used + needed <= BudgetBytes) break;
+                if (next.Folder is { } copied)
+                {
+                    if (!gone.Contains(copied.Id) && DeleteFolder(copied.Id))
+                    {
+                        gone.Add(copied.Id);
+                        used -= copied.Record.CopiedBytes;
+                    }
+                    continue;
+                }
+                var file = next.File!;
+                var linking = folders.Where(made => !gone.Contains(made.Id) && made.Record.Files.Any(kept => kept is { Copied: false, Own: null } && kept.Sha256 == file.Name)).ToList();
+                var unlinked = true;
+                foreach (var made in linking)
+                {
+                    // A folder another process holds a file of open, as a model it has loaded, stays, and so does the file.
+                    if (!DeleteFolder(made.Id))
+                    {
+                        unlinked = false;
+                        break;
+                    }
+                    gone.Add(made.Id);
+                    used -= made.Record.CopiedBytes;
+                }
+                if (!unlinked) continue;
                 // A file another process holds open, such as the peon's loaded model while a model is fetched ahead, stays.
                 var length = file.Length;
                 try { file.Delete(); }
@@ -122,11 +157,10 @@ public sealed class ModelCache
         }
     }
 
-    /// <summary>Holds a file's lock while it is downloaded, waiting while another process holds it.</summary>
-    private async Task<FileStream> HoldAsync(string sha256, CancellationToken cancellation)
+    /// <summary>Holds a lock file while a file is downloaded, or a folder made, waiting while another process holds it.</summary>
+    private static async Task<FileStream> HoldAsync(string lockFile, CancellationToken cancellation)
     {
-        folder.Create();
-        var lockFile = Path.Combine(folder.FullName, sha256 + ".lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(lockFile)!);
         while (true)
         {
             try { return new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }

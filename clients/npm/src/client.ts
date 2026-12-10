@@ -52,6 +52,16 @@ export interface PostOptions extends JobOptions, CallOptions {
 /** A version to add to a model: what runs it, for which kinds, and the rest. A file with no url must be in the pool's store. */
 export type NewModelVersion = AddModelVersionRequest;
 
+/** A file of this machine for a model version, with its path in the version's folder on a peon ("onnx/model.onnx") when it isn't to be its own name. */
+export interface LocalModelFile {
+    file: FileInput;
+    path?: string;
+}
+
+function isLocalModelFile(given: FileInput | LocalModelFile): given is LocalModelFile {
+    return typeof given === "object" && !(given instanceof URL) && !(given instanceof Blob) && !(given instanceof Uint8Array) && "file" in given;
+}
+
 /** How long `events` waits before it follows a job again, when its connection dropped before the job ended. */
 export const reconnectMs = 1000;
 
@@ -286,8 +296,10 @@ export class TaivernsClient {
 
     /**
      * Adds a model whose files are on the Hugging Face hub: their hashes come from the hub's metadata, and workers download
-     * them from the hub. `pathsByRole` picks the repository's files, such as `{ diffusion: "model.safetensors" }`. The
-     * version's licence is the hub's unless `version` gives one, and its source the repository at its commit.
+     * them from the hub. `pathsByRole` picks the repository's files, such as `{ diffusion: "model.safetensors" }`, and each
+     * keeps its path in the repository as its path in the version's folder on a peon, where files that find each other by
+     * name find each other. The version's licence is the hub's unless `version` gives one, and its source the repository
+     * at its commit.
      */
     async addHuggingFaceModel(name: string, repo: string, pathsByRole: Record<string, string>, version: Omit<NewModelVersion, "files">, options: CallOptions & { revision?: string; hub?: HuggingFace } = {}): Promise<ModelVersion> {
         const hub = options.hub ?? new HuggingFace({ fetch: this.api.fetch });
@@ -298,22 +310,27 @@ export class TaivernsClient {
 
     /**
      * Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its store (in parts
-     * when big), and adds the version. `filesByRole` names them, such as `{ diffusion: "./model.safetensors" }`. The pool
-     * needs a store for this: a model's files go there, for any worker to download.
+     * when big), and adds the version. `filesByRole` names them, such as `{ diffusion: "./model.safetensors" }`. Each keeps
+     * its own name as its path in the version's folder on a peon, where files that find each other by name find each
+     * other, unless it is given one, as `{ model: { file: "./export/model.onnx", path: "onnx/model.onnx" } }`; bytes with no
+     * name, given none, leave the version's files without paths, as versions were before files had them. The pool needs a
+     * store for this: a model's files go there, for any worker to download.
      */
-    async addLocalModel(name: string, filesByRole: Record<string, FileInput>, version: Omit<NewModelVersion, "files">, options: CallOptions & { log?: (line: string) => void } = {}): Promise<ModelVersion> {
+    async addLocalModel(name: string, filesByRole: Record<string, FileInput | LocalModelFile>, version: Omit<NewModelVersion, "files">, options: CallOptions & { log?: (line: string) => void } = {}): Promise<ModelVersion> {
         const { log, signal } = options;
         const files: NewModelVersion["files"] = [];
-        for (const [role, file] of Object.entries(filesByRole)) {
+        for (const [role, given] of Object.entries(filesByRole)) {
+            const { file, path } = isLocalModelFile(given) ? given : { file: given, path: undefined };
             const blob = await openFile(file);
-            const label = nameOf(file) ?? role;
+            const label = nameOf(file) ?? path ?? role;
             log?.(`Hashing ${label} (${blob.size} bytes)…`);
             const sha256 = await sha256Of(blob, signal);
             log?.(`Uploading ${label}, unless the pool has it…`);
             await uploadFile(this.api, blob, sha256, signal);
-            files.push({ role, sha256, size: blob.size });
+            files.push({ role, sha256, size: blob.size, path: path ?? nameOf(file) });
         }
-        return this.addModelVersion(name, { ...version, files }, options);
+        const named = files.every((file) => typeof file.path === "string");
+        return this.addModelVersion(name, { ...version, files: named ? files : files.map(({ path: _, ...file }) => file) }, options);
     }
 
     private jobPath(jobId: string, rest = ""): string {

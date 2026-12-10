@@ -47,6 +47,10 @@ public sealed class TestPlugin : IPlugin
 
     /// <summary>The files of the models it loaded, as it found them on disk: each one's role and the sha256 of its bytes.</summary>
     public List<(string Role, string Sha256)> LoadedFiles { get; } = [];
+
+    /// <summary>The files of the models it loaded, each one's role and its path in the version's folder, or null where the version had none.</summary>
+    public List<(string Role, string? Path)> LoadedNames { get; } = [];
+
     public int Unloads { get; private set; }
 
     public bool CanRunOn(Machine machine) => true;
@@ -63,6 +67,7 @@ public sealed class TestPlugin : IPlugin
         {
             Loaded.Add(model.Id);
             LoadedFiles.AddRange(files);
+            LoadedNames.AddRange(model.Files.Select(file => (file.Role, model.Folder is { } folder ? System.IO.Path.GetRelativePath(folder.FullName, file.Path.FullName).Replace('\\', '/') : null)));
         }
     }
 

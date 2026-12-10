@@ -10,7 +10,7 @@ import { serially } from "../src/hashing";
 import { fileSha256, fileUrl, type HubModel, hubSource, inFolder, kindsOfTask, maxHashedBytes, metadataUrl, parseMetadata, parseRepo, readModel, sourcePage, taskKinds } from "../src/hub";
 import { choosePlugin, fillDraft, fit, folderOf, guessRoles, kindsFor, mainPath, matches, modelName, nameFromFile, nameFromRepo, proposal, roleFor } from "../src/model-guesses";
 import { LocalFile, type LocalFileWork } from "../src/local-file";
-import { draftFrom, emptyDraft, type FileRow, holders, missingRoles, type PluginChoice, pluginChoices, splitList, type VersionDraft, versionRequest } from "../src/model-versions";
+import { draftFrom, emptyDraft, type FileRow, holders, missingRoles, type PluginChoice, pluginChoices, rowName, splitList, type VersionDraft, versionRequest, withName } from "../src/model-versions";
 import { hashBlob, Sha256 } from "../src/sha256";
 import { corsRule, partAttempts, TransferError, type UploadTransport, uploadFile } from "../src/uploads";
 
@@ -214,7 +214,7 @@ function work(options: { held?: boolean; hashFailures?: number } = {}) {
     return { done, calls };
 }
 
-const picked = (data: Uint8Array<ArrayBuffer>) => new File([data], "model.safetensors");
+const picked = (data: Uint8Array<ArrayBuffer>, name = "model.safetensors") => new File([data], name);
 
 describe("a file picked from disk", () => {
     it("is hashed and checked as soon as it is picked, then sent when the version is added", async () => {
@@ -375,8 +375,8 @@ function version(changes: Partial<ModelVersion> = {}): ModelVersion {
         pluginVersion: "1.2",
         kinds: ["image.generate", "image.edit"],
         files: [
-            { role: "diffusion", sha256: sha(5), size: 1200, url: "https://hub.example/model.safetensors" },
-            { role: "vae", sha256: sha(6), size: 250, url: null },
+            { role: "diffusion", sha256: sha(5), size: 1200, url: "https://hub.example/model.safetensors", path: null },
+            { role: "vae", sha256: sha(6), size: 250, url: null, path: null },
         ],
         requirements: { gpu: ["cuda", "vulkan"], vramGb: 8, ramGb: 16 },
         licence: "my-licence",
@@ -439,7 +439,7 @@ describe("the form", () => {
     it("waits for a file being hashed, and stops at one that couldn't be", async () => {
         const hashing = new LocalFile(picked(bytes(10)), { ...work().done, hash: () => new Promise(() => {}) });
         void hashing.prepare();
-        const failed = new LocalFile(picked(bytes(10)), work({ hashFailures: 1 }).done);
+        const failed = new LocalFile(picked(bytes(10), "vae.safetensors"), work({ hashFailures: 1 }).done);
         await failed.prepare();
         const rows: FileRow[] = [{ role: "diffusion", origin: { from: "disk", local: hashing } }, { role: "vae", origin: { from: "disk", local: failed } }];
         const { problems } = versionRequest({ ...draftFrom(version()), files: rows });
@@ -451,7 +451,42 @@ describe("the form", () => {
         const local = new LocalFile(picked(data), work().done);
         await local.prepare();
         const { request } = versionRequest({ ...emptyDraft("my-own-model"), plugin: "my-plugin", kinds: "image.generate", files: [{ role: "diffusion", origin: { from: "disk", local } }] });
-        expect(request?.files).toEqual([{ role: "diffusion", sha256: nodeSha256(data), size: data.length, url: null }]);
+        expect(request?.files).toEqual([{ role: "diffusion", sha256: nodeSha256(data), size: data.length, url: null, path: local.name }]);
+    });
+
+    it("names each file as it is named, its path in the repository or on this computer, or as typed, and keeps a version's names", async () => {
+        const local = new LocalFile(picked(bytes(12), "my weights.safetensors"), work().done);
+        await local.prepare();
+        const hub = hubRow("unet/diffusion.safetensors", "diffusion", 7);
+        const disk: FileRow = { role: "vae", origin: { from: "disk", local } };
+        const draft = { ...emptyDraft("my-own-model"), plugin: "my-plugin", kinds: "image.generate", files: [hub, disk] };
+
+        expect(versionRequest(draft).request?.files.map((file) => file.path)).toEqual(["unet/diffusion.safetensors", local.name]);
+        const renamed = withName(disk, "unet/vae.safetensors");
+        expect(versionRequest({ ...draft, files: [hub, renamed] }).request?.files.map((file) => file.path)).toEqual(["unet/diffusion.safetensors", "unet/vae.safetensors"]);
+        expect(rowName(withName(renamed, " "))).toBe(local.name);
+
+        const named = version({ files: [{ role: "model", sha256: sha(7), size: 70, url: null, path: "onnx/model.onnx" }, { role: "data", sha256: sha(8), size: 80, url: null, path: "onnx/model.onnx_data" }] });
+        expect(versionRequest(draftFrom(named)).request?.files).toEqual(named.files);
+        expect(versionRequest(draftFrom(version())).request?.files.map((file) => file.path)).toEqual([null, null]);
+    });
+
+    it("refuses names the server would, at the file they are about, and a file without one beside files with names", async () => {
+        const local = new LocalFile(picked(bytes(12), "model.onnx"), work().done);
+        await local.prepare();
+        const disk: FileRow = { role: "model", origin: { from: "disk", local } };
+        const draft = { ...emptyDraft("my-own-model"), plugin: "my-plugin", kinds: "image.matte", files: [disk] };
+        const nameProblems = (rows: FileRow[]) => versionRequest({ ...draft, files: rows }).problems.filter((problem) => problem.name).map((problem) => problem.row);
+
+        for (const bad of ["../model.onnx", "/model.onnx", "onnx\\model.onnx", "CON.onnx", "onnx/"]) expect([bad, nameProblems([withName(disk, bad)])]).toEqual([bad, [expect.objectContaining({ path: bad })]]);
+        const twin = withName({ ...hubRow("other/model.onnx", "data", 3) }, "MODEL.onnx");
+        expect(nameProblems([disk, twin])).toEqual([twin]);
+        const folder = hubRow("model.onnx/weights.bin", "data", 4);
+        expect(nameProblems([disk, folder])).toEqual([disk]);
+        const old = draftFrom(version()).files;
+        expect(nameProblems([disk, ...old])).toEqual(old);
+        expect(nameProblems(old)).toEqual([]);
+        expect(versionRequest({ ...draft, files: [disk, withName(old[0]!, "vae.safetensors"), withName(old[1]!, "weights/vae.safetensors")] }).request?.files.map((file) => file.path)).toEqual(["model.onnx", "vae.safetensors", "weights/vae.safetensors"]);
     });
 });
 
@@ -491,7 +526,7 @@ describe("what the peons hold", () => {
 
 const hubModel: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false, task: null };
 const role = (name: string, patterns: string[], required = true): PluginRole => ({ role: name, about: `the ${name}`, required, patterns });
-const hubRow = (path: string, rowRole = "", size = 1): FileRow => ({ role: rowRole, origin: { from: "hub", model: hubModel, path, file: { role: rowRole, sha256: sha(size), size, url: fileUrl(hubModel, path) } } });
+const hubRow = (path: string, rowRole = "", size = 1): FileRow => ({ role: rowRole, origin: { from: "hub", model: hubModel, path, file: { role: rowRole, sha256: sha(size), size, url: fileUrl(hubModel, path), path } } });
 const choiceOf = (name: string, changes: Partial<PluginChoice> = {}): PluginChoice => ({ name, versions: ["1.0"], kinds: [], roles: null, peons: [worker(`a peon with ${name}`)], ...changes });
 
 describe("what the form guesses", () => {
@@ -526,7 +561,7 @@ describe("what the form guesses", () => {
     });
 
     it("guesses the role of each file whose role the plugin doesn't know, and leaves the others", () => {
-        const kept = { role: "anything", origin: { from: "version", version: 1, file: { role: "anything", sha256: sha(1), size: 1, url: null } } } satisfies FileRow;
+        const kept = { role: "anything", origin: { from: "version", version: 1, file: { role: "anything", sha256: sha(1), size: 1, url: null, path: null } } } satisfies FileRow;
         const rows = [hubRow("my_vae.safetensors"), hubRow("model.gguf", "encoder"), hubRow("README.md"), hubRow("other.gguf", "a role of its own"), kept];
         expect(guessRoles(rows, roles).map((row) => row.role)).toEqual(["vae", "encoder", "", "weights", "anything"]);
     });

@@ -91,7 +91,7 @@ export class ModelCatalog {
 
 /** What a worker gets of a job's model version: the plugin it needs and the files to fetch. */
 export function offeredModel(version: ModelVersionRow): OfferedModel {
-    return { name: version.name, version: version.version, plugin: version.plugin, pluginVersion: version.pluginVersion, files: version.files, defaults: version.defaults };
+    return { name: version.name, version: version.version, plugin: version.plugin, pluginVersion: version.pluginVersion, files: version.files.map(fileView), defaults: version.defaults };
 }
 
 /** Whether a plugin runs a model version: the one it names, at that version or newer. */
@@ -131,7 +131,12 @@ export function modelsOf(versions: readonly ModelVersionRow[], loadedFiles: read
 }
 
 export function versionView(version: ModelVersionRow): ModelVersion {
-    return { ...version, files: version.files.map((file): ModelFile => ({ ...file })), createdAt: instant(version.createdAt) };
+    return { ...version, files: version.files.map(fileView), createdAt: instant(version.createdAt) };
+}
+
+/** A version's file as callers see it: with its path, null in a version added before files had names, whose rows have none. */
+function fileView(file: ModelFile): ModelFile {
+    return { role: file.role, sha256: file.sha256, size: file.size, url: file.url, path: file.path ?? null };
 }
 
 function ref(version: ModelVersionRow): ModelRef {
@@ -139,7 +144,7 @@ function ref(version: ModelVersionRow): ModelRef {
 }
 
 function sameContent(version: ModelVersionRow, request: NewModelVersion): boolean {
-    const content = (value: NewModelVersion) => JSON.stringify([value.plugin, value.pluginVersion, value.kinds, value.files, value.requirements, value.licence, value.defaults, value.source]);
+    const content = (value: NewModelVersion) => JSON.stringify([value.plugin, value.pluginVersion, value.kinds, value.files.map(fileView), value.requirements, value.licence, value.defaults, value.source]);
     return content(version) === content(request);
 }
 

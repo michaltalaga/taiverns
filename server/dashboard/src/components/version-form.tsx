@@ -17,7 +17,7 @@ import { useLoad } from "../hooks";
 import { fileSha256, fileUrl, type HubFile, type HubModel, hubSource, kindsOfTask, sourcePage } from "../hub";
 import { LocalFile, type LocalFileWork } from "../local-file";
 import { choosePlugin, fillDraft, guessRoles, kindsFor, mainPath, nameFromFile, nameFromRepo, proposal, roleFor, rowPath } from "../model-guesses";
-import { backendChoices, type DraftField, draftFrom, emptyDraft, type FileOrigin, type FileRow, localFiles, type PluginChoice, pluginChoices, type Problem, roleChoices, roleLabel, rowFile, splitList, type VersionDraft, versionRequest } from "../model-versions";
+import { backendChoices, type DraftField, draftFrom, emptyDraft, type FileOrigin, type FileRow, localFiles, originName, type PluginChoice, pluginChoices, type Problem, roleChoices, roleLabel, rowFile, splitList, type VersionDraft, versionRequest, withName } from "../model-versions";
 import { href } from "../router";
 import { corsRule, sendWithXhr, uploadFile } from "../uploads";
 import { kindWords } from "../words";
@@ -117,7 +117,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
         setFetching((count) => count + 1);
         setFetchFailure(null);
         try {
-            const rows = await Promise.all(picked.map(async ({ file, role }): Promise<FileRow> => ({ role, origin: { from: "hub", model: read.model, path: file.path, file: { role, sha256: await fileSha256(fetcher, read.model, file, read.token), size: file.size, url: fileUrl(read.model, file.path) } } })));
+            const rows = await Promise.all(picked.map(async ({ file, role }): Promise<FileRow> => ({ role, origin: { from: "hub", model: read.model, path: file.path, file: { role, sha256: await fileSha256(fetcher, read.model, file, read.token), size: file.size, url: fileUrl(read.model, file.path), path: file.path } } })));
             setDraft((current) => ({ ...current, files: [...current.files, ...rows.filter((row) => row.origin.from === "hub" && !onForm(current, row.origin.file.url))] }));
         } catch (error) {
             setFetchFailure(error instanceof Error ? error : new Error(String(error)));
@@ -166,7 +166,9 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
         if (old !== undefined) {
             if (old.origin.from === "disk") old.origin.local.stop();
             const [first, ...more] = added;
-            rows = rows.map((row) => (row === old ? { role: row.role, origin: first!.origin } : row));
+            // The file in its place keeps the name the version gave it, or one typed for it, where the others may look for it.
+            const kept = old.path ?? (old.origin.from === "version" ? old.origin.file.path : null);
+            rows = rows.map((row) => (row === old ? { role: row.role, origin: first!.origin, ...(kept === null ? {} : { path: kept }) } : row));
             added = more;
         } else if (aim !== null && "role" in aim) {
             added = added.map((row, index) => (index === 0 ? { ...row, role: aim.role } : row));
@@ -192,6 +194,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
         setDraft((current) => ({ ...current, files: current.files.filter((other) => other !== row) }));
     };
     const setRole = (row: FileRow, role: string) => setDraft((current) => ({ ...current, files: current.files.map((other) => (other === row ? { ...other, role } : other)) }));
+    const setName = (row: FileRow, typed: string) => setDraft((current) => ({ ...current, files: current.files.map((other) => (other === row ? withName(other, typed) : other)) }));
 
     const result = versionRequest(draft, roles);
     const started = base !== null || draft.files.length > 0 || reads.length > 0;
@@ -302,7 +305,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                     {draft.files.length > 0 && (
                         <div class="file-rows">
                             {draft.files.map((row) => (
-                                <FileRowView key={row.origin} row={row} roles={roles} problems={shown.filter((problem) => problem.row === row)} busy={busy} onRole={(role) => setRole(row, role)} onReplace={() => pick({ replace: row.origin })} onRemove={() => remove(row)} />
+                                <FileRowView key={row.origin} row={row} roles={roles} problems={shown.filter((problem) => problem.row === row)} busy={busy} onRole={(role) => setRole(row, role)} onName={(typed) => setName(row, typed)} onReplace={() => pick({ replace: row.origin })} onRemove={() => remove(row)} />
                             ))}
                         </div>
                     )}
@@ -428,13 +431,14 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                         <p class="muted small field-note">Most models need none of these.</p>
                         {draft.files.length > 0 && (
                             <>
-                                <span class="field-label">Each file's role, and its hash</span>
+                                <span class="field-label">Each file's role, its name, and its hash</span>
+                                <p class="muted small field-note">A peon puts the model's files in one folder, each under its name, where files that look for each other by name, such as a network and its weights, find each other. A file keeps its own name unless another is typed: its path in the repository, or its name on this computer.</p>
                                 <div class="file-rows">
                                     {draft.files.map((row) => (
                                         <div key={row.origin} class="file-row file-row-detail">
                                             <input class="file-role" type="text" autoComplete="off" spellcheck={false} list="model-roles" aria-label={`The role of ${fileName(row)}`} value={row.role} placeholder="Its role" disabled={busy} onInput={(event) => setRole(row, (event.target as HTMLInputElement).value)} />
                                             <div class="file-row-main">
-                                                <span class="file-name">{fileName(row)}</span>
+                                                <NameInput row={row} busy={busy} onName={(typed) => setName(row, typed)} />
                                                 <code class="muted small hash">{rowFile(row).sha256 ?? "not read yet"}</code>
                                             </div>
                                         </div>
@@ -667,14 +671,21 @@ function RoleOffer({ role, files, explain, busy, onUse }: { role: PluginRole; fi
 
 function fileName(row: FileRow): string {
     const origin = row.origin;
-    return origin.from === "disk" ? origin.local.name : origin.from === "hub" ? origin.path : `As in version ${origin.version}`;
+    return origin.from === "disk" ? origin.local.name : origin.from === "hub" ? origin.path : (origin.file.path ?? `As in version ${origin.version}`);
 }
 
-function FileRowView({ row, roles, problems, busy, onRole, onReplace, onRemove }: { row: FileRow; roles: PluginRole[] | null; problems: Problem[]; busy: boolean; onRole: (role: string) => void; onReplace: () => void; onRemove: () => void }) {
+/** A file's name in the model's folder: its own, shown as the placeholder, until another is typed. */
+function NameInput({ row, busy, onName }: { row: FileRow; busy: boolean; onName: (typed: string) => void }) {
+    return <input class="file-name-input" type="text" autoComplete="off" spellcheck={false} aria-label={`The name of ${fileName(row)} in the model's folder`} value={row.path ?? ""} placeholder={originName(row.origin) ?? "Its name, such as model.safetensors"} disabled={busy} onInput={(event) => onName((event.target as HTMLInputElement).value)} />;
+}
+
+function FileRowView({ row, roles, problems, busy, onRole, onName, onReplace, onRemove }: { row: FileRow; roles: PluginRole[] | null; problems: Problem[]; busy: boolean; onRole: (role: string) => void; onName: (typed: string) => void; onReplace: () => void; onRemove: () => void }) {
     const origin = row.origin;
     const role = row.role.trim();
     // The role is shown in words, and asked for only where it needs saying: none guessed, one the plugin doesn't describe, a file with something to fix, or a plugin that describes no files.
-    const ask = role === "" || roles === null || !roles.some((known) => known.role === role) || problems.some((problem) => !problem.pending);
+    const ask = role === "" || roles === null || !roles.some((known) => known.role === role) || problems.some((problem) => !problem.pending && !problem.name);
+    // Its name is asked for where it needs fixing; else it waits under More options.
+    const askName = problems.some((problem) => problem.name);
     return (
         <div class="file-row">
             <div class="file-row-role">{role === "" ? <span class="muted">What is this file?</span> : <span class="file-role-label">{roleLabel(role, roles)}</span>}</div>
@@ -686,6 +697,7 @@ function FileRowView({ row, roles, problems, busy, onRole, onReplace, onRemove }
                     </p>
                 ))}
                 {ask && <RoleInput row={row} roles={roles} busy={busy} onRole={onRole} />}
+                {askName && <NameInput row={row} busy={busy} onName={onName} />}
             </div>
             <div class="file-row-actions">
                 {origin.from === "disk" && origin.local.stage === "failed" && !busy && (
@@ -759,7 +771,7 @@ function RemoteFileView({ origin }: { origin: Exclude<FileOrigin, { from: "disk"
     const file = origin.file;
     return (
         <div class="file-row-title">
-            <span class="file-name">{origin.from === "hub" ? origin.path : `As in version ${origin.version}`}</span>
+            <span class="file-name">{origin.from === "hub" ? origin.path : (file.path ?? `As in version ${origin.version}`)}</span>
             <span class="muted small">{bytes(file.size)}</span>
             <span class="muted small">{origin.from === "hub" ? `from ${origin.model.repo}` : file.url === null ? "in this tAIvern's store" : `from ${hostOf(file.url)}`}</span>
         </div>

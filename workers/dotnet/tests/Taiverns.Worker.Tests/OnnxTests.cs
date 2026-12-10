@@ -24,27 +24,50 @@ internal static class TinyNetworks
     /// <summary>A network that hands its input back as it is, shaped <paramref name="shape"/>.</summary>
     public static byte[] Passing(params long?[] shape) => Model([Node("Identity", "picture", "same")], Value("picture", shape), [Value("same", shape)]);
 
+    /// <summary>
+    /// A network whose one output is the mean across the channels of the picture, each channel times its weight: the weights
+    /// in the network's file, or, given <paramref name="location"/>, in a file of their own (<c>Data</c>) that the network
+    /// finds beside it by that name, as ONNX keeps the weights of a network too big for one file.
+    /// </summary>
+    public static (byte[] Network, byte[]? Data) Weighing(long size, float[] weights, string? location = null)
+    {
+        var raw = new byte[weights.Length * sizeof(float)];
+        for (var index = 0; index < weights.Length; index++) BitConverter.TryWriteBytes(raw.AsSpan(index * sizeof(float)), weights[index]);
+        // TensorProto: dims 1, data_type 2 (1 for floats), name 8, raw_data 9, external_data 13 (each a key 1 and value 2), data_location 14 (1 for external).
+        var tensor = new Proto().Varint(1, 1).Varint(1, weights.Length).Varint(1, 1).Varint(1, 1).Varint(2, 1).Text(8, "weights");
+        if (location is null) tensor.Raw(9, raw);
+        else tensor.Message(13, new Proto().Text(1, "location").Text(2, location)).Message(13, new Proto().Text(1, "length").Text(2, raw.Length.ToString(System.Globalization.CultureInfo.InvariantCulture))).Varint(14, 1);
+        var network = Model([Node("Mul", ["picture", "weights"], "weighed"), Node("ReduceMean", "weighed", "plane0", Ints("axes", 1))], Value("picture", 1, weights.Length, size, size), [Value("plane0", 1, 1, size, size)], [tensor]);
+        return (network, location is null ? null : raw);
+    }
+
     // ModelProto: ir_version 1, opset_import 8 (an operator set's domain 1 and version 2), graph 7.
-    private static byte[] Model(Proto[] nodes, Proto input, Proto[] outputs) => new Proto()
+    private static byte[] Model(Proto[] nodes, Proto input, Proto[] outputs, Proto[]? initializers = null) => new Proto()
         .Varint(1, 8)
         .Message(8, new Proto().Text(1, "").Varint(2, 13))
-        .Message(7, Graph(nodes, input, outputs))
+        .Message(7, Graph(nodes, input, outputs, initializers ?? []))
         .ToArray();
 
-    // GraphProto: node 1, name 2, input 11, output 12.
-    private static Proto Graph(Proto[] nodes, Proto input, Proto[] outputs)
+    // GraphProto: node 1, name 2, initializer 5, input 11, output 12.
+    private static Proto Graph(Proto[] nodes, Proto input, Proto[] outputs, Proto[] initializers)
     {
         var graph = new Proto();
         foreach (var node in nodes) graph.Message(1, node);
-        graph.Text(2, "tiny").Message(11, input);
+        graph.Text(2, "tiny");
+        foreach (var initializer in initializers) graph.Message(5, initializer);
+        graph.Message(11, input);
         foreach (var output in outputs) graph.Message(12, output);
         return graph;
     }
 
     // NodeProto: input 1, output 2, op_type 4, attribute 5.
-    private static Proto Node(string operation, string input, string output, Proto? attribute = null)
+    private static Proto Node(string operation, string input, string output, Proto? attribute = null) => Node(operation, [input], output, attribute);
+
+    private static Proto Node(string operation, string[] inputs, string output, Proto? attribute = null)
     {
-        var node = new Proto().Text(1, input).Text(2, output).Text(4, operation);
+        var node = new Proto();
+        foreach (var input in inputs) node.Text(1, input);
+        node.Text(2, output).Text(4, operation);
         return attribute is null ? node : node.Message(5, attribute);
     }
 
@@ -78,6 +101,8 @@ internal static class TinyNetworks
         public Proto Text(int field, string text) => Bytes(field, Encoding.UTF8.GetBytes(text));
 
         public Proto Message(int field, Proto message) => Bytes(field, message.ToArray());
+
+        public Proto Raw(int field, byte[] value) => Bytes(field, value);
 
         public byte[] ToArray() => bytes.ToArray();
 
@@ -370,6 +395,39 @@ public sealed class MattingTests : IDisposable
         var model = await LoadAsync(TinyNetworks.Reducing(8, "ReduceMean"));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), new CancellationToken(canceled: true))));
+    }
+
+    [Fact]
+    public async Task A_network_finds_its_weights_beside_it_by_their_name_in_the_versions_folder()
+    {
+        byte[] colour = [200, 100, 50];
+        float[] weights = [0.5f, 2, -1];
+        var defaults = new JsonObject { ["mean"] = Numbers([0, 0, 0]), ["deviation"] = Numbers([1, 1, 1]) };
+        var (network, data) = TinyNetworks.Weighing(8, weights, "model.onnx_data");
+        var cache = new ModelCache(folder.CreateSubdirectory("cache"), 1 << 20);
+        var files = new List<NamedFile>();
+        foreach (var (path, bytes) in new[] { ("onnx/model.onnx", network), ("onnx/model.onnx_data", data!) })
+        {
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            await File.WriteAllBytesAsync(cache.PathOf(sha256).FullName, bytes);
+            files.Add(new NamedFile(path, sha256, bytes.Length, cache.PathOf(sha256)));
+        }
+        var named = await cache.LayOutAsync(files, files.Select(file => file.Sha256).ToHashSet(), CancellationToken.None);
+        ModelFile In(DirectoryInfo at, string role, NamedFile file) => new(role, new FileInfo(Path.Combine(at.FullName, file.Path.Replace('/', Path.DirectorySeparatorChar))), file.Sha256);
+        var model = new ModelFiles("my-matting-model", 1, [In(named, "model", files[0]), In(named, "data", files[1])], defaults, Folder: named);
+
+        await plugin.LoadAsync(model, CancellationToken.None);
+        var apart = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None));
+        var whole = await LoadAsync(TinyNetworks.Weighing(8, weights).Network, defaults);
+        var inOne = await plugin.RunAsync(Job(whole, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None));
+
+        Assert.Equal(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync(apart.Files[0].FullName));
+        Assert.NotEqual(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync((await plugin.RunAsync(Job(await LoadAsync(TinyNetworks.Weighing(8, [1, 1, 1]).Network, defaults), null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None))).Files[0].FullName));
+        // Without its weights beside it, the network doesn't load; nor with them, in a version that names none of its files.
+        var alone = await cache.LayOutAsync([files[0]], files.Select(file => file.Sha256).ToHashSet(), CancellationToken.None);
+        await Assert.ThrowsAsync<PluginException>(() => plugin.LoadAsync(new ModelFiles("my-matting-model", 2, [In(alone, "model", files[0])], defaults, Folder: alone), CancellationToken.None));
+        var unnamed = await Assert.ThrowsAsync<PluginException>(() => plugin.LoadAsync(model with { Files = [In(cache.Folder, "model", files[0] with { Path = files[0].Sha256 }), In(cache.Folder, "data", files[1] with { Path = files[1].Sha256 })], Folder = null }, CancellationToken.None));
+        Assert.False(unnamed.Retryable);
     }
 
     [Fact]

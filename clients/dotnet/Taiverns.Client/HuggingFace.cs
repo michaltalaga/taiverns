@@ -53,7 +53,7 @@ public sealed class HuggingFace(HttpClient http, Uri? hub = null, string? token 
     /// <summary>Where to download a file of the repository at its commit.</summary>
     public Uri FileUrl(HubModel model, string path) => new(hub, $"{model.Repo}/resolve/{model.Commit}/{string.Join("/", path.Split('/').Select(Uri.EscapeDataString))}");
 
-    /// <summary>The model files for a version, one per role, with their hashes: from the hub's metadata, or by hashing a small file kept in Git.</summary>
+    /// <summary>The model files for a version, one per role, with their hashes: from the hub's metadata, or by hashing a small file kept in Git. Each keeps its path in the repository as its path in the version's folder.</summary>
     public async Task<IReadOnlyList<ModelFile>> FilesAsync(HubModel model, IReadOnlyDictionary<string, string> pathsByRole, CancellationToken cancellation = default)
     {
         var files = new List<ModelFile>();
@@ -61,7 +61,7 @@ public sealed class HuggingFace(HttpClient http, Uri? hub = null, string? token 
         {
             var file = model.Files.FirstOrDefault(candidate => candidate.Path == path) ?? throw new InvalidOperationException($"{model.Repo} has no file {path} at {model.Commit}.");
             var url = FileUrl(model, path);
-            files.Add(new ModelFile(role, file.Sha256 ?? await HashAsync(url, file, cancellation), file.Size, url.ToString()));
+            files.Add(new ModelFile(role, file.Sha256 ?? await HashAsync(url, file, cancellation), file.Size, url.ToString()) { Path = path });
         }
         return files;
     }

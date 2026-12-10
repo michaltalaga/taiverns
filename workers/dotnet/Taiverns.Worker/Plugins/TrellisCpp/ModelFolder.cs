@@ -7,8 +7,9 @@ namespace Taiverns.Worker.Plugins.TrellisCpp;
 /// for the server's own files (CONTEXT.md, decision 53). The cache names files by their sha256, so the folder holds a link to
 /// each of the model's: a hard link where the file is on the folder's drive, as the cache's are, without copying gigabytes;
 /// else a symbolic link, which Windows lets a person make only with Developer Mode on. A model whose files are already named
-/// so, alone in one folder, as the machine's own files may be, is read from there. Made at load, and deleted at unload: a
-/// hard link would keep a file the cache let go of on the disk.
+/// so, alone in one folder, is read from there: the peon's folder of a version that names its files so (CONTEXT.md, decision
+/// 54), or the machine's own files' folder. Made at load, and deleted at unload: a hard link would keep a file the cache let
+/// go of on the disk.
 /// </summary>
 internal sealed partial class ModelFolder : IDisposable
 {
@@ -40,6 +41,7 @@ internal sealed partial class ModelFolder : IDisposable
     {
         var folder = new DirectoryInfo(Path.Combine(workspace.FullName, "model"));
         if (folder.Exists) folder.Delete(recursive: true);
+        if (model.Folder is not null && InPlaceFolder(model, roles) is { } named) return new ModelFolder(named, folder.CreateSubdirectory("temp"), folder, inPlace: true);
         var models = folder.CreateSubdirectory("files");
         var temp = folder.CreateSubdirectory("temp");
         try

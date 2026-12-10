@@ -360,6 +360,25 @@ public sealed class TrellisCppPluginTests : IDisposable
     }
 
     [Fact]
+    public void A_version_that_names_its_files_after_their_roles_is_read_from_its_folder_on_the_peon_with_no_links()
+    {
+        var named = folder.CreateSubdirectory("version-folder");
+        var files = TrellisCppPlugin.ModelRoles.Where(role => role.Required).Select(role =>
+        {
+            var file = new FileInfo(Path.Combine(named.FullName, ModelFolder.NameOf(role.Role)));
+            File.WriteAllText(file.FullName, role.Role);
+            return new ModelFile(role.Role, file, new string('a', 64));
+        }).ToList();
+        var model = new ModelFiles("my-mesh-model", 1, files, null, folder.CreateSubdirectory("workspace"), named);
+
+        using var made = ModelFolder.Make(model, model.Workspace!, [.. TrellisCppPlugin.ModelRoles.Select(role => role.Role)]);
+
+        Assert.True(made.InPlace);
+        Assert.Equal(named.FullName, made.Models.FullName);
+        Assert.True(made.Temp.Exists);
+    }
+
+    [Fact]
     public async Task One_server_makes_the_meshes_of_one_model_each_with_its_own_settings()
     {
         var plugin = Plugin();

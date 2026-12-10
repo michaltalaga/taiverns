@@ -74,18 +74,25 @@ public interface IJobContext
 /// A model version's files on this machine, by role ("diffusion", "vae", …), and the defaults for the plugin's settings that
 /// came with it. <see cref="Workspace"/> is a folder of the plugin's own beside the cache, on the same drive, for what it
 /// makes of the files while the model is loaded, such as links to them under other names; null where the worker gives none.
+/// <see cref="Folder"/> holds the version's files under the names it gives them, each file's <see cref="ModelFile.Path"/>
+/// in it, so that files that find each other by name, as a network finds its weights beside it, do (CONTEXT.md, decision 54).
+/// It is only read: it may be the machine's own folder. Null for a version that names none of its files, whose files are
+/// where the cache keeps them, each named by its hash.
 /// </summary>
-public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFile> Files, JsonNode? Defaults = null, DirectoryInfo? Workspace = null)
+public sealed record ModelFiles(string Name, int Version, IReadOnlyList<ModelFile> Files, JsonNode? Defaults = null, DirectoryInfo? Workspace = null, DirectoryInfo? Folder = null)
 {
     /// <summary>"name@version", as the record has it.</summary>
     public string Id => IdOf(Name, Version);
 
     public static string IdOf(string name, int version) => $"{name}@{version}";
 
-    /// <summary>Whether two hold the same files: a worker knows a model by its files, whichever pool named it.</summary>
-    public bool SameFiles(ModelFiles other) => Files.Select(file => file.Sha256).Order(StringComparer.Ordinal).SequenceEqual(other.Files.Select(file => file.Sha256).Order(StringComparer.Ordinal));
+    /// <summary>Whether two hold the same files, under the same names: a worker knows a model by its files, whichever pool named it.</summary>
+    public bool SameFiles(ModelFiles other) =>
+        Files.Select(file => file.Sha256).Order(StringComparer.Ordinal).SequenceEqual(other.Files.Select(file => file.Sha256).Order(StringComparer.Ordinal))
+        && string.Equals(Folder?.FullName, other.Folder?.FullName, StringComparison.Ordinal);
 }
 
+/// <summary>A file of a model version: its role, where it is on this machine (in the version's <see cref="ModelFiles.Folder"/>, under its name, when it has one) and its sha256.</summary>
 public sealed record ModelFile(string Role, FileInfo Path, string Sha256);
 
 /// <summary>
