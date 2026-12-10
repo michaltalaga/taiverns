@@ -4,7 +4,7 @@
 import type { Me } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 
-export type PoolTab = "board" | "workers" | "models" | "jobs" | "members" | "storage";
+export type PoolTab = "board" | "workers" | "models" | "jobs" | "members" | "storage" | "settings";
 
 export type Route =
     | { page: "home" }
@@ -16,7 +16,7 @@ export type Route =
     | { page: "join"; code: string }
     | { page: "notFound" };
 
-const tabs: readonly PoolTab[] = ["board", "workers", "models", "jobs", "members", "storage"];
+const tabs: readonly PoolTab[] = ["board", "workers", "models", "jobs", "members", "storage", "settings"];
 
 export function parseRoute(hash: string): Route {
     const parts = hash.replace(/^#\/?/, "").split("/").filter((part) => part !== "").map(decodeURIComponent);

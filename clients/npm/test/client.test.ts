@@ -116,6 +116,16 @@ describe("a posted job", () => {
         expect((cancellation as JobFailedError).job).toEqual(cancelled);
         expect(ended.sockets.opened).toHaveLength(0);
     });
+
+    it("says why the server cancelled a job, in a reason it reads as it is even when it doesn't know it", async () => {
+        const reason = { code: "aReasonFromANewerServer", message: "the server ended it for a reason of its own", retryable: false };
+        const { client } = clientWith([], jobIn("cancelled", { error: reason }));
+
+        const cancellation = await (await client.find("job-1")).result().catch((error: unknown) => error);
+
+        expect((cancellation as JobFailedError).job.error).toEqual(reason);
+        expect((cancellation as JobFailedError).message).toContain(reason.message);
+    });
 });
 
 describe("posting", () => {

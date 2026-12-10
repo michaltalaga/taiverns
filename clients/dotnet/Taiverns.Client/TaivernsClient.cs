@@ -9,9 +9,9 @@ namespace Taiverns.Client;
 
 /// <summary>
 /// How a job is to be run. Null fields take the server's defaults: no model, no requirements, batch priority, no timeout,
-/// three attempts, an hour for a client away. <c>ClientAwaySeconds</c>: how long the job waits for this client once it has
-/// gone, while only this client has the job's input files; the job then fails (<c>clientAway</c>) rather than wait for
-/// ever. From a minute to a week.
+/// three attempts, the tAIvern's time for a client away. <c>ClientAwaySeconds</c>: how long the job waits for this client
+/// once it has gone, while only this client has the job's input files; the job is then cancelled, with the reason
+/// <c>clientAway</c>, rather than wait for ever. From a minute to a week; null for the tAIvern's own setting, or else an hour.
 /// </summary>
 public sealed record JobOptions(string? Model = null, Requirements? Requirements = null, Priority? Priority = null, int? TimeoutSeconds = null, int? MaxAttempts = null, string? IdempotencyKey = null, int? ClientAwaySeconds = null);
 
@@ -264,8 +264,8 @@ public sealed class PostedJob(TaivernsClient client, Job job)
     public async Task<Job> RefreshAsync(CancellationToken cancellation = default) => Job = await client.GetAsync(Id, cancellation);
 }
 
-/// <summary>The job failed or was cancelled.</summary>
-public sealed class JobFailedException(Job job) : Exception(job.State == JobState.Cancelled ? $"The job {job.Id} was cancelled." : $"The job {job.Id} failed: {job.Error?.Message}")
+/// <summary>The job failed or was cancelled: its <see cref="Job.Error"/> says why it failed, or why the server cancelled it.</summary>
+public sealed class JobFailedException(Job job) : Exception(job.State != JobState.Cancelled ? $"The job {job.Id} failed: {job.Error?.Message}" : job.Error is null ? $"The job {job.Id} was cancelled." : $"The job {job.Id} was cancelled: {job.Error.Message}")
 {
     public Job Job { get; } = job;
 }

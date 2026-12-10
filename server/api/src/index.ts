@@ -25,7 +25,7 @@ export default {
 
         if (collection === "files" && rest.length <= 1) return handleFiles(request, poolId, sha256 ?? null, rest, { store: storeOf(pool), directory, pool, overrides: uploadOverrides(env), now: () => new Date() });
 
-        if (collection === "jobs" || collection === "workers" || collection === "board" || collection === "queue" || collection === "models" || collection === "store") {
+        if (collection === "jobs" || collection === "workers" || collection === "board" || collection === "queue" || collection === "models" || collection === "store" || collection === "settings") {
             const authorization = await directory.authorize(bearer(request), poolId);
             if (authorization.principal === null) return errorResponse(authorization.refusal.code, authorization.refusal.message);
             const headers = new Headers(request.headers);

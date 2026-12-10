@@ -144,9 +144,10 @@ queued ──claim──► leased ──first progress──► running ──�
 - **Posting twice.** A quest giver may give a quest an idempotency key. Posting the same key again returns the quest already posted.
 - **A quest giver that starts again** finds the quests it left: its key lists its own account's quests, newest first, and those still open alone if it asks (`GET /pools/{pool}/jobs?state=queued&state=leased&state=running`). It follows each again, or cancels it.
 - **A quest left with its quest giver.** A queued quest whose input files only its quest giver has, with no store holding them, waits for that quest giver to serve them ("Files"), but not for ever (CONTEXT.md, decision 50):
-  - Once its quest giver has been away for the quest's `clientAwaySeconds`, the quest fails, with the code `clientAway`, as not worth another try. The quest giver sets the time when it posts: an hour by default, from a minute to a week.
-  - The time runs from the post, or from when the last client serving the quest went, and stops while one serves it again. While it runs, the quest says when it ends (`waiting.endsAt`).
-  - A quest a peon holds is left to it, since the peon already has its inputs or fails the attempt. If the quest goes back on the board after its time, with its quest giver still away, it fails then.
+  - Once its quest giver has been away for the quest's time, the quest is cancelled, and its `error` says why: the code `clientAway`. A cancel by a person has no `error`.
+  - The time is the quest's own `clientAwaySeconds`, which its quest giver gives when it posts; or else the tAIvern's, which its owner sets on the dashboard's Settings tab (`PATCH /pools/{pool}/settings`); or else an hour. From a minute to a week.
+  - The time runs from the post, or from when the last client serving the quest went, and stops while one serves it again. While it runs, the quest says until when it waits (`waiting.until`). A change to the tAIvern's setting counts for times that start after it.
+  - A quest a peon holds is left to it, since the peon already has its inputs or fails the attempt. If the quest goes back on the board after its time, with its quest giver still away, it is cancelled then.
   - A quest whose files reach the store meanwhile, or that is followed again, waits on as any other.
 
 ### What a quest holds
@@ -163,7 +164,7 @@ queued ──claim──► leased ──first progress──► running ──�
 | `requirements` | what the peon must have: `{ "gpu": "cuda", "vramGb": 8 }`, over the model version's own |
 | `priority` | interactive or batch, and a number |
 | `timeout`, `maxAttempts`, `idempotencyKey` | |
-| `clientAwaySeconds` | how long it waits for its quest giver once that quest giver has gone, while only it has the quest's input files |
+| `clientAwaySeconds` | how long it waits for its quest giver once that quest giver has gone, while only it has the quest's input files; null for the tAIvern's setting |
 | `client` | the quest giver's key |
 | **result** | output JSON, and output files by sha256 |
 | **record** | worker, model hash, plugin and the worker's version, seed, timings, attempts, how each attempt ended |
@@ -263,7 +264,7 @@ The form is for someone who knows only where a model is. It starts from what the
 
 - **The introduction.** A quest giver that posts a quest keeps its input files, and follows the quest until it ends with `GET /pools/{pool}/jobs/{id}/events?serve=1`. The server passes signals between that WebSocket and the peon's, for the attempt the peon holds, without reading them. Everyone still connects out.
   - A peon whose signal reaches no serving client hears `clientAway`, and so does the peon holding a quest when the last client serving it goes.
-  - A queued quest whose files its store doesn't hold goes to no peon while no client serves it: it waits, and says so (`clientAway`), until its quest giver comes back or the quest's `clientAwaySeconds` have run, when it fails ("A quest's life").
+  - A queued quest whose files its store doesn't hold goes to no peon while no client serves it: it waits, and says so (`clientAway`), until its quest giver comes back or its time runs out, when it is cancelled ("A quest's life").
 - **The connection** is WebRTC's data channel and nothing more: ICE, DTLS 1.2 and SCTP, with one channel and no media, built from each runtime's own packages (Keryx's in .NET, werift's in TypeScript, so neither needs native code). The peon offers and the client answers, each with a description in JSON: its ICE user fragment and password, its certificate's fingerprint, and the candidates it gathered. There is no SDP.
 - **On one network** the two find each other by their host addresses. Across routers, Cloudflare's public STUN server `stun:stun.cloudflare.com:3478` tells each side its address as the internet sees it; no data passes through it. A connect has 15 s.
 - **There is no TURN relay:** a connection is direct or it fails. The peon records on the attempt which path each way took (`record.transfer`): `local` when both ends used host addresses, `internet` through the routers, `store` through the tAIvern's store.
@@ -488,6 +489,7 @@ The API, in outline. Everything a quest giver or a peon does with quests, models
 | | `POST`, `GET /pools/{pool}/join-links`, `DELETE /pools/{pool}/join-links/{id}`: the owner's account key: a tAIvern's join links for peons, the code shown once (CONTEXT.md, decision 38) |
 | | `POST /pairings/find`, `POST /pairings/approve`: an account key: the machine that shows a pairing code, and approving it for tAIverns the account belongs to; the code goes in the body, never in an address |
 | | `GET`, `PUT`, `DELETE /pools/{pool}/store`: the owner's account key: the bucket connected as the tAIvern's store, never with its secret |
+| | `GET /pools/{pool}/settings`: a member's account key; `PATCH /pools/{pool}/settings`: the owner's: the tAIvern's settings, such as how long a quest waits for a quest giver that went with its files |
 | | `GET /me`: who a key is, and its account's tAIverns |
 | | `DELETE /accounts/{id}`: the account's own account key: deletes the user, until an admin restores them (CONTEXT.md, decision 44) |
 | | `GET /pools/{pool}/keys`: the tAIvern's quest givers and peons, by name |
@@ -568,7 +570,7 @@ What a project and its plugin share is a kind, with its input and result types: 
 
 **A quest's files go directly** between the client and the peon ("Files"). Posting a quest hashes its input files and keeps them; the client then follows the quest with `?serve=1` until it ends, answers the peon's offer, hands over the inputs and takes the loot into its loot folder (`LootFolder`, `lootFolder`; a folder under the system's temporary one by default), from which `DownloadAsync` and `readFile` give it. So a quest giver keeps its client, and its input files, until its quests end; disposing or closing the client stops serving them. A file uploaded to the tAIvern's store beforehand (`UploadAsync` and `PostUploadedAsync`; `upload` and `postUploaded`) needs no serving.
 
-**A quest giver that starts again finds what it left.** `ListAsync` and `list` go through its account's quests, newest first, a page at a time, in the states given (`JobStates.Open` and `openStates`: queued, leased and running); `FindAsync` and `find` follow one again, and `CancelAsync` and `cancel` end it. A client that started again no longer has the files it served, so a quest that still waits for them is one to cancel and post again. A quest left waiting for a quest giver that never comes back fails after its `ClientAwaySeconds` (`clientAwaySeconds`), an hour unless the quest giver says otherwise when it posts ("A quest's life").
+**A quest giver that starts again finds what it left.** `ListAsync` and `list` go through its account's quests, newest first, a page at a time, in the states given (`JobStates.Open` and `openStates`: queued, leased and running); `FindAsync` and `find` follow one again, and `CancelAsync` and `cancel` end it. A client that started again no longer has the files it served, so a quest that still waits for them is one to cancel and post again. A quest left waiting for a quest giver that never comes back is cancelled after its `ClientAwaySeconds` (`clientAwaySeconds`), or else the tAIvern's time ("A quest's life"); the job's `Error` says why, and so does the `JobFailedException` (`JobFailedError`) that waiting for its result throws.
 
 `Taiverns.Client` targets .NET Standard 2.0, .NET 10 and .NET 11, so that .NET Framework, older .NET Core and .NET, Mono and Unity projects can post quests too; the kinds' packages of contracts do the same. On .NET Standard 2.0 it takes `System.Text.Json`, `System.Net.Http.Json` and `Microsoft.Bcl.AsyncInterfaces` as packages, and its WebSockets don't go through the `HttpClient` it is given. Direct transfer, built on Keryx's ICE, DTLS and SCTP, needs .NET 10: on .NET Standard 2.0 the client uploads a quest's files to the tAIvern's store instead, so its quests with files need a tAIvern with a store. net11.0 is built only by a .NET 11 SDK or newer; a .NET 10 SDK builds the rest. The worker, its plugins and the tests are .NET 10 only (CONTEXT.md, decision 25).
 

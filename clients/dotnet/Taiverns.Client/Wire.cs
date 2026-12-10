@@ -38,9 +38,10 @@ public sealed record Progress(string? Stage = null, int? Step = null, int? Steps
 public sealed record JobResult(JsonNode? Output, IReadOnlyList<string> Files);
 
 /// <summary>
-/// Why a job or an attempt failed. The code is a plugin's own, or the server's: "lost", "lostTwice", "timedOut", and
-/// "clientAway" for a job whose client went with the only copy of its input files and didn't come back within the job's
-/// <see cref="Job.ClientAwaySeconds"/>. A code this client doesn't know is read as it is.
+/// Why a job or an attempt failed, or why the server cancelled a job. The code is a plugin's own, or the server's: "lost",
+/// "lostTwice", "timedOut"; and "clientAway" for a job the server cancelled because its client went with the only copy of
+/// its input files and didn't come back in time (<see cref="JobOptions.ClientAwaySeconds"/>). A code this client doesn't
+/// know is read as it is.
 /// </summary>
 public sealed record JobError(string? Code, string Message, bool Retryable);
 
@@ -59,11 +60,11 @@ public sealed record RecordedModel(string Id, IReadOnlyList<string> Files);
 public sealed record Attempt(int Number, string Worker, DateTimeOffset LeasedAt, DateTimeOffset? EndedAt, AttemptOutcome? Outcome, JobError? Error, RunRecord? Record);
 
 /// <summary>
-/// Why a queued job waits, and its place in the queue. <c>EndsAt</c>, for <see cref="WaitingReason.ClientAway"/> alone: when
-/// the job fails unless its client comes back to serve its files first; null for other reasons, from an older server, and
-/// while the server hasn't yet seen since when the client is away.
+/// Why a queued job waits, and its place in the queue. <c>Until</c>, for <see cref="WaitingReason.ClientAway"/> alone: until
+/// when the job waits for its client to come back and serve its files, after which it is cancelled; null for other
+/// reasons, from an older server, and while the server hasn't yet seen since when the client is away.
 /// </summary>
-public sealed record Waiting([property: JsonConverter(typeof(WaitingReasonConverter))] WaitingReason Reason, int Position, DateTimeOffset? EndsAt = null);
+public sealed record Waiting([property: JsonConverter(typeof(WaitingReasonConverter))] WaitingReason Reason, int Position, DateTimeOffset? Until = null);
 
 /// <summary>
 /// Reads a waiting reason, and one this client doesn't know as <see cref="WaitingReason.Other"/>: a newer server may give
@@ -79,7 +80,8 @@ internal sealed class WaitingReasonConverter : JsonConverter<WaitingReason>
 
 /// <summary>
 /// A job as the server holds it. <c>ClientAwaySeconds</c>: how long it waits for its client once the client has gone, while
-/// only that client has its input files (<see cref="JobOptions.ClientAwaySeconds"/>); null from an older server, which waits for ever.
+/// only that client has its input files, as posted (<see cref="JobOptions.ClientAwaySeconds"/>); null when it takes its
+/// tAIvern's setting. <c>Error</c>: why it failed, or why the server cancelled it; null when someone cancelled it.
 /// </summary>
 public sealed record Job(
     string Id, string Pool, string AccountId, string KeyId, string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int? TimeoutSeconds, int MaxAttempts, string? IdempotencyKey,

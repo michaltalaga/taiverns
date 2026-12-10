@@ -236,4 +236,29 @@ public sealed class WaitingReasonTests
         Assert.Equal(new Waiting(WaitingReason.Other, 2), Read("3"));
         Assert.Equal(new Waiting(WaitingReason.NoWorkers, 2), Read(System.Text.Json.JsonSerializer.Serialize(new Waiting(WaitingReason.NoWorkers, 2), Wire.Json).Split('"')[3]));
     }
+
+    [Fact]
+    public void A_client_away_says_until_when_the_job_waits_for_it_and_an_older_server_says_nothing()
+    {
+        var until = new DateTimeOffset(2026, 12, 10, 12, 30, 0, TimeSpan.Zero);
+        var waiting = new Waiting(WaitingReason.ClientAway, 1, until);
+
+        Assert.Equal(waiting, System.Text.Json.JsonSerializer.Deserialize<Waiting>(System.Text.Json.JsonSerializer.Serialize(waiting, Wire.Json), Wire.Json));
+        Assert.Null(System.Text.Json.JsonSerializer.Deserialize<Waiting>("""{"reason":"clientAway","position":1}""", Wire.Json)!.Until);
+    }
+}
+
+public sealed class CancelledJobTests
+{
+    [Fact]
+    public void A_job_the_server_cancelled_says_why_in_a_reason_read_as_it_is_even_one_this_client_doesnt_know()
+    {
+        var reason = new JobError("aReasonFromANewerServer", "the server ended it for a reason of its own", false);
+        var json = $$"""{"id":"job-1","kind":"test.echo","files":[],"state":"cancelled","maxAttempts":3,"error":{{System.Text.Json.JsonSerializer.Serialize(reason, Wire.Json)}},"attempts":[],"createdAt":"2026-12-10T12:00:00Z","updatedAt":"2026-12-10T13:00:00Z","endedAt":"2026-12-10T13:00:00Z"}""";
+
+        var job = System.Text.Json.JsonSerializer.Deserialize<Taiverns.Client.Job>(json, Wire.Json)!;
+
+        Assert.Equal((JobState.Cancelled, reason), (job.State, job.Error));
+        Assert.Contains(reason.Message, new JobFailedException(job).Message);
+    }
 }

@@ -327,15 +327,15 @@ export interface PostJobRequest {
     idempotencyKey?: string | null;
     /**
      * How long the job waits for its client once the client has gone, while only that client has its input files: queued,
-     * it then fails (`clientAway`) rather than wait for ever. The time runs from when the last client serving the job went,
-     * or from the post if none came, and stops while one serves it again: the same process reconnecting, or one that
-     * started again posting it anew under its idempotency key. Default `clientAwayDefaultSeconds`, from
+     * it is then cancelled (its `error` says why: `clientAway`) rather than wait for ever. The time runs from when the
+     * last client serving the job went, or from the post if none came, and stops while one serves it again. Left out or
+     * null, the pool's setting (`PoolSettings.clientAwaySeconds`), or else `clientAwayDefaultSeconds`. From
      * `clientAwayMinSeconds` to `clientAwayMaxSeconds`.
      */
-    clientAwaySeconds?: number;
+    clientAwaySeconds?: number | null;
 }
 
-/** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job says otherwise: an hour. */
+/** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job or its pool says otherwise: an hour. */
 export const clientAwayDefaultSeconds = 60 * 60;
 /** The least a job may give its client to come back: a minute, for a dropped connection to be made again. */
 export const clientAwayMinSeconds = 60;
@@ -362,9 +362,9 @@ export interface JobResult {
 
 export interface JobError {
     /**
-     * A plugin's own code, or the server's: "lost", "lostTwice", "timedOut", and "clientAway" for a job whose client went
-     * with the only copy of its input files and didn't come back within the job's `clientAwaySeconds`. A client reads a
-     * code it doesn't know as it reads any: it is a string.
+     * A plugin's own code, or the server's: "lost", "lostTwice", "timedOut"; and "clientAway" for a job the server
+     * cancelled because its client went with the only copy of its input files and didn't come back in time
+     * (`PostJobRequest.clientAwaySeconds`). A client reads a code it doesn't know as it reads any: it is a string.
      */
     code: string | null;
     message: string;
@@ -439,14 +439,15 @@ export interface Job {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
-    /** How long it waits for its client once the client has gone, while only that client has its input files (`PostJobRequest.clientAwaySeconds`). */
-    clientAwaySeconds: number;
+    /** How long it waits for its client once the client has gone, while only that client has its input files, as posted; null when it takes its pool's setting (`PostJobRequest.clientAwaySeconds`). */
+    clientAwaySeconds: number | null;
     state: JobState;
     /** The worker holding it while it is leased or running. */
     worker: string | null;
     leaseExpiresAt: Instant | null;
     progress: Progress | null;
     result: JobResult | null;
+    /** Why it failed; for a cancelled job, null when someone cancelled it, and the server's reason when the server did (`clientAway`). */
     error: JobError | null;
     /** Why a queued job waits, and its place in line; null for a job that isn't queued. */
     waiting: Waiting | null;
@@ -495,7 +496,7 @@ export interface JobSummary {
  * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken; or, for a worker
  *   that downloads no model by itself, once a person fetches the job's model on it (`downloadsModels`);
  * - clientAway: its input files are with its client, which isn't following the job with `?serve=1`, and the pool's store
- *   doesn't hold them. Unless the client comes back by `Waiting.endsAt`, the job fails (`clientAway`).
+ *   doesn't hold them. Unless the client comes back by `Waiting.until`, the job is cancelled (`clientAway`).
  */
 export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy" | "clientAway";
 
@@ -504,10 +505,10 @@ export interface Waiting {
     /** 1 for the job next in line: interactive before batch, then the higher priority value, then the earlier posted. A worker with a later job's model loaded may take that one first. */
     position: number;
     /**
-     * Given for `clientAway` alone: when the job fails unless its client comes back first, its `clientAwaySeconds` after the
-     * client went; null while the server hasn't yet seen since when the client is away.
+     * Given for `clientAway` alone: until when the job waits for its client, which is cancelled then unless its client came
+     * back; null while the server hasn't yet seen since when the client is away.
      */
-    endsAt?: Instant | null;
+    until?: Instant | null;
 }
 
 /**
@@ -933,6 +934,21 @@ export interface UploadResponse {
     sha256: Sha256;
     exists: boolean;
     upload: UploadPlan | null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A pool's settings, which its owner changes. `GET /pools/{pool}/settings`, with a member's account key or an admin's;
+// `PATCH /pools/{pool}/settings`, with the owner's account key or an admin's.
+
+/** `GET /pools/{pool}/settings`. A null is the server's default. */
+export interface PoolSettings {
+    /** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job says (`PostJobRequest.clientAwaySeconds`); null for `clientAwayDefaultSeconds`. */
+    clientAwaySeconds: number | null;
+}
+
+/** `PATCH /pools/{pool}/settings`: what is left out stays, and a null goes back to the server's default. Answered with the settings as they are then. */
+export interface UpdatePoolSettingsRequest {
+    clientAwaySeconds?: number | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

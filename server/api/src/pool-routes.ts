@@ -20,16 +20,18 @@
 //   GET    /pools/{pool}/store                               the owner's account key, admin: the bucket connected as the pool's store, without its secret
 //   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
 //   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
+//   GET    /pools/{pool}/settings                            account (of a member), admin: the pool's settings
+//   PATCH  /pools/{pool}/settings                            the owner's account key, admin: changes them
 //
 // "admin" is an admin's own account key.
 
-import type { PoolStore } from "@taiverns/shared";
+import type { PoolSettings, PoolStore } from "@taiverns/shared";
 import { allow, type Principal, principalHeader } from "./auth";
 import type { Board } from "./board";
-import type { StoreConfigRow } from "./board-store";
+import type { SettingsRow, StoreConfigRow } from "./board-store";
 import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { S3Credentials } from "./presign";
-import { parseAddModelVersion, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, readJson } from "./validate";
+import { parseAddModelVersion, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseUpdateSettings, readJson } from "./validate";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's following a job, serving its files or not. */
 export interface WebSocketAcceptor {
@@ -59,6 +61,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     if (collection === "models") return models(request, board, principal, id, action, number);
     if (number !== undefined) return notFound(request);
     if (collection === "store" && id === undefined) return store(request, board, principal, probe);
+    if (collection === "settings" && id === undefined) return settings(request, board, principal);
 
     if (collection === "board" && id === undefined && method === "GET") {
         allow(principal, "account");
@@ -163,6 +166,23 @@ async function store(request: Request, board: Board, principal: Principal, probe
         return json(storeView(removed));
     }
     return notFound(request);
+}
+
+/** The pool's settings: its members see them, and its owner changes them. */
+async function settings(request: Request, board: Board, principal: Principal): Promise<Response> {
+    if (request.method === "GET") {
+        if (!principal.admin) allow(principal, "account");
+        return json(settingsView(await board.poolSettings()));
+    }
+    if (request.method === "PATCH") {
+        if (!principal.admin && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's settings are changed by its owner's own account key, or an admin.");
+        return json(settingsView(await board.updatePoolSettings(parseUpdateSettings(await readJson(request)))));
+    }
+    return notFound(request);
+}
+
+function settingsView(settings: SettingsRow): PoolSettings {
+    return { clientAwaySeconds: settings.clientAwaySeconds };
 }
 
 /** Field by field, so that the secret can't slip in. */

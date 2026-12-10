@@ -1,16 +1,16 @@
 // A job whose input files only its client has waits for that client, but not for ever: once the client has been away
-// for the job's clientAwaySeconds, the queued job fails (DESIGN.md, "A quest's life"). The board's clock is moved by
-// hand, and its alarm run by the test.
+// for the job's time, its own or else its pool's, the queued job is cancelled, and its error says why (DESIGN.md, "A
+// quest's life"). The board's clock is moved by hand, and its alarm run by the test.
 
-import type { Job, JobEvent } from "@taiverns/shared";
-import { clientAwayDefaultSeconds } from "@taiverns/shared";
+import type { ErrorResponse, Job, JobEvent, PoolSettings } from "@taiverns/shared";
+import { clientAwayDefaultSeconds, clientAwayMaxSeconds, clientAwayMinSeconds } from "@taiverns/shared";
 import { describe, expect, it, vi } from "vitest";
-import { at, connectStore, expectJson, getJob, JobWatcher, newUser, postJob, runAlarm, sha256Of, TestWorker, uploadTo, useManualClock } from "./helpers";
+import { addMember, adminKey, at, callJson, connectStore, expectJson, getJob, JobWatcher, newUser, postJob, runAlarm, sha256Of, TestWorker, uploadTo, useManualClock } from "./helpers";
 
 const photo = await sha256Of("the bytes of an input image, which only the client has");
 
 describe("a job whose client is away", () => {
-    it("fails once its client went with the only copy of its files and stayed away its time, and says so to whoever follows it", async () => {
+    it("is cancelled once its client went with the only copy of its files and stayed away its time, and says why to whoever follows it", async () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
         const clientAwaySeconds = 600;
@@ -23,16 +23,16 @@ describe("a job whose client is away", () => {
 
         clock.advance(30);
         client.close();
-        await vi.waitFor(async () => expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting).toEqual({ reason: "clientAway", position: 1, endsAt: at(clock, clientAwaySeconds) }));
+        await vi.waitFor(async () => expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting).toEqual({ reason: "clientAway", position: 1, until: at(clock, clientAwaySeconds) }));
         clock.advance(clientAwaySeconds - 1);
         await runAlarm(user.pool.id);
         expect((await getJob(user.pool.id, user.client.secret, job.id)).state).toBe("queued");
 
         clock.advance(1);
         expect(await runAlarm(user.pool.id)).toBe(true);
-        const failed = await getJob(user.pool.id, user.client.secret, job.id);
-        expect(failed).toMatchObject({ state: "failed", error: { code: "clientAway", message: expect.any(String), retryable: false }, waiting: null, endedAt: at(clock, 0), attempts: [] });
-        expect(await watcher.expect("end")).toEqual({ type: "end", job: failed } satisfies JobEvent);
+        const cancelled = await getJob(user.pool.id, user.client.secret, job.id);
+        expect(cancelled).toMatchObject({ state: "cancelled", error: { code: "clientAway", message: expect.any(String), retryable: false }, waiting: null, endedAt: at(clock, 0), attempts: [] });
+        expect(await watcher.expect("end")).toEqual({ type: "end", job: cancelled } satisfies JobEvent);
         watcher.close();
     });
 
@@ -40,7 +40,7 @@ describe("a job whose client is away", () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
         const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
-        expect([job.clientAwaySeconds, job.waiting]).toEqual([clientAwayDefaultSeconds, { reason: "clientAway", position: 1, endsAt: at(clock, clientAwayDefaultSeconds) }]);
+        expect([job.clientAwaySeconds, job.waiting]).toEqual([null, { reason: "clientAway", position: 1, until: at(clock, clientAwayDefaultSeconds) }]);
 
         clock.advance(clientAwayDefaultSeconds);
         expect(await runAlarm(user.pool.id)).toBe(true);
@@ -61,16 +61,16 @@ describe("a job whose client is away", () => {
 
         clock.advance(10);
         back.close();
-        await vi.waitFor(async () => expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting?.endsAt).toBe(at(clock, clientAwayDefaultSeconds)));
+        await vi.waitFor(async () => expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting?.until).toBe(at(clock, clientAwayDefaultSeconds)));
         clock.advance(clientAwayDefaultSeconds - 1);
         await runAlarm(user.pool.id);
         expect((await getJob(user.pool.id, user.client.secret, job.id)).state).toBe("queued");
         clock.advance(1);
         await runAlarm(user.pool.id);
-        expect((await getJob(user.pool.id, user.client.secret, job.id)).state).toBe("failed");
+        expect((await getJob(user.pool.id, user.client.secret, job.id)).state).toBe("cancelled");
     });
 
-    it("fails as soon as it is back on the board when its client went while it ran and its time is up", async () => {
+    it("is cancelled as soon as it is back on the board when its client went while it ran and its time is up", async () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
         const clientAwaySeconds = 300;
@@ -86,8 +86,8 @@ describe("a job whose client is away", () => {
         const requeued = await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${job.id}/failed`, user.worker.secret, { attempt: offer.attempt, error: { code: "clientAway", message: "Its client was away.", retryable: true } });
         expect(requeued.state).toBe("queued");
         expect(await runAlarm(user.pool.id)).toBe(true);
-        const failed = await getJob(user.pool.id, user.client.secret, job.id);
-        expect([failed.state, failed.error?.code, failed.error?.retryable, failed.attempts.map((attempt) => attempt.outcome)]).toEqual(["failed", "clientAway", false, ["failed"]]);
+        const cancelled = await getJob(user.pool.id, user.client.secret, job.id);
+        expect([cancelled.state, cancelled.error?.code, cancelled.attempts.map((attempt) => attempt.outcome)]).toEqual(["cancelled", "clientAway", ["failed"]]);
         worker.close();
     });
 
@@ -118,9 +118,49 @@ describe("a job whose client is away", () => {
 
         clock.advance(10);
         await expectJson(200, "DELETE", `/pools/${user.pool.id}/store`, user.key.secret);
-        expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting).toEqual({ reason: "clientAway", position: 1, endsAt: at(clock, clientAwayDefaultSeconds) });
+        expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting).toEqual({ reason: "clientAway", position: 1, until: at(clock, clientAwayDefaultSeconds) });
         clock.advance(clientAwayDefaultSeconds);
         expect(await runAlarm(user.pool.id)).toBe(true);
-        expect((await getJob(user.pool.id, user.client.secret, job.id)).state).toBe("failed");
+        expect((await getJob(user.pool.id, user.client.secret, job.id)).state).toBe("cancelled");
+    });
+});
+
+describe("a pool's time for a client away", () => {
+    it("is taken by a job that sets none, while one that does keeps its own, and goes back to the server's default", async () => {
+        const user = await newUser();
+        const clock = await useManualClock(user.pool.id);
+        const settings = `/pools/${user.pool.id}/settings`;
+        expect(await expectJson<PoolSettings>(200, "GET", settings, user.key.secret)).toEqual({ clientAwaySeconds: null } satisfies PoolSettings);
+        const poolSeconds = 300;
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: poolSeconds })).toEqual({ clientAwaySeconds: poolSeconds });
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, {})).toEqual({ clientAwaySeconds: poolSeconds });
+
+        const taking = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const ownSeconds = 900;
+        const keeping = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo], clientAwaySeconds: ownSeconds });
+        expect([taking.waiting?.until, keeping.waiting?.until]).toEqual([at(clock, poolSeconds), at(clock, ownSeconds)]);
+
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: null })).toEqual({ clientAwaySeconds: null });
+        const defaulted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        expect(defaulted.waiting?.until).toBe(at(clock, clientAwayDefaultSeconds));
+        // A job whose client was already away keeps the time it was given.
+        expect((await getJob(user.pool.id, user.client.secret, taking.id)).waiting?.until).toBe(at(clock, poolSeconds));
+    });
+
+    it("is seen by the pool's members and an admin, and changed by its owner and an admin alone, within its bounds", async () => {
+        const owner = await newUser();
+        const member = await newUser("a member");
+        await addMember(owner, owner.pool.id, member);
+        const settings = `/pools/${owner.pool.id}/settings`;
+        for (const key of [member.key.secret, adminKey]) expect((await callJson<PoolSettings>("GET", settings, key)).status).toBe(200);
+        for (const key of [owner.client.secret, owner.worker.secret]) expect((await callJson<ErrorResponse>("GET", settings, key)).status).toBe(403);
+        for (const key of [member.key.secret, owner.client.secret, owner.worker.secret]) expect((await callJson<ErrorResponse>("PATCH", settings, key, { clientAwaySeconds: 600 })).status).toBe(403);
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, adminKey, { clientAwaySeconds: 600 })).toEqual({ clientAwaySeconds: 600 });
+
+        for (const value of [clientAwayMinSeconds - 1, clientAwayMaxSeconds + 1, 90.5, "an hour"]) {
+            const refused = await callJson<ErrorResponse>("PATCH", settings, owner.key.secret, { clientAwaySeconds: value });
+            expect([value, refused.status, refused.body.error.code]).toEqual([value, 400, "invalid"]);
+            expect(refused.body.error.message).toContain("clientAwaySeconds");
+        }
     });
 });

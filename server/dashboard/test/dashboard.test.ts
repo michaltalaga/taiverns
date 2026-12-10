@@ -1,7 +1,7 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import { type CreatedKey, type JoinLink, type Me, parseConnectionString, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, type CreatedKey, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
@@ -9,6 +9,7 @@ import { type KeyForm, keyRequest, questGiverConnection } from "../src/key-form"
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
+import { settingsForm, settingsRequest } from "../src/settings-form";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
 import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
 
@@ -21,6 +22,7 @@ describe("addresses", () => {
         { page: "pool", poolId: "pool-1", tab: "jobs" },
         { page: "pool", poolId: "pool-1", tab: "members" },
         { page: "pool", poolId: "pool-1", tab: "storage" },
+        { page: "pool", poolId: "pool-1", tab: "settings" },
         { page: "pool", poolId: "a pool", tab: "board" },
         { page: "job", poolId: "pool-1", jobId: "job-7" },
         { page: "keys" },
@@ -135,6 +137,22 @@ describe("opening a tAIvern", () => {
 
     it("waits for a name", () => {
         expect(poolRequest({ ...filled, name: " " }, own)).toBeNull();
+    });
+});
+
+describe("a tAIvern's settings", () => {
+    it("fills the form with the settings, and sends back what it shows unchanged", () => {
+        for (const settings of [{ clientAwaySeconds: null }, { clientAwaySeconds: 90 * 60 }, { clientAwaySeconds: 90 }] satisfies PoolSettings[]) expect([settings, settingsRequest(settingsForm(settings))]).toEqual([settings, settings]);
+    });
+
+    it("sends minutes as seconds, and nothing typed as the server's default", () => {
+        expect(settingsRequest({ clientAwayMinutes: " 30 " })).toEqual({ clientAwaySeconds: 30 * 60 });
+        expect(settingsRequest({ clientAwayMinutes: " " })).toEqual({ clientAwaySeconds: null });
+    });
+
+    it("waits for a number of minutes within the server's bounds", () => {
+        for (const typed of ["an hour", "-5", String(clientAwayMinSeconds / 60 / 2), String(clientAwayMaxSeconds / 60 + 1)]) expect([typed, settingsRequest({ clientAwayMinutes: typed })]).toEqual([typed, null]);
+        for (const seconds of [clientAwayMinSeconds, clientAwayMaxSeconds]) expect(settingsRequest({ clientAwayMinutes: String(seconds / 60) })).toEqual({ clientAwaySeconds: seconds });
     });
 });
 

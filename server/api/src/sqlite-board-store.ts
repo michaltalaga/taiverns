@@ -2,7 +2,7 @@
 // only to fit the BoardStore interface.
 
 import type { JobState, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -22,7 +22,7 @@ create table if not exists jobs (
     timeout_seconds integer,
     max_attempts integer not null,
     idempotency_key text,
-    client_away_seconds integer not null default 3600,
+    client_away_seconds integer,
     client_away_ends_at integer,
     state text not null,
     attempts integer not null,
@@ -82,6 +82,10 @@ create table if not exists uploads (
     multipart_id text,
     part_bytes integer
 );
+create table if not exists settings (
+    id integer primary key check (id = 1),
+    client_away_seconds integer
+);
 create table if not exists file_store (
     id integer primary key check (id = 1),
     endpoint text not null,
@@ -126,7 +130,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         // Tables made before a peon could leave its models to a person's yes.
         addMissingColumns(sql, "workers", { downloads_models: "integer not null default 1" });
         // Tables made before a job waited for its client only so long. Their jobs start the time when the board next sees them wait.
-        addMissingColumns(sql, "jobs", { client_away_seconds: "integer not null default 3600", client_away_ends_at: "integer" });
+        addMissingColumns(sql, "jobs", { client_away_seconds: "integer", client_away_ends_at: "integer" });
         sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
     }
@@ -308,6 +312,14 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec("delete from file_store");
     }
 
+    async getSettings(): Promise<SettingsRow> {
+        return this.first("select * from settings where id = 1", [], (row) => ({ clientAwaySeconds: nullableInteger(row.client_away_seconds) })) ?? { clientAwaySeconds: null };
+    }
+
+    async putSettings(settings: SettingsRow): Promise<void> {
+        this.sql.exec("insert into settings (id, client_away_seconds) values (1, ?) on conflict (id) do update set client_away_seconds = excluded.client_away_seconds", settings.clientAwaySeconds);
+    }
+
     async putModel(model: ModelRow): Promise<void> {
         this.sql.exec(
             "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, updated_at = excluded.updated_at",
@@ -363,7 +375,7 @@ function toJob(row: Row): JobRow {
     return {
         id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), input: fromJson(row.input), files: fromJson(row.files), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
         requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key),
-        clientAwaySeconds: integer(row.client_away_seconds), clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
+        clientAwaySeconds: nullableInteger(row.client_away_seconds), clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
         state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),
         progress: fromNullableJson(row.progress), result: fromNullableJson(row.result), error: fromNullableJson(row.error), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at), endedAt: nullableInteger(row.ended_at),
     };

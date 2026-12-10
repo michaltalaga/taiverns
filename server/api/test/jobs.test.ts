@@ -1,7 +1,7 @@
 // Posting jobs: defaults, the idempotency key, and refusals that name the field; and a quest giver finding the jobs it posted.
 
 import type { CreatedKey, ErrorResponse, Job, JobPage } from "@taiverns/shared";
-import { clientAwayDefaultSeconds, clientAwayMaxSeconds, clientAwayMinSeconds } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { addMember, callJson, expectJson, getJob, newKey, newUser, postJob } from "./helpers";
 
@@ -9,7 +9,7 @@ describe("posting jobs", () => {
     it("fills in the defaults", async () => {
         const user = await newUser();
         const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
-        expect(job).toMatchObject({ pool: user.pool.id, accountId: user.account.id, keyId: user.client.id, kind: "test.echo", input: null, files: [], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, clientAwaySeconds: clientAwayDefaultSeconds, idempotencyKey: null, state: "queued", worker: null, result: null, error: null, attempts: [], endedAt: null });
+        expect(job).toMatchObject({ pool: user.pool.id, accountId: user.account.id, keyId: user.client.id, kind: "test.echo", input: null, files: [], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, clientAwaySeconds: null, idempotencyKey: null, state: "queued", worker: null, result: null, error: null, attempts: [], endedAt: null });
     });
 
     it("returns the job already posted when the idempotency key comes again from the same account", async () => {

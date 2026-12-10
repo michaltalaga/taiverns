@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -119,6 +119,10 @@ export const api = {
     },
     connectStore: (id: string, store: ConnectStoreRequest) => call<PoolStore>("PUT", `${pool(id)}/store`, store),
     disconnectStore: (id: string) => call<PoolStore>("DELETE", `${pool(id)}/store`),
+
+    /** The tAIvern's settings, which its owner changes. */
+    settings: (id: string) => call<PoolSettings>("GET", `${pool(id)}/settings`),
+    updateSettings: (id: string, change: UpdatePoolSettingsRequest) => call<PoolSettings>("PATCH", `${pool(id)}/settings`, change),
 
     /** A file's bytes; the call carries the key, so the dashboard can't simply link to it. */
     file: async (poolId: string, sha256: string) => (await request("GET", `${pool(poolId)}/files/${sha256}`)).blob(),

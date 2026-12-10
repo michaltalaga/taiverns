@@ -59,7 +59,7 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
         timeoutSeconds: null,
         maxAttempts: 3,
         idempotencyKey: null,
-        clientAwaySeconds: 3600,
+        clientAwaySeconds: null,
         state,
         worker: null,
         leaseExpiresAt: null,

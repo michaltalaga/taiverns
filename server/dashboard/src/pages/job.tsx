@@ -52,7 +52,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                 <div class={`callout ${quest.waiting.reason === "busy" ? "callout-waiting" : "callout-warning"}`}>
                     <strong>{ordinal(quest.waiting.position)} in line.</strong> {waitingReason(quest.waiting.reason, quest.kind, quest.requirements, modelLabel(quest))}
                     {quest.waiting.reason === "noPlugin" && <> A peon takes it once one that runs <code>{quest.kind}</code> joins.</>}
-                    {quest.waiting.endsAt != null && <> Unless its quest giver comes back first, it fails at {when(quest.waiting.endsAt)}.</>}
+                    {quest.waiting.until != null && <> Unless its quest giver comes back first, it is cancelled at {when(quest.waiting.until)}.</>}
                 </div>
             )}
 
@@ -72,6 +72,11 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
             {quest.state === "failed" && quest.error !== null && (
                 <div class="callout callout-bad">
                     <strong>Failed{quest.error.code !== null && <> ({quest.error.code})</>}:</strong> {quest.error.message}
+                </div>
+            )}
+            {quest.state === "cancelled" && quest.error !== null && (
+                <div class="callout callout-warning">
+                    <strong>Cancelled by the server{quest.error.code !== null && <> ({quest.error.code})</>}:</strong> {quest.error.message}
                 </div>
             )}
 

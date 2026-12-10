@@ -23,7 +23,7 @@ export interface TaivernsClientOptions {
     lootFolder?: string;
 }
 
-/** How a job is to be run. Left out, each takes the server's default: no model, no requirements, batch priority, no timeout, three attempts, an hour for a client away. */
+/** How a job is to be run. Left out, each takes the server's default: no model, no requirements, batch priority, no timeout, three attempts, the tAIvern's time for a client away. */
 export interface JobOptions {
     /** A model of the pool, by name ("my-image-model"), or one of its versions ("my-image-model@2"). */
     model?: string;
@@ -38,7 +38,8 @@ export interface JobOptions {
     idempotencyKey?: string;
     /**
      * How long the job waits for this client once it has gone, while only this client has the job's input files: the job
-     * then fails (`clientAway`) rather than wait for ever. From a minute to a week.
+     * is then cancelled, with the reason `clientAway`, rather than wait for ever. From a minute to a week. Left out, the
+     * tAIvern's own setting, or else an hour.
      */
     clientAwaySeconds?: number;
 }

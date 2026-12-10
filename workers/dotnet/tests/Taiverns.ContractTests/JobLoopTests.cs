@@ -187,9 +187,9 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
 
         using var later = await user.NewClientAsync(pool);
         var job = await later.FindAsync(posted.Id, Cancellation);
-        while ((await job.RefreshAsync(Cancellation)).Waiting is not { Reason: WaitingReason.ClientAway, EndsAt: not null }) await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation);
+        while ((await job.RefreshAsync(Cancellation)).Waiting is not { Reason: WaitingReason.ClientAway, Until: not null }) await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation);
 
-        Assert.InRange(job.Job.Waiting!.EndsAt!.Value, before + away, DateTimeOffset.UtcNow + away);
+        Assert.InRange(job.Job.Waiting!.Until!.Value, before + away, DateTimeOffset.UtcNow + away);
         await job.CancelAsync(Cancellation);
     }
 

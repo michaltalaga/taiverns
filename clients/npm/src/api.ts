@@ -15,12 +15,12 @@ export class TaivernsError extends Error {
     }
 }
 
-/** The job failed or was cancelled: `job` says how, in `state` and `error`. */
+/** The job failed or was cancelled: `job` says how, in `state` and `error`, which also says why the server cancelled a job (`clientAway`). */
 export class JobFailedError extends Error {
     override readonly name = "JobFailedError";
 
     constructor(readonly job: Job) {
-        super(job.state === "cancelled" ? `The job ${job.id} was cancelled.` : `The job ${job.id} failed: ${job.error?.message ?? "no reason given"}`);
+        super(job.state !== "cancelled" ? `The job ${job.id} failed: ${job.error?.message ?? "no reason given"}` : job.error === null ? `The job ${job.id} was cancelled.` : `The job ${job.id} was cancelled: ${job.error.message}`);
     }
 }
 
