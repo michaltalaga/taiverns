@@ -322,7 +322,10 @@ public sealed class TaivernsWorker
     /// <summary>The plugin for a job: one that runs its kind, and, for a model version, the plugin it names at that version or newer.</summary>
     private IPlugin? PluginFor(JobOffer offer) => plugins.FirstOrDefault(plugin => plugin.Kinds.Contains(offer.Kind) && (offer.Model is not { } model || (PluginNames.Of(plugin) == model.Plugin && (model.PluginVersion is null || Versions.Compare(plugin.Version, model.PluginVersion) >= 0))));
 
-    /// <summary>The model's files, from the cache or the machine's own, downloading those neither has: from their url, or from the pool's file store. The pools hear of the cache's new files.</summary>
+    /// <summary>
+    /// The model's files, from the cache or the machine's own, downloading those neither has: from their url, or from the pool's
+    /// file store, and, when the version names its files, in its folder under those names. The pools hear of the cache's new files.
+    /// </summary>
     private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, IPlugin plugin, RunningJob running, CancellationToken cancellation)
     {
         // The job's files stay, and so do the loaded model's, which a plugin may hold open.
@@ -344,7 +347,19 @@ public sealed class TaivernsWorker
         }
         // A file downloaded, or one of the machine's own found by its hash.
         if (downloaded || !cache.Files().SequenceEqual(held)) await DeclareAsync(cancellation);
-        return new ModelFiles(model.Name, model.Version, files, model.Defaults, new DirectoryInfo(Path.Combine(options.Cache.FullName, "plugins", PluginNames.Of(plugin))));
+        var folder = await FolderAsync(model, files, keep, cancellation);
+        if (folder is not null) files = files.Select((file, index) => file with { Path = new FileInfo(Path.Combine(folder.FullName, model.Files[index].Path!.Replace('/', Path.DirectorySeparatorChar))) }).ToList();
+        return new ModelFiles(model.Name, model.Version, files, model.Defaults, new DirectoryInfo(Path.Combine(options.Cache.FullName, "plugins", PluginNames.Of(plugin))), folder);
+    }
+
+    /// <summary>The folder of the version's files under their names (CONTEXT.md, decision 54), or null for a version that names none, made before it gave names.</summary>
+    private async Task<DirectoryInfo?> FolderAsync(OfferedModel model, IReadOnlyList<ModelFile> files, IReadOnlySet<string> keep, CancellationToken cancellation)
+    {
+        if (model.Files.Any(file => file.Path is null)) return null;
+        try { return await cache.LayOutAsync(model.Files.Select((file, index) => new NamedFile(file.Path!, file.Sha256, file.Size, files[index].Path)).ToList(), keep, cancellation); }
+        catch (BadModelPathException bad) { throw new PluginException(bad.Message, "modelPath"); }
+        catch (CacheFullException full) { throw new PluginException(full.Message, "cacheFull", retryable: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException && !cancellation.IsCancellationRequested) { throw new PluginException($"The model's folder wasn't made: {error.Message}", "modelFolder", retryable: true); }
     }
 
     private HttpRequestMessage UrlRequest(Uri url)

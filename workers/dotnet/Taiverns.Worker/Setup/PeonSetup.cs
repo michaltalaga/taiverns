@@ -274,20 +274,23 @@ public static class ModelFetcher
 {
     /// <summary>
     /// Downloads the version's files the cache lacks, each from <paramref name="request"/>, keeping the version's other files
-    /// when room is made. <paramref name="progress"/> hears how many of the version's bytes are in the cache.
+    /// when room is made, and, when the version names its files, makes its folder of them under those names, as a job would.
+    /// <paramref name="progress"/> hears how many of the version's bytes are in the cache.
     /// </summary>
     public static async Task FetchAsync(ModelCache cache, ModelVersion version, Func<Client.ModelFile, HttpRequestMessage> request, HttpClient http, Action<long> progress, CancellationToken cancellation)
     {
         var files = version.Files.DistinctBy(file => file.Sha256).ToList();
         var keep = files.Select(file => file.Sha256).ToHashSet();
         var done = 0L;
+        var paths = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
         foreach (var file in files)
         {
             var before = done;
             progress(before + cache.BytesOf(file.Sha256, file.Size));
-            await cache.EnsureAsync(file.Sha256, file.Size, () => request(file), http, keep, cancellation, progress: bytes => progress(before + bytes));
+            paths[file.Sha256] = (await cache.EnsureAsync(file.Sha256, file.Size, () => request(file), http, keep, cancellation, progress: bytes => progress(before + bytes))).File;
             done += file.Size;
             progress(done);
         }
+        if (version.Files.All(file => file.Path is not null)) await cache.LayOutAsync(version.Files.Select(file => new NamedFile(file.Path!, file.Sha256, file.Size, paths[file.Sha256])).ToList(), keep, cancellation);
     }
 }

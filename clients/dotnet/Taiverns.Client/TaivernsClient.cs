@@ -75,7 +75,7 @@ public sealed class TaivernsClient : IDisposable
     /// Posts a job of one todo: the kind with its input (any value that serializes to the kind's JSON), and its input files.
     /// On .NET 10 and up the input, a JSON document, and the files stay here, and go to the worker directly (see the remarks
     /// on <see cref="TaivernsClient"/>); on .NET Standard they are uploaded to the pool's store first, unless it holds them
-    /// already. The server keeps only their hashes (CONTEXT.md, decision 54).
+    /// already. The server keeps only their hashes (CONTEXT.md, decision 55).
     /// </summary>
     public Task<PostedJob> PostAsync(string kind, object? input = null, IEnumerable<FileInfo>? files = null, JobOptions? options = null, CancellationToken cancellation = default) => PostTodosAsync(kind, [new NewTodo(input, files)], options, cancellation);
 
@@ -219,8 +219,9 @@ public sealed class TaivernsClient : IDisposable
 
     /// <summary>
     /// Adds a model whose files are on the hub: their hashes come from the hub's metadata, and workers download them from
-    /// the hub. <paramref name="pathsByRole"/> picks the repository's files, such as { "diffusion": "model.safetensors" }.
-    /// The model's licence is the hub's unless <paramref name="version"/> gives one.
+    /// the hub. <paramref name="pathsByRole"/> picks the repository's files, such as { "diffusion": "model.safetensors" },
+    /// and each keeps its path in the repository as its path in the version's folder on a peon, where files that find each
+    /// other by name find each other. The model's licence is the hub's unless <paramref name="version"/> gives one.
     /// </summary>
     public async Task<ModelVersion> AddHuggingFaceModelAsync(string name, string repo, IReadOnlyDictionary<string, string> pathsByRole, NewModelVersion version, string revision = "main", HuggingFace? hub = null, CancellationToken cancellation = default)
     {
@@ -232,21 +233,30 @@ public sealed class TaivernsClient : IDisposable
 
     /// <summary>
     /// Adds a model whose files are only on this machine: hashes them, uploads those the pool lacks to its store (in parts
-    /// when big), and adds the version. <paramref name="filesByRole"/> names them, such as { "diffusion": file }. The pool
-    /// needs a store for this: a model's files go there, for any worker to download.
+    /// when big), and adds the version. <paramref name="filesByRole"/> names them, such as { "diffusion": file }, and each
+    /// keeps its own name as its path in the version's folder on a peon. The pool needs a store for this: a model's files
+    /// go there, for any worker to download.
     /// </summary>
-    public async Task<ModelVersion> AddLocalModelAsync(string name, IReadOnlyDictionary<string, FileInfo> filesByRole, NewModelVersion version, Action<string>? log = null, CancellationToken cancellation = default)
+    public Task<ModelVersion> AddLocalModelAsync(string name, IReadOnlyDictionary<string, FileInfo> filesByRole, NewModelVersion version, Action<string>? log = null, CancellationToken cancellation = default) =>
+        AddLocalModelAsync(name, filesByRole.Select(pair => new LocalModelFile(pair.Key, pair.Value)).ToList(), version, log, cancellation);
+
+    /// <summary>
+    /// Adds a model whose files are only on this machine, as the other overload does, each with its path in the version's
+    /// folder on a peon ("onnx/model.onnx"), where files that find each other by name find each other: its own name where
+    /// it gives none.
+    /// </summary>
+    public async Task<ModelVersion> AddLocalModelAsync(string name, IReadOnlyList<LocalModelFile> files, NewModelVersion version, Action<string>? log = null, CancellationToken cancellation = default)
     {
-        var files = new List<ModelFile>();
-        foreach (var (role, file) in filesByRole)
+        var added = new List<ModelFile>();
+        foreach (var (role, file, path) in files)
         {
             log?.Invoke($"Hashing {file.Name} ({file.Length} bytes)…");
             var sha256 = await Api.Sha256Async(file, cancellation);
             log?.Invoke($"Uploading {file.Name}, unless the pool has it…");
             await api.UploadAsync(file, cancellation, sha256);
-            files.Add(new ModelFile(role, sha256, file.Length));
+            added.Add(new ModelFile(role, sha256, file.Length) { Path = path ?? file.Name });
         }
-        return await AddModelVersionAsync(name, version with { Files = files }, cancellation);
+        return await AddModelVersionAsync(name, version with { Files = added }, cancellation);
     }
 
     /// <summary>The job's events, from its state now to its end. Should the connection drop, it reconnects and starts again from the state then.</summary>

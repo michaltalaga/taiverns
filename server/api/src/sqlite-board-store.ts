@@ -132,7 +132,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "jobs", { client_away_seconds: "integer", client_away_ends_at: "integer" });
         sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
-        // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 54).
+        // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 55).
         if (hasColumn(sql, "jobs", "input")) moveToTodos(sql, Date.now());
     }
 

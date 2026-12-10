@@ -5,6 +5,7 @@
 // /pools/{pool}/files, /pools/{pool}/workers/connect.
 
 export * from "./connection-string";
+export * from "./model-file-paths";
 
 /** Any JSON value. A job's input and output are the kind's own JSON, which the server never reads. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -306,7 +307,7 @@ export interface PostJobRequest {
     /**
      * The job's work, todo by todo, all of its kind and run with its model version: from 1 to `maxTodos`, with at most
      * `maxJobFiles` input files listed across them. A worker takes the whole job, runs every todo, and reports a result for
-     * each (CONTEXT.md, decision 54). Default one todo with no input and no files.
+     * each (CONTEXT.md, decision 55). Default one todo with no input and no files.
      */
     todos?: Todo[];
     /**
@@ -355,7 +356,7 @@ export const maxResultFiles = 4096;
 export const maxJsonBytes = 4 * 1024 * 1024;
 
 /**
- * A JSON document that travels as a file (CONTEXT.md, decision 54): a todo's input, or its output. It goes between the
+ * A JSON document that travels as a file (CONTEXT.md, decision 55): a todo's input, or its output. It goes between the
  * quest giver and the worker like any other file, directly or through the pool's store, and the server keeps only its
  * sha256 and size. Its bytes are JSON, in UTF-8.
  */
@@ -876,7 +877,10 @@ export interface FailedRequest {
 // Docker tag. A model has versions, each a set of files by sha256, and the name points at one of them; adding a version
 // moves the pointer. Versions are never removed, so that old jobs can be replayed, and the files they name are kept.
 
-/** One file of a model version. `url` says where to download it, such as a model hub; null when it is in the pool's file store. */
+/**
+ * One file of a model version. `url` says where to download it, such as a model hub; null when it is in the pool's file
+ * store. `path` is its name in the version's folder, which the peon lays the version's files out in (CONTEXT.md, decision 54).
+ */
 export interface ModelFile {
     /** What the file is to the plugin, such as "diffusion", "vae" or "text-encoder". */
     role: string;
@@ -884,6 +888,12 @@ export interface ModelFile {
     /** In bytes. */
     size: number;
     url: string | null;
+    /**
+     * Its path in the version's folder, relative, with "/" between folders: "onnx/model.onnx", "tokenizer.json". A version
+     * names all its files or none: one added without names, as before files had them, has none, and the peon hands its
+     * files over where they are, by hash, with no folder. Checked as `modelFilePathsProblems` says.
+     */
+    path: string | null;
 }
 
 /** A model's name: letters, digits, dots, dashes and underscores, starting with a letter or a digit. It goes in paths, and "name@3" names a version. */
@@ -941,7 +951,8 @@ export interface AddModelVersionRequest {
     plugin: string;
     pluginVersion?: string | null;
     kinds: string[];
-    files: { role: string; sha256: Sha256; size: number; url?: string | null }[];
+    /** Each file, with its path in the version's folder (`ModelFile.path`): give every file one, or none. */
+    files: { role: string; sha256: Sha256; size: number; url?: string | null; path?: string | null }[];
     requirements?: Requirements;
     licence?: string | null;
     defaults?: Json;

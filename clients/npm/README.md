@@ -69,12 +69,15 @@ await taiverns.addHuggingFaceModel("my-image-model", "my-org/my-image-model", { 
 // From files on this machine: hashed, and uploaded to the pool's store unless it has them. The pool needs a store.
 await taiverns.addLocalModel("my-own-model", { diffusion: "./model.safetensors" }, { plugin: "stable-diffusion-cpp", kinds: ["image.generate"] });
 
+// Files that find each other by name, as a network its weights beside it: each with the path it has in the model's folder.
+await taiverns.addLocalModel("my-matting-model", { model: { file: "./onnx/model.onnx", path: "onnx/model.onnx" }, data: { file: "./onnx/model.onnx_data", path: "onnx/model.onnx_data" } }, { plugin: "onnx", kinds: ["image.matte"] });
+
 const models = await taiverns.listModels();
 const versions = await taiverns.listModelVersions("my-image-model"); // newest first
 await taiverns.setCurrentModelVersion("my-image-model", 1); // point the name back
 ```
 
-Adding a version just like the current one changes nothing, so an agent can repeat itself. `addModelVersion` adds one whose files are given by hash.
+Each file keeps a name, its `path` in the folder a peon hands the model over in: a hub's file its path in the repository, a local file its own name unless another is given. Adding a version just like the current one changes nothing, so an agent can repeat itself. `addModelVersion` adds one whose files are given by hash, each with its `path`, or none of them with one.
 
 ## Errors and stopping
 

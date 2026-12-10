@@ -146,8 +146,8 @@ public sealed class HuggingFaceTests
         var files = await hub.FilesAsync(model, new Dictionary<string, string> { ["diffusion"] = "weights/model.safetensors", ["config"] = "config.json" });
 
         Assert.Equal((commit, "my-licence"), (model.Commit, model.Licence));
-        Assert.Equal(new Client.ModelFile("diffusion", weightsSha256, 5000000000, $"https://hub.example/my-org/my-image-model/resolve/{commit}/weights/model.safetensors"), files[0]);
-        Assert.Equal(new Client.ModelFile("config", Convert.ToHexStringLower(SHA256.HashData(config)), config.Length, $"https://hub.example/my-org/my-image-model/resolve/{commit}/config.json"), files[1]);
+        Assert.Equal(new Client.ModelFile("diffusion", weightsSha256, 5000000000, $"https://hub.example/my-org/my-image-model/resolve/{commit}/weights/model.safetensors") { Path = "weights/model.safetensors" }, files[0]);
+        Assert.Equal(new Client.ModelFile("config", Convert.ToHexStringLower(SHA256.HashData(config)), config.Length, $"https://hub.example/my-org/my-image-model/resolve/{commit}/config.json") { Path = "config.json" }, files[1]);
         Assert.DoesNotContain(server.Requests, request => request.RequestUri!.AbsolutePath.EndsWith(".safetensors", StringComparison.Ordinal));
     }
 }

@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
 import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxJobFiles, maxJsonBytes, maxResultFiles, maxTodos } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -245,6 +245,7 @@ export function parseAddModelVersion(body: unknown): NewModelVersion {
     const fields = object(body, "the model version");
     const files = array(fields.files, "files", modelFile, 100);
     if (files.length === 0) throw new BoardError("invalid", "files must name at least one file.");
+    filePaths(files);
     const kinds = array(fields.kinds, "kinds", (value, path) => string(value, path));
     if (kinds.length === 0) throw new BoardError("invalid", "kinds must name at least one kind of job.");
     const defaults = (fields.defaults ?? null) as Json;
@@ -445,7 +446,23 @@ function modelFile(value: unknown, path: string): ModelFile {
         sha256: sha256(fields.sha256, `${path}.sha256`),
         size: number(fields.size, `${path}.size`, { integer: true, min: 0, max: maxFileBytes }),
         url: nullable(fields.url, `${path}.url`, url),
+        path: nullable(fields.path, `${path}.path`, (value, at) => string(value, at, maxModelFilePathLength)),
     };
+}
+
+/**
+ * A version's files' paths in its folder on the peon (CONTEXT.md, decision 54): every file has one, or none does, as in a
+ * version added before files had names; each stays inside the folder on every system, and no two are the same but for case.
+ */
+function filePaths(files: readonly ModelFile[]): void {
+    const unnamed = files.findIndex((file) => file.path === null);
+    if (unnamed < 0) {
+        const problems = modelFilePathsProblems(files.map((file) => file.path!));
+        const index = problems.findIndex((problem) => problem !== null);
+        if (index >= 0) throw new BoardError("invalid", `files[${index}].path, ${JSON.stringify(files[index]!.path)}: ${problems[index]}`);
+    } else if (files.some((file) => file.path !== null)) {
+        throw new BoardError("invalid", `files[${unnamed}].path is missing: give every file of a version its path, or none.`);
+    }
 }
 
 function url(value: unknown, path: string): string {

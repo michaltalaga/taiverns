@@ -3,17 +3,18 @@
 // what the tAIvern's peons hold of each version, as its board says.
 
 import type { AddModelVersionRequest, Model, ModelFile, ModelRef, ModelVersion, Plugin, PluginRole, Requirements, Sha256, WorkerStatus } from "@taiverns/shared";
-import { modelNamePattern } from "@taiverns/shared";
+import { modelFilePathsProblems, modelNamePattern } from "@taiverns/shared";
 import type { HubModel } from "./hub";
 import type { LocalFile } from "./local-file";
 
 /** Where a file of the version comes from: an earlier version, the hub, or this computer. */
 export type FileOrigin = { from: "version"; version: number; file: ModelFile } | { from: "hub"; model: HubModel; path: string; file: ModelFile } | { from: "disk"; local: LocalFile };
 
-/** A file on the form: the role it plays for the plugin, as typed, and where it comes from. */
+/** A file on the form: the role it plays for the plugin, as typed, where it comes from, and its name as typed, when it isn't its own (`rowName`). */
 export interface FileRow {
     role: string;
     origin: FileOrigin;
+    path?: string;
 }
 
 /** The form, as typed. Lists (kinds, GPU backends) are typed with commas or spaces between. */
@@ -44,6 +45,8 @@ export interface Problem {
     missing: PluginRole | null;
     message: string;
     pending: boolean;
+    /** Whether it is about the file's name, rather than its role or its bytes. */
+    name: boolean;
 }
 
 /** The server's limits (server/api/src/validate.ts), for what the form can check before it sends. */
@@ -51,6 +54,26 @@ export const limits = { files: 100, role: 100, text: 200, pluginVersion: 50, sou
 
 export function emptyDraft(name = ""): VersionDraft {
     return { name, plugin: "", pluginVersion: "", kinds: "", gpu: "", vramGb: "", ramGb: "", licence: "", defaults: "", source: "", files: [] };
+}
+
+/**
+ * A row's name in the version's folder on a peon, where files that find each other by name, as a network its weights, do
+ * (CONTEXT.md, decision 54): as typed, else its own, its path in the repository, its name on this computer, or the one it
+ * had in the earlier version; null for a file of a version that named none.
+ */
+export function rowName(row: FileRow): string | null {
+    return row.path ?? originName(row.origin);
+}
+
+/** A file's own name, before any is typed: its path in the repository, its name on this computer, or the one it had in the earlier version. */
+export function originName(origin: FileOrigin): string | null {
+    return origin.from === "disk" ? origin.local.name : origin.from === "hub" ? origin.path : origin.file.path;
+}
+
+/** A row with its name as typed: its own again when nothing is. */
+export function withName(row: FileRow, typed: string): FileRow {
+    const { path: _, ...rest } = row;
+    return typed.trim() === "" ? rest : { ...rest, path: typed };
 }
 
 /** A draft that starts as a version is: its plugin, kinds, needs, licence, defaults and source, and its files as they are, which the form can then replace. */
@@ -89,7 +112,7 @@ export function rowFile(row: FileRow): { sha256: Sha256 | null; size: number; ur
  */
 export function versionRequest(draft: VersionDraft, roles: readonly PluginRole[] | null = null): { request: AddModelVersionRequest | null; problems: Problem[] } {
     const problems: Problem[] = [];
-    const problem = (field: DraftField, message: string, row: FileRow | null = null, pending = false, missing: PluginRole | null = null) => problems.push({ field, row, missing, message, pending });
+    const problem = (field: DraftField, message: string, row: FileRow | null = null, pending = false, missing: PluginRole | null = null, name = false) => problems.push({ field, row, missing, message, pending, name });
     const text = (field: "plugin" | "pluginVersion" | "licence" | "source", max: number, missing: string | null = null): string | null => {
         const value = draft[field].trim();
         if (value === "") {
@@ -138,8 +161,14 @@ export function versionRequest(draft: VersionDraft, roles: readonly PluginRole[]
     if (draft.files.length > limits.files) problem("files", `At most ${limits.files} files: remove some.`);
     const playing = new Map<string, number>();
     for (const row of draft.files) playing.set(row.role.trim(), (playing.get(row.role.trim()) ?? 0) + 1);
+    // A version names all its files, or none, as one made before files had names; each name is checked as the server checks it.
+    const names = draft.files.map(rowName);
+    const named = names.filter((name) => name !== null).length;
+    const nameProblems = named === names.length ? modelFilePathsProblems(names as string[]) : names.map((name) => (name === null && named > 0 ? "Give it its name in the model's folder, such as model.safetensors: the version's other files have names, and a version names all its files or none." : null));
     const files: AddModelVersionRequest["files"] = [];
-    for (const row of draft.files) {
+    for (const [index, row] of draft.files.entries()) {
+        const nameProblem = nameProblems[index];
+        if (nameProblem !== null && nameProblem !== undefined) problem("files", names[index] === null ? nameProblem : `Its name, ${names[index]}: ${nameProblem}`, row, false, null, true);
         const role = row.role.trim();
         if (role === "") problem("files", "Say what this file is, or remove it if the model doesn't need it.", row);
         else if (role.length > limits.role) problem("files", `A role may be at most ${limits.role} characters. Shorten it.`, row);
@@ -150,7 +179,7 @@ export function versionRequest(draft: VersionDraft, roles: readonly PluginRole[]
             if (error !== null) problem("files", `It couldn't be read (${error.message}). Try again, or choose the file again.`, row);
             else problem("files", "It is still being read.", row, true);
         } else {
-            files.push({ role, sha256: file.sha256, size: file.size, url: file.url });
+            files.push({ role, sha256: file.sha256, size: file.size, url: file.url, path: named === names.length ? names[index]! : null });
         }
     }
     if (draft.files.length > 0) {

@@ -87,6 +87,34 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_versions_files_keep_their_names_and_the_worker_hands_them_over_in_one_folder_under_them()
+    {
+        var (user, pool, client) = await NewPoolAsync("named files");
+        var network = FakeFile("a network", 2048);
+        var weights = FakeFile("its weights", 4096);
+        var refused = await Assert.ThrowsAsync<TaivernsException>(() => client.AddLocalModelAsync("my-matting-model", [new LocalModelFile("network", network, "../model.onnx")], ForTestPlugin(), cancellation: Cancellation));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
+
+        var named = await client.AddLocalModelAsync("my-matting-model", [new LocalModelFile("network", network, "onnx/model.onnx"), new LocalModelFile("data", weights, "onnx/model.onnx_data")], ForTestPlugin(), cancellation: Cancellation);
+        var byOwnName = await client.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["weights"] = weights }, ForTestPlugin(), cancellation: Cancellation);
+        // A version made before files had names: the worker hands its files over as the cache keeps them.
+        var unnamed = await client.AddModelVersionAsync("my-old-model", ForTestPlugin() with { Files = [new ModelFile("weights", Sha256Of(weights), weights.Length)] }, Cancellation);
+        var worker = await StartAsync(user.StartWorkerAsync(pool));
+        foreach (var model in new[] { named, byOwnName, unnamed })
+        {
+            var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], new JobOptions(Model: model.Name), Cancellation);
+            await job.ResultAsync(Cancellation);
+        }
+
+        Assert.Equal(["onnx/model.onnx", "onnx/model.onnx_data"], named.Files.Select(file => file.Path));
+        Assert.Equal([weights.Name], byOwnName.Files.Select(file => file.Path));
+        Assert.Equal([null], unnamed.Files.Select(file => file.Path));
+        Assert.Equal(named.Files.Select(file => file.Path), (await client.GetModelAsync("my-matting-model", Cancellation)).Current.Files.Select(file => file.Path));
+        Assert.Equal([("network", "onnx/model.onnx"), ("data", "onnx/model.onnx_data"), ("weights", weights.Name), ("weights", null)], worker.Plugin.LoadedNames);
+        Assert.Equal([Sha256Of(network), Sha256Of(weights), Sha256Of(weights), Sha256Of(weights)], worker.Plugin.LoadedFiles.Select(file => file.Sha256));
+    }
+
+    [Fact]
     public async Task A_new_version_moves_the_name_and_an_old_one_still_runs()
     {
         var (user, pool, client) = await NewPoolAsync("versions");

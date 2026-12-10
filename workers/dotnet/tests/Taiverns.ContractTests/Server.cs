@@ -158,7 +158,7 @@ public sealed class User(Server server, string accountId, string accountKey)
     /// <summary>
     /// Opens a private pool, owned by this user. <paramref name="store"/>: whether to connect the server's bucket as its store;
     /// by default, only for the .NET Standard client, which hands a job's input over through the store alone, a todo's input
-    /// document among it (CONTEXT.md, decision 54).
+    /// document among it (CONTEXT.md, decision 55).
     /// </summary>
     public async Task<string> OpenPoolAsync(string name, bool? store = null)
     {

@@ -1,7 +1,7 @@
 // A tAIvern's files, by hash: shown as a picture when they are one, and offered for download. The server reads files
 // only with a key, so the dashboard fetches the bytes and hands the browser a local link to them. A file that went
 // directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown. A todo's input and
-// output are JSON documents that travel as files (CONTEXT.md, decision 54): shown as JSON when the store holds them.
+// output are JSON documents that travel as files (CONTEXT.md, decision 55): shown as JSON when the store holds them.
 
 import type { JsonFile } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";

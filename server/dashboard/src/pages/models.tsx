@@ -203,6 +203,7 @@ function VersionView({ version, workers, names, now }: { version: ModelVersion; 
                 {version.files.map((file) => (
                     <li key={`${file.role}-${file.sha256}`}>
                         <span class="tag">{file.role}</span>
+                        {file.path !== null && <span class="file-name">{file.path}</span>}
                         <span>{bytes(file.size)}</span>
                         <code class="muted small" title={file.sha256}>
                             {shortId(file.sha256)}

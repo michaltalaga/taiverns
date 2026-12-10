@@ -1,4 +1,4 @@
-// A job's todos (CONTEXT.md, decision 54): one worker takes them all and reports a result for each, the board keeps
+// A job's todos (CONTEXT.md, decision 55): one worker takes them all and reports a result for each, the board keeps
 // only the hashes of their input and output documents, and a job's size has limits.
 
 import type { ErrorResponse, JsonFile, Todo, TodoResult } from "@taiverns/shared";

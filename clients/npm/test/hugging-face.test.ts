@@ -53,6 +53,7 @@ describe("the Hugging Face hub", () => {
             { role: "config", sha256: await webCryptoSha256(config), size: config.length },
         ]);
         expect(files.map((file) => file.url)).toEqual([hub.fileUrl(model, "unet/model weights.safetensors").toString(), hub.fileUrl(model, "config.json").toString()]);
+        expect(files.map((file) => file.path)).toEqual(["unet/model weights.safetensors", "config.json"]);
         expect(seen.filter((request) => request.url.pathname.includes("/resolve/")).map((request) => decodeURIComponent(request.url.pathname))).toEqual([`/${repo}/resolve/${commit}/config.json`]);
     });
 

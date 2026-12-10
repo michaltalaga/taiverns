@@ -9,7 +9,7 @@
 //   taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--server … --key …] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
 //   taiverns engine check <folder> [--plugin <name>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
-//   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
+//   taiverns model add-local --server … --key … --pool … --name <model> [--folder <folder>] --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
 // The worker runs with a worker key, which reaches its machine in one of three ways (CONTEXT.md, decision 38): a join link,
 // which taiverns worker join trades once for a key of its own; pairing, which taiverns worker --server with no key asks
 // for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key, the
@@ -69,7 +69,7 @@ var usage = $"""
       taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
       taiverns engine check <folder> [--plugin <name>]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
-      taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
+      taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> [--folder <folder>] --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
     taiverns worker join trades a tAIvern's join link for a worker key of this machine's own. taiverns worker --server <url>,
     with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key, the server and
     the pools are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
@@ -94,7 +94,9 @@ var usage = $"""
     taiverns model add-hf and add-local add a version of a model, with what a peon needs to take its quests: --gpu names
     a backend its GPU must have (cuda, vulkan, rocm or metal), once for each it may have instead; --vram-gb and --ram-gb
     the GPU memory and RAM it must have, in GB. --defaults gives the plugin's settings for the model, as a JSON object,
-    which a quest's own input overrides.
+    which a quest's own input overrides. Each file keeps a name, its path in the version's folder on a peon, where files
+    that find each other by name, such as a network and its weights, find each other: add-hf's, its path in the repository;
+    add-local's, its own name, or with --folder, its path in that folder, which each --file then gives.
     """;
 
 if (args.Length == 0) return Fail();
@@ -994,6 +996,9 @@ async Task<int> AddModelAsync(bool local)
         if (equals <= 0) return Fail($"--file takes <role>=<path>, not {file}.");
         files[file[..equals]] = file[(equals + 1)..];
     }
+    var folder = One("--folder");
+    if (folder is not null && !local) return Fail("--folder is for add-local: add-hf's files are named by their paths in the repository.");
+    if (folder is not null && !Directory.Exists(folder)) return Fail($"No such folder: {folder}.");
     if (server is null || key is null || pool is null || name is null || plugin is null || kinds.Count == 0 || files.Count == 0 || (!local && One("--repo") is null)) return Fail();
 
     double? vramGb = null, ramGb = null;
@@ -1018,9 +1023,11 @@ async Task<int> AddModelAsync(bool local)
     ModelVersion added;
     if (local)
     {
-        var missing = files.Values.Where(path => !File.Exists(path)).ToList();
+        // With --folder, each file is named by its path in it, as add-hf's by its path in the repository; else by its own name.
+        var locals = files.Select(pair => folder is null ? new LocalModelFile(pair.Key, new FileInfo(pair.Value)) : new LocalModelFile(pair.Key, new FileInfo(Path.Combine(folder, pair.Value)), pair.Value.Replace('\\', '/'))).ToList();
+        var missing = locals.Where(file => !file.File.Exists).Select(file => file.File.FullName).ToList();
         if (missing.Count > 0) return Fail($"No such file: {string.Join(", ", missing)}.");
-        added = await client.AddLocalModelAsync(name, files.ToDictionary(pair => pair.Key, pair => new FileInfo(pair.Value)), version, log: Console.WriteLine);
+        added = await client.AddLocalModelAsync(name, locals, version, log: Console.WriteLine);
     }
     else
     {
