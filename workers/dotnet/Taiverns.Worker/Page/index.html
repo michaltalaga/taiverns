@@ -475,12 +475,12 @@ function engineCard(state, engine) {
     const offers = build === null ? [] : [build, ...engine.others];
     const buttons = (again) => h("div", { class: "actions" },
         offers.map((offer, index) => h("button", { type: "button", class: index === 0 ? "primary" : "", disabled: request.pending, "data-plugin": engine.plugin, "data-build": offer.name },
-            index === 0 ? `${again ? "Try again" : "Download it"}: ${bytes(offer.size)}` : `The ${offer.label} build instead: ${bytes(offer.size)}`)),
+            `${again ? "Try again with" : "Download"} ${offer.label}: ${bytes(offer.size)}${index === 0 && offers.length > 1 ? " (recommended)" : ""}`)),
         request.pending ? h("span", { class: "muted small" }, "Asking the peon…") : null);
     const body = [];
     if (build !== null) body.push(h("p", { class: "engine-why" }, `The ${build.label} build, ${engine.why}.`));
     if (engine.phase === "waiting") {
-        body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It isn't on this machine yet: ${bytes(build.size)} to download, checked against the sha256 the plugin names, and unpacked beside the worker.`,
+        body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It isn't on this machine yet: ${bytes(build.size)} to download, checked against the sha256 the plugin names, and unpacked into the peon's home.`,
             engine.bytes ? ` ${bytes(engine.bytes)} of it came before, and the download goes on from there.` : "",
             engine.asked ? " The command line asks too: answer there or here." : ""));
         body.push(buttons(false));
@@ -545,7 +545,7 @@ document.addEventListener("click", (event) => {
 // few seconds and after each change, and drawn again only when it changes, so that a button isn't swapped under the pointer.
 
 const lacks = {
-    pluginOff: { tone: "waiting", words: (need) => `Turn on ${need.plugin} to take them.` },
+    pluginOff: { tone: "waiting", words: (need) => `They need ${need.plugin}, which is off on this peon.` },
     modelNotCached: { tone: "waiting", words: (need) => `${need.model.name}@${need.model.version} isn't all in the cache: the peon fetches it as it takes one, or now, ahead.` },
     pluginTooOld: { tone: "bad", words: (need) => `They need ${need.plugin} ${need.pluginVersion} or newer: a newer taiverns worker has it.` },
     noPlugin: { tone: "bad", words: (need) => need.plugin === null ? `No plugin built into this worker runs ${need.kind}.` : `${need.plugin} isn't built into this worker, or doesn't run ${need.kind}.` },
@@ -620,19 +620,30 @@ const pluginEngine = (name) => board?.engines.find((engine) => engine.plugin ===
 const getting = (name) => ["downloading", "unpacking"].includes(pluginEngine(name)?.phase);
 const fetchOf = (pool, model, version) => board?.fetches.find((fetch) => fetch.pool === pool && fetch.model === model && fetch.version === version) ?? null;
 
-// The button that turns a plugin on, with the size of its engine's download on it where there is one.
+// Whether turning a plugin on downloads its engine: it has one, which isn't here, and a build of it runs here.
+const downloads = (plugin) => plugin.engine !== null && !plugin.engine.ready && !plugin.engine.own && plugin.engine.build !== null;
+
+// The buttons that turn a plugin on: one where nothing is to download; else one for each build of its engine that runs
+// here, side by side, each with its size, the one for this machine first.
 function turnOnButtons(plugin, primary) {
     const busy = changeOf(`plugin:${plugin.name}`).pending || getting(plugin.name);
     const engine = plugin.engine;
-    const offer = (build, first) => {
-        const download = engine !== null && !engine.ready && !engine.own && build !== null;
-        const label = !download ? `Turn on ${plugin.name}`
-            : first ? `Turn on ${plugin.name}: download ${bytes(build.size - (engine.downloaded ?? 0))}`
-            : `With the ${build.label} build instead: ${bytes(build.size)}`;
-        return h("button", { type: "button", class: first && primary ? "primary" : "", disabled: busy, "data-turn": plugin.name, "data-on": "true", "data-build": build?.name ?? "" }, label);
-    };
-    const builds = engine === null || engine.ready || engine.own ? [engine?.build ?? null] : [engine.build, ...engine.others];
-    return builds.map((build, index) => offer(build, index === 0));
+    const button = (build, first, label) => h("button", { type: "button", class: first && primary ? "primary" : "", disabled: busy, "data-turn": plugin.name, "data-on": "true", "data-build": build?.name ?? "" }, label);
+    if (!downloads(plugin)) return [button(engine?.build ?? null, true, `Turn on ${plugin.name}`)];
+    const recommended = engine.others.length > 0 ? " (recommended)" : "";
+    return [
+        button(engine.build, true, `Install with ${engine.build.label}: ${bytes(engine.build.size - (engine.downloaded ?? 0))}${recommended}`),
+        ...engine.others.map((build) => button(build, false, `Install with ${build.label}: ${bytes(build.size)}`)),
+    ];
+}
+
+// What installing a plugin needs, above its buttons: its engine's download, and which build is the one for this machine.
+function installWords(plugin) {
+    const engine = plugin.engine;
+    const what = `Installing it downloads its engine, ${engine.engine} ${engine.release}, once`;
+    return engine.others.length === 0
+        ? `${what}: the ${engine.build.label} build, ${engine.why}.`
+        : `${what}. Pick a build: ${engine.build.label} is recommended ${engine.why}; ${engine.others.map((build) => build.label).join(", ")} ${engine.others.length === 1 ? "is" : "are"} smaller and ${engine.others.length === 1 ? "runs" : "run"} here too.`;
 }
 
 function changeNote(what) {
@@ -660,7 +671,7 @@ function setupPluginsCard() {
         const engine = pluginEngine(plugin.name);
         const what = `plugin:${plugin.name}`;
         const body = [];
-        if (plugin.engine !== null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, engineWords(plugin.engine)));
+        if (plugin.engine !== null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, !plugin.on && plugin.canRun && downloads(plugin) ? installWords(plugin) : engineWords(plugin.engine)));
         if (!plugin.canRun) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It can't run here: ${plugin.why}.`));
         if (engine?.phase === "downloading") body.push(h("div", { style: "margin-top:10px" }, meter(`Downloading the ${engine.build.label} build`, pace(engineSpeed, `${engine.plugin}/${engine.build.name}`, engine.bytes ?? 0, engine.build.size), (engine.bytes ?? 0) / engine.build.size, "active")));
         else if (engine?.phase === "unpacking") body.push(h("div", { style: "margin-top:10px" }, meter("Downloaded, and it matches its sha256: unpacking", bytes(engine.build.size), null, "active")));
@@ -699,7 +710,7 @@ function needsCard() {
         return h("li", {}, head, h("ul", { class: "plain", style: "margin-top:10px" }, pool.needs.map((need) => {
             const look = lacks[need.lack] ?? { tone: "quiet", words: () => need.lack };
             const plugin = setup.plugins.find((other) => other.name === need.plugin) ?? null;
-            const action = need.lack === "pluginOff" && plugin !== null && plugin.canRun ? turnOnButtons(plugin, true).slice(0, 1)
+            const action = need.lack === "pluginOff" && plugin !== null && plugin.canRun ? turnOnButtons(plugin, true)
                 : need.lack === "modelNotCached" ? [fetchButton(pool.pool, need.model.name, need.model.version, need.modelSize - need.modelInCache)]
                 : [];
             return h("li", {},
@@ -749,7 +760,7 @@ function drawSetup() {
         cards.push(h("section", { class: "card full lead" },
             h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
             h("p", { class: "muted" }, canRun
-                ? "Turn on a plugin below. If its engine isn't on this machine, its size is on the button: the click downloads it, then turns the plugin on. What waiting quests need comes first."
+                ? "Install a plugin below: each button says how much it downloads, and turns the plugin on once its engine is here. What waiting quests need comes first."
                 : "No plugin built into this worker can run on this machine.")));
     }
     if (setupError) cards.push(h("div", { class: "card full error", role: "alert" }, setupError));

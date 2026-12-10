@@ -421,7 +421,16 @@ async Task<int> WorkerAsync(string? joinLink)
             Log($"No plugins are turned on yet: choose them on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker plugin on <name>, or start taiverns worker with --yes to turn on all that can run here.");
             return null;
         }
-        Log($"No plugins are turned on yet: choose them here{(pageUrl is null ? "" : $", or on the peon's page, {pageUrl}")}. Change them later on the page, or with taiverns worker plugin on|off <name>.");
+        // What the quests waiting in the peon's tAIverns need: a server slow to answer only leaves that out.
+        SetupView? view = null;
+        using (var reading = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+        {
+            reading.CancelAfter(TimeSpan.FromSeconds(10));
+            try { view = await setup.ViewAsync(null, SetupApplies.NextStart, reading.Token); }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+        }
+        var later = $"choose later on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker plugin on <name>";
+        Log(string.Join("\n", SetupText.FirstStart(view, candidates)));
         // A choice made elsewhere, on the page or in another terminal, ends the questions.
         using var elsewhere = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         PluginChoices? mine = null;
@@ -443,14 +452,37 @@ async Task<int> WorkerAsync(string? joinLink)
         });
         try
         {
+            // Several plugins: all of them, some, or none now. One: its own question says yes or skip.
+            var all = false;
+            if (candidates.Count > 1)
+            {
+                var how = await Menu.AskAsync(terminal.AskAsync, "Install plugins now?", [new("All of them"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token, no: 2);
+                if (how == 2)
+                {
+                    Log($"Skipped: {later}.");
+                    return setup.Saved();
+                }
+                all = how == 0;
+            }
             foreach (var plugin in candidates)
             {
-                var engine = plugin.Engine is { } view ? $" {SetupText.Engine(view)}" : "";
-                if (!await YesAsync($"Turn on {plugin.Name}, which runs {string.Join(", ", plugin.Kinds)}?{engine} [Y]es, [n]o: ", elsewhere.Token)) continue;
+                // A yes for each build of its engine that runs here, so that the build is a choice, and not asked under "all" where there is only one.
+                var installs = SetupText.Installs(plugin);
+                var picked = 0;
+                if (!all || installs.Count > 1)
+                {
+                    MenuOption skip = new(candidates.Count == 1 ? $"Skip: {later}" : $"Skip {plugin.Name}");
+                    picked = await Menu.AskAsync(terminal.AskAsync, SetupText.InstallQuestion(plugin, view), [.. installs.Select(install => install.Option), skip], elsewhere.Token, no: installs.Count);
+                    if (picked == installs.Count)
+                    {
+                        if (candidates.Count == 1) Log($"Skipped: {later}.");
+                        continue;
+                    }
+                }
                 Volatile.Write(ref turning, true);
                 try
                 {
-                    if (await setup.TurnOnAsync(plugin.Name, null, null, engineSetup, approved: true, stop.Token)) Log($"{plugin.Name} is on.");
+                    if (await setup.TurnOnAsync(plugin.Name, picked == 0 ? null : installs[picked].Build, null, engineSetup, approved: true, stop.Token)) Log($"{plugin.Name} is on.");
                 }
                 catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}"); }
                 finally
@@ -677,16 +709,20 @@ async Task<int> PluginOnAsync(string name)
     var view = (await setup.ViewAsync(null, SetupApplies.NextStart, stop.Token)).Plugins.First(other => other.Name == name);
     if (!view.CanRun && One("--engine") is null) return Refuse($"{name} can't run on this machine: {view.Why}.");
     var approved = yes;
+    var engineBuild = One("--engine-build");
     if (plugin is IEnginePlugin engine && One("--engine") is null)
     {
-        var choice = One("--engine-build") is { } asked ? setup.ChoiceFor(engine, asked, "as --engine-build asked") : setup.ChoiceFor(engine, setup.Saved()?.Of(name)?.Build);
-        if (One("--engine-build") is { } build && choice.Build?.Name != build) return Refuse($"{engine.Release.Engine} {engine.Release.Tag} has no build {build} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", engine.Release.For(platform).Select(other => other.Name)) : "none")}.");
-        var here = choice.Build is { } chosen && EngineStore.Default.Find(name, engine.Release, chosen) is not null;
-        if (!here && !approved)
+        var choice = engineBuild is { } asked ? setup.ChoiceFor(engine, asked, "as --engine-build asked") : setup.ChoiceFor(engine, setup.Saved()?.Of(name)?.Build);
+        if (engineBuild is { } named && choice.Build?.Name != named) return Refuse($"{engine.Release.Engine} {engine.Release.Tag} has no build {named} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", engine.Release.For(platform).Select(other => other.Name)) : "none")}.");
+        if (choice.Build is not { } chosen) return Refuse($"{name} can't run on this machine: {choice.Why}.");
+        if (EngineStore.Default.Find(name, engine.Release, chosen) is null && !approved)
         {
-            if (!terminal.CanAsk) return Refuse($"{name}'s engine, {Words.Bytes(choice.Build?.Size ?? 0)}, isn't on this machine: add --yes to download it.");
-            Console.WriteLine($"{name} runs on {engine.Release.Engine} {engine.Release.Tag}: the {choice.Build?.Label} build ({choice.Build?.Name}), {choice.Why}. It isn't on this machine yet: {Words.Bytes(choice.Build?.Size ?? 0)} to download.");
-            if (!await YesAsync($"Download it, and turn {name} on? [Y]es, [n]o: ", stop.Token)) return 1;
+            if (!terminal.CanAsk) return Refuse($"{name}'s engine, {Words.Bytes(chosen.Size)}, isn't on this machine: add --yes to download it.");
+            // A yes for each build that runs here, unless --engine-build named one.
+            var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, chosen));
+            var picked = await Menu.AskAsync(terminal.AskAsync, $"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token, no: installs.Count);
+            if (picked == installs.Count) return 1;
+            if (picked > 0) engineBuild = installs[picked].Build;
         }
         approved = true;
     }
@@ -701,7 +737,7 @@ async Task<int> PluginOnAsync(string name)
     };
     try
     {
-        if (!await setup.TurnOnAsync(name, One("--engine-build"), One("--engine"), engineSetup, approved, stop.Token)) return 1;
+        if (!await setup.TurnOnAsync(name, engineBuild, One("--engine"), engineSetup, approved, stop.Token)) return 1;
     }
     catch (Exception error) when (error is SetupException or EngineException) { return Refuse(error.Message); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { terminal.EndLine(); return 1; }
