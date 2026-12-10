@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using StbImageSharp;
@@ -93,7 +95,7 @@ public sealed class ImageRequestTests
     [Fact]
     public void The_vae_works_in_tiles_above_the_size_that_needs_it_unless_told()
     {
-        Pass PassOf(int side, bool? tiling) => ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["width"] = side, ["height"] = side, ["vaeTiling"] = tiling }, null).Pass([], 1);
+        Pass PassOf(int side, bool? tiling) => ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["width"] = side, ["height"] = side, ["vaeTiling"] = tiling }, null).Pass([], [], 1);
         var small = (int)Math.Sqrt(ImageRequest.TiledAbovePixels) / 32 * 32;
         var big = small + 64;
 
@@ -106,7 +108,7 @@ public sealed class ImageRequestTests
     [Fact]
     public void A_pass_records_every_setting_and_the_seed_to_make_it_again()
     {
-        var pass = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["steps"] = 6, ["strength"] = 0.4 }, null).Pass([], 1234);
+        var pass = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["steps"] = 6, ["strength"] = 0.4 }, null).Pass([], [], 1234);
 
         var parameters = pass.Parameters();
 
@@ -115,6 +117,59 @@ public sealed class ImageRequestTests
         Assert.Equal(pass.Steps, parameters["steps"]!.GetValue<int>());
         Assert.Equal(pass.Strength, parameters["strength"]!.GetValue<double>());
         Assert.Equal((pass.Width, pass.Height), (parameters["width"]!.GetValue<int>(), parameters["height"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public void Loras_are_read_in_order_each_by_its_files_hash_and_as_trained_when_no_strength_is_given()
+    {
+        var (style, detail, strength) = (new string('a', 64), new string('b', 64), -0.75);
+
+        var request = ImageRequest.Parse(JsonNode.Parse($$"""{"prompt":"a cat","loras":[{"file":"{{style}}","strength":{{strength.ToString(CultureInfo.InvariantCulture)}}},{"file":"{{detail}}"}]}"""), null);
+
+        Assert.Equal([new Lora(style, strength), new Lora(detail, Lora.AsTrained)], request.Loras);
+        Assert.Empty(ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat" }, null).Loras);
+    }
+
+    [Theory]
+    [InlineData("""{"prompt":"a cat","loras":{"file":"x"}}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":["x"]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"strength":1}]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"file":7}]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"file":"x","strength":2.5}]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"file":"x","strength":-3}]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"file":"x","strength":"strong"}]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"file":"x","weight":1}]}""", null)]
+    [InlineData("""{"prompt":"a cat","loras":[{"file":"x"},{"file":"x","strength":0.5}]}""", null)]
+    [InlineData("""{"prompt":"a cat"}""", """{"loras":[{"file":"x"}]}""")]
+    public void Loras_the_plugin_cant_read_fail_as_invalid_input(string input, string? defaults)
+    {
+        var failure = Assert.Throws<PluginException>(() => ImageRequest.Parse(JsonNode.Parse(input), defaults is null ? null : JsonNode.Parse(defaults)));
+
+        Assert.Equal(Fields.Invalid("").Code, failure.Code);
+        Assert.False(failure.Retryable);
+    }
+
+    [Theory]
+    [InlineData(Lora.MinStrength)]
+    [InlineData(Lora.MaxStrength)]
+    [InlineData(0)]
+    public void A_strength_within_the_range_is_kept(double strength)
+    {
+        var request = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["loras"] = new JsonArray(new JsonObject { ["file"] = "x", ["strength"] = strength }) }, null);
+
+        Assert.Equal(strength, Assert.Single(request.Loras).Strength);
+    }
+
+    [Fact]
+    public void A_pass_records_each_lora_by_its_files_hash_with_its_strength()
+    {
+        var loras = new[] { new Lora(new string('a', 64), 0.8), new Lora(new string('b', 64), -1) };
+        var pass = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat" }, null).Pass([], [.. loras.Select(lora => new LoraFile(lora, new FileInfo(lora.Sha256)))], 1);
+
+        var recorded = pass.Parameters()["loras"]!.AsArray();
+
+        Assert.Equal(loras, recorded.Select(lora => new Lora(lora!["file"]!.GetValue<string>(), lora["strength"]!.GetValue<double>())));
+        Assert.Empty(ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat" }, null).Pass([], [], 1).Parameters()["loras"]!.AsArray());
     }
 
     [Fact]
@@ -273,7 +328,7 @@ internal sealed class FakeContext(Func<Pass, Action<EngineProgress>, Cancellatio
 
 public sealed class EngineSessionTests
 {
-    private static readonly Pass AnyPass = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, null).Pass([], 1);
+    private static readonly Pass AnyPass = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, null).Pass([], [], 1);
     private static readonly GenerationException ShortOfGpuMemory = new(Status.GenerationFailed, "diffusion model segment 25/34 (blocks 24-24) failed during weight preparation");
     private static readonly GenerationException OutOfRam = new(Status.OutOfMemory, "RAM graph capacity exceeded");
 
@@ -433,6 +488,111 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
     }
 
     private Context NewContext(CancellationToken cancellation = default) => new(folder.CreateSubdirectory("work-" + Guid.NewGuid().ToString("N")), cancellation);
+
+    /// <summary>A job's input file as the peon's cache keeps it: named by its sha256.</summary>
+    private FileInfo Cached(byte[] bytes)
+    {
+        var file = new FileInfo(Path.Combine(folder.FullName, Convert.ToHexStringLower(SHA256.HashData(bytes))));
+        File.WriteAllBytes(file.FullName, bytes);
+        return file;
+    }
+
+    private FileInfo CachedImage(int width, int height) => Cached(ImageFiles.Png(new Picture(width, height, 3, new byte[width * height * 3]), []));
+
+    private FileInfo CachedLora(string name) => Cached(Encoding.UTF8.GetBytes($"the weights of {name}"));
+
+    private static JsonObject WithLoras(string prompt, params (FileInfo File, double Strength)[] loras) => new()
+    {
+        ["prompt"] = prompt,
+        ["width"] = 64,
+        ["height"] = 64,
+        ["loras"] = new JsonArray([.. loras.Select(lora => (JsonNode?)new JsonObject { ["file"] = lora.File.Name, ["strength"] = lora.Strength })]),
+    };
+
+    [Fact]
+    public void A_jobs_input_file_is_found_by_its_hash()
+    {
+        var (image, lora) = (CachedImage(8, 8), CachedLora("a style"));
+        var job = new Job("job-1", StableDiffusionCppPlugin.Generate, null, [image, lora], null, 1, null);
+
+        Assert.Same(lora, job.FileWithHash(lora.Name));
+        Assert.Same(image, job.FileWithHash(image.Name));
+        Assert.Null(job.FileWithHash(new string('0', 64)));
+    }
+
+    [Fact]
+    public async Task An_edits_loras_go_to_the_engine_by_their_files_and_its_other_files_are_its_images_whatever_their_order()
+    {
+        var passes = new List<Pass>();
+        var plugin = new StableDiffusionCppPlugin((_, _) => new FakeContext((pass, _, _) =>
+        {
+            passes.Add(pass);
+            return FakeContext.Blank(pass);
+        }));
+        var model = Model(null, "model");
+        await plugin.LoadAsync(model, CancellationToken.None);
+        var (style, image, reference, detail) = (CachedLora("a style"), CachedImage(96, 64), CachedImage(32, 32), CachedLora("more detail"));
+
+        var result = await plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Edit, WithLoras("turn it into a watercolour", (detail, 0.5), (style, -1.25)), [style, image, reference, detail], model, 1, null), NewContext());
+
+        var pass = Assert.Single(passes);
+        Assert.Equal([(detail, 0.5), (style, -1.25)], pass.Loras.Select(lora => (lora.File, lora.Lora.Strength)));
+        Assert.Equal([(96, 64), (32, 32)], pass.Images.Select(picture => (picture.Width, picture.Height)));
+        Assert.Equal([new Lora(detail.Name, 0.5), new Lora(style.Name, -1.25)], result.Parameters!["loras"]!.AsArray().Select(lora => new Lora(lora!["file"]!.GetValue<string>(), lora["strength"]!.GetValue<double>())));
+    }
+
+    [Fact]
+    public async Task A_jobs_loras_apply_to_its_image_alone_and_the_next_job_runs_on_the_same_model_without_them()
+    {
+        var contexts = 0;
+        var passes = new List<Pass>();
+        var plugin = new StableDiffusionCppPlugin((_, _) =>
+        {
+            contexts++;
+            return new FakeContext((pass, _, _) =>
+            {
+                passes.Add(pass);
+                return FakeContext.Blank(pass);
+            });
+        });
+        var model = Model(null, "model");
+        await plugin.LoadAsync(model, CancellationToken.None);
+        var lora = CachedLora("a style");
+
+        await plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Generate, WithLoras("a cat", (lora, 1)), [lora], model, 1, null), NewContext());
+        var after = await plugin.RunAsync(new Job("job-2", StableDiffusionCppPlugin.Generate, WithLoras("a cat"), [], model, 1, null), NewContext());
+
+        Assert.Equal(1, contexts);
+        Assert.Equal([1, 0], passes.Select(pass => pass.Loras.Count));
+        Assert.Empty(after.Parameters!["loras"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_lora_the_job_hasnt_sent_fails_it_for_good_as_invalid_input()
+    {
+        var plugin = new StableDiffusionCppPlugin((_, _) => new FakeContext((pass, _, _) => FakeContext.Blank(pass)));
+        var model = Model(null, "model");
+        await plugin.LoadAsync(model, CancellationToken.None);
+        var (sent, notSent) = (CachedLora("a style"), CachedLora("another style"));
+
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Generate, WithLoras("a cat", (notSent, 1)), [sent], model, 1, null), NewContext()));
+
+        Assert.Equal(Fields.Invalid("").Code, failure.Code);
+        Assert.False(failure.Retryable);
+    }
+
+    [Fact]
+    public async Task An_edit_whose_only_file_is_a_lora_has_no_image_to_edit()
+    {
+        var plugin = new StableDiffusionCppPlugin((_, _) => new FakeContext((pass, _, _) => FakeContext.Blank(pass)));
+        var model = Model(null, "model");
+        await plugin.LoadAsync(model, CancellationToken.None);
+        var lora = CachedLora("a style");
+
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Edit, WithLoras("a cat", (lora, 1)), [lora], model, 1, null), NewContext()));
+
+        Assert.Equal(Fields.Invalid("").Code, failure.Code);
+    }
 
     [Fact]
     public void The_plugin_runs_both_kinds_of_image_jobs_and_names_each_role_once()
