@@ -151,8 +151,10 @@ internal sealed class DirectConnection : IAsyncDisposable
             {
                 request = await link.Inbox.ReadAsync(cancellation);
             }
-            catch (ChannelClosedException)
+            catch (ChannelClosedException closed)
             {
+                // Closed, by either side: the serving is over. Broken: that is this serving's error.
+                if (closed.InnerException is { } broke) throw new DirectPathException("The direct connection broke off.", broke);
                 return;
             }
             try
@@ -345,9 +347,9 @@ internal sealed class DirectConnection : IAsyncDisposable
         {
             return await link.Inbox.ReadAsync(cancellation);
         }
-        catch (ChannelClosedException)
+        catch (ChannelClosedException closed)
         {
-            throw new DirectPathException("The direct connection ended.");
+            throw new DirectPathException("The direct connection ended.", closed.InnerException);
         }
     }
 
