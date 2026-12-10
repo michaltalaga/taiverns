@@ -119,6 +119,7 @@ export const taskKinds: Readonly<Record<string, readonly string[]>> = {
     "text-to-image": ["image.generate"],
     "image-to-image": ["image.edit"],
     "image-feature-extraction": ["image.embed"],
+    "object-detection": ["image.detect"],
     "text-generation": ["llm.chat"],
     "image-text-to-text": ["llm.chat"],
     "image-to-3d": ["mesh.generate"],

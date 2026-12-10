@@ -49,17 +49,17 @@ internal sealed record EmbedSettings(EmbedResize Resize, int? Size, int? Crop, i
         var fill = Either("fill", (fields, what) => Fields.Numbers(fields, "fill", what, 3, 0, 255)) ?? MatteSettings.MidGrey;
         if (fill.Any(channel => channel != Math.Floor(channel))) throw Fields.Invalid("fill must be three whole numbers, a colour's red, green and blue, each from 0 to 255.");
         return new(
-            Either("resize", (fields, what) => Choice(fields, "resize", what, ("shortSide", EmbedResize.ShortSide), ("square", EmbedResize.Square))) ?? EmbedResize.ShortSide,
+            Either("resize", (fields, what) => Fields.Choice(fields, "resize", what, ("shortSide", EmbedResize.ShortSide), ("square", EmbedResize.Square))) ?? EmbedResize.ShortSide,
             Either("size", (fields, what) => Fields.Whole(fields, "size", what, 16, 4096)),
             Either("crop", (fields, what) => Fields.Whole(fields, "crop", what, 16, 4096)),
             Either("patch", (fields, what) => Fields.Whole(fields, "patch", what, 1, 64)) ?? 1,
-            Either("fit", (fields, what) => Choice(fields, "fit", what, ("crop", EmbedFit.Crop), ("pad", EmbedFit.Pad))) ?? EmbedFit.Crop,
+            Either("fit", (fields, what) => Fields.Choice(fields, "fit", what, ("crop", EmbedFit.Crop), ("pad", EmbedFit.Pad))) ?? EmbedFit.Crop,
             fill,
             Either("mean", (fields, what) => Fields.Numbers(fields, "mean", what, 3, 0, 1)) ?? MatteSettings.ImageNetMean,
             Either("deviation", (fields, what) => Fields.Numbers(fields, "deviation", what, 3, 0.001, 1)) ?? MatteSettings.ImageNetDeviation,
-            (Either("channels", (fields, what) => Choice(fields, "channels", what, ("rgb", false), ("bgr", true))) ?? false),
+            (Either("channels", (fields, what) => Fields.Choice(fields, "channels", what, ("rgb", false), ("bgr", true))) ?? false),
             Either("output", (fields, what) => Fields.Text(fields, "output", what)),
-            Either("pooling", (fields, what) => Choice<EmbedPooling>(fields, "pooling", what, ("cls", EmbedPooling.Cls), ("mean", EmbedPooling.Mean), ("pooled", EmbedPooling.Pooled))),
+            Either("pooling", (fields, what) => Fields.Choice<EmbedPooling>(fields, "pooling", what, ("cls", EmbedPooling.Cls), ("mean", EmbedPooling.Mean), ("pooled", EmbedPooling.Pooled))),
             Either("skip", (fields, what) => Fields.Whole(fields, "skip", what, 0, 64)) ?? 0,
             Either("l2", (fields, what) => Fields.Flag(fields, "l2", what)) ?? false);
     }
@@ -86,13 +86,6 @@ internal sealed record EmbedSettings(EmbedResize Resize, int? Size, int? Crop, i
         ["width"] = width,
         ["height"] = height,
     };
-
-    private static T? Choice<T>(JsonObject fields, string key, string what, params (string Name, T Value)[] choices) where T : struct
-    {
-        if (Fields.Text(fields, key, what) is not { } text) return null;
-        foreach (var (name, value) in choices) if (name == text) return value;
-        throw Fields.Invalid($"{key} in {what} must be {string.Join(" or ", choices.Select(choice => choice.Name))}, not {text}.");
-    }
 }
 
 /// <summary>
@@ -175,14 +168,17 @@ internal sealed class Embedding : IOnnxTask
     }
 
     /// <summary>The window as the network takes it: three planes, in its order of channels, each value less its channel's mean over its deviation.</summary>
-    internal static float[] Planes(byte[] rgb, int width, int height, EmbedSettings settings)
+    internal static float[] Planes(byte[] rgb, int width, int height, EmbedSettings settings) => Planes(rgb, width, height, settings.Mean, settings.Deviation, settings.Bgr);
+
+    /// <summary>A picture of RGB as a network takes it: three planes, in its order of channels (<paramref name="bgr"/> for blue first), each value on a 0-to-1 scale less its channel's mean over its deviation.</summary>
+    internal static float[] Planes(byte[] rgb, int width, int height, double[] means, double[] deviations, bool bgr)
     {
         var pixels = width * height;
         var planes = new float[3 * pixels];
         for (var plane = 0; plane < 3; plane++)
         {
-            var channel = settings.Bgr ? 2 - plane : plane;
-            float mean = (float)settings.Mean[channel], deviation = (float)settings.Deviation[channel];
+            var channel = bgr ? 2 - plane : plane;
+            float mean = (float)means[channel], deviation = (float)deviations[channel];
             for (var pixel = 0; pixel < pixels; pixel++) planes[plane * pixels + pixel] = (rgb[pixel * 3 + channel] / 255f - mean) / deviation;
         }
         return planes;

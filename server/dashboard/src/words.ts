@@ -75,6 +75,7 @@ export const kindWords: Readonly<Record<string, string>> = {
     "image.generate": "Make pictures from a description",
     "image.edit": "Change a picture as asked",
     "image.embed": "Turn pictures into numbers, to find similar ones",
+    "image.detect": "Find the objects in pictures, and where they are",
     "llm.chat": "Answer in a conversation",
     "mesh.generate": "Make 3D models",
     "test.echo": "Echo what it is given, for testing",

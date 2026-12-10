@@ -43,6 +43,33 @@ internal static class Fields
         return numbers.All(number => number >= min && number <= max) ? numbers : throw Invalid($"{key} in {what} must be {count} numbers, each from {min} to {max}, not [{string.Join(", ", numbers.Select(number => number.ToString(CultureInfo.InvariantCulture)))}].");
     }
 
+    /// <summary>A list of whole numbers, from one to <paramref name="most"/> of them, each from <paramref name="min"/> to <paramref name="max"/>.</summary>
+    public static int[]? Wholes(JsonObject fields, string key, string what, int most, int min, int max)
+    {
+        if (!fields.TryGetPropertyValue(key, out var node) || node is null) return null;
+        if (node is not JsonArray items || items.Count == 0 || items.Count > most || items.Any(item => item is not JsonValue value || value.GetValueKind() != JsonValueKind.Number || !long.TryParse(item.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _)))
+            throw Invalid($"{key} in {what} must be a list of 1 to {most} whole numbers.");
+        var numbers = items.Select(item => long.Parse(item!.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture)).ToArray();
+        return numbers.All(number => number >= min && number <= max) ? [.. numbers.Select(number => (int)number)] : throw Invalid($"{key} in {what} must be whole numbers, each from {min} to {max}, not [{string.Join(", ", numbers)}].");
+    }
+
+    /// <summary>A list of strings, from one to <paramref name="most"/> of them, none empty.</summary>
+    public static string[]? Texts(JsonObject fields, string key, string what, int most)
+    {
+        if (!fields.TryGetPropertyValue(key, out var node) || node is null) return null;
+        if (node is not JsonArray items || items.Count == 0 || items.Count > most || items.Any(item => item is not JsonValue value || value.GetValueKind() != JsonValueKind.String || value.GetValue<string>().Length == 0))
+            throw Invalid($"{key} in {what} must be a list of 1 to {most} strings, none empty.");
+        return [.. items.Select(item => item!.GetValue<string>())];
+    }
+
+    /// <summary>One of a few words, each standing for a value: <paramref name="choices"/>.</summary>
+    public static T? Choice<T>(JsonObject fields, string key, string what, params (string Name, T Value)[] choices) where T : struct
+    {
+        if (Text(fields, key, what) is not { } text) return null;
+        foreach (var (name, value) in choices) if (name == text) return value;
+        throw Invalid($"{key} in {what} must be {string.Join(" or ", choices.Select(choice => choice.Name))}, not {text}.");
+    }
+
     public static PluginException Invalid(string message) => new(message, "invalidInput");
 
     private static T? Read<T>(JsonObject fields, string key, string what, string kind, JsonValueKind expected, Func<JsonValue, T> read)
@@ -54,4 +81,16 @@ internal static class Fields
     }
 
     private static string Capital(string text) => char.ToUpperInvariant(text[0]) + text[1..];
+}
+
+/// <summary>
+/// A todo's settings over its model version's defaults: each setting read from the todo's input where it gives it, else
+/// from the defaults, so that a todo may give any setting over its version's.
+/// </summary>
+internal sealed class Layered(JsonObject given, JsonObject defaults, string givenWhat, string defaultsWhat)
+{
+    public T Either<T>(string key, Func<JsonObject, string, T> read) => given.ContainsKey(key) ? read(given, givenWhat) : read(defaults, defaultsWhat);
+
+    /// <summary>Which gives <paramref name="key"/>, the todo's input first; null when neither does.</summary>
+    public string? Where(string key) => given[key] is not null ? givenWhat : defaults[key] is not null ? defaultsWhat : null;
 }

@@ -52,6 +52,88 @@ internal static class TinyNetworks
         [Value("tokens", 1, null, 3), Value("pooled", 1, 3)],
         [Longs("flat", 1, 3, -1)]);
 
+    /// <summary>
+    /// A detection network of the anchor-free layout, which sees each pixel of its square input of <paramref name="side"/> as
+    /// an anchor: its one output, <c>output0</c>, shaped [1, 4 + 3 + keypoints × 3, side × side], gives each pixel a box of
+    /// <paramref name="box"/> by <paramref name="box"/> round its centre, its red, green and blue as its scores for three
+    /// classes, and <paramref name="keypoints"/> keypoints, the k-th k + 1 pixels right of its centre, each of a score of 0.5.
+    /// </summary>
+    public static byte[] Spots(int side, float box, int keypoints = 0)
+    {
+        var anchors = side * side;
+        var boxes = new float[4 * anchors];
+        var points = new float[3 * keypoints * anchors];
+        for (var anchor = 0; anchor < anchors; anchor++)
+        {
+            float x = anchor % side + 0.5f, y = anchor / side + 0.5f;
+            (boxes[anchor], boxes[anchors + anchor], boxes[2 * anchors + anchor], boxes[3 * anchors + anchor]) = (x, y, box, box);
+            for (var point = 0; point < keypoints; point++)
+                (points[3 * point * anchors + anchor], points[(3 * point + 1) * anchors + anchor], points[(3 * point + 2) * anchors + anchor]) = (x + point + 1, y, 0.5f);
+        }
+        var initializers = new List<Proto> { Longs("flat", 1, 3, -1), Floats("boxes", [1, 4, anchors], boxes) };
+        if (keypoints > 0) initializers.Add(Floats("points", [1, 3 * keypoints, anchors], points));
+        string[] parts = keypoints > 0 ? ["boxes", "scores", "points"] : ["boxes", "scores"];
+        return Model(
+            [Node("Reshape", ["picture", "flat"], "scores"), Node("Concat", parts, "output0", Int("axis", 1))],
+            Value("picture", 1, 3, side, side),
+            [Value("output0", 1, 4 + 3 + 3 * keypoints, anchors)],
+            [.. initializers]);
+    }
+
+    /// <summary>
+    /// A detection network of the anchor-based layout, as face detectors give it, on a square input of <paramref name="side"/>:
+    /// for each of <paramref name="strides"/>, the brightness of each place of its grid, the mean of the picture there, as
+    /// the score of each of its <paramref name="anchors"/>; boxes a stride from each anchor on every side; and five keypoints,
+    /// the k-th k quarters of a stride right of and below it. Its outputs come in the layout's order: every stride's scores,
+    /// then their boxes, then their keypoints.
+    /// </summary>
+    public static byte[] Faces(int side, int[] strides, int anchors)
+    {
+        var nodes = new List<Proto> { Node("ReduceMean", ["picture"], "grey", Ints("axes", 1)) };
+        var initializers = new List<Proto> { Longs("column", -1, 1) };
+        var outputs = new List<Proto>[] { [], [], [] };
+        foreach (var stride in strides)
+        {
+            var rows = (side / stride) * (side / stride) * anchors;
+            nodes.Add(Node("AveragePool", ["grey"], $"pooled{stride}", Ints("kernel_shape", stride, stride), Ints("strides", stride, stride)));
+            nodes.Add(Node("Reshape", [$"pooled{stride}", "column"], anchors == 1 ? $"scores{stride}" : $"places{stride}"));
+            if (anchors > 1)
+            {
+                nodes.Add(Node("Concat", [.. Enumerable.Repeat($"places{stride}", anchors)], $"beside{stride}", Int("axis", 1)));
+                nodes.Add(Node("Reshape", [$"beside{stride}", "column"], $"scores{stride}"));
+            }
+            initializers.Add(Floats($"sides{stride}", [rows, 4], [.. Enumerable.Repeat(1f, rows * 4)]));
+            initializers.Add(Floats($"offsets{stride}", [rows, 10], [.. Enumerable.Range(0, rows * 10).Select(at => at % 10 / 2 * 0.25f)]));
+            nodes.Add(Node("Identity", [$"sides{stride}"], $"boxes{stride}"));
+            nodes.Add(Node("Identity", [$"offsets{stride}"], $"points{stride}"));
+            outputs[0].Add(Value($"scores{stride}", rows, 1));
+            outputs[1].Add(Value($"boxes{stride}", rows, 4));
+            outputs[2].Add(Value($"points{stride}", rows, 10));
+        }
+        return Model([.. nodes], Value("picture", 1, 3, side, side), [.. outputs.SelectMany(output => output)], [.. initializers]);
+    }
+
+    /// <summary>
+    /// A detection network of the anchor-free layout whose input leaves its sides open: one anchor, whose box is
+    /// (<paramref name="x"/>, <paramref name="y"/>) to (<paramref name="right"/>, <paramref name="bottom"/>) of the input,
+    /// and whose scores for three classes are the picture's mean red, green and blue.
+    /// </summary>
+    public static byte[] Whole(float x, float y, float right, float bottom) => Model(
+        [Node("ReduceMean", ["picture"], "means", Ints("axes", 2, 3)), Node("Reshape", ["means", "flat"], "scores"), Node("Concat", ["box", "scores"], "output0", Int("axis", 1))],
+        Value("picture", 1, 3, null, null),
+        [Value("output0", 1, 7, 1)],
+        [Longs("flat", 1, 3, 1), Floats("box", [1, 4, 1], [(x + right) / 2, (y + bottom) / 2, right - x, bottom - y])]);
+
+    // TensorProto of floats: dims 1, data_type 2 (1 for floats), name 8, raw_data 9.
+    private static Proto Floats(string name, long[] dims, float[] values)
+    {
+        var raw = new byte[values.Length * sizeof(float)];
+        for (var index = 0; index < values.Length; index++) BitConverter.TryWriteBytes(raw.AsSpan(index * sizeof(float)), values[index]);
+        var tensor = new Proto();
+        foreach (var dim in dims) tensor.Varint(1, dim);
+        return tensor.Varint(2, 1).Text(8, name).Raw(9, raw);
+    }
+
     // ModelProto: ir_version 1, opset_import 8 (an operator set's domain 1 and version 2), graph 7.
     private static byte[] Model(Proto[] nodes, Proto input, Proto[] outputs, Proto[]? initializers = null) => new Proto()
         .Varint(1, 8)
