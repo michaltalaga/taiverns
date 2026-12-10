@@ -612,6 +612,19 @@ Each was met in practice before tAIverns was thought of:
       - more frequent heartbeats: more messages from every peon, busy or not, and a short stage could still fall between two.
     - **Costs accepted:** two messages at most for each change of stage. A plugin that changed stage at every step would send a message for each, so a stage is a part of the work, and `IJobContext.Report` says so.
 
+50. **The `stable-diffusion-cpp` plugin applies LoRAs that a quest sends as its own files, named in its input by sha256, to that quest's image alone** (DESIGN.md, "The first plugins"). An `image.generate` or `image.edit` quest's input may give `loras: [{ "file": "<sha256>", "strength": 0.8 }]`; each LoRA is one of the quest's files, and the others are its images.
+    - **Why:** the plugin's input had no LoRAs, so a project that uses them had to run those passes itself, outside tAIverns, on whatever GPU it had.
+    - **As the quest's files, by hash.** A LoRA is chosen for each quest, not for each model. A quest's files already come to the peon like this, and the peon keeps them by sha256 across quests, so a LoRA used again isn't fetched again.
+      - **Weighed:** LoRAs as files of the model version, under a role of their own. The tAIvern would know them, and the innkeeper could prefer a peon that has them, but every mix of LoRAs and strengths would be a version of its own, and the model would be loaded with them in it, which the next quest mustn't get.
+      - **Weighed:** a LoRA named by a file name the peon looks up in a folder of its own, as stable-diffusion.cpp's command line does (`--lora-model-dir`, and `<lora:name:1>` in the prompt): a second way of naming files, outside the tAIvern, which decision 42 turned down for models.
+    - **For each image, never in the loaded model.** The plugin gives the LoRAs to the engine with each image, through its `loras` option. The engine merges a LoRA into the weights it changes (for quantized or offloaded weights, it applies it as it runs), and when the next image asks for other LoRAs or none, it reads those weights again from the model's files. The quest after one with a LoRA gets the model as it was loaded, pixel for pixel, and the model isn't loaded again.
+      - **Weighed:** the engine's `at_runtime` mode for every LoRA, which never touches the weights: slower images, and pictures that differ a little from those of the engine's own programs, which merge by default.
+    - **Strength from -2 to 2, or 1, as trained, when not given.** A strength outside it, a LoRA that isn't one of the quest's files, or one named twice fails the quest for good as invalid input: it would fail the same on every peon.
+    - **The record** keeps each LoRA's sha256 and strength with the quest's other settings, so that the quest can be made again (decision 9).
+    - **Costs accepted:**
+      - a LoRA is an input like any other: with no store, its quest giver keeps it until its quests end (decision 34);
+      - a peon whose plugin predates LoRAs refuses `loras` for good, as a setting it doesn't know, so a model version meant for quests with LoRAs names, as its plugin's version, one that takes them (decision 29).
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

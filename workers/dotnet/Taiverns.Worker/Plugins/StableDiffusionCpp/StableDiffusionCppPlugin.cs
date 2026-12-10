@@ -11,8 +11,10 @@ namespace Taiverns.Worker.Plugins.StableDiffusionCpp;
 /// the machine's GPU (CONTEXT.md, decision 41): stable-diffusion.cpp marks no release stable, and its C API changes from one
 /// to the next, so the plugin works with the release it was written for.
 /// <list type="bullet">
-/// <item><c>image.generate</c> makes an image from a prompt; <c>image.edit</c> changes the job's first file as the prompt
-/// says. Both take the same input (<see cref="ImageRequest"/>) over the model version's defaults, and hand back one PNG.</item>
+/// <item><c>image.generate</c> makes an image from a prompt; <c>image.edit</c> changes the job's first image as the prompt
+/// says. Both take the same input (<see cref="ImageRequest"/>) over the model version's defaults, and hand back one PNG.
+/// Each may apply LoRAs, sent as the job's files and named by their sha256 (<see cref="Lora"/>): the job's other files
+/// are its images.</item>
 /// <item>Loading a model makes a context of the engine's (<see cref="EngineSession"/>), which reads the weights with the
 /// first image and keeps them; the memory handling (in RAM or read from disk, a fresh context when the GPU's memory is
 /// fragmented) is the session's.</item>
@@ -77,7 +79,8 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
         engineless = true;
     }
 
-    public string Version => "0.2.0";
+    /// <summary>0.3.0 takes LoRAs; a peon with an older plugin refuses <c>loras</c> as a setting it doesn't know.</summary>
+    public string Version => "0.3.0";
 
     public IReadOnlyList<string> Kinds => [Generate, Edit];
 
@@ -108,11 +111,14 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
     public async Task<JobResult> RunAsync(Job job, IJobContext context)
     {
         if (session is not { } loaded || job.Model is not { } model) throw new PluginException($"{job.Kind} needs a model, loaded first.", "noModel");
-        if (job.Kind == Edit && job.Files.Count == 0) throw Fields.Invalid($"{Edit} needs the image to edit, as the job's first file.");
         var request = ImageRequest.Parse(job.Input, model.Defaults);
-        var images = job.Files.Select(file => ImageFiles.Read(file, settings.Alpha)).ToList();
+        var loras = request.Loras.Select(lora => lora.In(job)).ToList();
+        var loraFiles = loras.Select(lora => lora.File).ToHashSet();
+        var imageFiles = job.Files.Where(file => !loraFiles.Contains(file)).ToList();
+        if (job.Kind == Edit && imageFiles.Count == 0) throw Fields.Invalid($"{Edit} needs the image to edit, as the job's first file that isn't a LoRA.");
+        var images = imageFiles.Select(file => ImageFiles.Read(file, settings.Alpha)).ToList();
         var seed = request.Seed ?? Random.Shared.NextInt64(1, int.MaxValue);
-        var pass = request.Pass(images, seed);
+        var pass = request.Pass(images, loras, seed);
 
         context.Cancellation.ThrowIfCancellationRequested();
         GeneratedImage made;

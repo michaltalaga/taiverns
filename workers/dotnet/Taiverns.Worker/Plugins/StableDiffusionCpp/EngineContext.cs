@@ -36,6 +36,12 @@ internal interface IEngineContext : IDisposable
 /// A stable-diffusion.cpp context, holding one model in this process. The engine loads the model's weights with the first
 /// image, and keeps them for the rest, so a run of images pays the loading once. <c>params_backend=disk</c> has it read the
 /// weights from disk at every step, for a model that doesn't fit in RAM.
+/// <para>
+/// An image's LoRAs are given with the image, never with the context. The engine merges a LoRA into the weights it changes
+/// (or, for quantized or offloaded weights, applies it as it runs), and when the next image asks for other LoRAs or none, it
+/// reads those weights again from the model's files: nothing of one image's LoRAs stays in the model for the next, and the
+/// model isn't loaded again.
+/// </para>
 /// </summary>
 internal sealed unsafe class EngineContext : IEngineContext
 {
@@ -91,6 +97,7 @@ internal sealed unsafe class EngineContext : IEngineContext
             if (pass.Sampler is { } sampler) Set(options, "sample.method", sampler);
             if (pass.Scheduler is { } scheduler) Set(options, "sample.scheduler", scheduler);
             if (pass.VaeTiling) Check(SetBool(options, "vae_tiling.enabled", true));
+            if (pass.Loras.Count > 0) SetLoras(options, pass.Loras);
             foreach (var image in pass.Images) images.Add(Tensor(image));
             // With a strength, the first image is the one to change; the others, and every image without one, are references.
             var references = images;
@@ -181,6 +188,23 @@ internal sealed unsafe class EngineContext : IEngineContext
     private static Status SetTensor(nint options, string key, nint tensor)
     {
         fixed (byte* name = Utf8(key)) return sd_opt_set_tensor(options, name, tensor);
+    }
+
+    /// <summary>The image's LoRAs, by their files' paths. The setter copies the paths, so the copies made for it go straight after.</summary>
+    private static void SetLoras(nint options, IReadOnlyList<LoraFile> loras)
+    {
+        var entries = new LoraEntry[loras.Count];
+        try
+        {
+            for (var index = 0; index < loras.Count; index++) entries[index] = new LoraEntry { Multiplier = (float)loras[index].Lora.Strength, Path = (byte*)Marshal.StringToCoTaskMemUTF8(loras[index].File.FullName) };
+            fixed (LoraEntry* list = entries)
+            fixed (byte* key = Utf8("loras"))
+                Check(sd_opt_set_loras(options, key, list, (nuint)entries.Length));
+        }
+        finally
+        {
+            foreach (var entry in entries) Marshal.FreeCoTaskMem((nint)entry.Path);
+        }
     }
 
     private static void Check(Status status)

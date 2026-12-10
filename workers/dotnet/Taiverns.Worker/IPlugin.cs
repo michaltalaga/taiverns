@@ -40,8 +40,12 @@ public interface IPlugin
     void Unload();
 }
 
-/// <summary>A job leased to the worker, with its input files already in the cache.</summary>
-public sealed record Job(string Id, string Kind, JsonNode? Input, IReadOnlyList<FileInfo> Files, ModelFiles? Model, int Attempt, DateTimeOffset? DeadlineAt);
+/// <summary>A job leased to the worker, with its input files already in the cache, in the job's order, each named by its sha256.</summary>
+public sealed record Job(string Id, string Kind, JsonNode? Input, IReadOnlyList<FileInfo> Files, ModelFiles? Model, int Attempt, DateTimeOffset? DeadlineAt)
+{
+    /// <summary>The input file whose sha256 is <paramref name="sha256"/>, as an input names one of the job's files; null when the job has none.</summary>
+    public FileInfo? FileWithHash(string sha256) => Files.FirstOrDefault(file => file.Name == sha256);
+}
 
 /// <summary>What a plugin hands back: the kind's own output, its output files, and what the record needs to replay the run.</summary>
 public sealed record JobResult(JsonNode? Output, IReadOnlyList<FileInfo> Files, long? Seed = null, JsonNode? Parameters = null);
