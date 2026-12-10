@@ -10,22 +10,19 @@ internal sealed record TensorInfo(string Name, TensorElementType? Type, IReadOnl
 internal sealed record Output(string Name, IReadOnlyList<long> Shape, float[] Values);
 
 /// <summary>
-/// A model loaded: ONNX Runtime's session for its file, on the GPU or the CPU, kept for the model's jobs. What a kind hands
+/// A model loaded: ONNX Runtime's session for its file, where the engine loaded runs, kept for the model's jobs. What a kind hands
 /// it, and makes of what comes out, is the kind's (<see cref="IOnnxTask"/>).
 /// </summary>
 internal sealed class OnnxModel : IDisposable
 {
     private readonly InferenceSession session;
 
-    private OnnxModel(InferenceSession session, bool onCuda)
+    private OnnxModel(InferenceSession session)
     {
         this.session = session;
-        OnCuda = onCuda;
         Inputs = session.InputMetadata.Select(input => Describe(input.Key, input.Value)).ToList();
         Outputs = session.OutputMetadata.Select(output => Describe(output.Key, output.Value)).ToList();
     }
-
-    public bool OnCuda { get; }
 
     public IReadOnlyList<TensorInfo> Inputs { get; }
 
@@ -36,10 +33,10 @@ internal sealed class OnnxModel : IDisposable
     /// (<see cref="OnnxRuntimeEngine.Options"/>). Running out of memory may not happen on a peon with more of it; a file that
     /// isn't a network ONNX Runtime can run would fail the same way everywhere.
     /// </summary>
-    public static OnnxModel Load(FileInfo file, bool cuda)
+    public static OnnxModel Load(FileInfo file)
     {
-        using var options = OnnxRuntimeEngine.Options(cuda);
-        try { return new OnnxModel(new InferenceSession(file.FullName, options), cuda); }
+        using var options = OnnxRuntimeEngine.Options();
+        try { return new OnnxModel(new InferenceSession(file.FullName, options)); }
         catch (OnnxRuntimeException error) when (IsOutOfMemory(error)) { throw OutOfMemory(error); }
         catch (OnnxRuntimeException error) { throw new PluginException($"ONNX Runtime can't load the model: {error.Message.Trim()}", "loadFailed"); }
         catch (OutOfMemoryException error) { throw OutOfMemory(error); }
