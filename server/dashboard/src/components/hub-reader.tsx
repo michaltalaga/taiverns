@@ -5,7 +5,7 @@
 import { useState } from "preact/hooks";
 import { bytes } from "../format";
 import { useAction } from "../hooks";
-import { fileUrl, type HubFile, type HubModel, parseRepo, publicHub, readModel } from "../hub";
+import { fileUrl, type HubFile, type HubModel, inFolder, parseRepo, publicHub, readModel } from "../hub";
 import { ErrorNote } from "./ui";
 
 export const fetcher = (url: string, init: RequestInit) => fetch(url, init);
@@ -22,7 +22,8 @@ export function HubReader({ id, label, onRead, autoFocus = false }: { id: string
         const named = parseRepo(typed);
         if (named === null) throw new Error(`That isn't the address of a model on Hugging Face. Paste one such as ${publicHub}my-org/my-image-model, or write my-org/my-image-model.`);
         const at = revision.trim() !== "" ? revision.trim() : (named.revision ?? "main");
-        onRead(await readModel(fetcher, named.repo, at, token), token);
+        const model = await readModel(fetcher, named.repo, at, token);
+        onRead(named.folder === null ? model : inFolder(model, named.folder), token);
     });
     const enter = (event: KeyboardEvent) => {
         if (event.key !== "Enter") return;
@@ -69,7 +70,7 @@ export function HubFiles({ model, open, onAdd, onForm }: { model: HubModel; open
     return (
         <details class="hub-files-list" open={open || undefined}>
             <summary>
-                All {model.files.length === 1 ? "1 file" : `${model.files.length} files`} in {model.repo}
+                All {model.files.length === 1 ? "1 file" : `${model.files.length} files`} in {model.folder === undefined ? model.repo : `${model.repo}/${model.folder}`}
             </summary>
             {model.files.length > filterAbove && <input type="search" class="hub-filter" aria-label="Find a file" value={filter} placeholder={`Find among ${model.files.length} files`} onInput={(event) => setFilter((event.target as HTMLInputElement).value)} />}
             <ErrorNote error={add.error} />

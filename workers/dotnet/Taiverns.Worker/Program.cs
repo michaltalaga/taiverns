@@ -8,8 +8,8 @@
 //   taiverns worker models [--pool <pool>] [--server … --key …] [--cache <folder>] [--models <folder> …]
 //   taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--server … --key …] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
 //   taiverns engine check <folder> [--plugin <name>]
-//   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
-//   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+//   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
+//   taiverns model add-local --server … --key … --pool … --name <model> --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
 // The worker runs with a worker key, which reaches its machine in one of three ways (CONTEXT.md, decision 38): a join link,
 // which taiverns worker join trades once for a key of its own; pairing, which taiverns worker --server with no key asks
 // for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key, the
@@ -48,6 +48,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Worker;
 using Taiverns.Worker.Engines;
@@ -67,8 +68,8 @@ var usage = $"""
       taiverns worker models [--pool <pool>] [--cache <folder>] [--models <folder> …]
       taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
       taiverns engine check <folder> [--plugin <name>]
-      taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
-      taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>]
+      taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
+      taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
     taiverns worker join trades a tAIvern's join link for a worker key of this machine's own. taiverns worker --server <url>,
     with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key, the server and
     the pools are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
@@ -90,6 +91,10 @@ var usage = $"""
     at your own risk. taiverns engine check loads a folder's engine, and says what it found.
     --models names a folder of model files you already have, once for each: the peon uses a file there in place of
     downloading one with the same sha256. It hashes the files of the size it needs once, and never changes or deletes them.
+    taiverns model add-hf and add-local add a version of a model, with what a peon needs to take its quests: --gpu names
+    a backend its GPU must have (cuda, vulkan, rocm or metal), once for each it may have instead; --vram-gb and --ram-gb
+    the GPU memory and RAM it must have, in GB. --defaults gives the plugin's settings for the model, as a JSON object,
+    which a quest's own input overrides.
     """;
 
 if (args.Length == 0) return Fail();
@@ -991,8 +996,25 @@ async Task<int> AddModelAsync(bool local)
     }
     if (server is null || key is null || pool is null || name is null || plugin is null || kinds.Count == 0 || files.Count == 0 || (!local && One("--repo") is null)) return Fail();
 
+    double? vramGb = null, ramGb = null;
+    foreach (var (option, set) in new (string, Action<double>)[] { ("--vram-gb", gb => vramGb = gb), ("--ram-gb", gb => ramGb = gb) })
+    {
+        if (One(option) is not { } given) continue;
+        if (!double.TryParse(given, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gb) || gb <= 0) return Fail($"{option} takes a number of GB above 0, not {given}.");
+        set(gb);
+    }
+    JsonObject? defaults = null;
+    if (One("--defaults") is { } json)
+    {
+        try { defaults = JsonNode.Parse(json) as JsonObject; }
+        catch (JsonException) { }
+        if (defaults is null) return Fail($"--defaults takes a JSON object, such as {{\"steps\":20}}, not {json}.");
+    }
+    var gpus = All("--gpu");
+    var requirements = gpus.Count > 0 || vramGb is not null || ramGb is not null ? new Requirements(gpus.Count > 0 ? gpus : null, vramGb, ramGb) : null;
+
     using var client = new TaivernsClient(server, pool, key);
-    var version = new NewModelVersion(plugin, kinds, [], One("--plugin-version"), Licence: One("--licence"));
+    var version = new NewModelVersion(plugin, kinds, [], One("--plugin-version"), requirements, One("--licence"), defaults);
     ModelVersion added;
     if (local)
     {

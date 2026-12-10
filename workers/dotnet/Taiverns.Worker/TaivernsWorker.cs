@@ -320,7 +320,7 @@ public sealed class TaivernsWorker
     private IPlugin? PluginFor(JobOffer offer) => plugins.FirstOrDefault(plugin => plugin.Kinds.Contains(offer.Kind) && (offer.Model is not { } model || (PluginNames.Of(plugin) == model.Plugin && (model.PluginVersion is null || Versions.Compare(plugin.Version, model.PluginVersion) >= 0))));
 
     /// <summary>The model's files, from the cache or the machine's own, downloading those neither has: from their url, or from the pool's file store. The pools hear of the cache's new files.</summary>
-    private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, RunningJob running, CancellationToken cancellation)
+    private async Task<ModelFiles> FetchModelAsync(Api api, OfferedModel model, IPlugin plugin, RunningJob running, CancellationToken cancellation)
     {
         // The job's files stay, and so do the loaded model's, which a plugin may hold open.
         var keep = model.Files.Select(file => file.Sha256).Concat(LoadedFiles()).ToHashSet();
@@ -341,7 +341,7 @@ public sealed class TaivernsWorker
         }
         // A file downloaded, or one of the machine's own found by its hash.
         if (downloaded || !cache.Files().SequenceEqual(held)) await DeclareAsync(cancellation);
-        return new ModelFiles(model.Name, model.Version, files, model.Defaults);
+        return new ModelFiles(model.Name, model.Version, files, model.Defaults, new DirectoryInfo(Path.Combine(options.Cache.FullName, "plugins", PluginNames.Of(plugin))));
     }
 
     private HttpRequestMessage UrlRequest(Uri url)
@@ -378,7 +378,7 @@ public sealed class TaivernsWorker
         try
         {
             plugin = PluginFor(offer) ?? throw new PluginException(offer.Model is { } wanted ? $"This worker has no plugin {wanted.Plugin} at {wanted.PluginVersion ?? "any version"} for {offer.Kind}." : $"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
-            if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, running, cancellation);
+            if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, plugin, running, cancellation);
 
             var folder = new DirectoryInfo(Path.Combine(options.Cache.FullName, "files"));
             inputs = await transfer.FetchInputsAsync(offer.Files, folder, (sha256, bytes) => running.Downloading(sha256, null, bytes, null), cancellation);

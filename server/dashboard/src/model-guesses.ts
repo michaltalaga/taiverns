@@ -66,12 +66,19 @@ export function guessRoles(rows: readonly FileRow[], roles: readonly PluginRole[
     });
 }
 
+/** The folder of a path in a repository: "" for one at its top. */
+export function folderOf(path: string): string {
+    return path.slice(0, Math.max(0, path.lastIndexOf("/")));
+}
+
 /**
  * What the form makes of a repository's files, for the roles of a plugin that no file on the form plays yet: the one
  * file a role recognises, to add; the several to pick from, for a role that recognises more (the same weights in several
- * sizes, say); and the files left over, to add by hand. The files of roles already played are left over too.
+ * sizes, say); and the files left over, to add by hand. The files of roles already played are left over too. Of several,
+ * the one in the folder of a file of the repository already on the form (`near`), if only one is, is chosen: a repository
+ * may hold the same model in several sizes, a folder for each, and once one file is picked its folder says the rest.
  */
-export function proposal<F extends { path: string }>(files: readonly F[], roles: readonly PluginRole[], played: ReadonlySet<string>): { chosen: { role: PluginRole; file: F }[]; choices: { role: PluginRole; files: F[] }[]; others: F[] } {
+export function proposal<F extends { path: string }>(files: readonly F[], roles: readonly PluginRole[], played: ReadonlySet<string>, near: readonly string[] = []): { chosen: { role: PluginRole; file: F }[]; choices: { role: PluginRole; files: F[] }[]; others: F[] } {
     const byRole = new Map<PluginRole, F[]>();
     const others: F[] = [];
     for (const file of files) {
@@ -79,7 +86,13 @@ export function proposal<F extends { path: string }>(files: readonly F[], roles:
         if (role === null || played.has(role.role)) others.push(file);
         else byRole.set(role, [...(byRole.get(role) ?? []), file]);
     }
-    const found = roles.flatMap((role) => (byRole.has(role) ? [{ role, files: byRole.get(role)! }] : []));
+    const folders = new Set(near.map(folderOf));
+    const found = roles.flatMap((role) => {
+        const candidates = byRole.get(role);
+        if (candidates === undefined) return [];
+        const close = candidates.filter((file) => folders.has(folderOf(file.path)));
+        return [{ role, files: candidates.length > 1 && close.length === 1 ? close : candidates }];
+    });
     return { chosen: found.flatMap(({ role, files: [file, ...more] }) => (more.length === 0 ? [{ role, file: file! }] : [])), choices: found.filter((found) => found.files.length > 1), others };
 }
 

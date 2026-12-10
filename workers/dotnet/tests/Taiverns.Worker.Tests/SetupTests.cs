@@ -20,6 +20,7 @@ internal sealed class MyEnginePlugin(EngineRelease release, bool canRun = true) 
     public IReadOnlyList<string> Kinds => [Kind];
     public IReadOnlyList<FileRole> Roles => [];
     public bool CanRunOn(Machine machine) => canRun;
+    public string WhyNotOn(Machine machine) => "it needs a GPU of its own";
     public LoadedEngine LoadEngine(DirectoryInfo folder, Action<string> log) => throw new EngineException("The setup's tests load no engine.");
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation) => Task.CompletedTask;
     public Task<JobResult> RunAsync(Job job, IJobContext context) => throw new NotSupportedException();
@@ -425,6 +426,7 @@ public sealed class PeonSetupTests : IDisposable
         var cantRun = await Assert.ThrowsAsync<SetupException>(() => setup.TurnOnAsync("my-engine", null, null, EngineSetup(http), approved: true, CancellationToken.None));
 
         Assert.Equal((SetupProblem.NotFound, SetupProblem.Refused), (missing.Problem, cantRun.Problem));
+        Assert.Contains(new MyEnginePlugin(served.Release, canRun: false).WhyNotOn(new Machine([], 16, 8)), cantRun.Message, StringComparison.Ordinal);
         Assert.Null(setup.Saved());
     }
 
