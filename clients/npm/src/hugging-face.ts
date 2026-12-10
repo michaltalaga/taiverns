@@ -78,14 +78,14 @@ export class HuggingFace {
         return new URL(`${model.repo}/resolve/${model.commit}/${path.split("/").map(encodeURIComponent).join("/")}`, this.hub);
     }
 
-    /** The model files for a version, one per role, with their hashes: from the hub's metadata, or by hashing a small file kept in Git. */
+    /** The model files for a version, one per role, with their hashes: from the hub's metadata, or by hashing a small file kept in Git. Each keeps its path in the repository as its path in the version's folder. */
     async files(model: HubModel, pathsByRole: Record<string, string>, options: CallOptions = {}): Promise<ModelFile[]> {
         const files: ModelFile[] = [];
         for (const [role, path] of Object.entries(pathsByRole)) {
             const file = model.files.find((candidate) => candidate.path === path);
             if (file === undefined) throw new Error(`${model.repo} has no file ${path} at ${model.commit}.`);
             const url = this.fileUrl(model, path);
-            files.push({ role, sha256: file.sha256 ?? (await this.hash(url, file, options.signal)), size: file.size, url: url.toString() });
+            files.push({ role, sha256: file.sha256 ?? (await this.hash(url, file, options.signal)), size: file.size, url: url.toString(), path });
         }
         return files;
     }

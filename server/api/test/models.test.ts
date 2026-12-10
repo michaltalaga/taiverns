@@ -56,7 +56,44 @@ describe("models", () => {
 
         await uploadTo(user, bytes);
         const added = await addModel(user.pool.id, user.client.secret, "my-own-model", { files: [file] });
-        expect(added.files).toEqual([{ ...file, url: null }]);
+        expect(added.files).toEqual([{ ...file, url: null, path: null }]);
+    });
+
+    it("keeps each file's path in the version's folder, and hands it to the peon with the job", async () => {
+        const user = await newUser();
+        const files = [
+            { role: "model", sha256: await sha256Of("a network"), size: 10, url: "https://models.example/my-network/onnx/model.onnx", path: "onnx/model.onnx" },
+            { role: "data", sha256: await sha256Of("its weights"), size: 20, url: "https://models.example/my-network/onnx/model.onnx_data", path: "onnx/model.onnx_data" },
+        ];
+        const added = await addModel(user.pool.id, user.client.secret, "my-network", { files });
+        expect(added.files).toEqual(files);
+        expect(await addModel(user.pool.id, user.key.secret, "my-network", { files }, 200)).toEqual(added);
+
+        await postJob(user.pool.id, user.client.secret, { kind: testPlugin.kinds[0]!, model: "my-network" });
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
+        expect((await worker.ready())!.model!.files).toEqual(files);
+        worker.close();
+    });
+
+    it("gives the files of a version added without paths none, and finds it the same when it is added again so", async () => {
+        const user = await newUser();
+        const added = await addModel(user.pool.id, user.client.secret, "my-image-model");
+        expect(added.files.map((file) => file.path)).toEqual([null]);
+        expect(await addModel(user.pool.id, user.client.secret, "my-image-model", { files: added.files.map(({ path: _, ...file }) => file) }, 200)).toEqual(added);
+        // Named now: another version.
+        const named = await addModel(user.pool.id, user.client.secret, "my-image-model", { files: added.files.map((file) => ({ ...file, path: "weights.bin" })) });
+        expect(named.version).toBe(added.version + 1);
+    });
+
+    it("refuses a path that leaves the version's folder or that Windows can't hold, two the same but for case, and a version naming only some of its files", async () => {
+        const user = await newUser();
+        const file = (path: string | null, tag: string) => ({ role: `role-${tag}`, sha256: "0".repeat(63) + tag, size: 1, url: "https://models.example/x", path });
+        const refused: (string | null)[][] = [["../model.onnx"], ["onnx/../../model.onnx"], ["/model.onnx"], ["C:/model.onnx"], ["onnx\\model.onnx"], ["onnx//model.onnx"], ["onnx/"], ["model.onnx."], ["CON.onnx"], [""], ["model.onnx", "MODEL.onnx"], ["onnx", "onnx/model.onnx"], ["model.onnx", null]];
+        for (const paths of refused) {
+            const response = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/models/my-network/versions`, user.client.secret, { plugin: testPlugin.name, kinds: testPlugin.kinds, files: paths.map((path, index) => file(path, String(index))) });
+            expect([paths, response.status, response.body.error.code]).toEqual([paths, 400, "invalid"]);
+        }
+        expect((await callJson<ErrorResponse>("GET", `/pools/${user.pool.id}/models/my-network`, user.key.secret)).status).toBe(404);
     });
 
     it("lets the owner's own keys and admins add models, but no peon's key, nor another account's keys", async () => {

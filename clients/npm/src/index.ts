@@ -2,7 +2,7 @@
 
 export { connectionStringVariable } from "@taiverns/shared";
 export { type CallOptions, JobFailedError, TaivernsError, type WebSocketConstructor, type WebSocketLike } from "./api";
-export { hasEnded, type JobOptions, type NewModelVersion, openStates, type PostOptions, PostedJob, TaivernsClient, type TaivernsClientOptions } from "./client";
+export { hasEnded, type JobOptions, type LocalModelFile, type NewModelVersion, openStates, type PostOptions, PostedJob, TaivernsClient, type TaivernsClientOptions } from "./client";
 export { type FileInput, sha256Of } from "./files";
 export { type HubFile, type HubModel, HuggingFace, type HuggingFaceOptions } from "./hugging-face";
 export type * from "./wire";

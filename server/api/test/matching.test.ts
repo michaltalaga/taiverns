@@ -107,7 +107,7 @@ describe("compareVersions", () => {
 });
 
 describe("assign", () => {
-    const version = (name: string): ModelVersionRow => ({ name, version: 1, plugin: testPlugin.name, pluginVersion: null, kinds: testPlugin.kinds, files: [{ role: "weights", sha256: name.repeat(64).slice(0, 64), size: 1, url: null }], requirements: {}, licence: null, defaults: null, source: null, accountId: null, keyId: null, createdAt: 0 });
+    const version = (name: string): ModelVersionRow => ({ name, version: 1, plugin: testPlugin.name, pluginVersion: null, kinds: testPlugin.kinds, files: [{ role: "weights", sha256: name.repeat(64).slice(0, 64), size: 1, url: null, path: null }], requirements: {}, licence: null, defaults: null, source: null, accountId: null, keyId: null, createdAt: 0 });
     const worker = (id: string, loaded: ModelVersionRow | null = null): WorkerRow => ({
         id, accountId: "an account", connectionId: `connection of ${id}`, version: "0.1.0", plugins: [testPlugin], machine, loadedFiles: loaded?.files.map((file) => file.sha256) ?? [], filesOnDisk: [], cache: null, downloadsModels: true, readySince: 0, lastSeenAt: 0,
     });

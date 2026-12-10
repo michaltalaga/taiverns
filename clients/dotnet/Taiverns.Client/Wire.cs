@@ -125,7 +125,19 @@ public sealed record JobProgressEvent(string JobId, int Attempt, Progress Progre
 public sealed record JobEndEvent(Job Job) : JobEvent;
 
 /// <summary>One file of a model version, by sha256. <see cref="Url"/> says where to download it, such as a model hub; null when it is in the pool's file store.</summary>
-public sealed record ModelFile(string Role, string Sha256, long Size, string? Url = null);
+public sealed record ModelFile(string Role, string Sha256, long Size, string? Url = null)
+{
+    /// <summary>
+    /// Its path in the version's folder on a peon, relative, with "/" between folders ("onnx/model.onnx", "tokenizer.json"),
+    /// where files that find each other by name find each other (CONTEXT.md, decision 54). A version names all its files or
+    /// none: null in one that names none, as one added before files had names.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Path { get; init; }
+}
+
+/// <summary>A file of this machine for a model version, with its path in the version's folder on a peon, its own name when null.</summary>
+public sealed record LocalModelFile(string Role, FileInfo File, string? Path = null);
 
 /// <summary>A version of one of the pool's models: the plugin that runs it, at least at <see cref="PluginVersion"/>, and its files.</summary>
 public sealed record ModelVersion(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<string> Kinds, IReadOnlyList<ModelFile> Files, Requirements Requirements, string? Licence, JsonNode? Defaults, string? Source, string? AccountId, string? KeyId, DateTimeOffset CreatedAt);
@@ -133,7 +145,7 @@ public sealed record ModelVersion(string Name, int Version, string Plugin, strin
 /// <summary>One of the pool's models: its name points at <see cref="Current"/>, one of its versions.</summary>
 public sealed record Model(string Name, ModelVersion Current, int Versions, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
-/// <summary>A version to add to a model. A file with no url must be in the pool's file store: <see cref="TaivernsClient.AddLocalModelAsync"/> uploads them.</summary>
+/// <summary>A version to add to a model. A file with no url must be in the pool's file store: <see cref="TaivernsClient.AddLocalModelAsync(string, IReadOnlyList{LocalModelFile}, NewModelVersion, Action{string}?, CancellationToken)"/> uploads them.</summary>
 public sealed record NewModelVersion(
     string Plugin, IReadOnlyList<string> Kinds, IReadOnlyList<ModelFile> Files, string? PluginVersion = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements = null, string? Licence = null, JsonNode? Defaults = null, string? Source = null);
 

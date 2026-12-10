@@ -54,14 +54,26 @@ describe("a model of local files", () => {
         const downloaded = join(folder, "downloaded");
         await client.download(big.sha256, downloaded);
 
-        expect(added.files.map(({ role, sha256, size, url }) => ({ role, sha256, size, url }))).toEqual([
-            { role: "diffusion", sha256: big.sha256, size: singleUploadMaxBytes + 1024 * 1024, url: null },
-            { role: "vae", sha256: small.sha256, size: 4096, url: null },
+        expect(added.files.map(({ role, sha256, size, url, path }) => ({ role, sha256, size, url, path }))).toEqual([
+            { role: "diffusion", sha256: big.sha256, size: singleUploadMaxBytes + 1024 * 1024, url: null, path: "diffusion weights" },
+            { role: "vae", sha256: small.sha256, size: 4096, url: null, path: "vae weights" },
         ]);
         expect(job.job.modelVersion).toBe(added.version);
         expect(job.job.attempts[0]?.record?.model?.files).toEqual([big.sha256, small.sha256]);
         expect(createHash("sha256").update(await readFile(downloaded)).digest("hex")).toBe(big.sha256);
         expect(heard.length).toBeGreaterThan(0);
+    });
+
+    it("keeps the paths it is given, and leaves bytes with no name, given none, without paths, as versions were before", async () => {
+        const { client } = await newPool("named files", { store: true });
+        const network = await fakeFile("network", 2048);
+        const weights = await fakeFile("weights", 4096);
+
+        const named = await client.addLocalModel("my-network", { model: { file: network.path, path: "onnx/model.onnx" }, data: weights.path }, forTestPlugin);
+        const unnamed = await client.addLocalModel("my-bytes", { model: await readFile(network.path), data: { file: weights.path } }, forTestPlugin);
+
+        expect(named.files.map((file) => file.path)).toEqual(["onnx/model.onnx", "weights"]);
+        expect(unnamed.files.map((file) => file.path)).toEqual([null, null]);
     });
 
     it("isn't added with a peon's key, which only runs what it is given", async () => {
@@ -119,6 +131,6 @@ describe("a model on a hub", () => {
         const added = await client.addHuggingFaceModel("my-image-model", repo, { diffusion: "model.safetensors" }, forTestPlugin, { hub });
 
         expect(added).toMatchObject({ licence: metadata.cardData.license, source: `huggingface:${repo}@${commit}` });
-        expect(added.files).toEqual([{ role: "diffusion", sha256: weights, size: 123_456, url: hub.fileUrl({ repo, commit, licence: null, files: [] }, "model.safetensors").toString() }]);
+        expect(added.files).toEqual([{ role: "diffusion", sha256: weights, size: 123_456, url: hub.fileUrl({ repo, commit, licence: null, files: [] }, "model.safetensors").toString(), path: "model.safetensors" }]);
     });
 });

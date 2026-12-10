@@ -9,8 +9,10 @@ namespace Taiverns.Worker.Plugins.Onnx;
 /// worker fetches for the machine (CONTEXT.md, decision 52): a build for each system, GPU and processor ONNX Runtime
 /// publishes one for, and the peon takes the one that runs on it.
 /// <list type="bullet">
-/// <item>A model is one ONNX file (<c>model</c>). Loading it makes ONNX Runtime's session for it (<see cref="OnnxModel"/>),
-/// where the engine loaded runs, which the plugin keeps for the model's next jobs.</item>
+/// <item>A model is one ONNX file (<c>model</c>), with its weights in a file beside it (<c>data</c>) where they don't fit in it:
+/// ONNX's external data, which the network finds by its name, in the version's folder (CONTEXT.md, decision 54). Loading it
+/// makes ONNX Runtime's session for it (<see cref="OnnxModel"/>), where the engine loaded runs, which the plugin keeps for the
+/// model's next jobs.</item>
 /// <item>Each kind is a task of its own on the model loaded (<see cref="IOnnxTask"/>): what it hands the network and what it
 /// makes of what comes out. The engine's part, loading ONNX Runtime and running a session, is shared by them all.</item>
 /// </list>
@@ -80,7 +82,11 @@ public sealed class OnnxPlugin : IEnginePlugin
 
     public IReadOnlyList<string> Kinds => Tasks.Select(task => task.Kind).ToList();
 
-    public IReadOnlyList<FileRole> Roles { get; } = [new("model", "The model itself, as one ONNX file.", true, ["*.onnx"])];
+    public IReadOnlyList<FileRole> Roles { get; } =
+    [
+        new("model", "The model itself, as one ONNX file.", true, ["*.onnx"]),
+        new("data", "The model's weights, in a file beside it, for a model that keeps them outside its ONNX file.", false, ["*.onnx_data", "*.onnx.data"]),
+    ];
 
     public EngineRelease Release => PinnedRelease;
 
@@ -92,7 +98,10 @@ public sealed class OnnxPlugin : IEnginePlugin
     {
         Unload();
         if (!OnnxRuntimeEngine.IsLoaded) throw new PluginException("ONNX Runtime isn't loaded: the plugin loads its engine before it takes jobs.");
-        if (files.Files.SingleOrDefault(file => file.Role == "model") is not { } network || files.Files.Count != 1) throw new PluginException($"{files.Id} must be one ONNX file, of the role model: it has {string.Join(", ", files.Files.Select(file => file.Role))}.", "unknownRole");
+        var data = files.Files.Where(file => file.Role == "data").ToList();
+        if (files.Files.SingleOrDefault(file => file.Role == "model") is not { } network || data.Count > 1 || files.Files.Count != 1 + data.Count) throw new PluginException($"{files.Id} must be one ONNX file, of the role model, with at most its weights beside it, of the role data: it has {string.Join(", ", files.Files.Select(file => file.Role))}.", "unknownRole");
+        // The network finds its weights by their name, beside it: in the version's folder, which a version that names none of its files has none of.
+        if (data.Count > 0 && files.Folder is null) throw new PluginException($"{files.Id}'s network finds its weights by their name, and the version doesn't name its files: add it again, with its files' names.", "unnamedFiles");
         model = await Task.Run(() => OnnxModel.Load(network.Path), cancellation);
         OnnxRuntimeEngine.Log($"onnx: {files.Id} is ready on {OnnxRuntimeEngine.Where}.");
     }

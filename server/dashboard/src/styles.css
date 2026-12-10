@@ -1895,6 +1895,14 @@ textarea:focus {
     align-items: center;
 }
 
+.file-name-input {
+    width: 100%;
+}
+
+.model-files li .file-name {
+    overflow-wrap: anywhere;
+}
+
 .hash {
     overflow-wrap: anywhere;
 }
