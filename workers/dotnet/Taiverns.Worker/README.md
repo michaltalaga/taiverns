@@ -23,6 +23,16 @@ The join link comes from the tAIvern's Peons tab in the dashboard, and works onc
 
 While it runs, the peon's page at http://localhost:8790 shows what it is doing. A watchdog starts the peon again if it crashes.
 
+## In Docker
+
+The same peon is the Docker image `ghcr.io/michaltalaga/taiverns/worker`, which keeps its key, its model cache and its engines in a volume:
+
+```
+docker run -it --rm --gpus all -h $(hostname) -v taiverns:/data -p 127.0.0.1:8790:8790 ghcr.io/michaltalaga/taiverns/worker worker join https://my-taiverns.example/#/join/<code>
+```
+
+`--gpus all` hands it an NVIDIA GPU, with the NVIDIA Container Toolkit on Linux; `--device /dev/dri` an AMD or Intel one. Later, the same command with `worker` alone after the image starts it again.
+
 ## Plugins and their engines
 
 `--plugin` turns a plugin on, such as `taiverns worker --plugin stable-diffusion-cpp`. A plugin with a native engine gets it the first time: the worker says which build of the engine suits the machine's GPU, and why, and how big it is, then asks before it downloads it. Answer at the command line or on the peon's page; `--yes` downloads without asking. The build is checked against its sha256 and kept in `engines` beside the worker. `--engine-build` picks another build of the same release, and `--engine <folder>` gives a build of your own, at your own risk. `taiverns engine check <folder>` tells whether a build loads.

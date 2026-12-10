@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration } from "../src/format";
 import { type KeyForm, keyRequest } from "../src/key-form";
-import { ALL_DOWNLOADS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
+import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
@@ -217,6 +217,46 @@ describe("the peon as the .NET tool", () => {
             expect(separator).toBeGreaterThan(words.indexOf(TOOL_PACKAGE));
             // The installed tool's command is the program, then the worker's arguments: the same arguments follow the --.
             expect(words.slice(separator + 1)).toEqual(installed!.split(" ").slice(1));
+        }
+    });
+});
+
+describe("the peon as the Docker image", () => {
+    const origin = "https://taiverns.example";
+    const link = joinLink(origin, "a code");
+
+    it("runs the image, handed the GPU chosen, with the worker's arguments after it, as the installed tool's follow its command", () => {
+        for (const gpu of ALL_DOCKER_GPUS) {
+            for (const [docker, installed] of [
+                [joinCommand(link, gpu), joinCommand(link, DOTNET_TOOLS.install)],
+                [pairCommand(origin, gpu), pairCommand(origin, DOTNET_TOOLS.install)],
+            ]) {
+                const words = docker!.split(" ");
+                expect(docker).toContain(` ${gpu.flags} `);
+                expect(words.slice(words.indexOf(IMAGE) + 1)).toEqual(installed!.split(" ").slice(1));
+            }
+        }
+    });
+
+    it("hands each GPU to the container its own way", () => {
+        expect(new Set(ALL_DOCKER_GPUS.map((gpu) => gpu.flags)).size).toBe(ALL_DOCKER_GPUS.length);
+        expect(ALL_DOCKER_GPUS).toContain(DOCKER_GPUS.nvidia);
+    });
+
+    it("reaches a server on this machine's localhost from inside the container, where localhost is the container's own", () => {
+        for (const local of ["http://localhost:8797", "http://127.0.0.1:8797", "http://[::1]:8797"]) {
+            const fromContainer = local.replace(new URL(local).hostname, HOST_FROM_CONTAINER);
+            expect(joinCommand(joinLink(local, "a code"), DOCKER_GPUS.nvidia).endsWith(` ${joinLink(fromContainer, "a code")}`)).toBe(true);
+            expect(pairCommand(local, DOCKER_GPUS.nvidia).endsWith(` ${fromContainer}`)).toBe(true);
+            // The other ways run on the machine itself, where localhost is the server's.
+            expect(pairCommand(local, DOTNET_TOOLS.install).endsWith(` ${local}`)).toBe(true);
+        }
+    });
+
+    it("leaves a server elsewhere as it is, a name that only starts like localhost too", () => {
+        for (const elsewhere of [origin, "https://localhost.example"]) {
+            expect(pairCommand(elsewhere, DOCKER_GPUS.nvidia)).toBe(pairCommand(origin, DOCKER_GPUS.nvidia).replace(origin, elsewhere));
+            expect(pairCommand(elsewhere, DOCKER_GPUS.nvidia)).not.toContain(HOST_FROM_CONTAINER);
         }
     });
 });
