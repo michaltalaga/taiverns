@@ -748,6 +748,35 @@ Each was met in practice before tAIverns was thought of:
       - the dashboard shows a quest's input and output only from the tAIvern's store; a quest whose documents went directly shows their hashes;
       - when an attempt fails, every todo of the quest runs again, those that had succeeded too;
       - quests posted before the change lost their input and output, and those still open were cancelled; clients and peons from before it don't work with this server (protocol 2; `@taiverns/client` 0.3 and `Taiverns.Client` 0.4 and on).
+56. **`image.embed` is a kind of the `onnx` plugin: a todo's one picture, brought to a vision network's input as most models' processors bring it, comes back as its embedding, exact, the vector's floats in base64 in the todo's output; and on a GPU, ONNX Runtime's arena lets go of its memory when the shape of the input changes** (DESIGN.md, "The first plugins"). A project embeds pictures, whole and cropped, of many shapes, with a vision transformer on ONNX Runtime, outside tAIverns.
+    - **It replaces** the open question of the second plugin, which model and which runtime. The runtime is ONNX Runtime, through `onnx`, as the maintainer chose. The model is any vision network a model version brings, with what it was trained with in its defaults, so the plugin names none.
+      - **Weighed:** a plugin of its own for embeddings, as DESIGN.md had planned: it would load ONNX Runtime a second time, with a second engine of 1.5 GB for CUDA, for what `onnx` already runs.
+    - **The output: the vector's floats, four bytes each, little-endian, in base64, in the todo's output** (`{ "dimensions", "embedding" }`). It keeps every bit of every float, in a third more than their bytes: some 4 KB for 768 floats, 5.5 KB for 1,024. The output document travels as a file already (decision 55), so a todo moves one file, well under the 4 MiB a document may hold.
+      - **Weighed:**
+        - JSON numbers: 10 to 20 KB for 1,024 floats, two to four times bigger, and exact only where both ends write and read each float with its shortest text that reads back the same;
+        - a file of the raw floats as the todo's loot, with its length in the output: the smallest, but each todo would move two files, its document and its loot, and a quest giver would read two to get one vector.
+    - **The picture is resized as PIL resizes it,** written in the plugin as `image.matte`'s stretch is: PIL's bicubic filter, antialiased, over colours premultiplied by their alpha; the long side cut to a whole pixel; a crop from the middle. Most vision models are trained and served through processors built on PIL, so a peon's vector is close to the one a project makes with the model's own processor: checked against such processors for two networks, the vectors agreed to a cosine of 0.99993 or closer, picture by picture.
+      - **Weighed:** `image.matte`'s stretch, Skia's Mitchell filter, which samples a picture without antialiasing: a large picture brought down to 224 aliases, and its vector moves.
+    - **The settings, by who knows them,** as for `image.matte` (decision 52). What a network was trained with is its model version's, in the defaults: the resize, its size and crop, the patch, the normalisation, the order of the channels, the output, its pooling, and L2. A todo may give any of them over its version's, for its own picture, such as a smaller size for a crop than for a whole picture. Settled with the maintainer.
+    - **One picture a todo, and one picture a run of the network.** A quest of many pictures is a quest of many todos (decision 55), each with its own error. Pictures of several shapes can't share a batch without being padded to one shape, which moves their vectors.
+    - **On a GPU, the arena lets go of its memory when the shape changes.** ONNX Runtime's CUDA arena keeps what a run took for the next, and grows with each shape of input it hasn't fitted before; in a project's use, over pictures of mixed shapes, it grew past 14 GB. So a model's first run, a run of another shape than the one before it, and a quest's last run end with the run option `memory.enable_memory_arena_shrinkage`, which hands back to the GPU what the arena holds and no run uses, the weights kept. This holds for `image.matte` too.
+      - **Measured** on CUDA, with a base-sized vision transformer (some 350 MB of weights):
+        - pictures of 12 shapes, up to 2,072 by 518: without the release, the memory held grew from 0.56 GB to 3.7 GB and stayed there; with it, 0.58 GB after each picture;
+        - 40 shapes in one quest: 5.5 GB held without it, where the largest picture alone needs 2.9 GB; 0.58 GB with it. The quest took some 6% longer;
+        - pictures of one shape: no time lost that the noise didn't hide, and 0.58 GB held after the quest instead of 1 GB.
+        - ONNX Runtime's arena on the CPU is off, as the plugin has it: 0.4 to 0.5 GB over the same pictures.
+      - **Checked:** on CUDA and on the CPU, the vectors agree to a cosine of 0.999998 or closer; a network split into its graph and its weights' file (`data`, decision 54) gives the same vectors, bit for bit, as from one file.
+      - **Weighed:**
+        - letting go after every run: as little memory, at a cost for networks of a fixed size, whose runs are all of one shape;
+        - letting go only at a quest's end: the arena still grows within a quest of many shapes, to 5.5 GB for 40;
+        - CUDA's own memory pool (`use_cuda_mempool`), which hands memory back past a threshold: ONNX Runtime 1.26's .NET API can't set it;
+        - a cap on the arena (`gpu_mem_limit`): a large picture would fail, rather than the memory go back.
+    - **Costs accepted:**
+      - a quest of many shapes runs some 6% slower on a GPU;
+      - a network whose input leaves the size open, though its position embeddings take one size, needs that size as `crop` in its version's defaults, or each todo fails as ONNX Runtime refuses the shape;
+      - pictures are read as `image.matte` reads them: AVIF and WebP not at all, which the quest giver converts (settled with the maintainer), and a photo's EXIF orientation not applied;
+      - one picture a run, so between a quest's small pictures the GPU waits;
+      - when a quest's last todo fails before it runs the network, the arena keeps what it holds until the model's next run.
 
 ## Research: what exists (December 2026)
 

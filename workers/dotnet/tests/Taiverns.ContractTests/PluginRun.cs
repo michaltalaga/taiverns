@@ -42,9 +42,10 @@ internal sealed class PluginRun : IAsyncDisposable
     /// <summary>
     /// The run of <paramref name="plugin"/>, its engine loaded from <paramref name="engine"/> into this process, as the command
     /// loads it, with the model <paramref name="model"/> of <paramref name="files"/> for <paramref name="kinds"/>, and the peon's
-    /// cache in <paramref name="cache"/>.
+    /// cache in <paramref name="cache"/>. With <paramref name="named"/>, the version names each file by its own name, so that files
+    /// that find each other by name, beside each other in one folder, do.
     /// </summary>
-    public static async Task<PluginRun> StartAsync(Server server, IEnginePlugin plugin, DirectoryInfo engine, string model, IReadOnlyList<string> kinds, IReadOnlyList<(string Role, FileInfo File)> files, JsonNode? defaults, DirectoryInfo cache)
+    public static async Task<PluginRun> StartAsync(Server server, IEnginePlugin plugin, DirectoryInfo engine, string model, IReadOnlyList<string> kinds, IReadOnlyList<(string Role, FileInfo File)> files, JsonNode? defaults, DirectoryInfo cache, bool named = false)
     {
         var run = new PluginRun(plugin, Directory.CreateTempSubdirectory($"taiverns-{PluginNames.Of(plugin)}-loot-"));
         var cancellation = run.Cancellation;
@@ -56,7 +57,7 @@ internal sealed class PluginRun : IAsyncDisposable
         foreach (var (role, file) in files)
         {
             var sha256 = await local.Sha256Async(file, cancellation);
-            versionFiles.Add(new WireModelFile(role, sha256, file.Length, $"https://models.invalid/{sha256}"));
+            versionFiles.Add(new WireModelFile(role, sha256, file.Length, $"https://models.invalid/{sha256}") { Path = named ? file.Name : null });
         }
         var user = await server.NewUserAsync("an artist");
         var pool = await user.OpenPoolAsync("pictures");

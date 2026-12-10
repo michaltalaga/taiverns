@@ -14,12 +14,13 @@ namespace Taiverns.Worker.Plugins.Onnx;
 /// makes ONNX Runtime's session for it (<see cref="OnnxModel"/>), where the engine loaded runs, which the plugin keeps for the
 /// model's next jobs.</item>
 /// <item>Each kind is a task of its own on the model loaded (<see cref="IOnnxTask"/>): what it hands the network and what it
-/// makes of what comes out. The engine's part, loading ONNX Runtime and running a session, is shared by them all.</item>
+/// makes of what comes out: <see cref="Matting"/> (<c>image.matte</c>) and <see cref="Embedding"/> (<c>image.embed</c>,
+/// CONTEXT.md, decision 56). The engine's part, loading ONNX Runtime and running a session, is shared by them all.</item>
 /// </list>
 /// </summary>
 public sealed class OnnxPlugin : IEnginePlugin
 {
-    public const string Matte = "image.matte";
+    public const string Matte = "image.matte", Embed = "image.embed";
 
     private const string NuGet = "https://api.nuget.org/v3-flatcontainer/", GitHub = "https://github.com/microsoft/onnxruntime/releases/download/v1.26.0/", Nvidia = "https://developer.download.nvidia.com/compute/", PyPi = "https://files.pythonhosted.org/packages/";
 
@@ -74,11 +75,11 @@ public sealed class OnnxPlugin : IEnginePlugin
     ], CpuOffered: true);
 
     /// <summary>The kinds the plugin runs, each a task on the model loaded.</summary>
-    internal static IReadOnlyList<IOnnxTask> Tasks { get; } = [new Matting()];
+    internal static IReadOnlyList<IOnnxTask> Tasks { get; } = [new Matting(), new Embedding()];
 
     private OnnxModel? model;
 
-    public string Version => "0.1.0";
+    public string Version => "0.2.0";
 
     public IReadOnlyList<string> Kinds => Tasks.Select(task => task.Kind).ToList();
 
