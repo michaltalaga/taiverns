@@ -21,7 +21,7 @@ internal sealed class MyEnginePlugin(EngineRelease release, bool canRun = true) 
     public IReadOnlyList<FileRole> Roles => [];
     public bool CanRunOn(Machine machine) => canRun;
     public string WhyNotOn(Machine machine) => "it needs a GPU of its own";
-    public LoadedEngine LoadEngine(DirectoryInfo folder, Action<string> log) => throw new EngineException("The setup's tests load no engine.");
+    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log) => throw new EngineException("The setup's tests load no engine.");
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation) => Task.CompletedTask;
     public Task<JobResult> RunAsync(Job job, IJobContext context) => throw new NotSupportedException();
     public void Unload() { }

@@ -12,8 +12,11 @@ namespace Taiverns.Worker.Plugins.TrellisCpp;
 /// <summary>One mesh asked of the server: the picture's bytes as the job gave them, the seed, the resolution, and whether the server removes the background.</summary>
 internal sealed record MeshAsk(byte[] Picture, long Seed, int Resolution, bool RemoveBackground);
 
-/// <summary>Where a server runs from: the engine's folder, the folder of the model's files under their roles' names, and a folder for its own files.</summary>
-internal sealed record ServerStart(DirectoryInfo Engine, DirectoryInfo Models, DirectoryInfo Temp);
+/// <summary>
+/// Where a server runs from: the engine's folder, the folder of the model's files under their roles' names, a folder for its
+/// own files, and the GPU it runs on, where there is one to name.
+/// </summary>
+internal sealed record ServerStart(DirectoryInfo Engine, DirectoryInfo Models, DirectoryInfo Temp, Gpu? Gpu = null);
 
 /// <summary>A running trellis.cpp server, as the plugin uses it; tests give one of their own.</summary>
 internal interface IMeshServer : IDisposable
@@ -48,14 +51,15 @@ internal sealed class MeshServerException(string message, IReadOnlyList<string> 
 /// <summary>
 /// trellis.cpp's own server, trellis-server, run beside the peon (CONTEXT.md, decision 53): on a free port of this machine
 /// only, with --require-gpu, so that a GPU that can't be used fails the job rather than leaving it to the CPU for hours. It
-/// reads the model's files from a folder at every mesh, so it holds no GPU memory between jobs, and starts in a second.
+/// reads the model's files from a folder at every mesh, so it holds no GPU memory between jobs, and starts in a second. It
+/// runs on the GPU its build was chosen for, which it is told through its environment (<see cref="Environment"/>).
 /// One mesh is a POST /generate: the picture, the seed, the resolution and, when asked, the server's own removal of the
 /// background; the answer is the GLB. What it prints goes to the peon's log, and its last lines are kept for failures.
 /// </summary>
 internal sealed partial class TrellisServer : IMeshServer
 {
     /// <summary>The executable, in the engine's folder.</summary>
-    public const string Executable = "trellis-server.exe";
+    public static string Executable { get; } = OperatingSystem.IsWindows() ? "trellis-server.exe" : "trellis-server";
 
     private const int TailLines = 40;
     private static readonly TimeSpan StartTime = TimeSpan.FromMinutes(2);
@@ -74,6 +78,22 @@ internal sealed partial class TrellisServer : IMeshServer
 
     public bool Running => !process.HasExited;
 
+    /// <summary>
+    /// What the server is started with, beside the peon's own environment. The server writes each mesh's picture and GLB beside
+    /// each other in the system's folder for temporary files, by a counter of its own: TMP and TEMP on Windows, and TMPDIR
+    /// elsewhere, give every server one of its own, so that two peons' servers can't collide. And it is told the GPU to run
+    /// on, which it would otherwise choose for itself: a CUDA build takes the first CUDA lists, and a Vulkan build the GPU that
+    /// reports the most memory, which may be one built into the processor, whose memory is the machine's. CUDA_VISIBLE_DEVICES
+    /// leaves a CUDA build the GPU of that UUID alone, and GGML_VK_VISIBLE_DEVICES a Vulkan build the one in that place.
+    /// </summary>
+    internal static Dictionary<string, string> Environment(ServerStart start)
+    {
+        var environment = new Dictionary<string, string> { ["TMP"] = start.Temp.FullName, ["TEMP"] = start.Temp.FullName, ["TMPDIR"] = start.Temp.FullName };
+        if (start.Gpu?.Uuid is { } uuid) environment["CUDA_VISIBLE_DEVICES"] = uuid;
+        if (start.Gpu?.Vulkan is { } vulkan) environment["GGML_VK_VISIBLE_DEVICES"] = vulkan.ToString(CultureInfo.InvariantCulture);
+        return environment;
+    }
+
     /// <summary>Starts a server and waits until it answers; throws <see cref="MeshServerException"/> with what it printed when it doesn't.</summary>
     public static async Task<IMeshServer> StartAsync(ServerStart start, Action<string> log, CancellationToken cancellation)
     {
@@ -82,10 +102,7 @@ internal sealed partial class TrellisServer : IMeshServer
         var port = FreePort();
         TrellisServer? server = null;
         var early = new List<string>();
-        // The server writes each mesh's picture and GLB beside each other in the system's folder for temporary files, by a
-        // counter of its own: TMP and TEMP give every server one of its own, so that two peons' servers can't collide.
-        var environment = new Dictionary<string, string> { ["TMP"] = start.Temp.FullName, ["TEMP"] = start.Temp.FullName };
-        var process = ChildProcesses.Start(executable, ["--models", start.Models.FullName, "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--require-gpu"], start.Engine.FullName, environment, text =>
+        var process = ChildProcesses.Start(executable, ["--models", start.Models.FullName, "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--require-gpu"], start.Engine.FullName, Environment(start), text =>
         {
             log("trellis.cpp: " + text);
             if (Volatile.Read(ref server) is { } started) started.Heard(text);

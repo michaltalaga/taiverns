@@ -11,10 +11,12 @@ public interface IEnginePlugin : IPlugin
 
     /// <summary>
     /// Loads the engine in <paramref name="folder"/>, a build of <see cref="Release"/> or of the person's own, and says what it
-    /// found. The engine's own messages that matter go to <paramref name="log"/>. Throws <see cref="EngineException"/> when
-    /// the library doesn't load or lacks a function the plugin calls. Called once per process.
+    /// found. <paramref name="gpu"/> is the GPU the build runs on (<see cref="EngineChooser.GpuFor"/>), which the plugin tells
+    /// its engine where the engine can be told; null where there is none, or none to tell. The engine's own messages that matter
+    /// go to <paramref name="log"/>. Throws <see cref="EngineException"/> when the library doesn't load or lacks a function the
+    /// plugin calls. Called once per process.
     /// </summary>
-    LoadedEngine LoadEngine(DirectoryInfo folder, Action<string> log);
+    LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log);
 }
 
 /// <summary>An engine as loaded: the commit it was built from and its version, as it reports them, and the devices it can run on.</summary>
