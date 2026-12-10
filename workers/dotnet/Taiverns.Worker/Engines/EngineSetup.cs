@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Taiverns.Client;
 
 namespace Taiverns.Worker.Engines;
 
@@ -53,8 +54,8 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
     /// <summary>How often a download's progress is shown at most.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>How long a download may go without a byte before it is given up on.</summary>
-    public TimeSpan StallAfter { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>How a download that breaks off, or goes silent, is tried again before it fails and is offered again.</summary>
+    public DownloadRetries Retries { get; init; } = DownloadRetries.Default;
 
     /// <summary>
     /// The chosen build's folder, once it is on the machine; null when no build fits the machine, or its download was turned
@@ -95,8 +96,6 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
                 return null;
             }
             build = answer;
-            // A download that stops coming without breaking off is given up on, and offered again.
-            using var stalled = CancellationTokenSource.CreateLinkedTokenSource(stop);
             var got = 0L;
             try
             {
@@ -104,10 +103,8 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
                 TimeSpan? shown = null;
                 long? shownBytes = null;
                 var downloading = build;
-                stalled.CancelAfter(StallAfter);
                 var folder = await store.InstallAsync(plugin, release, build, http, bytes =>
                 {
-                    stalled.CancelAfter(StallAfter);
                     got = bytes;
                     if (bytes == shownBytes || shown is { } last && clock.Elapsed - last < ProgressEvery && bytes < downloading.Size) return;
                     shown = clock.Elapsed;
@@ -115,18 +112,17 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
                     show(State(downloading, EnginePhase.Downloading, bytes: bytes));
                 }, () =>
                 {
-                    stalled.CancelAfter(Timeout.InfiniteTimeSpan);
                     log($"Downloaded in {Words.Duration(clock.Elapsed)}, and it matches its sha256. Unpacking it.");
                     show(State(downloading, EnginePhase.Unpacking, bytes: downloading.Size));
-                }, stalled.Token);
+                }, stop, Retries);
                 log($"Unpacked into {folder.FullName}.");
                 show(State(build, EnginePhase.Ready, folder: folder.FullName));
                 return new ReadyEngine(folder, build);
             }
-            catch (Exception error) when (!stop.IsCancellationRequested && (error is HttpRequestException or IOException or UnauthorizedAccessException or EngineException or InvalidDataException || error is OperationCanceledException && stalled.IsCancellationRequested))
+            catch (Exception error) when (!stop.IsCancellationRequested && error is HttpRequestException or IOException or UnauthorizedAccessException or EngineException or InvalidDataException)
             {
                 failures++;
-                failure = error is OperationCanceledException ? $"The download stalled: nothing came for {Words.Duration(StallAfter)}." : error.Message;
+                failure = error.Message;
                 log($"The download failed: {failure}");
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)

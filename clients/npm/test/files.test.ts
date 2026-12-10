@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { CompleteUploadRequest, UploadResponse } from "@taiverns/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Api, refusal, TaivernsError } from "../src/api";
-import { downloadFile, partAttempts, sha256Of, uploadFile } from "../src/files";
+import { type DownloadRetries, downloadFile, fetchFile, fetchSha256, partAttempts, sha256Of, uploadFile, waitAfter } from "../src/files";
 import { bytesOf, fakeFetch, type Handler, json, webCryptoSha256 } from "./fakes";
 
 let folder: string;
@@ -221,5 +221,123 @@ describe("downloads", () => {
         const { fetch } = fakeFetch(() => json(body, 404));
 
         await expect(downloadFile(fetch, requestOf, "x", join(folder, "missing.bin"))).rejects.toMatchObject({ status: 404, ...body.error });
+    });
+});
+
+describe("downloads over a network that breaks", () => {
+    const bytes = bytesOf(50_000, 5);
+    const quick: DownloadRetries = { tries: 3, stallAfterMs: 100, firstWaitMs: 1, longestWaitMs: 4 };
+    const requestOf = (headers: Record<string, string>): [string, RequestInit] => ["http://taiverns.test/pools/my-pool/files/x", { headers }];
+
+    /** How a try's answer ends: whole when `after` is null, else broken off, or gone silent until its request is aborted, after that many bytes. */
+    type Cut = { after: number | null; silent?: boolean };
+
+    /** A server holding the bytes that honours a Range, whose answers end as `cut` says for each try; and the Range each try asked from. */
+    function serving(cut: (attempt: number) => Cut) {
+        const ranges: (number | null)[] = [];
+        const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+            const range = /^bytes=(\d+)-$/.exec(new Headers(init?.headers).get("Range") ?? "");
+            const from = range === null ? 0 : Number(range[1]);
+            const how = cut(ranges.length);
+            ranges.push(range === null ? null : from);
+            const rest = bytes.slice(from);
+            const status = from > 0 ? 206 : 200;
+            if (how.after === null || how.after >= rest.length) return new Response(rest, { status });
+            let unsent: Uint8Array<ArrayBuffer> | null = how.after > 0 ? rest.slice(0, how.after) : null;
+            const body = new ReadableStream<Uint8Array>({
+                // The bytes first, then, on the next read, the break: as fetch does, an abort errors the body, and a reset connection errors it with a TypeError.
+                pull(controller) {
+                    if (unsent !== null) {
+                        controller.enqueue(unsent);
+                        unsent = null;
+                    } else if (how.silent !== true) controller.error(new TypeError("terminated"));
+                    else return new Promise<void>((ended) => init?.signal?.addEventListener("abort", () => ended(controller.error(init.signal?.reason)), { once: true }));
+                },
+            });
+            return new Response(body, { status });
+        };
+        return { fetch: fetch as typeof globalThis.fetch, ranges };
+    }
+
+    it("goes on from where a connection that broke off stopped", async () => {
+        const destination = join(folder, "broken.bin");
+        const { fetch, ranges } = serving((attempt) => ({ after: attempt === 0 ? 20_000 : null }));
+
+        await downloadFile(fetch, requestOf, await webCryptoSha256(bytes), destination, { retries: quick });
+
+        expect(new Uint8Array(await readFile(destination))).toEqual(bytes);
+        expect(ranges).toEqual([null, 20_000]);
+    });
+
+    it("takes a connection that goes silent as broken, and goes on", async () => {
+        const destination = join(folder, "silent.bin");
+        const { fetch, ranges } = serving((attempt) => ({ after: attempt === 0 ? 15_000 : null, silent: true }));
+
+        await downloadFile(fetch, requestOf, await webCryptoSha256(bytes), destination, { retries: quick });
+
+        expect(new Uint8Array(await readFile(destination))).toEqual(bytes);
+        expect(ranges).toEqual([null, 15_000]);
+    });
+
+    it("starts the count of tries again after each try that brings bytes", async () => {
+        const destination = join(folder, "pieces.bin");
+        const { fetch, ranges } = serving(() => ({ after: bytes.length / 10 }));
+
+        await downloadFile(fetch, requestOf, await webCryptoSha256(bytes), destination, { retries: quick });
+
+        expect(new Uint8Array(await readFile(destination))).toEqual(bytes);
+        expect(ranges.length).toBeGreaterThan(quick.tries);
+    });
+
+    it("gives up after the tries in a row that brought nothing, with the server's last answer", async () => {
+        const { fetch, seen } = fakeFetch(() => new Response("busy", { status: 503 }));
+
+        await expect(downloadFile(fetch, requestOf, "x", join(folder, "busy.bin"), { retries: quick })).rejects.toMatchObject({ status: 503 });
+
+        expect(seen).toHaveLength(quick.tries);
+    });
+
+    it("gives up on a connection that stays silent", async () => {
+        const { fetch, ranges } = serving(() => ({ after: 0, silent: true }));
+
+        await expect(downloadFile(fetch, requestOf, "x", join(folder, "stalled.bin"), { retries: quick })).rejects.toThrow();
+
+        expect(ranges).toHaveLength(quick.tries);
+    });
+
+    it("doesn't try a refusal again", async () => {
+        const { fetch, seen } = fakeFetch(() => new Response("no", { status: 403 }));
+
+        await expect(downloadFile(fetch, requestOf, "x", join(folder, "refused.bin"), { retries: quick })).rejects.toMatchObject({ status: 403 });
+
+        expect(seen).toHaveLength(1);
+    });
+
+    it("stops at once when asked, keeping the bytes for the next try", async () => {
+        const destination = join(folder, "stopped.bin");
+        const { fetch, ranges } = serving(() => ({ after: 12_000, silent: true }));
+        const stop = new AbortController();
+
+        await expect(downloadFile(fetch, requestOf, "x", destination, { signal: stop.signal, onProgress: (held) => held >= 12_000 && stop.abort() })).rejects.toThrow();
+
+        expect(ranges).toHaveLength(1);
+        expect((await stat(`${destination}.partial`)).size).toBe(12_000);
+    });
+
+    it("reads a small file into memory, or hashes it as it comes, the same way", async () => {
+        const { fetch, ranges } = serving((attempt) => ({ after: attempt % 2 === 0 ? 7_000 : null }));
+
+        const read = await fetchFile(fetch, requestOf, await webCryptoSha256(bytes), { retries: quick });
+        const hashed = await fetchSha256(fetch, requestOf, { retries: quick });
+
+        expect(read).toEqual(bytes);
+        expect(hashed).toBe(await webCryptoSha256(bytes));
+        expect(ranges).toEqual([null, 7_000, null, 7_000]);
+    });
+
+    it("waits twice as long after each try that brought nothing, up to the longest wait", () => {
+        const retries: DownloadRetries = { tries: 10, stallAfterMs: 60_000, firstWaitMs: 1000, longestWaitMs: 8000 };
+
+        expect([1, 2, 3, 4, 5].map((silent) => waitAfter(retries, silent))).toEqual([1000, 2000, 4000, 8000, 8000]);
     });
 });

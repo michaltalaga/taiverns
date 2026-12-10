@@ -61,12 +61,12 @@ public sealed class ModelCache
 
     /// <summary>
     /// The file, downloaded first if neither the cache nor the machine's own files have it: from <paramref name="request"/>,
-    /// tried again from where it broke off. Files in <paramref name="keep"/> are not evicted to make room. Returns the file
+    /// tried again from where it broke off, as <paramref name="retries"/> says (<see cref="DownloadRetries.Default"/> when null). Files in <paramref name="keep"/> are not evicted to make room. Returns the file
     /// and whether it was downloaded. <paramref name="downloading"/> hears when a download starts, and <paramref name="progress"/>
     /// how many of the file's bytes are on disk as they come. While another process on the machine downloads the same file,
     /// it waits for it.
     /// </summary>
-    public async Task<(FileInfo File, bool Downloaded)> EnsureAsync(string sha256, long size, Func<HttpRequestMessage> request, HttpClient http, IReadOnlySet<string> keep, CancellationToken cancellation, int tries = 3, Action<long>? progress = null, Action? downloading = null)
+    public async Task<(FileInfo File, bool Downloaded)> EnsureAsync(string sha256, long size, Func<HttpRequestMessage> request, HttpClient http, IReadOnlySet<string> keep, CancellationToken cancellation, DownloadRetries? retries = null, Action<long>? progress = null, Action? downloading = null)
     {
         var path = PathOf(sha256);
         if (path.Exists)
@@ -84,15 +84,7 @@ public sealed class ModelCache
         }
         downloading?.Invoke();
         MakeRoom(sha256, size, keep);
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await Downloads.FetchAsync(http, request, sha256, path, cancellation, progress);
-                break;
-            }
-            catch (Exception error) when (attempt < tries && error is HttpRequestException or IOException && !cancellation.IsCancellationRequested) { }
-        }
+        await Downloads.FetchAsync(http, request, sha256, path, cancellation, progress, retries);
         path.Refresh();
         Touch(path);
         return (path, true);

@@ -148,8 +148,25 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
 }
 
 /// <summary>
-/// Downloads by sha256: into "name.partial" beside the destination, resumed from where it broke off with a Range, and
-/// checked against the hash before it takes its name.
+/// How a download outlasts a network that breaks. Each try goes on from the bytes already on disk. A try that brings
+/// nothing for <see cref="StallAfter"/> is taken as broken, as is one whose connection fails or whose server answers
+/// 5xx, 408 or 429. Another try follows a broken one after a wait that doubles from <see cref="FirstWait"/> up to
+/// <see cref="LongestWait"/>, and the download is given up after <see cref="Tries"/> tries in a row that brought nothing:
+/// a try that brought bytes starts the count again. Any other refusal, a disk that fails, or bytes without the hash end
+/// it at once.
+/// </summary>
+public sealed record DownloadRetries(int Tries, TimeSpan StallAfter, TimeSpan FirstWait, TimeSpan LongestWait)
+{
+    /// <summary>Ten tries, with about two and a half minutes of waits between them in all, and a minute of silence taken as a break.</summary>
+    public static DownloadRetries Default { get; } = new(10, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+
+    /// <summary>The wait before the next try, after <paramref name="silent"/> tries in a row that brought nothing (at least 1).</summary>
+    public TimeSpan WaitAfter(int silent) => TimeSpan.FromTicks(Math.Min(LongestWait.Ticks, FirstWait.Ticks * (1L << Math.Min(Math.Max(silent, 1) - 1, 30))));
+}
+
+/// <summary>
+/// Downloads by sha256: into "name.partial" beside the destination, tried again from where it broke off with a Range
+/// (<see cref="DownloadRetries"/>), and checked against the hash before it takes its name.
 /// </summary>
 public static class Downloads
 {
@@ -166,36 +183,68 @@ public static class Downloads
 
     /// <summary>
     /// Fetches what <paramref name="request"/> asks for into <paramref name="destination"/>. A partial file left by an
-    /// earlier try is resumed; a server that ignores the Range starts it over. Bytes that don't have the hash are deleted.
+    /// earlier try is resumed, and a try that breaks off is followed by another, as <paramref name="retries"/> says
+    /// (<see cref="DownloadRetries.Default"/> when null); a server that ignores the Range starts it over. Each try makes
+    /// its request anew, so a link that has expired since is asked for again. Bytes that don't have the hash are deleted.
     /// </summary>
-    public static async Task FetchAsync(HttpClient http, Func<HttpRequestMessage> request, string sha256, FileInfo destination, CancellationToken cancellation, Action<long>? progress = null)
+    public static async Task FetchAsync(HttpClient http, Func<HttpRequestMessage> request, string sha256, FileInfo destination, CancellationToken cancellation, Action<long>? progress = null, DownloadRetries? retries = null)
     {
+        retries ??= DownloadRetries.Default;
         destination.Directory?.Create();
         var partial = new FileInfo(destination.FullName + ".partial");
-        var from = partial.Exists ? partial.Length : 0;
-        using (var message = request())
+        for (var silent = 0; ;)
         {
-            if (from > 0) message.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, null);
-            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellation);
-            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) from = -1;
-            else
+            var before = LengthOf(partial);
+            using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            // Whether the try waits on the network, where a failure is a broken connection, worth another try, and not on the disk.
+            var network = true;
+            try
             {
-                await Api.ThrowIfRefusedAsync(response, cancellation);
-                var resumed = from > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+                stalled.CancelAfter(retries.StallAfter);
+                using var message = request();
+                if (before > 0) message.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(before, null);
+                using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, stalled.Token);
+                // A Range past the end: the partial file holds all there is, and its hash says whether it is right.
+                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) break;
+                await Api.ThrowIfRefusedAsync(response, stalled.Token);
+                var resumed = before > 0 && response.StatusCode == HttpStatusCode.PartialContent;
                 using var source = await response.Content.ReadAsStreamAsync();
+                network = false;
                 using var target = new FileStream(partial.FullName, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write);
                 var buffer = new byte[1 << 16];
-                var written = resumed ? from : 0;
-                int read;
-                while ((read = await source.ReadAsync(buffer, 0, buffer.Length, cancellation)) > 0)
+                var written = resumed ? before : 0;
+                while (true)
                 {
+                    network = true;
+                    var read = await source.ReadAsync(buffer, 0, buffer.Length, stalled.Token);
+                    network = false;
+                    if (read == 0) break;
+                    stalled.CancelAfter(retries.StallAfter);
                     await target.WriteAsync(buffer, 0, read, cancellation);
                     written += read;
                     progress?.Invoke(written);
                 }
+                break;
+            }
+            catch (Exception error) when (!cancellation.IsCancellationRequested && (stalled.IsCancellationRequested || network && error is HttpRequestException or IOException or OperationCanceledException || error is TaivernsException { Status: >= HttpStatusCode.InternalServerError or HttpStatusCode.RequestTimeout or (HttpStatusCode)429 }))
+            {
+                // Progress is bytes beyond what the partial file held: a server that ignores the Range and breaks off before then brings none.
+                silent = LengthOf(partial) > before ? 0 : silent + 1;
+                if (silent >= retries.Tries)
+                {
+                    if (stalled.IsCancellationRequested) throw new IOException($"The download stalled: nothing came for {retries.StallAfter.TotalSeconds:0} s, {retries.Tries} tries in a row.");
+                    throw;
+                }
+                await Task.Delay(retries.WaitAfter(silent), cancellation);
             }
         }
         await TakeNameAsync(partial, sha256, destination, cancellation);
+    }
+
+    private static long LengthOf(FileInfo file)
+    {
+        file.Refresh();
+        return file.Exists ? file.Length : 0;
     }
 
     /// <summary>Checks the partial file's sha256, and gives it the destination's name; deletes it if it isn't <paramref name="sha256"/>.</summary>
