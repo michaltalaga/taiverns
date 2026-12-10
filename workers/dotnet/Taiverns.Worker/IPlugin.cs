@@ -55,7 +55,11 @@ public interface IJobContext
     /// <summary>An empty folder of the attempt's own, for its output files.</summary>
     DirectoryInfo WorkDirectory { get; }
 
-    /// <summary>Reports progress; the next heartbeat carries the latest.</summary>
+    /// <summary>
+    /// Reports progress. The quest giver hears every stage, in order, each with the last progress reported in it: a report
+    /// that begins another stage goes at once, and within a stage the next heartbeat carries the latest, so steps in between
+    /// may be skipped. A stage is a part of the work, which changes a few times in a job, not at every step.
+    /// </summary>
     void Report(Progress progress);
 }
 

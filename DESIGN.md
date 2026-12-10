@@ -129,7 +129,13 @@ queued ──claim──► leased ──first progress──► running ──�
   - a message;
   - now and then, a preview, uploaded by hash like any other file: the heartbeat carries only its hash.
 
-  The server passes progress on to the quest giver as it comes.
+  The server passes progress on to the quest giver as it comes. A plugin may report faster than the heartbeats, and a stage may begin and end between two of them, so the peon sees to it that the quest giver hears every stage, in order, each with the last progress reported in it (CONTEXT.md, decision 49):
+  - a report that begins another stage, the quest's first among them, goes at once, in a heartbeat of its own, after the last report of the stage before if no heartbeat carried it yet;
+  - within a stage, the next heartbeat carries the latest report, and the steps in between may be skipped;
+  - before the peon reports the quest's end, which goes over HTTP, it sends over its WebSocket what the plugin reported last;
+  - what the WebSocket couldn't take while it was closed goes once the peon has connected again.
+
+  A stage is a part of the work, which changes a few times in a quest (loading, sampling, decoding), not at every step, so this costs a few messages a quest.
 - **Cancel.** The quest giver can cancel. The server tells the peon over its WebSocket, and the peon stops mid-pass.
 - **Done.** The peon uploads the loot by hash and reports the quest done, with its record. It reports over HTTP and repeats the request until it is accepted, so a dropped socket can't lose the outcome.
 - **A peon vanishes.** Its heartbeats stop, the lease runs out, and the quest goes back on the board with one more attempt counted. So a quest may run more than once, and a plugin must give the same result when it does (results are kept by quest id).
@@ -307,7 +313,7 @@ public interface IPlugin
   2. Make sure the model version's files are in the cache, downloading by hash those it lacks.
   3. If the quest needs a different plugin, unload the model the other plugin holds.
   4. Load the model.
-  5. Run the quest, reporting progress with each heartbeat.
+  5. Run the quest, reporting progress with each heartbeat, and at once when its stage changes.
   6. Upload the loot and report.
 - **A plugin** is a folder of the worker that implements `IPlugin`, such as `Taiverns.Worker/Plugins/StableDiffusionCpp/`. Plugins are built into the worker, not loaded at run time: there are only a handful, and adding one means a new worker release (CONTEXT.md, decision 21).
   - Each machine turns on the plugins it wants, and keeps them ("The peon's setup", below). A machine with no GPU leaves `stable-diffusion-cpp` off.

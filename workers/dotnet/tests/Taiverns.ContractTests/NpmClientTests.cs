@@ -37,7 +37,9 @@ public sealed class NpmClientTests(Server server) : IAsyncLifetime
 
         var connection = ConnectionString.Make(server.Url, pool, await user.NewKeyAsync("client", "a quest giver on npm", pool));
 
-        var said = await RunAsync(Path.Combine(Server.RepositoryRoot().FullName, "workers", "dotnet", "tests", "Taiverns.ContractTests", "npm-quest-giver.mjs"), connection, BuiltClient(), picture.FullName, loot.FullName);
+        using var questGiver = new NodeScript(Script("npm-quest-giver.mjs"), connection, BuiltClient(), picture.FullName, loot.FullName);
+        var said = await questGiver.ReadAsync(Cancellation);
+        await questGiver.EndAsync(Cancellation);
 
         var job = said.GetProperty("job").Deserialize<Job>(Wire.Json)!;
         Assert.Equal(JobState.Succeeded, job.State);
@@ -53,18 +55,72 @@ public sealed class NpmClientTests(Server server) : IAsyncLifetime
         return built;
     }
 
-    /// <summary>Runs a script with node, with a connection string in the variable the clients read it from, and reads the one line of JSON it prints.</summary>
-    private async Task<JsonElement> RunAsync(string script, string connection, params string[] arguments)
+    [Fact]
+    public async Task A_quest_giver_on_npm_hears_every_stage_the_dotnet_peon_reports_in_order_each_with_its_last_step()
     {
-        using var node = Process.Start(new ProcessStartInfo("node", [script, .. arguments]) { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [TaivernsClient.ConnectionStringVariable] = connection } })!;
-        var output = node.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var errors = node.StandardError.ReadToEndAsync(CancellationToken.None);
-        var ended = true;
-        try { await node.WaitForExitAsync(Cancellation); }
-        catch (OperationCanceledException) { ended = false; }
-        finally { if (!node.HasExited) node.Kill(entireProcessTree: true); }
-        await node.WaitForExitAsync(CancellationToken.None);
-        Assert.True(ended && node.ExitCode == 0, $"The quest giver on npm {(ended ? $"failed, with {node.ExitCode}" : "didn't end in time")}:\n{await errors}\n{await output}");
-        return JsonDocument.Parse(await output).RootElement.Clone();
+        var user = await server.NewUserAsync("a quest giver on npm's owner");
+        var pool = await user.OpenPoolAsync("quick stages, on npm");
+        string[] stages = ["loading", "preparing", "sampling", "decoding"];
+        const int steps = 4;
+        var connection = ConnectionString.Make(server.Url, pool, await user.NewKeyAsync("client", "a quest giver on npm", pool));
+
+        using var questGiver = new NodeScript(Script("npm-progress-quest-giver.mjs"), connection, BuiltClient(), JsonSerializer.Serialize(new { stages, steps, stepMs = 0 }));
+        // It follows the job before a peon takes it, so that it hears all the peon reports.
+        await questGiver.ReadAsync(Cancellation);
+        workers.Add(await user.StartWorkerAsync(pool));
+        var said = await questGiver.ReadAsync(Cancellation);
+        await questGiver.EndAsync(Cancellation);
+
+        Assert.Equal(JobState.Succeeded, said.GetProperty("job").Deserialize<Job>(Wire.Json)!.State);
+        Assert.Equal(StageRuns.Expected(stages, steps), StageRuns.Of(said.GetProperty("progress").Deserialize<List<Progress>>(Wire.Json)!));
+    }
+
+    private static string Script(string name) => Path.Combine(Server.RepositoryRoot().FullName, "workers", "dotnet", "tests", "Taiverns.ContractTests", name);
+
+    /// <summary>A script run with node, with a connection string in the variable the clients read it from, which prints lines of JSON.</summary>
+    private sealed class NodeScript : IDisposable
+    {
+        private readonly Process node;
+        private readonly Task<string> errors;
+
+        public NodeScript(string script, string connection, params string[] arguments)
+        {
+            node = Process.Start(new ProcessStartInfo("node", [script, .. arguments]) { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [TaivernsClient.ConnectionStringVariable] = connection } })!;
+            errors = node.StandardError.ReadToEndAsync(CancellationToken.None);
+        }
+
+        /// <summary>The next line of JSON it prints.</summary>
+        public async Task<JsonElement> ReadAsync(CancellationToken cancellation)
+        {
+            string? line;
+            try { line = await node.StandardOutput.ReadLineAsync(cancellation); }
+            catch (OperationCanceledException) { line = null; }
+            if (line is null) Assert.Fail($"The quest giver on npm said nothing more{(cancellation.IsCancellationRequested ? " in time" : "")}:\n{await StopAsync()}");
+            return JsonDocument.Parse(line!).RootElement.Clone();
+        }
+
+        /// <summary>Waits for it to end, which it must do by itself, and well.</summary>
+        public async Task EndAsync(CancellationToken cancellation)
+        {
+            var ended = true;
+            try { await node.WaitForExitAsync(cancellation); }
+            catch (OperationCanceledException) { ended = false; }
+            var said = await StopAsync();
+            Assert.True(ended && node.ExitCode == 0, $"The quest giver on npm {(ended ? $"failed, with {node.ExitCode}" : "didn't end in time")}:\n{said}\n{await node.StandardOutput.ReadToEndAsync(CancellationToken.None)}");
+        }
+
+        /// <summary>Stops it if it still runs, and what it said on stderr.</summary>
+        private async Task<string> StopAsync()
+        {
+            if (!node.HasExited) node.Kill(entireProcessTree: true);
+            await node.WaitForExitAsync(CancellationToken.None);
+            return await errors;
+        }
+
+        public void Dispose()
+        {
+            if (!node.HasExited) node.Kill(entireProcessTree: true);
+            node.Dispose();
+        }
     }
 }
