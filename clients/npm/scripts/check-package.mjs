@@ -53,13 +53,13 @@ try {
         export async function edit(photo: string): Promise<number> {
             const job: PostedJob = await taiverns.post("image.edit", { prompt: "turn it into a watercolour" }, { files: [photo], model: "my-image-model", priority: { class: "interactive", value: 0 } });
             for await (const progress of job.progress()) console.log(progress.step);
-            const result: JobResult<{ width: number }> = await job.result<{ width: number }>();
+            const result: TodoOutput<{ width: number }> = await job.result<{ width: number }>();
             const state: Job["state"] = job.job.state;
             const versions: ModelVersion[] = await taiverns.listModelVersions("my-image-model");
             return result.output.width + versions.length + state.length;
         }`;
-    writeFileSync(join(scratch, "typed.mts"), `import { type Job, type JobResult, type ModelVersion, type PostedJob, TaivernsClient } from "@taiverns/client";\n${typed}`);
-    writeFileSync(join(scratch, "typed.cts"), `import { type Job, type JobResult, type ModelVersion, type PostedJob, TaivernsClient } from "@taiverns/client";\n${typed}`);
+    writeFileSync(join(scratch, "typed.mts"), `import { type Job, type ModelVersion, type PostedJob, TaivernsClient, type TodoOutput } from "@taiverns/client";\n${typed}`);
+    writeFileSync(join(scratch, "typed.cts"), `import { type Job, type ModelVersion, type PostedJob, TaivernsClient, type TodoOutput } from "@taiverns/client";\n${typed}`);
     writeFileSync(join(scratch, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2023", lib: ["es2024"], types: ["node"], typeRoots: [typesOfNode], strict: true, noEmit: true }, files: ["typed.mts", "typed.cts"] }));
     execFileSync(process.execPath, [tsc, "-p", scratch], { stdio: "inherit" });
     console.log("Types: they check, for import and require, with nothing but the package");
