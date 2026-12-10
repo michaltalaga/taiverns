@@ -28,6 +28,13 @@ export interface JobRow {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    /** How long the job waits for its client once the client has gone, while only that client has its input files. */
+    clientAwaySeconds: number;
+    /**
+     * When the job fails if it is still queued and still waits for its client then: `clientAwaySeconds` after the last
+     * client serving it went, or after the post if none came. Null while a client serves it, or no client need serve it.
+     */
+    clientAwayEndsAt: number | null;
     state: JobState;
     /** How many attempts have started. */
     attempts: number;
@@ -94,6 +101,8 @@ export interface WorkerStatsRow extends WorkerStats {
 export interface JobQuery {
     /** Only jobs in these states; null for all. */
     states: readonly JobState[] | null;
+    /** Only jobs this account posted; null for every account's. */
+    accountId: string | null;
     /** Only jobs posted before this `seq`; null to start at the newest. */
     beforeSeq: number | null;
     limit: number;
@@ -158,7 +167,9 @@ export interface BoardStore {
     getActiveJob(workerId: string): Promise<JobRow | null>;
     /** Leased or running jobs whose lease or deadline is at or before `now`. */
     listDueJobs(now: number): Promise<JobRow[]>;
-    /** The earliest lease expiry or deadline among leased and running jobs. */
+    /** Queued jobs whose `clientAwayEndsAt` is at or before `now`, in the order they were posted. */
+    listClientAwayEnded(now: number): Promise<JobRow[]>;
+    /** The earliest lease expiry or deadline among leased and running jobs, or `clientAwayEndsAt` among queued ones. */
     nextDue(): Promise<number | null>;
     /** Leased and running jobs, in the order they were posted. */
     listActiveJobs(): Promise<JobRow[]>;

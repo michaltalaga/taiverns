@@ -1,6 +1,6 @@
 // Fakes for the unit tests: a server that answers fetch from handlers, and WebSockets that play scripted messages.
 
-import type { Job } from "@taiverns/shared";
+import type { Job, JobSummary } from "@taiverns/shared";
 import type { WebSocketLike } from "../src/api";
 
 /** A request as the fake server saw it, its body read. */
@@ -59,6 +59,7 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
         timeoutSeconds: null,
         maxAttempts: 3,
         idempotencyKey: null,
+        clientAwaySeconds: 3600,
         state,
         worker: null,
         leaseExpiresAt: null,
@@ -72,6 +73,12 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
         endedAt: null,
         ...changes,
     };
+}
+
+/** A job as a list of jobs gives it, in a given state. */
+export function summaryIn(state: Job["state"], changes: Partial<JobSummary> = {}): JobSummary {
+    const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, worker, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt } = jobIn(state);
+    return { id, accountId, keyId, kind, model, modelVersion, requirements, priority, state, worker, attemptCount: 0, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt, ...changes };
 }
 
 /**

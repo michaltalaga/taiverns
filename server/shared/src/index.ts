@@ -325,7 +325,22 @@ export interface PostJobRequest {
     maxAttempts?: number;
     /** Posting again with the same key, from the same account, returns the job already posted. */
     idempotencyKey?: string | null;
+    /**
+     * How long the job waits for its client once the client has gone, while only that client has its input files: queued,
+     * it then fails (`clientAway`) rather than wait for ever. The time runs from when the last client serving the job went,
+     * or from the post if none came, and stops while one serves it again: the same process reconnecting, or one that
+     * started again posting it anew under its idempotency key. Default `clientAwayDefaultSeconds`, from
+     * `clientAwayMinSeconds` to `clientAwayMaxSeconds`.
+     */
+    clientAwaySeconds?: number;
 }
+
+/** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job says otherwise: an hour. */
+export const clientAwayDefaultSeconds = 60 * 60;
+/** The least a job may give its client to come back: a minute, for a dropped connection to be made again. */
+export const clientAwayMinSeconds = 60;
+/** The most a job may give its client to come back: a week. */
+export const clientAwayMaxSeconds = 7 * 24 * 60 * 60;
 
 /** Progress, as a worker reports it in a heartbeat. */
 export interface Progress {
@@ -346,7 +361,11 @@ export interface JobResult {
 }
 
 export interface JobError {
-    /** A plugin's own code, or the server's: "lost", "lostTwice", "timedOut". */
+    /**
+     * A plugin's own code, or the server's: "lost", "lostTwice", "timedOut", and "clientAway" for a job whose client went
+     * with the only copy of its input files and didn't come back within the job's `clientAwaySeconds`. A client reads a
+     * code it doesn't know as it reads any: it is a string.
+     */
     code: string | null;
     message: string;
     /** Whether another attempt may succeed. Plugin failures are final unless the plugin says otherwise. */
@@ -420,6 +439,8 @@ export interface Job {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    /** How long it waits for its client once the client has gone, while only that client has its input files (`PostJobRequest.clientAwaySeconds`). */
+    clientAwaySeconds: number;
     state: JobState;
     /** The worker holding it while it is leased or running. */
     worker: string | null;
@@ -473,7 +494,8 @@ export interface JobSummary {
  * - requirements: some have the plugin, but none of their machines meets the job's requirements;
  * - busy: a connected worker could run it, and will once it is free and the jobs ahead of it are taken; or, for a worker
  *   that downloads no model by itself, once a person fetches the job's model on it (`downloadsModels`);
- * - clientAway: its input files are with its client, which isn't following the job with `?serve=1`, and the pool's store doesn't hold them.
+ * - clientAway: its input files are with its client, which isn't following the job with `?serve=1`, and the pool's store
+ *   doesn't hold them. Unless the client comes back by `Waiting.endsAt`, the job fails (`clientAway`).
  */
 export type WaitingReason = "noWorkers" | "noPlugin" | "requirements" | "busy" | "clientAway";
 
@@ -481,6 +503,11 @@ export interface Waiting {
     reason: WaitingReason;
     /** 1 for the job next in line: interactive before batch, then the higher priority value, then the earlier posted. A worker with a later job's model loaded may take that one first. */
     position: number;
+    /**
+     * Given for `clientAway` alone: when the job fails unless its client comes back first, its `clientAwaySeconds` after the
+     * client went; null while the server hasn't yet seen since when the client is away.
+     */
+    endsAt?: Instant | null;
 }
 
 /**
@@ -543,7 +570,13 @@ export interface BoardView {
     recent: JobSummary[];
 }
 
-/** `GET /pools/{pool}/jobs?state=…&before=…&limit=…`: the pool's jobs, newest first. `state` may be given several times; `before` is the `next` of the page before; `limit` is at most `jobPageLimit`. */
+/**
+ * `GET /pools/{pool}/jobs?state=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own account's,
+ * as `GET /pools/{pool}/jobs/{id}` shows them, so that a quest giver that started again finds the jobs it left, to follow
+ * or cancel them; with an account key of the pool's, all of them; with an admin's, all of them. `state` may be given
+ * several times, such as `state=queued&state=leased&state=running` for those still open; `before` is the `next` of the
+ * page before; `limit` is at most `jobPageLimit`, 50 when left out.
+ */
 export interface JobPage {
     jobs: JobSummary[];
     /** Pass as `before` for the next page; null on the last. */

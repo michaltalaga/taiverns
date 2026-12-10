@@ -1,8 +1,8 @@
-import type { JobEvent, Progress } from "@taiverns/shared";
+import type { JobEvent, JobSummary, Progress } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { JobFailedError, TaivernsError } from "../src/api";
-import { parseJobEvent, TaivernsClient } from "../src/client";
-import { fakeFetch, jobIn, json, ScriptedSockets } from "./fakes";
+import { openStates, parseJobEvent, TaivernsClient } from "../src/client";
+import { fakeFetch, jobIn, json, ScriptedSockets, summaryIn } from "./fakes";
 
 const progressOf = (step: number): Progress => ({ stage: "run", step, steps: 3, message: null, preview: null });
 const progressEvent = (step: number): JobEvent => ({ type: "progress", jobId: "job-1", attempt: 1, progress: progressOf(step) });
@@ -124,11 +124,11 @@ describe("posting", () => {
         const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch });
         const input = { prompt: "turn it into a watercolour", seed: 42 };
 
-        await client.post("image.edit", input, { model: "my-image-model@2", maxAttempts: 1 });
+        await client.post("image.edit", input, { model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
         client.close();
 
         expect(seen[0]!.url.pathname).toBe("/pools/my-pool/jobs");
-        expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", input, files: [], model: "my-image-model@2", maxAttempts: 1 });
+        expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", input, files: [], model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
     });
 
     it("throws the server's refusal", async () => {
@@ -140,5 +140,38 @@ describe("posting", () => {
 
         expect(failure).toBeInstanceOf(TaivernsError);
         expect(failure).toMatchObject({ status: 403, ...refused.error });
+    });
+});
+
+describe("finding the jobs it posted", () => {
+    const pages = (summaries: JobSummary[], at: number) => (request: { url: URL }) => {
+        const before = request.url.searchParams.get("before");
+        const start = before === null ? 0 : summaries.findIndex((job) => job.id === before) + 1;
+        const jobs = summaries.slice(start, start + at);
+        return json({ jobs, next: start + at < summaries.length ? jobs[jobs.length - 1]!.id : null });
+    };
+
+    it("lists its account's jobs in the states asked for, a page after another, to the last", async () => {
+        const summaries = ["job-3", "job-2", "job-1"].map((id) => summaryIn("queued", { id }));
+        const { fetch, seen } = fakeFetch(pages(summaries, 2));
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch });
+
+        const listed = await all(client.list({ states: openStates }));
+
+        expect(listed).toEqual(summaries);
+        expect(seen.map((request) => [request.url.pathname, request.url.searchParams.getAll("state"), request.url.searchParams.get("before")])).toEqual([
+            ["/pools/my-pool/jobs", [...openStates], null],
+            ["/pools/my-pool/jobs", [...openStates], summaries[1]!.id],
+        ]);
+    });
+
+    it("asks for every state when given none, and for no more pages once the caller stops", async () => {
+        const summaries = ["job-3", "job-2", "job-1"].map((id) => summaryIn("succeeded", { id }));
+        const { fetch, seen } = fakeFetch(pages(summaries, 2));
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch });
+
+        for await (const job of client.list()) if (job.id === summaries[0]!.id) break;
+
+        expect(seen.map((request) => request.url.searchParams.getAll("state"))).toEqual([[]]);
     });
 });

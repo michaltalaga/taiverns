@@ -144,10 +144,9 @@ describe("the dashboard's reads", () => {
         expect((await callJson<ErrorResponse>("POST", `${jobs}/${posted.id}/cancel`, owner.key.secret)).body.error.code).toBe("forbidden");
         expect((await expectJson<Job>(200, "POST", `${jobs}/${posted.id}/cancel`, fellow.key.secret)).state).toBe("cancelled");
 
-        for (const key of [owner.client.secret, owner.worker.secret]) {
-            expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/board`, key)).status).toBe(403);
-            expect((await callJson<ErrorResponse>("GET", jobs, key)).status).toBe(403);
-        }
+        for (const key of [owner.client.secret, owner.worker.secret]) expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/board`, key)).status).toBe(403);
+        expect((await callJson<ErrorResponse>("GET", jobs, owner.worker.secret)).status).toBe(403);
+        expect((await expectJson<JobPage>(200, "GET", jobs, owner.client.secret)).jobs).toEqual([]);
         expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/board`, stranger.key.secret)).status).toBe(404);
         expect((await board(owner.pool.id, adminKey)).recent.map((job) => job.id)).toEqual([posted.id]);
     });

@@ -37,7 +37,11 @@ public sealed record Progress(string? Stage = null, int? Step = null, int? Steps
 /// <summary>A job's result, its loot: the kind's own output, and output files by sha256.</summary>
 public sealed record JobResult(JsonNode? Output, IReadOnlyList<string> Files);
 
-/// <summary>Why a job or an attempt failed. The code is a plugin's own, or the server's ("lost", "lostTwice", "timedOut").</summary>
+/// <summary>
+/// Why a job or an attempt failed. The code is a plugin's own, or the server's: "lost", "lostTwice", "timedOut", and
+/// "clientAway" for a job whose client went with the only copy of its input files and didn't come back within the job's
+/// <see cref="Job.ClientAwaySeconds"/>. A code this client doesn't know is read as it is.
+/// </summary>
 public sealed record JobError(string? Code, string Message, bool Retryable);
 
 /// <summary>What a worker records of a run, so that it can be replayed and checked (DESIGN.md, principle 5): the plugin and its exact version among it.</summary>
@@ -54,7 +58,12 @@ public sealed record RecordedModel(string Id, IReadOnlyList<string> Files);
 
 public sealed record Attempt(int Number, string Worker, DateTimeOffset LeasedAt, DateTimeOffset? EndedAt, AttemptOutcome? Outcome, JobError? Error, RunRecord? Record);
 
-public sealed record Waiting([property: JsonConverter(typeof(WaitingReasonConverter))] WaitingReason Reason, int Position);
+/// <summary>
+/// Why a queued job waits, and its place in the queue. <c>EndsAt</c>, for <see cref="WaitingReason.ClientAway"/> alone: when
+/// the job fails unless its client comes back to serve its files first; null for other reasons, from an older server, and
+/// while the server hasn't yet seen since when the client is away.
+/// </summary>
+public sealed record Waiting([property: JsonConverter(typeof(WaitingReasonConverter))] WaitingReason Reason, int Position, DateTimeOffset? EndsAt = null);
 
 /// <summary>
 /// Reads a waiting reason, and one this client doesn't know as <see cref="WaitingReason.Other"/>: a newer server may give
@@ -68,16 +77,37 @@ internal sealed class WaitingReasonConverter : JsonConverter<WaitingReason>
     public override void Write(Utf8JsonWriter writer, WaitingReason value, JsonSerializerOptions options) => writer.WriteStringValue(JsonNamingPolicy.CamelCase.ConvertName(value.ToString()));
 }
 
-/// <summary>A job as the server holds it.</summary>
+/// <summary>
+/// A job as the server holds it. <c>ClientAwaySeconds</c>: how long it waits for its client once the client has gone, while
+/// only that client has its input files (<see cref="JobOptions.ClientAwaySeconds"/>); null from an older server, which waits for ever.
+/// </summary>
 public sealed record Job(
     string Id, string Pool, string AccountId, string KeyId, string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int? TimeoutSeconds, int MaxAttempts, string? IdempotencyKey,
-    JobState State, string? Worker, DateTimeOffset? LeaseExpiresAt, Progress? Progress, JobResult? Result, JobError? Error, Waiting? Waiting, IReadOnlyList<Attempt> Attempts, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt)
+    JobState State, string? Worker, DateTimeOffset? LeaseExpiresAt, Progress? Progress, JobResult? Result, JobError? Error, Waiting? Waiting, IReadOnlyList<Attempt> Attempts, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt,
+    int? ClientAwaySeconds = null)
 {
     [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 }
 
+/// <summary>The states a job can be in while it is still open: those it ends from.</summary>
+public static class JobStates
+{
+    /// <summary>Queued, leased and running: the jobs a quest giver that started again may still follow or cancel.</summary>
+    public static IReadOnlyList<JobState> Open { get; } = [JobState.Queued, JobState.Leased, JobState.Running];
+}
+
+/// <summary>A job without its input, result and attempts, as <see cref="TaivernsClient.ListAsync"/> gives it; <see cref="TaivernsClient.FindAsync"/> gets the whole of it.</summary>
+public sealed record JobSummary(
+    string Id, string AccountId, string KeyId, string Kind, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, JobState State, string? Worker, int AttemptCount, int MaxAttempts, Progress? Progress, JobError? Error, Waiting? Waiting, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt)
+{
+    [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
+}
+
+/// <summary>What <c>GET /pools/{pool}/jobs</c> gives: a page of jobs, newest first, and the job to ask for the next page before; null on the last.</summary>
+internal sealed record JobPage(IReadOnlyList<JobSummary> Jobs, string? Next);
+
 /// <summary>What <c>POST /pools/{pool}/jobs</c> takes. Null fields are left out, and take the server's defaults.</summary>
-internal sealed record PostJobRequest(string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey);
+internal sealed record PostJobRequest(string Kind, JsonNode? Input, IReadOnlyList<string> Files, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ClientAwaySeconds);
 
 /// <summary>What <c>GET /pools/{pool}/jobs/{id}/events</c> sends: the state now and at each change, progress, then the end.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]

@@ -14,6 +14,7 @@ export type {
     JobError,
     JobEvent,
     JobState,
+    JobSummary,
     Json,
     Model,
     ModelFile,

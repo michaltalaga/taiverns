@@ -52,6 +52,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                 <div class={`callout ${quest.waiting.reason === "busy" ? "callout-waiting" : "callout-warning"}`}>
                     <strong>{ordinal(quest.waiting.position)} in line.</strong> {waitingReason(quest.waiting.reason, quest.kind, quest.requirements, modelLabel(quest))}
                     {quest.waiting.reason === "noPlugin" && <> A peon takes it once one that runs <code>{quest.kind}</code> joins.</>}
+                    {quest.waiting.endsAt != null && <> Unless its quest giver comes back first, it fails at {when(quest.waiting.endsAt)}.</>}
                 </div>
             )}
 

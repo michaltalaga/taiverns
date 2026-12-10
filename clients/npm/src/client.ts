@@ -6,7 +6,7 @@ import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type Json, type Model, type ModelVersion, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest } from "@taiverns/shared";
+import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type JobPage, type JobState, type JobSummary, jobPageLimit, type Json, type Model, type ModelVersion, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest } from "@taiverns/shared";
 import { Api, type CallOptions, JobFailedError, type WebSocketConstructor } from "./api";
 import { copyFile, type DownloadRequest, downloadFile, fetchFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
 import { HuggingFace } from "./hugging-face";
@@ -23,7 +23,7 @@ export interface TaivernsClientOptions {
     lootFolder?: string;
 }
 
-/** How a job is to be run. Left out, each takes the server's default: no model, no requirements, batch priority, no timeout, three attempts. */
+/** How a job is to be run. Left out, each takes the server's default: no model, no requirements, batch priority, no timeout, three attempts, an hour for a client away. */
 export interface JobOptions {
     /** A model of the pool, by name ("my-image-model"), or one of its versions ("my-image-model@2"). */
     model?: string;
@@ -36,6 +36,11 @@ export interface JobOptions {
     maxAttempts?: number;
     /** Posting again with the same key returns the job already posted. */
     idempotencyKey?: string;
+    /**
+     * How long the job waits for this client once it has gone, while only this client has the job's input files: the job
+     * then fails (`clientAway`) rather than wait for ever. From a minute to a week.
+     */
+    clientAwaySeconds?: number;
 }
 
 export interface PostOptions extends JobOptions, CallOptions {
@@ -49,9 +54,12 @@ export type NewModelVersion = AddModelVersionRequest;
 /** How long `events` waits before it follows a job again, when its connection dropped before the job ended. */
 export const reconnectMs = 1000;
 
-export function hasEnded(job: Job): boolean {
+export function hasEnded(job: Pick<Job, "state">): boolean {
     return job.state === "succeeded" || job.state === "failed" || job.state === "cancelled";
 }
+
+/** The states a job can be in while it is still open: those it ends from. Queued, leased and running: the jobs a quest giver that started again may still follow or cancel. */
+export const openStates: readonly JobState[] = ["queued", "leased", "running"];
 
 /** The connection string in the environment, which a client given none connects with. */
 function fromEnvironment(): string {
@@ -135,8 +143,8 @@ export class TaivernsClient {
     }
 
     private async postServed(kind: string, input: unknown, files: Sha256[], inputs: ReadonlyMap<Sha256, Blob>, options: JobOptions & CallOptions): Promise<PostedJob> {
-        const { model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey } = options;
-        const request: PostJobRequest = { kind, input: input as Json | undefined, files, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey };
+        const { model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds } = options;
+        const request: PostJobRequest = { kind, input: input as Json | undefined, files, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds };
         const job = await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal);
         // Until the job ends, the client serves it: its input files, and its loot.
         if (!hasEnded(job)) void serveJob(this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
@@ -155,6 +163,22 @@ export class TaivernsClient {
 
     cancel(jobId: string, options: CallOptions = {}): Promise<Job> {
         return this.api.send<Job>("POST", this.jobPath(jobId, "/cancel"), undefined, options.signal);
+    }
+
+    /**
+     * The jobs of this key's account in the pool, newest first: those in `states`, or all of them when left out. A quest
+     * giver that started again finds the jobs it left this way, such as those still open (`openStates`), to follow them
+     * (`find`) or cancel them. It asks for a page at a time, as it goes.
+     */
+    async *list(options: CallOptions & { states?: readonly JobState[] } = {}): AsyncGenerator<JobSummary, void, undefined> {
+        const search = new URLSearchParams({ limit: String(jobPageLimit) });
+        for (const state of new Set(options.states ?? [])) search.append("state", state);
+        for (;;) {
+            const page = await this.api.send<JobPage>("GET", this.api.poolPath(`/jobs?${search}`), undefined, options.signal);
+            yield* page.jobs;
+            if (page.next === null) return;
+            search.set("before", page.next);
+        }
     }
 
     /**

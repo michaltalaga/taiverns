@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
 import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, TransferPath, TransferRecord, UpdateAccountRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { jobPageLimit } from "@taiverns/shared";
+import { clientAwayDefaultSeconds, clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -16,6 +16,7 @@ export interface NewJob {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    clientAwaySeconds: number;
 }
 
 /** A failure as reported, with its defaults filled in. */
@@ -57,6 +58,7 @@ export function parsePostJob(body: unknown): NewJob {
         timeoutSeconds: nullable(fields.timeoutSeconds, "timeoutSeconds", (value, path) => number(value, path, { integer: true, min: 1 })),
         maxAttempts: optional(fields.maxAttempts, "maxAttempts", defaultMaxAttempts, (value, path) => number(value, path, { integer: true, min: 1, max: maxAttemptsLimit })),
         idempotencyKey: nullable(fields.idempotencyKey, "idempotencyKey", (value, path) => string(value, path)),
+        clientAwaySeconds: nullable(fields.clientAwaySeconds, "clientAwaySeconds", (value, path) => number(value, path, { integer: true, min: clientAwayMinSeconds, max: clientAwayMaxSeconds })) ?? clientAwayDefaultSeconds,
     };
 }
 
