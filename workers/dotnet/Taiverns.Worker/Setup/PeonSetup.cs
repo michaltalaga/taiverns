@@ -1,0 +1,251 @@
+using System.Net.Http.Headers;
+using Taiverns.Client;
+using Taiverns.Worker.Engines;
+
+namespace Taiverns.Worker.Setup;
+
+/// <summary>A change to the peon's setup that can't be made, and why.</summary>
+public sealed class SetupException(string message, SetupProblem problem) : Exception(message)
+{
+    public SetupProblem Problem { get; } = problem;
+}
+
+public enum SetupProblem
+{
+    /// <summary>No plugin, tAIvern or model by that name.</summary>
+    NotFound,
+    /// <summary>It can't be done on this machine, or now: a plugin that can't run here, an engine not downloaded.</summary>
+    Refused,
+    /// <summary>The same change is being made already.</summary>
+    Busy,
+}
+
+/// <summary>
+/// The peon's setup, as its page and <c>taiverns worker plugin|plugins|models|model</c> change and show it (CONTEXT.md,
+/// decision 48): the plugins turned on, kept in <c>plugins.json</c>; their engines; and its tAIverns' models and waiting
+/// quests, read from the server with the peon's own key, and its cache of model files, which it fills ahead.
+/// </summary>
+/// <param name="identity">The peon's server, key and tAIverns; null where it has none yet, and only the plugins are shown.</param>
+/// <param name="urlAuthorization">What to send to a model file's own url, such as a model hub's token.</param>
+public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, EngineStore store, FileInfo choicesFile, SavedWorker? identity, ModelCache cache, HttpClient http, Func<Uri, AuthenticationHeaderValue?>? urlAuthorization = null)
+{
+    private readonly Lock gate = new();
+    private readonly SemaphoreSlim reading = new(1, 1);
+    private readonly HashSet<string> busy = [];
+    private (DateTimeOffset At, IReadOnlyList<PoolRead> Pools)? lastRead;
+
+    /// <summary>How long what the server said is used again before it is asked again.</summary>
+    public TimeSpan Fresh { get; init; } = TimeSpan.FromSeconds(5);
+
+    public IReadOnlyList<IPlugin> Plugins => plugins;
+
+    public Machine Machine => machine;
+
+    public ModelCache Cache => cache;
+
+    public SavedWorker? Identity => identity;
+
+    /// <summary>The plugins turned on, as saved; null when nobody has chosen yet.</summary>
+    public PluginChoices? Saved() => PluginChoices.Load(choicesFile);
+
+    public IPlugin? Plugin(string name) => plugins.FirstOrDefault(plugin => PluginNames.Of(plugin) == name);
+
+    /// <summary>
+    /// The build of a plugin's engine for this machine: the one named, kept for the plugin or asked for, where the release has
+    /// it; else the one chosen for the machine's GPUs, unless that one isn't on the machine and another that runs here is, as
+    /// after the plugin was turned off, which then needs no download.
+    /// </summary>
+    public EngineChoice ChoiceFor(IEnginePlugin plugin, string? build, string why = "as chosen for this peon")
+    {
+        if (build is not null)
+        {
+            try { return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, build) with { Why = why }; }
+            catch (EngineException) { }
+        }
+        var choice = EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus);
+        var name = PluginNames.Of(plugin);
+        if (choice.Build is { } best && store.Find(name, plugin.Release, best) is null && choice.Others.FirstOrDefault(other => store.Find(name, plugin.Release, other) is not null) is { } here)
+            return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, here.Name) with { Why = "as it is on this machine already" };
+        return choice;
+    }
+
+    /// <summary>Each engine plugin's engine on this machine, with the build chosen for it.</summary>
+    public IReadOnlyDictionary<string, EngineView> Engines(PluginChoices choices)
+    {
+        var views = new Dictionary<string, EngineView>();
+        foreach (var plugin in plugins.OfType<IEnginePlugin>())
+        {
+            var name = PluginNames.Of(plugin);
+            var release = plugin.Release;
+            var chosen = choices.Of(name);
+            if (chosen?.Engine is { } own)
+            {
+                views[name] = new EngineView(release.Engine, release.Tag, null, "a build of your own, at your own risk", Directory.Exists(own), 0, [], own, Own: true);
+                continue;
+            }
+            var choice = ChoiceFor(plugin, chosen?.Build);
+            var folder = choice.Build is { } build ? store.Find(name, release, build) : null;
+            views[name] = new EngineView(release.Engine, release.Tag, choice.Build is null ? null : EngineOffer.Of(choice.Build), choice.Why, folder is not null, choice.Build is null ? 0 : store.Downloaded(name, choice.Build), choice.Others.Select(EngineOffer.Of).ToList(), folder?.FullName);
+        }
+        return views;
+    }
+
+    /// <summary>The view, with what the server said, asked again once it is older than <see cref="Fresh"/>.</summary>
+    public async Task<SetupView> ViewAsync(IReadOnlySet<string>? running, SetupApplies applies, CancellationToken cancellation)
+    {
+        var saved = Saved();
+        var choices = saved ?? PluginChoices.None;
+        var pools = await ReadPoolsAsync(cancellation);
+        var files = cache.Files().ToHashSet();
+        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies);
+    }
+
+    /// <summary>The plugins alone, as the view has them, without asking the server.</summary>
+    public IReadOnlyList<PluginView> PluginViews(IReadOnlySet<string>? running = null)
+    {
+        var saved = Saved();
+        var choices = saved ?? PluginChoices.None;
+        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan([], (_, _) => 0, running, saved is not null, SetupApplies.NextStart).Plugins;
+    }
+
+    /// <summary>What the server says of each of the peon's tAIverns: their models, and their waiting quests.</summary>
+    public async Task<IReadOnlyList<PoolRead>> ReadPoolsAsync(CancellationToken cancellation)
+    {
+        if (identity is null) return [];
+        await reading.WaitAsync(cancellation);
+        try
+        {
+            if (lastRead is { } last && DateTimeOffset.UtcNow - last.At < Fresh) return last.Pools;
+            var pools = await Task.WhenAll(identity.Pools.Select(pool => ReadPoolAsync(new Api(identity.Server, pool, identity.Key, http), cancellation)));
+            lastRead = (DateTimeOffset.UtcNow, pools);
+            return pools;
+        }
+        finally { reading.Release(); }
+    }
+
+    private static async Task<PoolRead> ReadPoolAsync(Api api, CancellationToken cancellation)
+    {
+        IReadOnlyList<Model> models;
+        try { models = await api.SendAsync<IReadOnlyList<Model>>(HttpMethod.Get, api.PoolPath("/models"), null, cancellation); }
+        catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, [], null, error.Message); }
+        try { return new PoolRead(api.Pool, models, await api.SendAsync<QueueView>(HttpMethod.Get, api.PoolPath("/queue"), null, cancellation)); }
+        catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, models, null, error.Message); }
+    }
+
+    private static bool Unanswered(Exception error, CancellationToken cancellation) => error is TaivernsException or HttpRequestException || error is TaskCanceledException && !cancellation.IsCancellationRequested;
+
+    /// <summary>Forgets what the server said, so that the next view asks again: after a model is fetched, or a plugin turned on.</summary>
+    public void Forget()
+    {
+        lastRead = null;
+    }
+
+    /// <summary>
+    /// Turns a plugin on: with an engine, once its build is on the machine, which <paramref name="setup"/> gets ready, asking
+    /// for a yes unless <paramref name="approved"/>; a build of the person's own in <paramref name="ownEngine"/>, as given.
+    /// The build is saved where it isn't the one chosen for the machine. Returns false where the engine didn't come, and the
+    /// plugin stays off. One change of a plugin at a time.
+    /// </summary>
+    public async Task<bool> TurnOnAsync(string name, string? build, string? ownEngine, EngineSetup setup, bool approved, CancellationToken cancellation)
+    {
+        if (Plugin(name) is not { } plugin) throw new SetupException($"No plugin is built in by the name {name}: built in are {string.Join(", ", plugins.Select(PluginNames.Of))}.", SetupProblem.NotFound);
+        if (!plugin.CanRunOn(machine)) throw new SetupException($"{name} can't run on this machine.", SetupProblem.Refused);
+        using var held = Hold($"plugin {name}", $"{name} is being turned on or off already.");
+        var chosen = new ChosenPlugin(name);
+        if (plugin is IEnginePlugin engine)
+        {
+            if (ownEngine is not null)
+            {
+                if (!Directory.Exists(ownEngine)) throw new SetupException($"No such folder: {ownEngine}, given as {name}'s engine.", SetupProblem.NotFound);
+                chosen = chosen with { Engine = Path.GetFullPath(ownEngine) };
+            }
+            else
+            {
+                var choice = ChoiceFor(engine, build ?? Saved()?.Of(name)?.Build);
+                if (build is not null && choice.Build?.Name != build) throw new SetupException($"{engine.Release.Engine} {engine.Release.Tag} has no build {build} for this machine.", SetupProblem.NotFound);
+                if (await setup.ReadyAsync(name, engine.Release, choice, cancellation, approved) is null) return false;
+                if (choice.Build is { } got && got != EngineChooser.Choose(engine.Release, Platform.Current, machine.Gpus).Build) chosen = chosen with { Build = got.Name };
+            }
+        }
+        lock (gate) (Saved() ?? PluginChoices.None).With(chosen).Save(choicesFile);
+        return true;
+    }
+
+    /// <summary>Turns a plugin off. Its engine stays on the machine.</summary>
+    public void TurnOff(string name)
+    {
+        if (Plugin(name) is null) throw new SetupException($"No plugin is built in by the name {name}.", SetupProblem.NotFound);
+        using var held = Hold($"plugin {name}", $"{name} is being turned on or off already.");
+        lock (gate) (Saved() ?? PluginChoices.None).Without(name).Save(choicesFile);
+    }
+
+    /// <summary>A model version of one of the peon's tAIverns: the version named, or the model's current one.</summary>
+    public async Task<ModelVersion> FindVersionAsync(string pool, string name, int? version, CancellationToken cancellation)
+    {
+        if (identity is null) throw new SetupException("This machine isn't a peon of any tAIvern yet: join one first, with taiverns worker join <link>.", SetupProblem.NotFound);
+        if (!identity.Pools.Contains(pool)) throw new SetupException($"This peon doesn't serve {pool}: it serves {string.Join(", ", identity.Pools)}.", SetupProblem.NotFound);
+        var api = new Api(identity.Server, pool, identity.Key, http);
+        var path = api.PoolPath($"/models/{Uri.EscapeDataString(name)}");
+        try { return version is { } number ? await api.SendAsync<ModelVersion>(HttpMethod.Get, $"{path}/versions/{number}", null, cancellation) : (await api.SendAsync<Model>(HttpMethod.Get, path, null, cancellation)).Current; }
+        catch (TaivernsException missing) when (missing.Status == System.Net.HttpStatusCode.NotFound) { throw new SetupException($"{pool} has no model {name}{(version is null ? "" : $" at version {version}")}.", SetupProblem.NotFound); }
+    }
+
+    /// <summary>
+    /// Fills the cache with a model version's files ahead of its quests, from their own url or the tAIvern's files, as the peon
+    /// would when it takes one; the peon tells the tAIverns once they are there. <paramref name="progress"/> hears how many of
+    /// the version's bytes are in the cache. One fetch of a version at a time.
+    /// </summary>
+    public async Task FetchAsync(string pool, ModelVersion version, Action<long> progress, CancellationToken cancellation)
+    {
+        if (identity is null) throw new SetupException("This machine isn't a peon of any tAIvern yet.", SetupProblem.NotFound);
+        using var held = Hold($"model {pool}/{version.Name}@{version.Version}", $"{version.Name}@{version.Version} is being fetched already.");
+        var api = new Api(identity.Server, pool, identity.Key, http);
+        await ModelFetcher.FetchAsync(cache, version, file => file.Url is { } url ? UrlRequest(new Uri(url)) : api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1")), http, progress, cancellation);
+        Forget();
+    }
+
+    private HttpRequestMessage UrlRequest(Uri url)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (urlAuthorization?.Invoke(url) is { } authorization) request.Headers.Authorization = authorization;
+        return request;
+    }
+
+    /// <summary>Holds a change until disposed; throws <see cref="SetupException"/> where the same change is being made.</summary>
+    private Held Hold(string what, string message)
+    {
+        lock (gate)
+        {
+            if (!busy.Add(what)) throw new SetupException(message, SetupProblem.Busy);
+        }
+        return new Held(() => { lock (gate) busy.Remove(what); });
+    }
+
+    private sealed class Held(Action release) : IDisposable
+    {
+        public void Dispose() => release();
+    }
+}
+
+/// <summary>Fills a model cache with a model version's files, as a peon's job would, before any job needs them.</summary>
+public static class ModelFetcher
+{
+    /// <summary>
+    /// Downloads the version's files the cache lacks, each from <paramref name="request"/>, keeping the version's other files
+    /// when room is made. <paramref name="progress"/> hears how many of the version's bytes are in the cache.
+    /// </summary>
+    public static async Task FetchAsync(ModelCache cache, ModelVersion version, Func<Client.ModelFile, HttpRequestMessage> request, HttpClient http, Action<long> progress, CancellationToken cancellation)
+    {
+        var files = version.Files.DistinctBy(file => file.Sha256).ToList();
+        var keep = files.Select(file => file.Sha256).ToHashSet();
+        var done = 0L;
+        foreach (var file in files)
+        {
+            var before = done;
+            progress(before + cache.BytesOf(file.Sha256, file.Size));
+            await cache.EnsureAsync(file.Sha256, file.Size, () => request(file), http, keep, cancellation, progress: bytes => progress(before + bytes));
+            done += file.Size;
+            progress(done);
+        }
+    }
+}

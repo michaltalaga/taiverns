@@ -45,7 +45,7 @@ public sealed class WatchdogTests
         using var stop = new CancellationTokenSource();
         var runs = 0;
         var running = new TaskCompletionSource();
-        var watchdog = new Watchdog(async token =>
+        var watchdog = new Watchdog(async (token, _) =>
         {
             runs++;
             running.SetResult();
@@ -61,6 +61,58 @@ public sealed class WatchdogTests
         Assert.Equal(1, runs);
     }
 
+    [Fact]
+    public async Task A_restart_asks_the_peon_to_end_and_starts_it_again_at_once()
+    {
+        var drained = new List<bool>();
+        var waits = new List<TimeSpan>();
+        Watchdog watchdog = null!;
+        watchdog = new Watchdog(async (_, drain) =>
+        {
+            if (drained.Count == 0)
+            {
+                watchdog.Restart();
+                await Task.Delay(Timeout.Infinite, drain).ContinueWith(_ => { }, TaskScheduler.Default);
+            }
+            drained.Add(drain.IsCancellationRequested);
+            return 0;
+        }, _ => { }, Timing, (wait, _) =>
+        {
+            waits.Add(wait);
+            return Task.CompletedTask;
+        });
+
+        var exitCode = await watchdog.RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal([true, false], drained);
+        Assert.Empty(waits);
+    }
+
+    [Fact]
+    public async Task A_peon_that_crashes_as_it_ends_for_a_restart_starts_again_at_once()
+    {
+        var runs = 0;
+        var waits = new List<TimeSpan>();
+        Watchdog watchdog = null!;
+        watchdog = new Watchdog((_, _) =>
+        {
+            runs++;
+            if (runs > 1) return Task.FromResult(0);
+            watchdog.Restart();
+            return Task.FromResult(Crashed);
+        }, _ => { }, Timing, (wait, _) =>
+        {
+            waits.Add(wait);
+            return Task.CompletedTask;
+        });
+
+        await watchdog.RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, runs);
+        Assert.Empty(waits);
+    }
+
     /// <summary>A peon that ends with the given exit codes in turn, on a clock of its own.</summary>
     private sealed class FakePeon(params int[] exitCodes)
     {
@@ -70,7 +122,7 @@ public sealed class WatchdogTests
         public List<TimeSpan> Waits { get; } = [];
         public Func<int, TimeSpan> RunFor { get; init; } = _ => TimeSpan.Zero;
 
-        public Watchdog Watchdog() => new(_ =>
+        public Watchdog Watchdog() => new((_, _) =>
         {
             Runs++;
             now += RunFor(Runs);

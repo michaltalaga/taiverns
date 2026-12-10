@@ -44,7 +44,8 @@ RUN apt-get update \
 COPY --from=executable --chmod=755 /taiverns /app/taiverns
 
 # Everything the peon keeps goes in the volume /data:
-#   its local application data is /data, so its key is in /data/taiverns/worker.json and its model cache in /data/taiverns/worker;
+#   its local application data is /data, so its key is in /data/taiverns/worker.json, the plugins it turns on in
+#   /data/taiverns/plugins.json, and its model cache in /data/taiverns/worker;
 #   its plugins' engines go beside its executable, in /app/engines, which leads to /data/taiverns/engines.
 # A named volume starts with what the image has at /data; a folder of the host's, mounted there, starts empty, and the peon then makes
 # /data/taiverns/engines itself, as the local application data's folder for engines.

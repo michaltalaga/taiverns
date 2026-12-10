@@ -10,7 +10,9 @@ public sealed class CacheFullException(string message) : Exception(message);
 /// kept once. Downloads resume where they broke off, and are checked against their hash. The files stay within a disk
 /// budget: when a new one doesn't fit, the least recently used go first, never one the job at hand needs. A file's last
 /// use is its last write time, so the cache needs no index besides the folder. A file the machine already has in its
-/// <see cref="LocalModelFiles"/> is used where it is, and never downloaded.
+/// <see cref="LocalModelFiles"/> is used where it is, and never downloaded. Several processes may share the folder, the
+/// peon and the watchdog that fetches a model ahead for its page, or a command in another terminal: a file is downloaded
+/// by one of them at a time, and a file one holds open is never evicted.
 /// </summary>
 public sealed class ModelCache
 {
@@ -48,11 +50,21 @@ public sealed class ModelCache
 
     public bool Has(string sha256) => PathOf(sha256).Exists;
 
+    /// <summary>How many of a file's bytes are in the cache: all of them once it is complete, else those of a download that broke off.</summary>
+    public long BytesOf(string sha256, long size)
+    {
+        var path = PathOf(sha256);
+        if (path.Exists) return size;
+        var partial = new FileInfo(path.FullName + ".partial");
+        return partial.Exists ? Math.Min(partial.Length, size) : 0;
+    }
+
     /// <summary>
     /// The file, downloaded first if neither the cache nor the machine's own files have it: from <paramref name="request"/>,
     /// tried again from where it broke off. Files in <paramref name="keep"/> are not evicted to make room. Returns the file
     /// and whether it was downloaded. <paramref name="downloading"/> hears when a download starts, and <paramref name="progress"/>
-    /// how many of the file's bytes are on disk as they come.
+    /// how many of the file's bytes are on disk as they come. While another process on the machine downloads the same file,
+    /// it waits for it.
     /// </summary>
     public async Task<(FileInfo File, bool Downloaded)> EnsureAsync(string sha256, long size, Func<HttpRequestMessage> request, HttpClient http, IReadOnlySet<string> keep, CancellationToken cancellation, int tries = 3, Action<long>? progress = null, Action? downloading = null)
     {
@@ -63,6 +75,13 @@ public sealed class ModelCache
             return (path, false);
         }
         if (local is not null && await local.FindAsync(sha256, size, cancellation) is { } own) return (own, false);
+        using var held = await HoldAsync(sha256, cancellation);
+        path.Refresh();
+        if (path.Exists)
+        {
+            Touch(path);
+            return (path, false);
+        }
         downloading?.Invoke();
         MakeRoom(sha256, size, keep);
         for (var attempt = 1; ; attempt++)
@@ -98,10 +117,25 @@ public sealed class ModelCache
             foreach (var file in entries.Where(file => IsComplete(file) && !keep.Contains(file.Name)).OrderBy(file => file.LastWriteTimeUtc).ThenBy(file => file.Name, StringComparer.Ordinal))
             {
                 if (used + needed <= BudgetBytes) break;
-                used -= file.Length;
-                file.Delete();
+                // A file another process holds open, such as the peon's loaded model while a model is fetched ahead, stays.
+                var length = file.Length;
+                try { file.Delete(); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
+                used -= length;
             }
             if (used + needed > BudgetBytes) throw new CacheFullException($"A file of {size} bytes doesn't fit in the cache's budget of {BudgetBytes} bytes beside the files the job needs.");
+        }
+    }
+
+    /// <summary>Holds a file's lock while it is downloaded, waiting while another process holds it.</summary>
+    private async Task<FileStream> HoldAsync(string sha256, CancellationToken cancellation)
+    {
+        folder.Create();
+        var lockFile = Path.Combine(folder.FullName, sha256 + ".lock");
+        while (true)
+        {
+            try { return new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+            catch (IOException) { await Task.Delay(TimeSpan.FromMilliseconds(500), cancellation); }
         }
     }
 

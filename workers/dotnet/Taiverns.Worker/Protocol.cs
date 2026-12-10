@@ -66,3 +66,15 @@ internal sealed record ClientAwayMessage(string JobId, int Attempt) : ServerMess
 internal sealed record DoneRequest(int Attempt, Client.JobResult Result, RunRecord Record);
 
 internal sealed record FailedRequest(int Attempt, JobError Error, RunRecord? Record);
+
+/// <summary><c>GET /pools/{pool}/queue</c>: what the pool's queued jobs need, the first of them in line order, with the model versions they run with.</summary>
+public sealed record QueueView(int Count, IReadOnlyList<QueuedJob> Jobs, IReadOnlyList<Client.ModelVersion> Models);
+
+/// <summary>A queued job, as a peon sees it: what it needs, and why it waits.</summary>
+public sealed record QueuedJob(string Id, string Kind, ModelRef? Model, Requirements Requirements, Priority Priority, Waiting Waiting, DateTimeOffset CreatedAt);
+
+/// <summary>A model's name and one of its versions.</summary>
+public sealed record ModelRef(string Name, int Version)
+{
+    public override string ToString() => $"{Name}@{Version}";
+}

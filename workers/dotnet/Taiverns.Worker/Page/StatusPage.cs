@@ -11,14 +11,16 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Taiverns.Client;
+using Taiverns.Worker.Setup;
 
 namespace Taiverns.Worker.Page;
 
 /// <summary>
 /// The peon's page (DESIGN.md, "The peon's page"), on Kestrel, for this machine only: it listens on localhost (in a container,
 /// on every address, for the port the host forwards to it) and answers only requests addressed to localhost, so that a web
-/// page elsewhere can't read it through a name that points here. It
-/// shows, and can start the download of a plugin's engine, the one thing on it that changes what the peon does.
+/// page elsewhere can't read it through a name that points here. It shows what the peon does, and its setup: which plugins
+/// are on, their engines, its tAIverns' models and what their waiting quests need (CONTEXT.md, decision 48). It can change
+/// the setup: turn a plugin on or off, start the download of a plugin's engine, and fetch a model ahead.
 /// <list type="bullet">
 /// <item><c>GET /</c>: the page, one file with its script and styles;</item>
 /// <item><c>GET /state</c>: the board at a glance, as JSON;</item>
@@ -28,6 +30,11 @@ namespace Taiverns.Worker.Page;
 /// for the plugin's engine. Any web page can send a request to localhost, so it is taken only from the page itself: with an
 /// <c>Origin</c> that is the page's own, no <c>Sec-Fetch-Site</c> but <c>same-origin</c>, and the token the page was served
 /// with in <see cref="TokenHeader"/>, which no other site can read.</item>
+/// <item><c>GET /setup</c>: the setup view, as JSON;</item>
+/// <item><c>POST /plugins/{name}</c>, with <c>{"on": true|false, "build": name}</c>: turns a plugin on, its engine first, the
+/// build named or the one for this machine, or off; taken only from the page itself, as above;</item>
+/// <item><c>POST /models/{pool}/{name}/fetch</c>, with <c>{"version": n}</c> or nothing for the current one: fetches a model
+/// version into the cache ahead of its quests; taken only from the page itself.</item>
 /// </list>
 /// </summary>
 public sealed class StatusPage : IAsyncDisposable
@@ -66,7 +73,7 @@ public sealed class StatusPage : IAsyncDisposable
     /// on, it answers only requests addressed to localhost, and its <see cref="Url"/> is on localhost. Port 0 takes any free port, on
     /// 127.0.0.1 unless an address is given. Throws <see cref="IOException"/> if the port is taken.
     /// </summary>
-    public static async Task<StatusPage> StartAsync(StatusBoard board, int port, CancellationToken cancellation, IPAddress? address = null)
+    public static async Task<StatusPage> StartAsync(StatusBoard board, int port, CancellationToken cancellation, IPAddress? address = null, ISetupActions? setup = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
         builder.Logging.ClearProviders();
@@ -114,11 +121,53 @@ public sealed class StatusPage : IAsyncDisposable
                 _ => Results.Text($"The {build} build of {plugin}'s engine isn't waiting to be downloaded.", statusCode: StatusCodes.Status409Conflict),
             };
         });
+        app.MapGet("/setup", async (HttpContext context) => setup is null ? Results.NotFound() : Results.Json(await setup.ViewAsync(context.RequestAborted), Wire.Json));
+        app.MapPost("/plugins/{plugin}", async (string plugin, HttpContext context) =>
+        {
+            if (Refusal(context.Request, token) is { } refusal) return Results.Text(refusal, statusCode: StatusCodes.Status403Forbidden);
+            if (setup is null) return Results.NotFound();
+            var asked = await ReadAsync<PluginRequest>(context);
+            if (asked?.On is not { } on) return Results.Text("Say on or off: {\"on\": true}, as JSON.", statusCode: StatusCodes.Status400BadRequest);
+            return await AnswerAsync(() => setup.TurnAsync(plugin, on, asked.Build, context.RequestAborted));
+        });
+        app.MapPost("/models/{pool}/{model}/fetch", async (string pool, string model, HttpContext context) =>
+        {
+            if (Refusal(context.Request, token) is { } refusal) return Results.Text(refusal, statusCode: StatusCodes.Status403Forbidden);
+            if (setup is null) return Results.NotFound();
+            var asked = await ReadAsync<FetchRequest>(context);
+            return await AnswerAsync(() => setup.FetchAsync(pool, model, asked?.Version, context.RequestAborted));
+        });
 
         await app.StartAsync(cancellation);
         var listening = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
         // Listening on another address, it is still reached as localhost: through a port forwarded to the host's, in a container.
         return new StatusPage(app, address is null ? new Uri(listening, "/") : new UriBuilder(listening.Scheme, "localhost", listening.Port, "/").Uri, token);
+    }
+
+    /// <summary>A request's JSON body; null where it has none, or it isn't one.</summary>
+    private static async Task<T?> ReadAsync<T>(HttpContext context) where T : class
+    {
+        if (context.Request.ContentLength == 0) return null;
+        try { return await context.Request.ReadFromJsonAsync<T>(Wire.Json, context.RequestAborted); }
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
+    }
+
+    /// <summary>A change to the setup, answered: started (202) or done (200), or why it can't be made.</summary>
+    private static async Task<IResult> AnswerAsync(Func<Task<SetupAnswer>> change)
+    {
+        try
+        {
+            var answer = await change();
+            return Results.Json(answer, Wire.Json, statusCode: answer.Started ? StatusCodes.Status202Accepted : StatusCodes.Status200OK);
+        }
+        catch (SetupException refused)
+        {
+            return Results.Text(refused.Message, statusCode: refused.Problem == SetupProblem.NotFound ? StatusCodes.Status404NotFound : StatusCodes.Status409Conflict);
+        }
+        catch (Exception error) when (error is TaivernsException or HttpRequestException)
+        {
+            return Results.Text($"The server didn't answer: {error.Message}", statusCode: StatusCodes.Status502BadGateway);
+        }
     }
 
     /// <summary>Why a request that changes something isn't the page's own, or null when it is.</summary>
@@ -177,6 +226,10 @@ public sealed class StatusPage : IAsyncDisposable
     private static Task SendAsync(HttpResponse response, string type, string json, CancellationToken cancellation) => response.WriteAsync($"event: {type}\ndata: {json}\n\n", Encoding.UTF8, cancellation);
 
     private sealed record DownloadRequest(string? Build);
+
+    private sealed record PluginRequest(bool? On, string? Build);
+
+    private sealed record FetchRequest(int? Version);
 
     private static string Html()
     {

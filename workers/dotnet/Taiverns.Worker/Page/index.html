@@ -2,7 +2,9 @@
 <!--
     The peon's page (DESIGN.md, "The peon's page"): what this machine's peon is doing, served by its watchdog on localhost.
     One file, no build: the worker embeds it. It listens to /events and draws the board; the theme's words are for here.
-    The one thing it changes is starting the download of a plugin's engine, with the token it is served with.
+    Its Setup tab reads /setup: the plugins, their engines, the tAIverns' models and what their waiting quests need. What it
+    changes is the peon's setup alone: a plugin on or off, an engine's download, a model fetched ahead, each sent with the token
+    it is served with, and each download's size on the button that starts it.
 -->
 <html lang="en">
 <head>
@@ -60,6 +62,7 @@
     }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
     margin: 0;
@@ -157,6 +160,19 @@ td.nowrap { white-space: nowrap; }
 #log .at { color: var(--muted); margin-right: 8px; }
 #log .line.bad { color: var(--bad); }
 footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+
+.tabs { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 8px 14px; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tabs .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--waiting); margin-left: 6px; vertical-align: middle; }
+.lead { border-color: var(--waiting); }
+.lead .big { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+.lead p { margin: 0; }
+.note { margin: 10px 0 0; }
+.need-count { font-weight: 700; }
+td.actions-cell { white-space: nowrap; text-align: right; }
+td.actions-cell button { font-size: 13px; padding: 5px 10px; }
+.setup-plugin .actions { margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -170,8 +186,13 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
         <span id="state" class="pill big tone-quiet" role="status">Starting</span>
     </header>
     <div id="lost" class="banner" role="alert">Lost touch with the peon's watchdog. Trying again…</div>
+    <nav class="tabs" role="tablist" aria-label="What the page shows">
+        <button type="button" role="tab" data-tab="now" aria-selected="true" aria-controls="board">Now</button>
+        <button type="button" role="tab" data-tab="setup" aria-selected="false" aria-controls="setup">Setup<span id="setup-dot" class="dot" hidden></span></button>
+    </nav>
     <section id="engines" class="grid" aria-live="polite"></section>
-    <main id="board" class="grid"></main>
+    <main id="board" class="grid" role="tabpanel"></main>
+    <section id="setup" class="grid" role="tabpanel" hidden aria-live="polite"></section>
     <section class="card full" style="margin-top:16px">
         <div class="log-head">
             <h2>Log</h2>
@@ -180,7 +201,7 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
         </div>
         <div id="log" tabindex="0" aria-label="The peon's log"></div>
     </section>
-    <footer>Only this machine can open this page. It shows what the peon does, and changes nothing but starting the download of a plugin's engine.</footer>
+    <footer>Only this machine can open this page. It shows what the peon does, and changes only its setup: the plugins on, their engines, and the models fetched ahead.</footer>
 </div>
 <script>
 "use strict";
@@ -407,7 +428,7 @@ function modelCard(worker) {
 function pluginsCard(state) {
     const worker = state.worker;
     if (worker === null) return card("Plugins", "", h("p", { class: "empty" }, "Not known until the peon runs."));
-    if (worker.plugins.length === 0) return card("Plugins", "", h("p", { class: "empty" }, "None turned on: this peon takes no quests. Turn one on with --plugin."));
+    if (worker.plugins.length === 0) return card("Plugins", "", h("p", { class: "empty" }, "None turned on: this peon takes no quests. "), h("div", { class: "actions" }, h("button", { type: "button", class: "primary", "data-tab": "setup" }, "Turn one on in Setup")));
     return card("Plugins", "", h("ul", { class: "plain" }, worker.plugins.map((plugin) => {
         const engine = state.engines.find((engine) => engine.plugin === plugin.name) ?? null;
         const loaded = (worker.engines ?? []).find((load) => load.plugin === plugin.name)?.loaded ?? null;
@@ -499,6 +520,258 @@ function drawEngines() {
 document.getElementById("engines").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-build]");
     if (button !== null && !button.disabled) download(button.dataset.plugin, button.dataset.build);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tabs: Now, what the peon does; Setup, what it can do and what its tAIverns' quests ask of it. The page opens on Setup
+// while no plugin is on.
+
+let tab = null;
+
+function show(name) {
+    tab = name;
+    for (const button of document.querySelectorAll(".tabs [data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === name));
+    document.getElementById("board").hidden = name !== "now";
+    document.getElementById("setup").hidden = name !== "setup";
+}
+
+document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-tab]");
+    if (button !== null) show(button.dataset.tab);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Setup: the plugins and their engines, and for each tAIvern what its waiting quests need and its models. It is read every
+// few seconds and after each change, and drawn again only when it changes, so that a button isn't swapped under the pointer.
+
+const lacks = {
+    pluginOff: { tone: "waiting", words: (need) => `Turn on ${need.plugin} to take them.` },
+    modelNotCached: { tone: "waiting", words: (need) => `${need.model.name}@${need.model.version} isn't all in the cache: the peon fetches it as it takes one, or now, ahead.` },
+    pluginTooOld: { tone: "bad", words: (need) => `They need ${need.plugin} ${need.pluginVersion} or newer: a newer taiverns worker has it.` },
+    noPlugin: { tone: "bad", words: (need) => need.plugin === null ? `No plugin built into this worker runs ${need.kind}.` : `${need.plugin} isn't built into this worker, or doesn't run ${need.kind}.` },
+    cantRunHere: { tone: "bad", words: (need) => `${need.plugin} can't run on this machine.` },
+    requirements: { tone: "bad", words: (need) => `This machine doesn't meet what they require${requires(need.requirements)}.` },
+    clientAway: { tone: "quiet", words: () => "They wait for their quest giver to come back." },
+    nothing: { tone: "good", words: () => "Nothing: they wait their turn." },
+};
+
+function requires(requirements) {
+    const parts = [];
+    if (requirements.gpu?.length) parts.push(`a GPU with ${requirements.gpu.join(" or ")}`);
+    if (requirements.vramGb !== undefined && requirements.vramGb !== null) parts.push(`${requirements.vramGb} GB of VRAM`);
+    if (requirements.ramGb !== undefined && requirements.ramGb !== null) parts.push(`${requirements.ramGb} GB of RAM`);
+    return parts.length === 0 ? "" : `: ${parts.join(", ")}`;
+}
+
+let setup = null;
+let setupError = null;
+// The page's own changes, by what they change: whether one is on its way, what the peon said, or why it refused, and how to
+// tell from the setup view that it is done, once the peon's words about it are no longer news.
+const changes = new Map();
+let setupDrawn = null;
+const fetchSpeed = speedOf();
+
+// The setup is asked for at once from several places, as when the peon starts again: the answer to the latest ask wins.
+let setupAsked = 0, setupHeard = 0;
+
+async function loadSetup() {
+    const asked = ++setupAsked;
+    let view = null, error = null;
+    try {
+        const response = await fetch("setup");
+        if (response.ok) view = await response.json();
+        else error = response.status === 404 ? "This peon's page has no setup." : `The peon said ${response.status}.`;
+    } catch {
+        error = "The peon didn't answer: is it still running?";
+    }
+    if (asked < setupHeard) return;
+    setupHeard = asked;
+    if (view === null) setupError = error;
+    else {
+        setup = view;
+        setupError = null;
+        for (const [what, state] of changes) if (!state.pending && state.error === null && state.done(setup)) changes.delete(what);
+    }
+    if (tab === null && setup !== null) show(setup.plugins.some((plugin) => plugin.on) ? "now" : "setup");
+    drawSetup();
+}
+
+async function change(what, path, body, done) {
+    changes.set(what, { pending: true, error: null, message: null, done });
+    drawSetup();
+    let error = null, message = null;
+    try {
+        const response = await fetch(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken },
+            body: JSON.stringify(body),
+        });
+        if (response.ok) message = (await response.json()).message;
+        else error = (await response.text()) || `The peon said no (${response.status}).`;
+    } catch {
+        error = "The peon didn't answer: is it still running?";
+    }
+    changes.set(what, { pending: false, error, message, done });
+    await loadSetup();
+}
+
+const changeOf = (what) => changes.get(what) ?? { pending: false, error: null, message: null };
+const pluginEngine = (name) => board?.engines.find((engine) => engine.plugin === name) ?? null;
+const getting = (name) => ["downloading", "unpacking"].includes(pluginEngine(name)?.phase);
+const fetchOf = (pool, model, version) => board?.fetches.find((fetch) => fetch.pool === pool && fetch.model === model && fetch.version === version) ?? null;
+
+// The button that turns a plugin on, with the size of its engine's download on it where there is one.
+function turnOnButtons(plugin, primary) {
+    const busy = changeOf(`plugin:${plugin.name}`).pending || getting(plugin.name);
+    const engine = plugin.engine;
+    const offer = (build, first) => {
+        const download = engine !== null && !engine.ready && !engine.own && build !== null;
+        const label = !download ? `Turn on ${plugin.name}`
+            : first ? `Turn on ${plugin.name}: download ${bytes(build.size - (engine.downloaded ?? 0))}`
+            : `With the ${build.label} build instead: ${bytes(build.size)}`;
+        return h("button", { type: "button", class: first && primary ? "primary" : "", disabled: busy, "data-turn": plugin.name, "data-on": "true", "data-build": build?.name ?? "" }, label);
+    };
+    const builds = engine === null || engine.ready || engine.own ? [engine?.build ?? null] : [engine.build, ...engine.others];
+    return builds.map((build, index) => offer(build, index === 0));
+}
+
+function changeNote(what) {
+    const state = changeOf(what);
+    if (state.pending) return h("span", { class: "muted small" }, "Asking the peon…");
+    if (state.error) return h("div", { class: "error", role: "alert" }, state.error);
+    if (state.message) return h("span", { class: "muted small" }, state.message);
+    return null;
+}
+
+function engineWords(engine) {
+    if (engine.own) return `A build of ${engine.engine} of your own, in ${engine.folder}, at your own risk.`;
+    if (engine.build === null) return `${engine.engine} ${engine.release}: ${engine.why}.`;
+    const here = engine.ready ? "It is on this machine." : `It isn't on this machine yet: ${bytes(engine.build.size)} to download${engine.downloaded ? `, ${bytes(engine.downloaded)} of it here already` : ""}, checked against the sha256 the plugin names.`;
+    return `${engine.engine} ${engine.release}, the ${engine.build.label} build, ${engine.why}. ${here}`;
+}
+
+function setupPluginsCard() {
+    const when = setup.applies === "onceIdle" ? "A change reaches the peon once its quest in hand is done: its watchdog starts it again." : "A change reaches the peon the next time it starts: it runs without a watchdog.";
+    return card("Plugins", "full", h("ul", { class: "plain" }, setup.plugins.map((plugin) => {
+        const look = !plugin.canRun ? { label: "Can't run here", tone: "bad" }
+            : plugin.on && plugin.running === false ? { label: "On from the next start", tone: "waiting" }
+            : plugin.on ? { label: "On", tone: "good" }
+            : { label: "Off", tone: "quiet" };
+        const engine = pluginEngine(plugin.name);
+        const what = `plugin:${plugin.name}`;
+        const body = [];
+        if (plugin.engine !== null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, engineWords(plugin.engine)));
+        if (!plugin.canRun) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It can't run here: ${plugin.why}.`));
+        if (engine?.phase === "downloading") body.push(h("div", { style: "margin-top:10px" }, meter(`Downloading the ${engine.build.label} build`, pace(engineSpeed, `${engine.plugin}/${engine.build.name}`, engine.bytes ?? 0, engine.build.size), (engine.bytes ?? 0) / engine.build.size, "active")));
+        else if (engine?.phase === "unpacking") body.push(h("div", { style: "margin-top:10px" }, meter("Downloaded, and it matches its sha256: unpacking", bytes(engine.build.size), null, "active")));
+        else if (engine?.phase === "failed" && engine.error) body.push(h("div", { class: "error" }, engine.error));
+        const buttons = !plugin.canRun ? []
+            : plugin.on ? [h("button", { type: "button", disabled: changeOf(what).pending, "data-turn": plugin.name, "data-on": "false" }, `Turn ${plugin.name} off`)]
+            : turnOnButtons(plugin, true);
+        return h("li", { class: "setup-plugin" },
+            h("div", { class: "row" }, h("span", { class: "label" }, plugin.name, h("span", { class: "muted small" }, ` v${plugin.version}`)), pill(look.label, look.tone)),
+            h("div", { class: "kinds" }, plugin.kinds.map((kind) => h("code", {}, kind))),
+            body,
+            buttons.length === 0 && changeNote(what) === null ? null : h("div", { class: "actions" }, buttons, changeNote(what)));
+    })), h("p", { class: "muted small note" }, when, " The command line does the same: taiverns worker plugins, and taiverns worker plugin on|off <name>."));
+}
+
+function fetchButton(pool, name, version, remaining) {
+    const what = `model:${pool}/${name}@${version}`;
+    const fetching = fetchOf(pool, name, version)?.phase === "fetching";
+    return h("button", { type: "button", disabled: changeOf(what).pending || fetching, "data-fetch-pool": pool, "data-fetch-model": name, "data-fetch-version": version }, `Fetch it: ${bytes(remaining)}`);
+}
+
+function fetchProgress(pool, name, version) {
+    const fetch = fetchOf(pool, name, version);
+    if (fetch === null) return changeNote(`model:${pool}/${name}@${version}`);
+    if (fetch.phase === "fetching") return meter(`Fetching ${name}@${version}`, pace(fetchSpeed, `${pool}/${name}@${version}`, fetch.bytes, fetch.size), fetch.bytes / fetch.size, "active");
+    if (fetch.phase === "failed") return h("div", { class: "error" }, `It didn't come: ${fetch.error ?? "it failed"}`);
+    return changeNote(`model:${pool}/${name}@${version}`);
+}
+
+function needsCard() {
+    if (setup.pools.length === 0) return card("What quests need", "full", h("p", { class: "empty" }, "This machine serves no tAIvern yet."));
+    return card("What quests need", "full", h("ul", { class: "plain" }, setup.pools.map((pool) => {
+        const head = h("div", { class: "row" }, h("span", { class: "label" }, pool.pool), h("span", { class: "muted small" }, pool.waiting === 1 ? "1 quest waiting" : `${pool.waiting} quests waiting`));
+        if (pool.error) return h("li", {}, head, h("div", { class: "error" }, `The server didn't show its quests: ${pool.error}`));
+        if (pool.needs.length === 0) return h("li", {}, head, h("p", { class: "empty small" }, "No quests are waiting."));
+        return h("li", {}, head, h("ul", { class: "plain", style: "margin-top:10px" }, pool.needs.map((need) => {
+            const look = lacks[need.lack] ?? { tone: "quiet", words: () => need.lack };
+            const plugin = setup.plugins.find((other) => other.name === need.plugin) ?? null;
+            const action = need.lack === "pluginOff" && plugin !== null && plugin.canRun ? turnOnButtons(plugin, true).slice(0, 1)
+                : need.lack === "modelNotCached" ? [fetchButton(pool.pool, need.model.name, need.model.version, need.modelSize - need.modelInCache)]
+                : [];
+            return h("li", {},
+                h("div", { class: "row" },
+                    h("span", {}, h("span", { class: "need-count" }, need.quests === 1 ? "1 quest" : `${need.quests} quests`), " of ", h("code", {}, need.kind), need.model === null ? "" : [" with ", h("b", {}, `${need.model.name}@${need.model.version}`)]),
+                    pill(need.lack === "nothing" ? "Can take" : need.lack === "clientAway" ? "Waiting" : "Lacking", look.tone)),
+                h("div", { class: "muted small" }, look.words(need), need.lack === "requirements" ? "" : requires(need.requirements) === "" ? "" : ` They require${requires(need.requirements)}.`),
+                action.length === 0 ? null : h("div", { class: "actions" }, action, need.lack === "modelNotCached" ? fetchProgress(pool.pool, need.model.name, need.model.version) : changeNote(`plugin:${need.plugin}`)));
+        })));
+    })), h("p", { class: "muted small note" }, "First what this peon can do something about. A model's files come by themselves when the peon takes its quest; fetching them ahead saves the wait."));
+}
+
+function modelsCard(pool) {
+    const title = `Models of ${pool.pool}`;
+    if (pool.models.length === 0) return card(title, "full", pool.error ? h("div", { class: "error" }, `The server didn't answer: ${pool.error}`) : h("p", { class: "empty" }, "It has no models yet."));
+    return card(title, "full", h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Model", "Runs on", "Size", "In the cache", "Quests", ""].map((title) => h("th", {}, title)))),
+        h("tbody", {}, pool.models.map((model) => {
+            const remaining = model.size - model.inCache;
+            const fetchable = !model.here && !["noPlugin", "pluginTooOld", "cantRunHere"].includes(model.lack);
+            const look = lacks[model.lack];
+            return h("tr", {},
+                h("td", {}, h("span", { class: "label" }, `${model.name}@${model.version}`), h("div", { class: "kinds" }, model.kinds.map((kind) => h("code", {}, kind)))),
+                h("td", {}, model.plugin, model.pluginVersion === null ? "" : h("span", { class: "muted small" }, ` ≥ ${model.pluginVersion}`),
+                    ["pluginOff", "pluginTooOld", "noPlugin", "cantRunHere", "requirements"].includes(model.lack) ? h("div", { class: "muted small" }, model.lack === "pluginOff" ? "Off on this peon." : look.words({ ...model, kind: model.kinds.join(", "), requirements: {} })) : null),
+                h("td", { class: "nowrap" }, bytes(model.size)),
+                h("td", {}, model.here ? pill("All here", "good") : model.inCache > 0 ? `${bytes(model.inCache)} of it` : h("span", { class: "muted" }, "None"), fetchOf(pool.pool, model.name, model.version) === null ? null : fetchProgress(pool.pool, model.name, model.version)),
+                h("td", { class: "nowrap" }, model.waiting === 0 ? h("span", { class: "muted" }, "none") : `${model.waiting} waiting`),
+                h("td", { class: "actions-cell" }, fetchable ? fetchButton(pool.pool, model.name, model.version, remaining) : null));
+        })))),
+        h("p", { class: "muted small note" }, "The command line does the same: taiverns worker models, and taiverns worker model fetch <name>."));
+}
+
+function drawSetup() {
+    const live = board === null ? null : [board.engines.filter((engine) => engine.phase !== "ready").map((engine) => [engine.plugin, engine.phase, engine.bytes, engine.error]), board.fetches];
+    const drawn = JSON.stringify([setup, setupError, [...changes], live, engineSpeed.perSecond, fetchSpeed.perSecond]);
+    if (drawn === setupDrawn) return;
+    setupDrawn = drawn;
+    document.getElementById("setup-dot").hidden = setup === null || setup.plugins.some((plugin) => plugin.on);
+    if (setup === null) {
+        document.getElementById("setup").replaceChildren(card("Setup", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…")));
+        return;
+    }
+    const cards = [];
+    if (!setup.plugins.some((plugin) => plugin.on)) {
+        const canRun = setup.plugins.some((plugin) => plugin.canRun);
+        cards.push(h("section", { class: "card full lead" },
+            h("p", { class: "big" }, "No plugin is on, so this peon takes no quests."),
+            h("p", { class: "muted" }, canRun
+                ? "Turn on a plugin below. If its engine isn't on this machine, its size is on the button: the click downloads it, then turns the plugin on. What waiting quests need comes first."
+                : "No plugin built into this worker can run on this machine.")));
+    }
+    if (setupError) cards.push(h("div", { class: "card full error", role: "alert" }, setupError));
+    cards.push(needsCard(), setupPluginsCard(), ...setup.pools.map(modelsCard));
+    document.getElementById("setup").replaceChildren(...cards);
+}
+
+document.getElementById("setup").addEventListener("click", (event) => {
+    const turn = event.target.closest("button[data-turn]");
+    if (turn !== null && !turn.disabled) {
+        const on = turn.dataset.on === "true", name = turn.dataset.turn;
+        // Done once the plugin is as asked, and the peon runs it so, where the page knows what the peon runs.
+        const done = (view) => view.plugins.some((plugin) => plugin.name === name && plugin.on === on && (plugin.running === null || plugin.running === on));
+        change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build: turn.dataset.build || null } : { on }, done);
+        return;
+    }
+    const fetchOne = event.target.closest("button[data-fetch-model]");
+    if (fetchOne !== null && !fetchOne.disabled) {
+        const { fetchPool: pool, fetchModel: model, fetchVersion: version } = fetchOne.dataset;
+        const done = (view) => view.pools.some((each) => each.pool === pool && each.models.some((one) => one.name === model && one.version === Number(version) && one.here));
+        change(`model:${pool}/${model}@${version}`, `models/${encodeURIComponent(pool)}/${encodeURIComponent(model)}/fetch`, { version: Number(version) }, done);
+    }
 });
 
 function watchdogCard(state) {
@@ -612,15 +885,27 @@ function listen() {
         measure(questSpeed, download?.sha256 ?? null, download?.bytes ?? 0);
         const engine = board.engines.find((engine) => engine.phase === "downloading") ?? null;
         measure(engineSpeed, engine === null ? null : `${engine.plugin}/${engine.build.name}`, engine?.bytes ?? 0);
+        const fetching = board.fetches.find((fetch) => fetch.phase === "fetching") ?? null;
+        measure(fetchSpeed, fetching === null ? null : `${fetching.pool}/${fetching.model}@${fetching.version}`, fetching?.bytes ?? 0);
+        // The setup is read again when an engine or a model comes, or the peon starts with other plugins.
+        const turned = JSON.stringify([board.engines.map((engine) => [engine.plugin, engine.phase]), board.fetches.map((fetch) => fetch.phase), board.runningSince, board.worker?.plugins.map((plugin) => plugin.name) ?? null]);
+        if (turned !== lastTurned) {
+            lastTurned = turned;
+            loadSetup();
+        }
         draw();
+        drawSetup();
     });
     events.addEventListener("log", (event) => addLines(JSON.parse(event.data)));
     events.addEventListener("error", () => document.getElementById("lost").classList.add("shown"));
 }
 
+let lastTurned = null;
 listen();
-// Times on the page count on between changes.
+loadSetup();
+// Times on the page count on between changes; the setup is read again every few seconds, for the quests waiting.
 setInterval(draw, 1000);
+setInterval(loadSetup, 10000);
 </script>
 </body>
 </html>

@@ -549,6 +549,34 @@ export interface JobPage {
     next: string | null;
 }
 
+/**
+ * `GET /pools/{pool}/queue`, with a worker key or an account key of the pool's: what its queued jobs need, so that a peon
+ * can say what it lacks to take them, and its person can turn on a plugin or fetch a model ahead (CONTEXT.md, decision 48).
+ * A peon that has joined the pool takes its jobs, input and all; of those that wait, this gives what each needs and why it
+ * waits, and nothing else: no input, no files, and not who posted it.
+ */
+export interface QueueView {
+    /** How many jobs are queued: `jobs` holds the first of them, at most `queuedShown`. */
+    count: number;
+    /** The queued jobs, in line order. */
+    jobs: QueuedJob[];
+    /** The model versions those jobs run with, each once, as they were when the jobs were posted. */
+    models: ModelVersion[];
+}
+
+/** A queued job, as a peon sees it: what it needs, and why it waits. */
+export interface QueuedJob {
+    id: string;
+    kind: string;
+    /** The model version it runs with, which `QueueView.models` holds with its plugin and files; null for a job with no model. */
+    model: ModelRef | null;
+    /** The job's own requirements over its model version's. */
+    requirements: Requirements;
+    priority: Priority;
+    waiting: Waiting;
+    createdAt: Instant;
+}
+
 export const queuedShown = 50;
 export const recentShown = 20;
 export const jobPageLimit = 100;

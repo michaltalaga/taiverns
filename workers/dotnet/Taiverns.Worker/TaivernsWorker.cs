@@ -13,8 +13,11 @@ namespace Taiverns.Worker;
 /// <summary>What a worker needs to run: where the server is, its worker key, the pools it serves, and where it keeps files.</summary>
 public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string> Pools, DirectoryInfo Cache)
 {
+    /// <summary>How much disk the model files may take unless told: 100 GB.</summary>
+    public const long DefaultCacheBudgetBytes = 100L * 1024 * 1024 * 1024;
+
     /// <summary>How much disk the model files may take. When a new one doesn't fit, the least recently used go.</summary>
-    public long CacheBudgetBytes { get; init; } = 100L * 1024 * 1024 * 1024;
+    public long CacheBudgetBytes { get; init; } = DefaultCacheBudgetBytes;
 
     /// <summary>What to send to a model file's own url, such as a model hub's token; null for nothing.</summary>
     public Func<Uri, System.Net.Http.Headers.AuthenticationHeaderValue?> UrlAuthorization { get; init; } = _ => null;
@@ -31,6 +34,9 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
     /// <summary>Folders of model files already on the machine, used in place of downloading a file of the same sha256 (<see cref="LocalModelFiles"/>).</summary>
     public IReadOnlyList<DirectoryInfo> ModelFolders { get; init; } = [];
 
+    /// <summary>How often the worker looks for files that came into its cache by other ways than its own jobs, as when the peon's page fetches a model ahead, to tell the pools.</summary>
+    public TimeSpan CacheCheckInterval { get; init; } = TimeSpan.FromSeconds(5);
+
     /// <summary>How long the worker keeps a job's loot for a quest giver that is away, when the pool has no store to leave it in.</summary>
     public TimeSpan KeepLoot { get; init; } = TimeSpan.FromMinutes(10);
 
@@ -42,8 +48,9 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 /// A worker (a peon): it keeps a WebSocket open to each pool it serves, takes one job at a time across all of them, runs it
 /// through the plugin for its kind, and reports the outcome over HTTP until it is accepted (DESIGN.md, "The peon").
 /// Stopping it (cancelling <see cref="RunAsync"/>) is like pulling the plug: its connections drop, its job is not
-/// reported, and the job's lease brings it back for another worker. Given an <see cref="IStatusSink"/>, it tells it what
-/// it is doing, for its page.
+/// reported, and the job's lease brings it back for another worker. Draining it instead ends it once its job is done: it
+/// takes no new job, and <see cref="RunAsync"/> returns once the job in hand is reported. Given an <see cref="IStatusSink"/>,
+/// it tells it what it is doing, for its page.
 /// </summary>
 public sealed class TaivernsWorker
 {
@@ -62,6 +69,9 @@ public sealed class TaivernsWorker
     private readonly ModelCache cache;
     private RunningJob? current;
     private Holding? loaded;
+    private bool draining;
+    private CancellationTokenSource? ending;
+    private IReadOnlyList<string> declared = [];
 
     /// <param name="engines">The plugins' engines as loaded, or not, before the worker starts, for its status.</param>
     public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Action<string>? log = null, IStatusSink? status = null, IReadOnlyList<EngineLoad>? engines = null)
@@ -76,8 +86,14 @@ public sealed class TaivernsWorker
         this.status = status;
         this.engines = engines ?? [];
         connections = options.Pools.Distinct().Select(pool => new PoolConnection(this, new Api(options.Server, pool, options.Key, this.http))).ToList();
-        var local = options.ModelFolders.Count > 0 ? new LocalModelFiles(options.ModelFolders, new FileInfo(Path.Combine(options.Cache.FullName, "local-models.json")), this.log) : null;
-        cache = new ModelCache(new DirectoryInfo(Path.Combine(options.Cache.FullName, "models")), options.CacheBudgetBytes, local: local);
+        cache = CacheIn(options.Cache, options.CacheBudgetBytes, options.ModelFolders, this.log);
+    }
+
+    /// <summary>The cache of model files a worker keeps in its folder, using the machine's own model files in <paramref name="modelFolders"/>: the peon's, and the same for its page and the command line.</summary>
+    public static ModelCache CacheIn(DirectoryInfo folder, long budgetBytes, IReadOnlyList<DirectoryInfo> modelFolders, Action<string>? log = null)
+    {
+        var local = modelFolders.Count > 0 ? new LocalModelFiles(modelFolders, new FileInfo(Path.Combine(folder.FullName, "local-models.json")), log) : null;
+        return new ModelCache(new DirectoryInfo(Path.Combine(folder.FullName, "models")), budgetBytes, local: local);
     }
 
     /// <summary>The cache of model files.</summary>
@@ -86,19 +102,63 @@ public sealed class TaivernsWorker
     /// <summary>The plugins that run on this machine, which the worker reports.</summary>
     public IReadOnlyList<IPlugin> Plugins => plugins;
 
-    /// <summary>Connects to every pool and takes jobs until cancelled.</summary>
-    public async Task RunAsync(CancellationToken stop)
+    /// <summary>
+    /// Connects to every pool and takes jobs until <paramref name="stop"/>, which drops the job in hand, or until
+    /// <paramref name="drain"/>, after which it takes no new job and returns once the job in hand is reported.
+    /// </summary>
+    public async Task RunAsync(CancellationToken stop, CancellationToken drain = default)
     {
+        using var running = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        ending = running;
+        using var draining = drain.Register(() => _ = DrainAsync(running));
         try
         {
-            var running = connections.Select(connection => connection.RunAsync(stop)).ToList();
-            if (status is not null) running.Add(SendStatusAsync(status, stop));
-            await Task.WhenAll(running);
+            var tasks = connections.Select(connection => connection.RunAsync(running.Token)).ToList();
+            if (status is not null) tasks.Add(SendStatusAsync(status, running.Token));
+            tasks.Add(WatchCacheAsync(running.Token));
+            await Task.WhenAll(tasks);
         }
         finally
         {
             current?.Cancellation.Cancel();
         }
+    }
+
+    /// <summary>Takes no new job, and ends the run once the job in hand, if any, is reported.</summary>
+    private async Task DrainAsync(CancellationTokenSource running)
+    {
+        try
+        {
+            await gate.WaitAsync(running.Token);
+            try
+            {
+                if (draining) return;
+                draining = true;
+                if (current is not { } job)
+                {
+                    log("Ending: no job in hand.");
+                    await running.CancelAsync();
+                    return;
+                }
+                log($"Ending once job {job.Offer.Id} is done; taking no new job.");
+            }
+            finally { gate.Release(); }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>Tells the pools of the cache's files again whenever they change by other ways than the worker's own jobs.</summary>
+    private async Task WatchCacheAsync(CancellationToken stop)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(options.CacheCheckInterval, stop);
+                if (!cache.Files().SequenceEqual(declared)) await DeclareAsync(stop);
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     /// <summary>What the worker is doing now: its connections, its job and how far it is, the model it holds, and its machine's free memory.</summary>
@@ -133,7 +193,7 @@ public sealed class TaivernsWorker
         await gate.WaitAsync(stop);
         try
         {
-            if (current is null) await connection.SendAsync(new ReadyMessage(), stop);
+            if (current is null) await connection.SendAsync(draining ? new BusyMessage() : new ReadyMessage(), stop);
             else if (current.Connection == connection) await connection.SendAsync(Heartbeat(connection), stop);
         }
         finally { gate.Release(); }
@@ -144,7 +204,7 @@ public sealed class TaivernsWorker
         await gate.WaitAsync(stop);
         try
         {
-            if (current is not null)
+            if (current is not null || draining)
             {
                 await connection.SendAsync(new DeclineMessage(offer.Id, offer.Attempt), stop);
                 return;
@@ -199,7 +259,12 @@ public sealed class TaivernsWorker
     }
 
     /// <summary>What the worker declares: its plugins, its machine, and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
-    private RegisterMessage Registration() => new(Version, Declarations(), machine, LoadedFiles(), cache.Files(), new CacheUse(cache.UsedBytes, cache.BudgetBytes));
+    private RegisterMessage Registration()
+    {
+        var files = cache.Files();
+        declared = files;
+        return new(Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes));
+    }
 
     private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();
 
@@ -318,14 +383,17 @@ public sealed class TaivernsWorker
             try { if (work.Exists) work.Delete(recursive: true); } catch (IOException) { }
         }
         if (stop.IsCancellationRequested) return;
+        bool end;
         await gate.WaitAsync(stop);
         try
         {
             current = null;
-            foreach (var connection in connections) await connection.SendAsync(new ReadyMessage(), stop);
+            end = draining;
+            if (!end) foreach (var connection in connections) await connection.SendAsync(new ReadyMessage(), stop);
         }
         finally { gate.Release(); }
         if (ended is not null) status?.JobEnded(ended);
+        if (end && ending is { } run) await run.CancelAsync();
     }
 
     /// <summary>Loads the job's model, first unloading the one loaded before. A job with no model of another plugin's also unloads it: one model loaded at a time (DESIGN.md, principle 4).</summary>

@@ -4,12 +4,12 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, RunRecord, ServerMessage, Sha256, Signal, Waiting, WaitingReason, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Waiting, WaitingReason, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { queuedShown, recentShown } from "@taiverns/shared";
 import type { Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
-import { ModelCatalog, modelsOf, offeredModel } from "./models";
+import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
 import type { S3Credentials } from "./presign";
 import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
@@ -129,6 +129,24 @@ export class Board {
             active: active.map((job) => summary(job, null)),
             queued: shown.map((job, index) => summary(job, { reason: reasonOf(connected, away, job), position: index + 1 })),
             recent: (await this.store.listJobs({ states: endedStates, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
+        };
+    }
+
+    /** What the queued jobs need, for the pool's peons: the first in line, each with why it waits, and the model versions they run with. */
+    async queueView(): Promise<QueueView> {
+        const connected = (await this.store.listWorkers()).filter((worker) => this.isConnected(worker));
+        const queued = (await this.store.listQueuedJobs()).sort(lineOrder);
+        const shown = queued.slice(0, queuedShown);
+        const away = await this.waitingForClient(shown);
+        const models = new Map<string, ModelVersion>();
+        for (const { modelVersion } of shown) if (modelVersion !== null) models.set(`${modelVersion.name}@${modelVersion.version}`, versionView(modelVersion));
+        return {
+            count: queued.length,
+            jobs: shown.map((job, index) => ({
+                id: job.id, kind: job.kind, model: job.modelVersion === null ? null : { name: job.modelVersion.name, version: job.modelVersion.version }, requirements: job.requirements, priority: job.priority,
+                waiting: { reason: reasonOf(connected, away, job), position: index + 1 }, createdAt: instant(job.createdAt),
+            })),
+            models: [...models.values()],
         };
     }
 
