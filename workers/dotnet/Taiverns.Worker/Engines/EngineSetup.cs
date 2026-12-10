@@ -151,7 +151,7 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
         using var answered = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var waits = new List<Task<EngineBuild?>>();
         Task<EngineBuild?>? fromPage = null;
-        if (Ask is { } ask) waits.Add(FromTerminalAsync(ask, offered, failures > 0, answered.Token));
+        if (Ask is { } ask) waits.Add(FromTerminalAsync(ask, plugin, offered, failures > 0, answered.Token));
         if (Page is { } page) waits.Add(fromPage = FromPageAsync(page, plugin, offered, answered.Token));
         if (Yes)
         {
@@ -169,19 +169,12 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
         return answer;
     }
 
-    private static async Task<EngineBuild?> FromTerminalAsync(Func<string, CancellationToken, Task<string>> ask, IReadOnlyList<EngineBuild> offered, bool again, CancellationToken cancellation)
+    // A yes for each build offered, each with its size, the one for this machine first; and a no.
+    private static async Task<EngineBuild?> FromTerminalAsync(Func<string, CancellationToken, Task<string>> ask, string plugin, IReadOnlyList<EngineBuild> offered, bool again, CancellationToken cancellation)
     {
-        var keys = Keys(offered);
-        var others = string.Concat(offered.Skip(1).Select(build => $", [{keys[build]}] the {build.Label} build instead, {Words.Bytes(build.Size)}"));
-        var question = again ? $"Try again? [Y]es{others}, [n]o: " : $"Download it now? [Y]es{others}, [n]o: ";
-        while (true)
-        {
-            var answer = (await ask(question, cancellation)).Trim().ToLowerInvariant();
-            if (answer is "" or "y" or "yes") return offered[0];
-            if (answer is "n" or "no") return null;
-            if (offered.FirstOrDefault(build => keys.GetValueOrDefault(build) == answer || build.Name == answer) is { } other) return other;
-            question = $"Answer y{string.Concat(offered.Skip(1).Select(build => $", {keys[build]}"))} or n: ";
-        }
+        var options = offered.Select(build => new MenuOption($"Yes, the {build.Label} build: {Words.Bytes(build.Size)}", build.Name)).Append(new MenuOption($"No: leave {plugin} off")).ToList();
+        var picked = await Menu.AskAsync(ask, again ? "Try again?" : "Download it now?", options, cancellation, no: offered.Count);
+        return picked == offered.Count ? null : offered[picked];
     }
 
     private static async Task<EngineBuild?> FromPageAsync(IEngineRequests page, string plugin, IReadOnlyList<EngineBuild> offered, CancellationToken cancellation)
@@ -191,20 +184,6 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
             var name = await page.RequestedAsync(plugin, cancellation);
             if (offered.FirstOrDefault(build => build.Name == name) is { } build) return build;
         }
-    }
-
-    /// <summary>The key that picks each build offered instead of the first: the first letter of its name that isn't y or n or taken, else a digit.</summary>
-    private static Dictionary<EngineBuild, string> Keys(IReadOnlyList<EngineBuild> offered)
-    {
-        var keys = new Dictionary<EngineBuild, string>();
-        var taken = new HashSet<string> { "y", "n" };
-        foreach (var (build, index) in offered.Skip(1).Select((build, index) => (build, index)))
-        {
-            var key = build.Name.Select(letter => char.ToLowerInvariant(letter).ToString()).FirstOrDefault(letter => char.IsLetter(letter[0]) && !taken.Contains(letter)) ?? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            taken.Add(key);
-            keys[build] = key;
-        }
-        return keys;
     }
 
     /// <summary>What comes in the download besides the engine, worth saying.</summary>

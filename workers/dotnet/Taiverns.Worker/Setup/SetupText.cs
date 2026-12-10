@@ -98,6 +98,60 @@ public static class SetupText
         return $"Its engine, {engine.Engine} {engine.Release}: the {build.Label} build ({build.Name}), {engine.Why}: {here}.{others}";
     }
 
+    /// <summary>
+    /// What a first start says before it asks: that no plugin is on, what the quests waiting in the peon's tAIverns need that
+    /// one of <paramref name="candidates"/> would give once installed, and, where there are several, the plugins it can run.
+    /// </summary>
+    public static IEnumerable<string> FirstStart(SetupView? view, IReadOnlyList<PluginView> candidates)
+    {
+        yield return "No plugins are turned on yet, so this peon takes no quests.";
+        var wanted = Wanted(view, candidates);
+        if (wanted.Count > 0)
+        {
+            yield return "Quests waiting in your tAIverns need:";
+            foreach (var (pool, need) in wanted) yield return $"  {need.Plugin}, for {Count(need.Quests, "quest")} of {need.Kind}{(need.Model is { } model ? $" with {model}" : "")}{Requires(need.Requirements)}, in {pool}";
+        }
+        else if (view is { Pools.Count: > 0 })
+            yield return view.Pools.All(pool => pool.Error is not null) ? "The server didn't say what the quests waiting in your tAIverns need."
+                : view.Pools.Sum(pool => pool.Waiting) == 0 ? "No quests are waiting in your tAIverns now."
+                : "None of the quests waiting in your tAIverns needs a plugin that runs on this machine.";
+        if (candidates.Count > 1)
+        {
+            yield return "Plugins that run on this machine:";
+            foreach (var plugin in candidates) yield return $"  {plugin.Name}: {string.Join(", ", plugin.Kinds)}";
+        }
+    }
+
+    /// <summary>The needs of waiting quests that one of <paramref name="plugins"/> would meet once on, each with its tAIvern.</summary>
+    public static List<(string Pool, NeedView Need)> Wanted(SetupView? view, IReadOnlyList<PluginView> plugins) =>
+        view is null ? [] : view.Pools.SelectMany(pool => pool.Needs.Where(need => need.Lack == Lack.PluginOff && plugins.Any(plugin => plugin.Name == need.Plugin)).Select(need => (pool.Pool, need))).ToList();
+
+    /// <summary>The question that installs a plugin: what it runs, and how many waiting quests need it.</summary>
+    public static string InstallQuestion(PluginView plugin, SetupView? view)
+    {
+        var waiting = Wanted(view, [plugin]).Sum(wanted => wanted.Need.Quests);
+        return $"Install {plugin.Name}? It runs {string.Join(", ", plugin.Kinds)}{(waiting == 0 ? "" : $", and {Count(waiting, "waiting quest")} {(waiting == 1 ? "needs" : "need")} it")}.";
+    }
+
+    /// <summary>
+    /// The answers that install a plugin, each a yes: one for each build of its engine that runs here, where it isn't on the
+    /// machine yet; else one, as its engine is here, of the person's own, or it has none.
+    /// </summary>
+    public static IReadOnlyList<Install> Installs(PluginView plugin) => plugin.Engine is { Build: { } build, Ready: false, Own: false } engine
+        ? Builds(build, engine.Why, engine.Others, engine.Downloaded)
+        : [new Install(null, new MenuOption(plugin.Engine is { Ready: true, Own: false } ? "Yes: its engine is on this machine already" : "Yes"))];
+
+    /// <summary>
+    /// A yes for each build of an engine to download: <paramref name="build"/>, the one for this machine, recommended where
+    /// <paramref name="others"/> could be had instead, with how much of it is left to download; then the others, each with its size.
+    /// </summary>
+    public static IReadOnlyList<Install> Builds(EngineOffer build, string why, IReadOnlyList<EngineOffer> others, long downloaded)
+    {
+        var left = downloaded > 0 ? $"{Words.Bytes(build.Size - downloaded)} of {Words.Bytes(build.Size)} left to download" : $"{Words.Bytes(build.Size)} to download";
+        var first = new MenuOption($"Yes, with the {build.Label} build of its engine, {(others.Count > 0 ? "recommended " : "")}{why}: {left}", build.Name);
+        return [new Install(build.Name, first), .. others.Select(other => new Install(other.Name, new MenuOption($"Yes, with the {other.Label} build of its engine: {Words.Bytes(other.Size)} to download", other.Name)))];
+    }
+
     /// <summary>A quest's requirements in words, after a comma; nothing where it has none.</summary>
     public static string Requires(Requirements requirements)
     {
@@ -110,3 +164,6 @@ public static class SetupText
 
     private static string Count(int count, string what) => count == 1 ? $"1 {what}" : $"{count} {what}s";
 }
+
+/// <summary>A yes that installs a plugin: the build of its engine it downloads, or null where it downloads none.</summary>
+public sealed record Install(string? Build, MenuOption Option);
