@@ -4,8 +4,11 @@ namespace Taiverns.Worker.Engines;
 
 public enum EngineOs { Windows, Linux, MacOS }
 
-/// <summary>What an engine build runs on: a GPU through one of these, or the CPU alone.</summary>
-public enum EngineBackend { Cpu, Cuda, Vulkan, Rocm, Metal }
+/// <summary>
+/// What an engine build runs on: a GPU through one of these, or the CPU alone. <see cref="CoreMl"/> is Apple's way to the
+/// GPU and the Neural Engine of Apple silicon.
+/// </summary>
+public enum EngineBackend { Cpu, Cuda, Vulkan, Rocm, Metal, CoreMl }
 
 /// <summary>An operating system and a CPU, which an engine build is made for.</summary>
 public sealed record Platform(EngineOs Os, Architecture Architecture)
@@ -61,7 +64,10 @@ public sealed record EngineBuild(string Name, string Label, Platform Platform, E
 {
     public long Size => Archives.Sum(archive => archive.Size);
 
-    /// <summary>Whether a GPU of the machine can run this build, by the backends found for it (DESIGN.md, "Finding the GPUs").</summary>
+    /// <summary>
+    /// Whether a GPU of the machine can run this build, by the backends found for it (DESIGN.md, "Finding the GPUs"). A Mac's
+    /// GPU, which the peon doesn't look for, is the chooser's to know.
+    /// </summary>
     public bool RunsOn(Gpu gpu) => Backend switch
     {
         EngineBackend.Cuda => gpu.Backends.Contains("cuda"),
@@ -91,10 +97,10 @@ public sealed class EngineException(string message) : Exception(message);
 public static class EngineChooser
 {
     /// <summary>
-    /// The build to use: the one <paramref name="asked"/> names, if any; else Metal's on a Mac, CUDA's for an NVIDIA GPU,
-    /// Vulkan's for any other GPU (AMD's, Intel's, and NVIDIA's where there is no CUDA build), and the CPU's with no GPU. A
-    /// build ROCm's is only ever asked for: Vulkan runs on more of AMD's GPUs. Null, with why, where the release has no
-    /// build for this system.
+    /// The build to use: the one <paramref name="asked"/> names, if any; else on a Mac, Metal's, or Core ML's; CUDA's for
+    /// an NVIDIA GPU; Vulkan's for any other GPU (AMD's, Intel's, and NVIDIA's where there is no CUDA build); and the CPU's
+    /// with no GPU, or none the release has a build for. A build ROCm's is only ever asked for: Vulkan runs on more of AMD's
+    /// GPUs. Null, with why, where the release has no build for this system.
     /// </summary>
     public static EngineChoice Choose(EngineRelease release, Platform? platform, IReadOnlyList<Gpu> gpus, string? asked = null)
     {
@@ -109,13 +115,14 @@ public static class EngineChooser
         EngineBuild? Of(EngineBackend backend) => builds.FirstOrDefault(build => build.Backend == backend);
         var nvidia = gpus.FirstOrDefault(gpu => gpu.Backends.Contains("cuda"));
         var vulkanGpu = gpus.Where(gpu => gpu.Backends.Contains("vulkan")).OrderByDescending(gpu => gpu == nvidia).FirstOrDefault();
-        var (chosen, why) = (Of(EngineBackend.Metal), nvidia, Of(EngineBackend.Cuda), vulkanGpu, Of(EngineBackend.Vulkan), Of(EngineBackend.Cpu)) switch
+        var (chosen, why) = (Of(EngineBackend.Metal), Of(EngineBackend.CoreMl), nvidia, Of(EngineBackend.Cuda), vulkanGpu, Of(EngineBackend.Vulkan), Of(EngineBackend.Cpu)) switch
         {
-            ({ } metal, _, _, _, _, _) => (metal, "for Apple silicon's GPU, through Metal"),
-            (_, { } gpu, { } cuda, _, _, _) => (cuda, $"for the {gpu.Name}"),
-            (_, { } gpu, null, _, { } vulkan, _) => (vulkan, $"for the {gpu.Name}, through Vulkan: there is no CUDA build for {platform}, but one of your own can be given with --engine"),
-            (_, _, _, { } gpu, { } vulkan, _) => (vulkan, $"for the {gpu.Name}"),
-            (_, _, _, _, _, { } cpu) => (cpu, gpus.Count == 0 ? "since no GPU was found: it works, but slowly" : "since no build for this machine's GPU was found: it works, but slowly"),
+            ({ } metal, _, _, _, _, _, _) => (metal, "for Apple silicon's GPU, through Metal"),
+            (_, { } coreMl, _, _, _, _, _) => (coreMl, "for Apple silicon's GPU and Neural Engine, through Core ML"),
+            (_, _, { } gpu, { } cuda, _, _, _) => (cuda, $"for the {gpu.Name}"),
+            (_, _, { } gpu, null, _, { } vulkan, _) => (vulkan, $"for the {gpu.Name}, through Vulkan: there is no CUDA build for {platform}, but one of your own can be given with --engine"),
+            (_, _, _, _, { } gpu, { } vulkan, _) => (vulkan, $"for the {gpu.Name}"),
+            (_, _, _, _, _, _, { } cpu) => (cpu, gpus.Count == 0 ? "since no GPU was found: it works, but slowly" : "since no build for this machine's GPU was found: it works, but slowly"),
             _ => ((EngineBuild?)null, $"{release.Engine} publishes no build for this machine's GPU: give one of your own with --engine"),
         };
         return new(chosen, why, chosen is null ? [] : Others(release, chosen, builds, gpus));

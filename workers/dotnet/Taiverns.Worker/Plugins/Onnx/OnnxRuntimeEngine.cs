@@ -5,30 +5,42 @@ using Taiverns.Worker.Engines;
 
 namespace Taiverns.Worker.Plugins.Onnx;
 
+/// <summary>Which of ONNX Runtime's execution providers a build runs a model on: one of its own, or one of the CPU's.</summary>
+internal enum OnnxProvider { Cpu, Cuda, CoreMl }
+
 /// <summary>
 /// Loads a build of ONNX Runtime from its folder, wherever that is, by absolute path, under the managed API the worker is
 /// built with (the NuGet package <c>Microsoft.ML.OnnxRuntime.Managed</c>, which carries no native library), and proves it:
-/// its version, the execution providers built into it, and, for a build with CUDA's, that CUDA's provider loads with
-/// NVIDIA's libraries beside it. The engine part of the <c>onnx</c> plugin, apart from what its kinds do with a model.
+/// its version, and the provider it runs models on, loaded. The engine part of the <c>onnx</c> plugin, apart from what its
+/// kinds do with a model.
 /// <list type="bullet">
 /// <item>The managed API's own way of finding the native library is turned off, and the library in the folder is handed to
 /// it instead, before anything else of ONNX Runtime is touched. One process loads one build.</item>
-/// <item>ONNX Runtime loads its providers from beside itself, and they find NVIDIA's libraries there. cuDNN loads its own
-/// parts later, by name, from the places Windows searches, so the folder goes on the front of the process's PATH.</item>
+/// <item>The provider is the build's: CUDA's where ONNX Runtime has it (its CUDA builds); Core ML's where it has that (the
+/// Mac's); the CPU's otherwise.</item>
+/// <item>CUDA's provider is a library beside ONNX Runtime, which needs NVIDIA's. On Windows, cuDNN loads its own parts later,
+/// by name, from the places Windows searches, so the folder goes on the front of the process's PATH. On Linux, the provider
+/// finds NVIDIA's libraries only where the system looks, so those in the folder are loaded first, by path; theirs find each
+/// other beside them.</item>
 /// <item>ONNX Runtime's messages go to the peon's log, warnings and errors only.</item>
 /// </list>
 /// </summary>
 internal static class OnnxRuntimeEngine
 {
-    public const string CudaProvider = "CUDAExecutionProvider", CpuProvider = "CPUExecutionProvider";
+    public const string CudaProvider = "CUDAExecutionProvider", CoreMlProvider = "CoreMLExecutionProvider";
 
     /// <summary>The PCI vendor id of NVIDIA's GPUs, among the devices ONNX Runtime lists.</summary>
     private const uint Nvidia = 0x10DE;
 
+    /// <summary>What ONNX Runtime's CUDA provider needs of NVIDIA's on Linux, each before what needs it.</summary>
+    private static readonly string[] NvidiaLibraries = ["libcudart.so.12", "libcublasLt.so.12", "libcublas.so.12", "libcurand.so.10", "libcufft.so.11", "libcudnn.so.9"];
+
     private static readonly Lock gate = new();
-    private static (string Folder, LoadedEngine Engine, bool Cuda)? loaded;
+    private static Loaded? loaded;
     private static nint library;
     private static Action<string>? log;
+
+    private sealed record Loaded(string Folder, LoadedEngine Engine, OnnxProvider Provider, string Where);
 
     public static string Library => OperatingSystem.IsWindows() ? "onnxruntime.dll" : OperatingSystem.IsMacOS() ? "libonnxruntime.dylib" : "libonnxruntime.so";
 
@@ -38,10 +50,16 @@ internal static class OnnxRuntimeEngine
         get { lock (gate) return loaded is not null; }
     }
 
-    /// <summary>Whether the build loaded runs models on an NVIDIA GPU, through CUDA; otherwise on the CPU.</summary>
-    public static bool OnCuda
+    /// <summary>The provider the build loaded runs models on; the CPU's before one is loaded.</summary>
+    public static OnnxProvider Provider
     {
-        get { lock (gate) return loaded?.Cuda ?? false; }
+        get { lock (gate) return loaded?.Provider ?? OnnxProvider.Cpu; }
+    }
+
+    /// <summary>Where the build loaded runs models, for people: "the CPU", or a GPU and the way to it.</summary>
+    public static string Where
+    {
+        get { lock (gate) return loaded?.Where ?? "the CPU"; }
     }
 
     public static void Log(string line) => log?.Invoke(line);
@@ -60,11 +78,7 @@ internal static class OnnxRuntimeEngine
             if (!File.Exists(path)) throw new EngineException($"There is no {Library} in {folder.FullName}.");
             if (OperatingSystem.IsWindows()) Environment.SetEnvironmentVariable("PATH", folder.FullName + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
             try { library = NativeLibrary.Load(path); }
-            catch (Exception error) when (error is DllNotFoundException or BadImageFormatException)
-            {
-                var hint = error.Message.Contains("GLIBC_", StringComparison.Ordinal) ? " This build needs a newer C library (glibc) than this system has: give a build of your own with --engine." : "";
-                throw new EngineException($"{path} didn't load: {error.Message.Trim()}{hint}");
-            }
+            catch (Exception error) when (error is DllNotFoundException or BadImageFormatException) { throw NotLoaded(path, error); }
             UseLibrary();
 
             OrtEnv environment;
@@ -80,44 +94,64 @@ internal static class OnnxRuntimeEngine
             }
             var version = environment.GetVersionString();
             var providers = environment.GetAvailableProviders();
-            var cuda = providers.Contains(CudaProvider);
-            if (cuda)
+            var hardware = Hardware(environment);
+            var cpu = new EngineDevice("CPU", hardware.FirstOrDefault(device => device.Type == OrtHardwareDeviceType.CPU) is { } processor ? Name(processor, "CPU") : "");
+            Loaded result;
+            if (providers.Contains(CudaProvider))
             {
+                if (OperatingSystem.IsLinux()) LoadNvidias(folder);
                 // Appending CUDA's provider loads its library and NVIDIA's beside it: the harmless call that says they are all there.
                 try
                 {
                     using var probe = new SessionOptions();
                     probe.AppendExecutionProvider_CUDA(0);
                 }
-                catch (OnnxRuntimeException error) { throw new EngineException($"ONNX Runtime {version} in {folder.FullName} has CUDA's provider, but it didn't load: {error.Message.Trim()} The build needs NVIDIA's CUDA 12 runtime, cuBLAS, cuFFT and cuDNN 9 beside it, and NVIDIA's driver."); }
+                catch (OnnxRuntimeException error) { throw new EngineException($"ONNX Runtime {version} in {folder.FullName} has CUDA's provider, but it didn't load: {error.Message.Trim()} The build needs NVIDIA's CUDA 12 runtime, cuBLAS, cuFFT, cuRAND and cuDNN 9 beside it, and NVIDIA's driver."); }
+                var gpus = hardware.Where(device => device.Type == OrtHardwareDeviceType.GPU && device.VendorId == Nvidia).Select(gpu => new EngineDevice("CUDA", Name(gpu, "GPU"))).ToList();
+                var where = gpus.Count > 0 ? $"the {gpus[0].Description}, through CUDA" : "an NVIDIA GPU, through CUDA";
+                if (gpus.Count == 0) gpus.Add(new EngineDevice("CUDA", "an NVIDIA GPU"));
+                result = new(folder.FullName, new(null, version, [.. gpus, cpu]), OnnxProvider.Cuda, where);
             }
-            var result = new LoadedEngine(null, version, Devices(environment, cuda));
-            loaded = (folder.FullName, result, cuda);
-            return result;
+            else if (providers.Contains(CoreMlProvider))
+                result = new(folder.FullName, new(null, version, [new EngineDevice("CoreML", "Apple silicon's GPU and Neural Engine"), cpu]), OnnxProvider.CoreMl, "Apple silicon, through Core ML");
+            else result = new(folder.FullName, new(null, version, [cpu]), OnnxProvider.Cpu, "the CPU");
+            loaded = result;
+            return result.Engine;
         }
     }
 
     /// <summary>
-    /// The options a model's session is made with. On CUDA (<paramref name="cuda"/>): the first NVIDIA GPU, with no memory
-    /// pattern, an arena that grows by what is asked for, and no more of cuDNN's workspace than a convolution needs; with more,
-    /// ONNX Runtime's memory grows from picture to picture past an 8 GB card. On the CPU: half its cores, from 2 to 8, and
-    /// memory let go after each run, not held in an arena.
+    /// The options a model's session is made with, for the provider of the build loaded.
+    /// <list type="bullet">
+    /// <item>CUDA: the first NVIDIA GPU, with no memory pattern, an arena that grows by what is asked for, and no more of
+    /// cuDNN's workspace than a convolution needs; with more, ONNX Runtime's memory grows from picture to picture past an 8 GB
+    /// card.</item>
+    /// <item>Core ML: ML programs, on whatever of Apple silicon Core ML picks: its GPU, its Neural Engine or its CPU.</item>
+    /// <item>The CPU, which also runs what another provider can't: half its cores, from 2 to 8, and memory let go after each
+    /// run, not held in an arena.</item>
+    /// </list>
     /// </summary>
-    public static SessionOptions Options(bool cuda)
+    public static SessionOptions Options()
     {
+        Loaded? engine;
+        lock (gate) engine = loaded;
         var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL, EnableMemoryPattern = false };
-        if (cuda)
+        switch (engine?.Provider)
         {
-            using var provider = new OrtCUDAProviderOptions();
-            provider.UpdateOptions(new Dictionary<string, string> { ["device_id"] = "0", ["arena_extend_strategy"] = "kSameAsRequested", ["cudnn_conv_algo_search"] = "HEURISTIC", ["cudnn_conv_use_max_workspace"] = "0" });
-            options.AppendExecutionProvider_CUDA(provider);
+            case OnnxProvider.Cuda:
+                using (var provider = new OrtCUDAProviderOptions())
+                {
+                    provider.UpdateOptions(new Dictionary<string, string> { ["device_id"] = "0", ["arena_extend_strategy"] = "kSameAsRequested", ["cudnn_conv_algo_search"] = "HEURISTIC", ["cudnn_conv_use_max_workspace"] = "0" });
+                    options.AppendExecutionProvider_CUDA(provider);
+                }
+                return options;
+            case OnnxProvider.CoreMl:
+                options.AppendExecutionProvider("CoreML", new Dictionary<string, string> { ["ModelFormat"] = "MLProgram", ["MLComputeUnits"] = "ALL" });
+                break;
         }
-        else
-        {
-            options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
-            options.InterOpNumThreads = 1;
-            options.EnableCpuMemArena = false;
-        }
+        options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
+        options.InterOpNumThreads = 1;
+        options.EnableCpuMemArena = false;
         return options;
     }
 
@@ -132,24 +166,35 @@ internal static class OnnxRuntimeEngine
     }
 
     /// <summary>
-    /// The devices a model can run on: NVIDIA's GPUs, through CUDA, for a build with CUDA's provider; and the CPU, which
-    /// every build has. Each by the name ONNX Runtime finds for it, where it finds one.
+    /// Loads NVIDIA's libraries in the folder, by path, for CUDA's provider on Linux, which looks for them by name: one already
+    /// loaded is found by its name. Those that aren't there are left to the system, for a build of one's own.
     /// </summary>
-    private static List<EngineDevice> Devices(OrtEnv environment, bool cuda)
+    private static void LoadNvidias(DirectoryInfo folder)
     {
-        IReadOnlyList<OrtHardwareDevice> hardware;
-        try { hardware = environment.GetHardwareDevices(); }
-        catch (OnnxRuntimeException) { hardware = []; }
-        string Name(OrtHardwareDevice device, string otherwise) => device.Metadata.Entries.TryGetValue("Description", out var description) && description.Trim() is { Length: > 0 } named ? named : device.Vendor is { Length: > 0 } vendor ? $"{vendor} {otherwise}" : otherwise;
-        var devices = new List<EngineDevice>();
-        if (cuda)
+        foreach (var name in NvidiaLibraries)
         {
-            var gpus = hardware.Where(device => device.Type == OrtHardwareDeviceType.GPU && device.VendorId == Nvidia).ToList();
-            devices.AddRange(gpus.Count == 0 ? [new EngineDevice("CUDA", "an NVIDIA GPU")] : gpus.Select(gpu => new EngineDevice("CUDA", Name(gpu, "GPU"))));
+            var path = Path.Combine(folder.FullName, name);
+            if (!File.Exists(path)) continue;
+            try { NativeLibrary.Load(path); }
+            catch (Exception error) when (error is DllNotFoundException or BadImageFormatException) { throw NotLoaded(path, error); }
         }
-        devices.Add(new EngineDevice("CPU", hardware.FirstOrDefault(device => device.Type == OrtHardwareDeviceType.CPU) is { } cpu ? Name(cpu, "CPU") : ""));
-        return devices;
     }
+
+    private static EngineException NotLoaded(string path, Exception error)
+    {
+        var hint = error.Message.Contains("GLIBC_", StringComparison.Ordinal) ? " This build needs a newer C library (glibc) than this system has: give a build of your own with --engine." : "";
+        return new EngineException($"{path} didn't load: {error.Message.Trim()}{hint}");
+    }
+
+    /// <summary>The devices ONNX Runtime finds on the machine, for their names; none where it can't say.</summary>
+    private static IReadOnlyList<OrtHardwareDevice> Hardware(OrtEnv environment)
+    {
+        try { return environment.GetHardwareDevices(); }
+        catch (OnnxRuntimeException) { return []; }
+    }
+
+    /// <summary>A device by the name ONNX Runtime finds for it, else by its vendor's.</summary>
+    private static string Name(OrtHardwareDevice device, string otherwise) => device.Metadata.Entries.TryGetValue("Description", out var description) && description.Trim() is { Length: > 0 } named ? named : device.Vendor is { Length: > 0 } vendor ? $"{vendor} {otherwise}" : otherwise;
 
     private static Exception Innermost(Exception error)
     {

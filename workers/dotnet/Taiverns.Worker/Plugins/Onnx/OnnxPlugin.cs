@@ -6,11 +6,11 @@ namespace Taiverns.Worker.Plugins.Onnx;
 /// <summary>
 /// Models on ONNX Runtime, in the peon's process, through ONNX Runtime's managed API (DESIGN.md, "The first plugins"). Its
 /// engine is one release of ONNX Runtime, which this plugin names with the sha256 of each of its builds, and which the
-/// worker fetches for the machine (CONTEXT.md, decision 52): CUDA's on Windows, with NVIDIA's libraries, for an NVIDIA GPU;
-/// the CPU's elsewhere, and beside CUDA's for whoever would rather not download NVIDIA's.
+/// worker fetches for the machine (CONTEXT.md, decision 52): a build for each system, GPU and processor ONNX Runtime
+/// publishes one for, and the peon takes the one that runs on it.
 /// <list type="bullet">
 /// <item>A model is one ONNX file (<c>model</c>). Loading it makes ONNX Runtime's session for it (<see cref="OnnxModel"/>),
-/// on the GPU or the CPU as the engine loaded runs, which the plugin keeps for the model's next jobs.</item>
+/// where the engine loaded runs, which the plugin keeps for the model's next jobs.</item>
 /// <item>Each kind is a task of its own on the model loaded (<see cref="IOnnxTask"/>): what it hands the network and what it
 /// makes of what comes out. The engine's part, loading ONNX Runtime and running a session, is shared by them all.</item>
 /// </list>
@@ -19,19 +19,29 @@ public sealed class OnnxPlugin : IEnginePlugin
 {
     public const string Matte = "image.matte";
 
-    private const string NuGet = "https://api.nuget.org/v3-flatcontainer/", GitHub = "https://github.com/microsoft/onnxruntime/releases/download/v1.26.0/", Nvidia = "https://developer.download.nvidia.com/compute/";
+    private const string NuGet = "https://api.nuget.org/v3-flatcontainer/", GitHub = "https://github.com/microsoft/onnxruntime/releases/download/v1.26.0/", Nvidia = "https://developer.download.nvidia.com/compute/", PyPi = "https://files.pythonhosted.org/packages/";
 
-    private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64), LinuxArm = new(EngineOs.Linux, Architecture.Arm64), Mac = new(EngineOs.MacOS, Architecture.Arm64);
+    private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), WindowsArm = new(EngineOs.Windows, Architecture.Arm64), Linux = new(EngineOs.Linux, Architecture.X64), LinuxArm = new(EngineOs.Linux, Architecture.Arm64), Mac = new(EngineOs.MacOS, Architecture.Arm64);
 
     /// <summary>Each archive's licence, kept beside the libraries taken from it, in a folder of its own.</summary>
     private static EngineFiles Licence(string pattern, string of) => new(pattern, $"licenses/{of}");
 
     /// <summary>
-    /// ONNX Runtime 1.26.0. Its CPU builds are those of its release on GitHub, with the sha256 GitHub gives each file. CUDA's,
-    /// for Windows, is its NuGet package for CUDA 12 (the GitHub one carries its debug symbols too), with NVIDIA's own
-    /// archives of the libraries it needs beside it: the CUDA 12.9 runtime, cuBLAS, cuFFT and cuDNN 9.14 for CUDA 12. Each
-    /// archive gives only its libraries, and its licence. Its CPU build is offered beside CUDA's, a fraction of its size:
-    /// matting a picture on the CPU takes some seconds, where the GPU takes one or two.
+    /// ONNX Runtime 1.26.0, with a build for each system, GPU and processor it publishes one for (CONTEXT.md, decision 52):
+    /// <list type="bullet">
+    /// <item>CUDA 12's, for an NVIDIA GPU, on Windows and Linux on x64: ONNX Runtime's own (its NuGet package on Windows, which
+    /// unlike the zip on GitHub leaves out the debug symbols), with the libraries of NVIDIA's it needs beside it, the CUDA 12.9
+    /// runtime, cuBLAS, cuFFT, cuRAND on Linux, and cuDNN 9.14: NVIDIA's own archives on Windows, and NVIDIA's packages for
+    /// Python (wheels, which are zips) on Linux, where its archives are tars compressed with xz, which .NET doesn't unpack.</item>
+    /// <item>Core ML's, on a Mac: ONNX Runtime's build for Apple silicon, whose Core ML provider runs on its GPU and Neural
+    /// Engine.</item>
+    /// <item>The CPU's, on Windows and Linux, x64 and arm64, for any other machine. It is offered beside CUDA's, a fraction of
+    /// its size: a picture takes some twenty seconds to matte on a desktop's CPU, where a GPU takes one or two. A Mac's Core ML build runs on
+    /// its CPU what Core ML doesn't take.</item>
+    /// </list>
+    /// Each archive gives only the libraries the build needs, and its licence. Not listed (CONTEXT.md, decision 52): CUDA 13's
+    /// builds, which run on the same GPUs or fewer, with a newer driver; DirectML's, which ONNX Runtime stopped publishing
+    /// before this release; and its WebGPU provider, which can't run the matting networks.
     /// </summary>
     public static EngineRelease PinnedRelease { get; } = new("ONNX Runtime", "1.26.0", "8c546c3",
     [
@@ -44,10 +54,21 @@ public sealed class OnnxPlugin : IEnginePlugin
             Nvidias("cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip", "d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed", 549_755_186, "cublas"),
             Nvidias("cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.14.0.64_cuda12-archive.zip", "27db1cf50f830a1335de991cf1edde43afb4fc65c365dbf013245f1364ec2b12", 624_633_536, "cudnn"),
         ]),
-        new("cpu", "CPU", Windows, EngineBackend.Cpu, [Cpu("onnxruntime-win-x64-1.26.0.zip", "6ebe99b5564bf4d029b6e93eac9ff423682b6212eade769e9ca3f685eaf500b4", 75_675_381, "*/lib/*.dll")]),
-        new("cpu", "CPU", Linux, EngineBackend.Cpu, [Cpu("onnxruntime-linux-x64-1.26.0.tgz", "1254da24fb389cf39dc0ff3451ab48301740ffbfcbaf646849df92f80ee92c57", 8_590_023, "*/lib/libonnxruntime*.so*")]),
-        new("cpu", "CPU", LinuxArm, EngineBackend.Cpu, [Cpu("onnxruntime-linux-aarch64-1.26.0.tgz", "34ff1c2d0f12e2cf3d33a0c5f82e39792e1d581fbd6968fd7c30d173654be01a", 7_608_947, "*/lib/libonnxruntime*.so*")]),
-        new("cpu", "CPU", Mac, EngineBackend.Cpu, [Cpu("onnxruntime-osx-arm64-1.26.0.tgz", "7a1280bbb1701ea514f71828765237e7896e0f2e1cd332f1f70dbd5c3e33aca3", 31_717_869, "*/lib/libonnxruntime.dylib")]),
+        new("cpu", "CPU", Windows, EngineBackend.Cpu, [Released("onnxruntime-win-x64-1.26.0.zip", "6ebe99b5564bf4d029b6e93eac9ff423682b6212eade769e9ca3f685eaf500b4", 75_675_381, "*/lib/*.dll")]),
+        new("cpu", "CPU", WindowsArm, EngineBackend.Cpu, [Released("onnxruntime-win-arm64-1.26.0.zip", "852e89621fb752b261821dda131042ed7c7fa18d8bb06768bd4eb7fa7086d87f", 77_548_904, "*/lib/*.dll")]),
+        new("cuda12", "CUDA 12", Linux, EngineBackend.Cuda,
+        [
+            new(new Uri(GitHub + "onnxruntime-linux-x64-gpu-1.26.0.tgz"), "cb7df7ee2ca0f962c7ce7c839aeae36223d146a91fb4646d62fb0046f297479f", 225_080_769,
+                [new("*/lib/libonnxruntime.so*"), new("*/lib/libonnxruntime_providers_shared.so"), new("*/lib/libonnxruntime_providers_cuda.so"), Licence("*/LICENSE", "onnxruntime"), Licence("*/ThirdPartyNotices.txt", "onnxruntime")]),
+            Wheel("bc/46/a92db19b8309581092a3add7e6fceb4c301a3fd233969856a8cbf042cd3c/nvidia_cuda_runtime_cu12-12.9.79-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3", 3_493_179, "cudart"),
+            Wheel("95/f4/61e6996dd20481ee834f57a8e9dca28b1869366a135e0d42e2aa8493bdd4/nvidia_cufft_cu12-11.4.1.4-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "c67884f2a7d276b4b80eb56a79322a95df592ae5e765cf1243693365ccab4e28", 200_877_592, "cufft"),
+            Wheel("31/44/193a0e171750ca9f8320626e8a1f2381e4077a65e69e2fb9708bd479e34a/nvidia_curand_cu12-10.3.10.19-py3-none-manylinux_2_27_x86_64.whl", "49b274db4780d421bd2ccd362e1415c13887c53c214f0d4b761752b8f9f6aa1e", 68_295_626, "curand"),
+            Wheel("77/3c/aa88abe01f3be3d1f8f787d1d33dc83e76fec05945f9a28fbb41cfb99cd5/nvidia_cublas_cu12-12.9.1.4-py3-none-manylinux_2_27_x86_64.whl", "453611eb21a7c1f2c2156ed9f3a45b691deda0440ec550860290dc901af5b4c2", 581_242_350, "cublas"),
+            Wheel("4e/15/9104f2882a9eb44ff8fa352f8510d59517426477a0fa08ea45509362784d/nvidia_cudnn_cu12-9.14.0.64-py3-none-manylinux_2_27_x86_64.whl", "f7c123b5b35afba2134ea25b8e89a902eb0b46fabad722c3cbe10ac1302afc9b", 647_135_842, "cudnn"),
+        ]),
+        new("cpu", "CPU", Linux, EngineBackend.Cpu, [Released("onnxruntime-linux-x64-1.26.0.tgz", "1254da24fb389cf39dc0ff3451ab48301740ffbfcbaf646849df92f80ee92c57", 8_590_023, "*/lib/libonnxruntime*.so*")]),
+        new("cpu", "CPU", LinuxArm, EngineBackend.Cpu, [Released("onnxruntime-linux-aarch64-1.26.0.tgz", "34ff1c2d0f12e2cf3d33a0c5f82e39792e1d581fbd6968fd7c30d173654be01a", 7_608_947, "*/lib/libonnxruntime*.so*")]),
+        new("coreml", "Core ML", Mac, EngineBackend.CoreMl, [Released("onnxruntime-osx-arm64-1.26.0.tgz", "7a1280bbb1701ea514f71828765237e7896e0f2e1cd332f1f70dbd5c3e33aca3", 31_717_869, "*/lib/libonnxruntime.dylib")]),
     ], CpuOffered: true);
 
     /// <summary>The kinds the plugin runs, each a task on the model loaded.</summary>
@@ -72,8 +93,8 @@ public sealed class OnnxPlugin : IEnginePlugin
         Unload();
         if (!OnnxRuntimeEngine.IsLoaded) throw new PluginException("ONNX Runtime isn't loaded: the plugin loads its engine before it takes jobs.");
         if (files.Files.SingleOrDefault(file => file.Role == "model") is not { } network || files.Files.Count != 1) throw new PluginException($"{files.Id} must be one ONNX file, of the role model: it has {string.Join(", ", files.Files.Select(file => file.Role))}.", "unknownRole");
-        model = await Task.Run(() => OnnxModel.Load(network.Path, OnnxRuntimeEngine.OnCuda), cancellation);
-        OnnxRuntimeEngine.Log($"onnx: {files.Id} is ready on {(model.OnCuda ? "the GPU, through CUDA" : "the CPU")}.");
+        model = await Task.Run(() => OnnxModel.Load(network.Path), cancellation);
+        OnnxRuntimeEngine.Log($"onnx: {files.Id} is ready on {OnnxRuntimeEngine.Where}.");
     }
 
     public Task<JobResult> RunAsync(Job job, IJobContext context)
@@ -89,11 +110,14 @@ public sealed class OnnxPlugin : IEnginePlugin
         model = null;
     }
 
+    /// <summary>One of NVIDIA's packages of a library for Python on Linux, a zip, which gives its libraries and its licence (in one of two places, as the package has it).</summary>
+    private static EngineArchive Wheel(string path, string sha256, long size, string library) => new(new Uri(PyPi + path), sha256, size, [new("nvidia/*/lib/lib*.so*"), Licence("*.dist-info/License.txt", library), Licence("*.dist-info/licenses/License.txt", library)]);
+
     /// <summary>One of NVIDIA's archives of a library, which gives its libraries (its one top folder's bin) and its licence.</summary>
     private static EngineArchive Nvidias(string path, string sha256, long size, string library) => new(new Uri(Nvidia + path), sha256, size, [new("*/bin/*.dll"), Licence("*/LICENSE", library)]);
 
-    /// <summary>A CPU build from the release on GitHub, which gives the libraries <paramref name="libraries"/> names, and the licences.</summary>
-    private static EngineArchive Cpu(string name, string sha256, long size, string libraries) => new(new Uri(GitHub + name), sha256, size, [new(libraries), Licence("*/LICENSE", "onnxruntime"), Licence("*/ThirdPartyNotices.txt", "onnxruntime")]);
+    /// <summary>A build from the release on GitHub, which gives the libraries <paramref name="libraries"/> names, and the licences.</summary>
+    private static EngineArchive Released(string name, string sha256, long size, string libraries) => new(new Uri(GitHub + name), sha256, size, [new(libraries), Licence("*/LICENSE", "onnxruntime"), Licence("*/ThirdPartyNotices.txt", "onnxruntime")]);
 }
 
 /// <summary>
