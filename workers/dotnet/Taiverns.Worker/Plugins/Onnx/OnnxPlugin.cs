@@ -110,7 +110,7 @@ public sealed class OnnxPlugin : IEnginePlugin
     {
         if (model is not { } loaded || job.Model is null) throw new PluginException($"{job.Kind} needs a model, loaded first.", "noModel");
         var task = Tasks.FirstOrDefault(task => task.Kind == job.Kind) ?? throw new PluginException($"The onnx plugin doesn't run {job.Kind}.", "unknownKind");
-        return Task.Factory.StartNew(() => task.Run(loaded, job, context), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return job.RunEachAsync(context, (todo, own) => Task.Factory.StartNew(() => task.Run(loaded, job, todo, own), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
     }
 
     public void Unload()
@@ -130,12 +130,13 @@ public sealed class OnnxPlugin : IEnginePlugin
 }
 
 /// <summary>
-/// What the <c>onnx</c> plugin does for one kind with the model loaded: what it hands the network, and what it makes of
-/// what comes out. Runs on a thread of its own, and stops at its next check of the context's cancellation, or mid-run.
+/// What the <c>onnx</c> plugin does for one kind with the model loaded: what it hands the network for one of a job's todos,
+/// and what it makes of what comes out. Runs on a thread of its own, and stops at its next check of the context's
+/// cancellation, or mid-run.
 /// </summary>
 internal interface IOnnxTask
 {
     string Kind { get; }
 
-    JobResult Run(OnnxModel model, Job job, IJobContext context);
+    TodoResult Run(OnnxModel model, Job job, Todo todo, IJobContext context);
 }

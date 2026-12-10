@@ -20,7 +20,11 @@ public sealed record PluginDeclaration(string Name, string Version, IReadOnlyLis
 
 public sealed record CacheUse(long UsedBytes, long BudgetBytes);
 
-internal sealed record RegisterMessage(string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache, bool DownloadsModels) : WorkerMessage;
+/// <summary>
+/// How the worker registers. <c>Protocol</c>: the version of the protocol it speaks, which the server must speak too:
+/// <see cref="TaivernsWorker.Protocol"/>.
+/// </summary>
+internal sealed record RegisterMessage(int Protocol, string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache, bool DownloadsModels) : WorkerMessage;
 
 internal sealed record ReadyMessage : WorkerMessage;
 
@@ -49,7 +53,8 @@ internal sealed record RegisteredMessage(string WorkerId, double LeaseSeconds) :
 /// <summary>The model version a job runs with: the plugin it needs, and its files to fetch by hash.</summary>
 internal sealed record OfferedModel(string Name, int Version, string Plugin, string? PluginVersion, IReadOnlyList<Client.ModelFile> Files, JsonNode? Defaults);
 
-internal sealed record JobOffer(string Id, string Kind, JsonNode? Input, IReadOnlyList<string> Files, OfferedModel? Model, Requirements Requirements, int Attempt, DateTimeOffset LeaseExpiresAt, DateTimeOffset? DeadlineAt);
+/// <summary>A job offered to the worker: its todos, each input and its files by hash. <c>DeadlineAt</c>: the job's time limit for each todo, from the offer.</summary>
+internal sealed record JobOffer(string Id, string Kind, IReadOnlyList<Client.Todo> Todos, OfferedModel? Model, Requirements Requirements, int Attempt, DateTimeOffset LeaseExpiresAt, DateTimeOffset? DeadlineAt);
 
 internal sealed record OfferMessage(JobOffer Job) : ServerMessage;
 

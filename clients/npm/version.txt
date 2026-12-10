@@ -1,4 +1,4 @@
 # The first two numbers of @taiverns/client's version. Each change to the npm client that reaches the branch live is released as the next
 # patch of them (.github/workflows/release.yml): 0.1.1, 0.1.2, … A change that breaks the client's users raises them, in the same commit:
 # 0.1 to 0.2 before 1.0, and 1.4 to 2.0 after.
-0.2
+0.3

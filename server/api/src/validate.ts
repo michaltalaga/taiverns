@@ -1,15 +1,14 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobResult, JobState, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxModelFilePathLength, modelFilePathsProblems } from "@taiverns/shared";
+import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
 /** A job as posted, with every default filled in. */
 export interface NewJob {
     kind: string;
-    input: Json;
-    files: Sha256[];
+    todos: Todo[];
     model: string | null;
     requirements: Requirements;
     priority: Priority;
@@ -48,10 +47,11 @@ export function isSha256(value: string): boolean {
 
 export function parsePostJob(body: unknown): NewJob {
     const fields = object(body, "the job");
+    // A client from before todos sends these: its jobs would lose their input, so it is told to update.
+    if (fields.input !== undefined || fields.files !== undefined) throw new BoardError("invalid", "A job's input and files go in its todos, as { todos: [{ input, files }] }, with each input a JSON document by sha256: update the client.");
     return {
         kind: string(fields.kind, "kind"),
-        input: (fields.input ?? null) as Json,
-        files: optional(fields.files, "files", [], (value, path) => array(value, path, sha256)),
+        todos: optional(fields.todos, "todos", [{ input: null, files: [] }], todos),
         model: nullable(fields.model, "model", (value, path) => string(value, path)),
         requirements: optional(fields.requirements, "requirements", {}, requirements),
         priority: optional(fields.priority, "priority", { class: "batch", value: 0 }, priority),
@@ -62,21 +62,58 @@ export function parsePostJob(body: unknown): NewJob {
     };
 }
 
+/** A job's todos: from 1 to `maxTodos`, listing at most `maxJobFiles` input files in all. */
+function todos(value: unknown, path: string): Todo[] {
+    if (!Array.isArray(value)) throw new BoardError("invalid", `${path} must be an array.`);
+    if (value.length === 0) throw new BoardError("invalid", `${path} must hold at least one todo.`);
+    if (value.length > maxTodos) throw new BoardError("invalid", `A job may have at most ${maxTodos} todos, and this one has ${value.length}: post the rest as other jobs.`);
+    const parsed = value.map((item, index) => todo(item, `${path}[${index}]`));
+    const listed = parsed.reduce((sum, item) => sum + item.files.length, 0);
+    if (listed > maxJobFiles) throw new BoardError("invalid", `A job may list at most ${maxJobFiles} input files across its todos, and this one lists ${listed}: post some of its todos as other jobs.`);
+    return parsed;
+}
+
+function todo(value: unknown, path: string): Todo {
+    const fields = object(value, path);
+    return { input: nullable(fields.input, `${path}.input`, jsonFile), files: optional(fields.files, `${path}.files`, [], (item, itemPath) => array(item, itemPath, sha256, maxJobFiles)) };
+}
+
+function jsonFile(value: unknown, path: string): JsonFile {
+    const fields = object(value, path);
+    const sha = sha256(fields.sha256, `${path}.sha256`);
+    const size = number(fields.size, `${path}.size`, { integer: true, min: 1 });
+    if (size > maxJsonBytes) throw new BoardError("invalid", `${path} is ${size} bytes, and a todo's JSON document may be at most ${maxJsonBytes}: put what is big in a file of its own.`);
+    return { sha256: sha, size };
+}
+
 export function parseDone(body: unknown): DoneRequest {
     const fields = object(body, "the report");
     const result = object(fields.result, "result");
-    const jobResult: JobResult = { output: (result.output ?? null) as Json, files: optional(result.files, "result.files", [], (value, path) => array(value, path, sha256)) };
-    return { attempt: attempt(fields.attempt), result: jobResult, record: runRecord(fields.record, "record") };
+    const results = array(result.todos, "result.todos", todoResult, maxTodos);
+    const listed = results.reduce((sum, item) => sum + item.files.length, 0);
+    if (listed > maxResultFiles) throw new BoardError("invalid", `A result may list at most ${maxResultFiles} output files across its todos, and this one lists ${listed}.`);
+    return { attempt: attempt(fields.attempt), result: { todos: results }, record: runRecord(fields.record, "record") };
+}
+
+function todoResult(value: unknown, path: string): TodoResult {
+    const fields = object(value, path);
+    const result: TodoResult = {
+        output: nullable(fields.output, `${path}.output`, jsonFile),
+        files: optional(fields.files, `${path}.files`, [], (item, itemPath) => array(item, itemPath, sha256, maxResultFiles)),
+        error: nullable(fields.error, `${path}.error`, jobError),
+    };
+    if (result.error !== null && (result.output !== null || result.files.length > 0)) throw new BoardError("invalid", `${path} failed, so it has no output and no files.`);
+    return result;
 }
 
 export function parseFailed(body: unknown): Failure {
     const fields = object(body, "the report");
-    const error = object(fields.error, "error");
-    return {
-        attempt: attempt(fields.attempt),
-        error: { message: string(error.message, "error.message", 10_000), code: nullable(error.code, "error.code", (value, path) => string(value, path)), retryable: optional(error.retryable, "error.retryable", false, boolean) },
-        record: nullable(fields.record, "record", runRecord),
-    };
+    return { attempt: attempt(fields.attempt), error: jobError(fields.error, "error"), record: nullable(fields.record, "record", runRecord) };
+}
+
+function jobError(value: unknown, path: string): JobError {
+    const fields = object(value, path);
+    return { message: string(fields.message, `${path}.message`, 10_000), code: nullable(fields.code, `${path}.code`, (item, itemPath) => string(item, itemPath)), retryable: optional(fields.retryable, `${path}.retryable`, false, boolean) };
 }
 
 const accountRoles = ["user", "admin"] as const satisfies readonly AccountRole[];
@@ -260,6 +297,8 @@ export function parseWorkerMessage(text: string): WorkerMessage {
         case "register":
             return {
                 type: "register",
+                // Left out by the workers from before todos, which spoke the first version.
+                protocol: optional(fields.protocol, "protocol", 1, (value, path) => number(value, path, { integer: true, min: 1 })),
                 workerVersion: string(fields.workerVersion, "workerVersion"),
                 plugins: array(fields.plugins, "plugins", plugin),
                 machine: machine(fields.machine, "machine"),
@@ -346,6 +385,8 @@ function progress(value: unknown, path: string): Progress {
         steps: nullable(fields.steps, `${path}.steps`, (item, itemPath) => number(item, itemPath, { min: 0 })),
         message: nullable(fields.message, `${path}.message`, (item, itemPath) => string(item, itemPath, 10_000)),
         preview: nullable(fields.preview, `${path}.preview`, sha256),
+        todo: nullable(fields.todo, `${path}.todo`, (item, itemPath) => number(item, itemPath, { integer: true, min: 1 })),
+        todos: nullable(fields.todos, `${path}.todos`, (item, itemPath) => number(item, itemPath, { integer: true, min: 1 })),
     };
 }
 
@@ -359,8 +400,6 @@ function runRecord(value: unknown, path: string): RunRecord {
             const model = object(item, itemPath);
             return { id: string(model.id, `${itemPath}.id`), files: optional(model.files, `${itemPath}.files`, [], (files, filesPath) => array(files, filesPath, sha256)) };
         }),
-        seed: nullable(fields.seed, `${path}.seed`, (item, itemPath) => number(item, itemPath, { integer: true })),
-        parameters: (fields.parameters ?? null) as Json,
         timings: optional(fields.timings, `${path}.timings`, {}, (item, itemPath) => {
             const timings = object(item, itemPath);
             return Object.fromEntries(Object.entries(timings).map(([name, milliseconds]) => [name, number(milliseconds, `${itemPath}.${name}`, { min: 0 })]));

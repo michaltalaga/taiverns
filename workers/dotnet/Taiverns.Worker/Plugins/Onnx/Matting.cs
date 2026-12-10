@@ -7,14 +7,14 @@ namespace Taiverns.Worker.Plugins.Onnx;
 /// <summary>
 /// How a matting network takes a picture: the mean and the deviation each channel is normalised by, on a 0-to-1 scale; the
 /// colour a picture's transparent parts are laid over (<see cref="Fill"/>, 0 to 255 a channel); and the side of the square
-/// it takes, for a network whose input leaves it open. A model version's defaults may give them all, and a job's input the
+/// it takes, for a network whose input leaves it open. A model version's defaults may give them all, and a todo's input the
 /// first three, for its pictures; what neither gives is ImageNet's mean and deviation, mid grey, and 1024.
 /// </summary>
 internal sealed record MatteSettings(double[] Mean, double[] Deviation, double[] Fill, int? Size)
 {
     public const int DefaultSize = 1024;
 
-    public const string InputWhat = "the job's input", DefaultsWhat = "the model's defaults";
+    public const string InputWhat = "the todo's input", DefaultsWhat = "the model's defaults";
 
     public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "mean", "deviation", "fill" };
 
@@ -26,7 +26,7 @@ internal sealed record MatteSettings(double[] Mean, double[] Deviation, double[]
 
     public static double[] MidGrey { get; } = [128, 128, 128];
 
-    /// <summary>A job's settings: its input's over its model version's defaults, over the plugin's own.</summary>
+    /// <summary>A todo's settings: its input's over its model version's defaults, over the plugin's own.</summary>
     public static MatteSettings Parse(JsonNode? input, JsonNode? defaults)
     {
         var given = Fields.Of(input, InputWhat, InputKeys);
@@ -37,7 +37,7 @@ internal sealed record MatteSettings(double[] Mean, double[] Deviation, double[]
         return new(Either("mean", 0, 1) ?? ImageNetMean, Either("deviation", 0.001, 1) ?? ImageNetDeviation, fill, Fields.Whole(model, "size", DefaultsWhat, 32, 4096));
     }
 
-    /// <summary>The settings as the job's record keeps them, the size the network took among them, to run it again.</summary>
+    /// <summary>The settings as the todo's output document keeps them, the size the network took among them, to run it again.</summary>
     public JsonObject Parameters(int size) => new()
     {
         ["mean"] = new JsonArray([.. Mean.Select(value => (JsonNode)value)]),
@@ -48,7 +48,7 @@ internal sealed record MatteSettings(double[] Mean, double[] Deviation, double[]
 }
 
 /// <summary>
-/// <c>image.matte</c>: how much of each pixel of each of a job's pictures belongs to its subject, from 0 to 1, by a matting
+/// <c>image.matte</c>: how much of each pixel of each of a todo's pictures belongs to its subject, from 0 to 1, by a matting
 /// network that takes a square picture and gives a matte of the same square (CONTEXT.md, decision 52). Each picture is
 /// <list type="number">
 /// <item>stretched to the network's square over the fill, with Mitchell's cubic filter (<see cref="Resampling.Stretch"/>);</item>
@@ -57,7 +57,7 @@ internal sealed record MatteSettings(double[] Mean, double[] Deviation, double[]
 /// already from 0 to 1;</item>
 /// <item>and shrunk back to the picture's size, each pixel the average of the area it covers (<see cref="Resampling.ByArea"/>).</item>
 /// </list>
-/// The loot is one matte per picture, in the job's order, each a grey PNG of the picture's size, 0 to 255 for 0 to 1.
+/// A todo's loot is one matte per picture, in the todo's order, each a grey PNG of the picture's size, 0 to 255 for 0 to 1.
 /// </summary>
 internal sealed class Matting : IOnnxTask
 {
@@ -65,20 +65,20 @@ internal sealed class Matting : IOnnxTask
 
     public string Kind => OnnxPlugin.Matte;
 
-    public JobResult Run(OnnxModel model, Job job, IJobContext context)
+    public TodoResult Run(OnnxModel model, Job job, Todo todo, IJobContext context)
     {
-        var settings = MatteSettings.Parse(job.Input, job.Model?.Defaults);
+        var settings = MatteSettings.Parse(todo.Input, job.Model?.Defaults);
         var (input, size) = InputOf(model, settings);
-        if (job.Files.Count == 0) throw Fields.Invalid($"{Kind} needs pictures to matte, as the job's files.");
+        if (todo.Files.Count == 0) throw Fields.Invalid($"{Kind} needs pictures to matte, as the todo's files.");
 
         var mattes = new JsonArray();
         var files = new List<FileInfo>();
         var fill = settings.Fill.Select(channel => (byte)channel).ToArray();
-        for (var index = 0; index < job.Files.Count; index++)
+        for (var index = 0; index < todo.Files.Count; index++)
         {
             context.Cancellation.ThrowIfCancellationRequested();
-            context.Report(new Progress(Stage, index, job.Files.Count));
-            var file = job.Files[index];
+            context.Report(new Progress(Stage, index, todo.Files.Count));
+            var file = todo.Files[index];
             var picture = ImageFiles.ReadRgba(file);
             var values = Matte(model, input, size, Normalised(Resampling.Stretch(picture, size, fill), size, settings), context.Cancellation);
             var matte = Resampling.ByArea(values, size, size, picture.Width, picture.Height);
@@ -87,8 +87,8 @@ internal sealed class Matting : IOnnxTask
             files.Add(png);
             mattes.Add(new JsonObject { ["picture"] = file.Name, ["width"] = picture.Width, ["height"] = picture.Height });
         }
-        context.Report(new Progress(Stage, job.Files.Count, job.Files.Count));
-        return new JobResult(new JsonObject { ["mattes"] = mattes }, files, Parameters: settings.Parameters(size));
+        context.Report(new Progress(Stage, todo.Files.Count, todo.Files.Count));
+        return new TodoResult(new JsonObject { ["mattes"] = mattes }, files, Parameters: settings.Parameters(size));
     }
 
     /// <summary>

@@ -78,7 +78,7 @@ public sealed class OnnxTests(Server server)
         }
         var record = Assert.Single(job.Job.Attempts).Record!;
         Assert.Equal(run.Model.Files.Select(file => file.Sha256), record.Model!.Files);
-        Assert.NotNull(record.Parameters?["size"]);
+        Assert.NotNull(result.Parameters?["size"]);
         Assert.Contains(progress, now => now is { Stage: Matting.Stage, Steps: > 0 });
     }
 

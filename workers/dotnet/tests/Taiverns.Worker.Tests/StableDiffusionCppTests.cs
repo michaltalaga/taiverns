@@ -511,14 +511,14 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
     };
 
     [Fact]
-    public void A_jobs_input_file_is_found_by_its_hash()
+    public void A_todos_input_file_is_found_by_its_hash()
     {
         var (image, lora) = (CachedImage(8, 8), CachedLora("a style"));
-        var job = new Job("job-1", StableDiffusionCppPlugin.Generate, null, [image, lora], null, 1, null);
+        var todo = new Todo(1, null, [image, lora]);
 
-        Assert.Same(lora, job.FileWithHash(lora.Name));
-        Assert.Same(image, job.FileWithHash(image.Name));
-        Assert.Null(job.FileWithHash(new string('0', 64)));
+        Assert.Same(lora, todo.FileWithHash(lora.Name));
+        Assert.Same(image, todo.FileWithHash(image.Name));
+        Assert.Null(todo.FileWithHash(new string('0', 64)));
     }
 
     [Fact]
@@ -534,7 +534,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         var (style, image, reference, detail) = (CachedLora("a style"), CachedImage(96, 64), CachedImage(32, 32), CachedLora("more detail"));
 
-        var result = await plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Edit, WithLoras("turn it into a watercolour", (detail, 0.5), (style, -1.25)), [style, image, reference, detail], model, 1, null), NewContext());
+        var result = await plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Edit, WithLoras("turn it into a watercolour", (detail, 0.5), (style, -1.25)), [style, image, reference, detail], model, 1, null), NewContext()).OnlyAsync();
 
         var pass = Assert.Single(passes);
         Assert.Equal([(detail, 0.5), (style, -1.25)], pass.Loras.Select(lora => (lora.File, lora.Lora.Strength)));
@@ -560,8 +560,8 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         var lora = CachedLora("a style");
 
-        await plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Generate, WithLoras("a cat", (lora, 1)), [lora], model, 1, null), NewContext());
-        var after = await plugin.RunAsync(new Job("job-2", StableDiffusionCppPlugin.Generate, WithLoras("a cat"), [], model, 1, null), NewContext());
+        await plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Generate, WithLoras("a cat", (lora, 1)), [lora], model, 1, null), NewContext()).OnlyAsync();
+        var after = await plugin.RunAsync(OneTodo.Job("job-2", StableDiffusionCppPlugin.Generate, WithLoras("a cat"), [], model, 1, null), NewContext()).OnlyAsync();
 
         Assert.Equal(1, contexts);
         Assert.Equal([1, 0], passes.Select(pass => pass.Loras.Count));
@@ -576,7 +576,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         var (sent, notSent) = (CachedLora("a style"), CachedLora("another style"));
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Generate, WithLoras("a cat", (notSent, 1)), [sent], model, 1, null), NewContext()));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Generate, WithLoras("a cat", (notSent, 1)), [sent], model, 1, null), NewContext()).OnlyAsync());
 
         Assert.Equal(Fields.Invalid("").Code, failure.Code);
         Assert.False(failure.Retryable);
@@ -590,7 +590,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         var lora = CachedLora("a style");
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Edit, WithLoras("a cat", (lora, 1)), [lora], model, 1, null), NewContext()));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Edit, WithLoras("a cat", (lora, 1)), [lora], model, 1, null), NewContext()).OnlyAsync());
 
         Assert.Equal(Fields.Invalid("").Code, failure.Code);
     }
@@ -660,7 +660,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         var context = NewContext();
         var input = InputImage(96, 64);
 
-        var result = await plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Edit, new JsonObject { ["prompt"] = "turn it into a watercolour", ["seed"] = seed }, [input], model, 1, null), context);
+        var result = await plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Edit, new JsonObject { ["prompt"] = "turn it into a watercolour", ["seed"] = seed }, [input], model, 1, null), context).OnlyAsync();
 
         Assert.NotNull(asked);
         Assert.True(loadedWith!.Settings.Alpha);
@@ -682,7 +682,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         var model = Model(null, "model");
         await plugin.LoadAsync(model, CancellationToken.None);
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Edit, new JsonObject { ["prompt"] = "a cat" }, [], model, 1, null), NewContext()));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Edit, new JsonObject { ["prompt"] = "a cat" }, [], model, 1, null), NewContext()).OnlyAsync());
 
         Assert.Equal(Fields.Invalid("").Code, failure.Code);
     }
@@ -694,7 +694,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         var model = Model(null, "model");
         await plugin.LoadAsync(model, CancellationToken.None);
 
-        var result = await plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Generate, new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, [], model, 1, null), NewContext());
+        var result = await plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Generate, new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, [], model, 1, null), NewContext()).OnlyAsync();
 
         Assert.NotNull(result.Seed);
         Assert.Equal(result.Seed, result.Parameters!["seed"]!.GetValue<long>());
@@ -714,7 +714,7 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         await plugin.LoadAsync(model, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
 
-        var running = plugin.RunAsync(new Job("job-1", StableDiffusionCppPlugin.Generate, new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, [], model, 1, null), NewContext(cancellation.Token));
+        var running = plugin.RunAsync(OneTodo.Job("job-1", StableDiffusionCppPlugin.Generate, new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, [], model, 1, null), NewContext(cancellation.Token)).OnlyAsync();
         Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
         await cancellation.CancelAsync();
 
@@ -729,10 +729,10 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         var plugin = new StableDiffusionCppPlugin((_, _) => new FakeContext((_, _, _) => throw failures.Dequeue()));
         var model = Model(null, "model");
         await plugin.LoadAsync(model, CancellationToken.None);
-        Job Job() => new("job-1", StableDiffusionCppPlugin.Generate, new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, [], model, 1, null);
+        Job Job() => OneTodo.Job("job-1", StableDiffusionCppPlugin.Generate, new JsonObject { ["prompt"] = "a cat", ["width"] = 64, ["height"] = 64 }, [], model, 1, null);
 
-        var memory = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(), NewContext()));
-        var setting = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(), NewContext()));
+        var memory = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(), NewContext()).OnlyAsync());
+        var setting = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(), NewContext()).OnlyAsync());
 
         Assert.True(memory.Retryable);
         Assert.False(setting.Retryable);

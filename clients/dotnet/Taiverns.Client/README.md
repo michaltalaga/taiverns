@@ -22,9 +22,18 @@ await foreach (var progress in job.ProgressAsync()) Console.WriteLine($"{progres
 
 var result = await job.ResultAsync();                         // throws JobFailedException if the job failed or was cancelled
 foreach (var sha256 in result.Files) await taiverns.DownloadAsync(sha256, new FileInfo($"{sha256}.png"));
+
+// A job of several todos, which one peon runs together; each todo's loot, or why it failed, comes back on its own.
+var prompts = new[] { "a red door", "a blue door", "a green door" };
+var batch = await taiverns.PostTodosAsync("image.generate", prompts.Select(prompt => new NewTodo(new { prompt })), new JobOptions(Model: "my-image-model"));
+foreach (var todo in await batch.ResultsAsync())
+    if (todo.Error is { } error) Console.WriteLine($"not made: {error.Message}");
+    else await taiverns.DownloadAsync(todo.Files[0], new FileInfo($"{todo.Seed}.png"));
 ```
 
-A quest's files go directly between the client and the peon that takes it, peer to peer: the client follows each quest it posts until it ends, hands over the input files, and takes the loot into its `LootFolder`, from which `DownloadAsync` gives it. So keep the client, and the input files, until your quests end; disposing it stops that. When no direct path can be made, the files go through the tAIvern's store, if its owner connected one. Direct transfer needs .NET 10 or newer: on .NET Standard 2.0, the client uploads a quest's files to the store instead, so the tAIvern needs one. A tAIvern with a store also takes files beforehand (`UploadAsync`, then `PostUploadedAsync`), for a project that can't stay up, and keeps model files added from local disk (`AddLocalModelAsync`).
+A job holds at most `JobLimits.MaxTodos` todos (256) and `JobLimits.MaxJobFiles` input files (1,024), and each todo's input at most `JobLimits.MaxJsonBytes` (4 MiB) of JSON: post more work as more jobs. `ResultAsync` reads a job of one todo, and `ResultsAsync` any job, each todo's output, files, seed and parameters, or its error.
+
+A quest's files go directly between the client and the peon that takes it, peer to peer, and so does its JSON: each todo's input and output travel as files, and the server keeps only their hashes. The client follows each quest it posts until it ends, hands over the input files, and takes the loot into its `LootFolder`, from which `DownloadAsync` gives it. So keep the client, and the input files, until your quests end; disposing it stops that. When no direct path can be made, the files go through the tAIvern's store, if its owner connected one. Direct transfer needs .NET 10 or newer: on .NET Standard 2.0, the client uploads a quest's files and its todos' inputs to the store instead, so the tAIvern needs one. A tAIvern with a store also takes files beforehand (`UploadAsync`, then `PostUploadedAsync`), for a project that can't stay up, and keeps model files added from local disk (`AddLocalModelAsync`).
 
 A connection string that isn't one throws a `FormatException` that says what is wrong, without repeating it. The server, the tAIvern's id and the key can also be given apart: `new TaivernsClient(new Uri("https://my-taiverns.example"), "<tAIvern id>", "<key>")`. That constructor and the one given a connection string take an `HttpClient` to call the server with, last.
 

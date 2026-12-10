@@ -11,7 +11,7 @@ describe("direct transfer", () => {
     it("passes signals between the worker holding a job and the client serving it", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         const client = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
         await client.expect("state");
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
@@ -54,7 +54,7 @@ describe("direct transfer", () => {
     it("tells the worker when the last client serving its job goes", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         const first = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
         const second = await JobWatcher.open(user.pool.id, user.client.secret, job.id, true);
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
@@ -82,7 +82,7 @@ describe("direct transfer", () => {
     it("keeps a job whose input files only its client has until the client serves it", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [photo] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         expect(await worker.ready()).toBeNull();
         expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting?.reason).toBe("clientAway");
@@ -98,7 +98,7 @@ describe("direct transfer", () => {
         await useManualClock(user.pool.id);
         await connectStore(user);
         const held = await uploadTo(user, new TextEncoder().encode("an input image in the store"));
-        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", files: [held] });
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [held] }] });
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         expect((await worker.ready())?.id).toBe(job.id);
         worker.close();
@@ -111,15 +111,15 @@ describe("direct transfer", () => {
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         const offer = (await worker.ready())!;
         const loot = await sha256Of("an output image, handed to the client");
-        const report = (transfer: RunRecord["transfer"]) => callJson<ErrorResponse | Job>("POST", `/pools/${user.pool.id}/jobs/${job.id}/done`, user.worker.secret, { attempt: offer.attempt, result: { output: null, files: [loot] }, record: { ...record, transfer } });
+        const report = (transfer: RunRecord["transfer"]) => callJson<ErrorResponse | Job>("POST", `/pools/${user.pool.id}/jobs/${job.id}/done`, user.worker.secret, { attempt: offer.attempt, result: { todos: [{ output: null, files: [loot], error: null }] }, record: { ...record, transfer } });
 
         for (const transfer of [null, { inputs: null, outputs: "store" as const }]) {
             const refused = await report(transfer);
             expect([transfer, refused.status, (refused.body as ErrorResponse).error.code]).toEqual([transfer, 400, "missingFiles"]);
         }
         const direct = { inputs: null, outputs: "local" as const };
-        const accepted = await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${job.id}/done`, user.worker.secret, { attempt: offer.attempt, result: { output: null, files: [loot] }, record: { ...record, transfer: direct } });
-        expect([accepted.state, accepted.result?.files, accepted.attempts[0]?.record?.transfer]).toEqual(["succeeded", [loot], direct]);
+        const accepted = await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${job.id}/done`, user.worker.secret, { attempt: offer.attempt, result: { todos: [{ output: null, files: [loot], error: null }] }, record: { ...record, transfer: direct } });
+        expect([accepted.state, accepted.result?.todos[0]?.files, accepted.attempts[0]?.record?.transfer]).toEqual(["succeeded", [loot], direct]);
         worker.close();
     });
 });

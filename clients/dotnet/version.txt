@@ -1,4 +1,4 @@
 # The first two numbers of the version of the NuGet packages and the worker. Each change to them that reaches the branch live is released
 # as the next patch of them (.github/workflows/release.yml): 0.1.1, 0.1.2, … A change that breaks their users raises them, in the same
 # commit: 0.1 to 0.2 before 1.0, and 1.4 to 2.0 after.
-0.3
+0.4

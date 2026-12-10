@@ -24,6 +24,7 @@ export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: s
                 <div class="row-meta">
                     <span>from {names.key(job.keyId)}</span>
                     {job.worker !== null && <span>· peon {names.key(job.worker)}</span>}
+                    {job.todoCount > 1 && <span>· {job.todoCount} todos</span>}
                     {job.attemptCount > 1 && <span>· try {job.attemptCount} of {job.maxAttempts}</span>}
                 </div>
                 {job.waiting !== null && <div class={`row-note ${job.waiting.reason === "busy" ? "" : "row-note-warning"}`}>{waitingReason(job.waiting.reason, job.kind, job.requirements, modelLabel(job))}</div>}
@@ -57,7 +58,8 @@ export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: s
 export function progressText(job: Pick<JobSummary, "state"> & { progress: Progress | null }): string {
     const progress = job.progress;
     const steps = progress?.step != null && progress.steps != null ? `${progress.step} of ${progress.steps}` : null;
-    const parts = [progress?.stage, steps, progress?.message].filter((part): part is string => part != null && part !== "");
+    const todo = progress?.todo != null && progress.todos != null && progress.todos > 1 ? `todo ${progress.todo} of ${progress.todos}` : null;
+    const parts = [todo, progress?.stage, steps, progress?.message].filter((part): part is string => part != null && part !== "");
     if (parts.length > 0) return parts.join(" · ");
     return job.state === "leased" ? "getting ready" : "working";
 }

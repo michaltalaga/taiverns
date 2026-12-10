@@ -155,8 +155,17 @@ public sealed class User(Server server, string accountId, string accountKey)
     public string AccountId { get; } = accountId;
     public string AccountKey { get; } = accountKey;
 
-    /// <summary>Opens a private pool, owned by this user.</summary>
-    public async Task<string> OpenPoolAsync(string name) => (await server.CallAsync<JsonElement>(HttpMethod.Post, "/pools", AccountKey, new { name })).GetProperty("id").GetString()!;
+    /// <summary>
+    /// Opens a private pool, owned by this user. <paramref name="store"/>: whether to connect the server's bucket as its store;
+    /// by default, only for the .NET Standard client, which hands a job's input over through the store alone, a todo's input
+    /// document among it (CONTEXT.md, decision 55).
+    /// </summary>
+    public async Task<string> OpenPoolAsync(string name, bool? store = null)
+    {
+        var pool = (await server.CallAsync<JsonElement>(HttpMethod.Post, "/pools", AccountKey, new { name })).GetProperty("id").GetString()!;
+        if (store ?? !Server.ClientConnectsDirectly) await ConnectStoreAsync(pool);
+        return pool;
+    }
 
     public Task AddMemberAsync(string pool, User member) => server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/members", AccountKey, new { accountId = member.AccountId });
 

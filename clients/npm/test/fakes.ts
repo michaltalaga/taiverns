@@ -50,8 +50,7 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
         accountId: "account-1",
         keyId: "key-1",
         kind: "test.echo",
-        input: null,
-        files: [],
+        todos: [{ input: null, files: [] }],
         model: null,
         modelVersion: null,
         requirements: {},
@@ -78,7 +77,7 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
 /** A job as a list of jobs gives it, in a given state. */
 export function summaryIn(state: Job["state"], changes: Partial<JobSummary> = {}): JobSummary {
     const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, worker, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt } = jobIn(state);
-    return { id, accountId, keyId, kind, model, modelVersion, requirements, priority, state, worker, attemptCount: 0, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt, ...changes };
+    return { id, accountId, keyId, kind, model, modelVersion, requirements, priority, todoCount: 1, state, worker, attemptCount: 0, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt, ...changes };
 }
 
 /**

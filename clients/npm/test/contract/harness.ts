@@ -1,19 +1,21 @@
 // What the contract tests do around the client: an admin makes users, a user opens pools and makes keys, and a peon
 // takes jobs. The peon is a small one in TypeScript, speaking the worker's protocol over its WebSocket, with a test
-// plugin like the .NET one (workers/dotnet/tests/Taiverns.TestPlugin): a `test.echo` job's output is its input, with the sha256
-// of each input file, and each input file comes back as an output file. The input may ask for `steps` (default 3), each
-// reported as progress `stepMs` apart, and `fail` ({ message, code, retryable }) to fail after the steps. Like the .NET
-// peon, it gets a job's files from the pool's store or directly from its client, and hands the loot back the same way
-// (DESIGN.md, "Files").
+// plugin like the .NET one (workers/dotnet/tests/Taiverns.TestPlugin): it runs each of a `test.echo` job's todos, whose
+// output is its input, with the sha256 of each of its input files, and each of whose input files comes back as an output
+// file. A todo's input may ask for `steps` (default 3), each reported as progress `stepMs` apart, and `fail` ({ message,
+// code, retryable }) to fail after the steps: the todo alone, or the whole attempt when retryable, as the .NET peon does.
+// Like the .NET peon, it gets a job's files, and its todos' input documents, from the pool's store or directly from its
+// client, and hands the loot, with each todo's output document, back the same way (DESIGN.md, "Files").
 
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectionString, type HeartbeatMessage, type Job, type JobOffer, type Json, type RegisterMessage, type RunRecord, type ServerMessage, type Sha256, type TransferPath, type WorkerMessage } from "@taiverns/shared";
+import { connectionString, type HeartbeatMessage, type Job, type JobOffer, type Json, type OutputDocument, type RegisterMessage, type RunRecord, type ServerMessage, type Sha256, type TodoResult, type TransferPath, type WorkerMessage, workerProtocol } from "@taiverns/shared";
 import { inject } from "vitest";
 import { TaivernsError } from "../../src/api";
 import { TaivernsClient } from "../../src/client";
+import { sha256Of } from "../../src/files";
 import { type DirectConnection, type DirectDescription, DirectPathError, DirectRefusedError, defaultDirectOptions, offer } from "../../src/transfer";
 
 export const testKind = "test.echo";
@@ -132,7 +134,7 @@ export class Peon {
             peon.socket.addEventListener("open", resolve, { once: true });
             peon.socket.addEventListener("error", () => reject(new Error("The peon couldn't connect.")), { once: true });
         });
-        peon.send({ type: "register", workerVersion: "0.0.0", plugins: [testPlugin], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 8 }, loadedFiles: [], filesOnDisk: [], cache: null } satisfies RegisterMessage);
+        peon.send({ type: "register", protocol: workerProtocol, workerVersion: "0.0.0", plugins: [testPlugin], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 8 }, loadedFiles: [], filesOnDisk: [], cache: null } satisfies RegisterMessage);
         peon.idle = setInterval(() => peon.heartbeat(), 1000);
         return peon;
     }
@@ -171,25 +173,39 @@ export class Peon {
 
     private async run(job: JobOffer): Promise<void> {
         this.started.push(job.id);
-        const input = (job.input ?? {}) as { steps?: number; stepMs?: number; seed?: number; fail?: { message: string; code?: string; retryable?: boolean } };
-        const steps = input.steps ?? 3;
-        const record: RunRecord = { plugin: testPlugin.name, pluginVersion: testPlugin.version, workerVersion: "0.0.0", model: job.model === null ? null : { id: `${job.model.name}@${job.model.version}`, files: job.model.files.map((file) => file.sha256) }, seed: input.seed ?? null, parameters: { steps }, timings: {}, transfer: null };
+        const record: RunRecord = { plugin: testPlugin.name, pluginVersion: testPlugin.version, workerVersion: "0.0.0", model: job.model === null ? null : { id: `${job.model.name}@${job.model.version}`, files: job.model.files.map((file) => file.sha256) }, timings: {}, transfer: null };
         const work = await mkdtemp(join(tmpdir(), "taiverns-npm-peon-"));
         let inputs: TransferPath | null = null;
         try {
             inputs = await this.fetchInputs(job, work);
-            for (let step = 1; step <= steps; step++) {
-                await new Promise((resolve) => setTimeout(resolve, input.stepMs ?? 0));
-                if (this.cancelled.has(`${job.id}#${job.attempt}`)) return;
-                this.current = { id: job.id, attempt: job.attempt, progress: { stage: "echo", step, steps, message: `step ${step} of ${steps}`, preview: null } };
-                this.heartbeat();
+            const results: TodoResult[] = [];
+            const loot = new Set<Sha256>();
+            for (const [index, todo] of job.todos.entries()) {
+                const input = (todo.input === null ? null : JSON.parse(await readFile(join(work, todo.input.sha256), "utf8"))) as { steps?: number; stepMs?: number; seed?: number; fail?: { message: string; code?: string; retryable?: boolean } } | null;
+                const steps = input?.steps ?? 3;
+                for (let step = 1; step <= steps; step++) {
+                    await new Promise((resolve) => setTimeout(resolve, input?.stepMs ?? 0));
+                    if (this.cancelled.has(`${job.id}#${job.attempt}`)) return;
+                    this.current = { id: job.id, attempt: job.attempt, progress: { stage: "echo", step, steps, message: `step ${step} of ${steps}`, preview: null, todo: index + 1, todos: job.todos.length } };
+                    this.heartbeat();
+                }
+                const fail = input?.fail;
+                if (fail !== undefined && fail.retryable === true) throw new Failure(fail.code ?? "failed", fail.message, true);
+                if (fail !== undefined) {
+                    results.push({ output: null, files: [], error: { code: fail.code ?? "failed", message: fail.message, retryable: false } });
+                    continue;
+                }
+                // Each input file comes back as loot, as it is, with the todo's output document.
+                const document: OutputDocument = { output: { input: input as Json, files: todo.files, model: record.model?.id ?? null }, seed: input?.seed ?? null, parameters: { steps } };
+                const bytes = new TextEncoder().encode(JSON.stringify(document));
+                const sha256 = await sha256Of(bytes);
+                await writeFile(join(work, sha256), bytes);
+                for (const file of [sha256, ...todo.files]) loot.add(file);
+                results.push({ output: { sha256, size: bytes.length }, files: todo.files, error: null });
             }
-            if (input.fail !== undefined) throw new Failure(input.fail.code ?? "failed", input.fail.message, input.fail.retryable ?? false);
-            // Each input file comes back as loot, as it is.
-            const outputs = await this.handOver(job, work, job.files);
+            const outputs = await this.handOver(job, work, [...loot]);
             record.transfer = inputs === null && outputs === null ? null : { inputs, outputs };
-            const output = { input: job.input, files: job.files, model: record.model?.id ?? null } satisfies Json;
-            await call("POST", `/pools/${this.pool}/jobs/${job.id}/done`, this.key, { attempt: job.attempt, result: { output, files: job.files }, record });
+            await call("POST", `/pools/${this.pool}/jobs/${job.id}/done`, this.key, { attempt: job.attempt, result: { todos: results }, record });
         } catch (error) {
             const failure = error instanceof Failure ? error : new Failure("peon", error instanceof Error ? error.message : String(error), false);
             if (inputs !== null) record.transfer = { inputs, outputs: null };
@@ -199,12 +215,13 @@ export class Peon {
         }
     }
 
-    /** Brings the job's input files into `work`: from the store, else directly from the client, else through the store once the client put them there. */
+    /** Brings the job's input files and documents into `work`: from the store, else directly from the client, else through the store once the client put them there. */
     private async fetchInputs(job: JobOffer, work: string): Promise<TransferPath | null> {
-        if (job.files.length === 0) return null;
+        const wanted = [...new Set(job.todos.flatMap((todo) => (todo.input === null ? todo.files : [todo.input.sha256, ...todo.files])))];
+        if (wanted.length === 0) return null;
         const files = await this.files;
         let missing: Sha256[] = [];
-        for (const sha256 of job.files) await files.download(sha256, join(work, sha256)).catch(() => missing.push(sha256));
+        for (const sha256 of wanted) await files.download(sha256, join(work, sha256)).catch(() => missing.push(sha256));
         if (missing.length === 0) return "store";
         try {
             const connection = await this.connect(job);

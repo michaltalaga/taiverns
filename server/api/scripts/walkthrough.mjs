@@ -1,6 +1,7 @@
 // A walk through one job, against a running server: a user opens a pool, posts a job to it, connects a fake peon
 // over the WebSocket, gets offered the job, sends a heartbeat, reports it done, and reads the result. It also connects
-// a bucket as the pool's store, uploads an input and an output file by hash to it, and follows the job as its quest giver.
+// a bucket as the pool's store, uploads the input and output, files and JSON documents, by hash to it, and follows the job
+// as its quest giver.
 //
 //   npx wrangler dev                          (in server/api/)
 //   npm run walkthrough -w @taiverns/server   (from the repository's root)
@@ -53,6 +54,12 @@ async function uploadFile(pool, key, bytes) {
     }
     console.log(`${sha256}: ${asked.exists ? "already there" : "uploaded"}`);
     return sha256;
+}
+
+/** Uploads a JSON document, a todo's input or output, and returns it as the board names it: by sha256 and size. */
+async function uploadDocument(pool, key, value) {
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    return { sha256: await uploadFile(pool, key, bytes), size: bytes.length };
 }
 
 /** Starts the bucket in memory, and gives its credentials, as `PUT /pools/{pool}/store` takes them, once it listens. */
@@ -114,16 +121,17 @@ const bucket = await startBucket();
 const store = await call("PUT", `${pool}/store`, own.secret, bucket.credentials);
 console.log(`bucket ${store.bucket} at ${store.endpoint}`);
 
-step("The quest giver uploads an input file by hash");
+step("The quest giver uploads an input file, and its todo's input as a JSON document, by hash");
 const input = await uploadFile(pool, client.secret, new TextEncoder().encode("an input picture, in bytes"));
+const inputDocument = await uploadDocument(pool, client.secret, { text: "turn it into a watercolour" });
 
 step("The quest giver adds a model to the pool, by its files' hashes, and the name points at its first version");
 const weights = createHash("sha256").update("the weights of a model on a hub").digest("hex");
 const model = await call("POST", `${pool}/models/my-image-model/versions`, client.secret, { plugin: "test", kinds: ["test.echo"], files: [{ role: "weights", sha256: weights, size: 31, url: "https://models.example/my-image-model/weights.bin" }] });
 console.log(`model ${model.name}, version ${model.version}`);
 
-step("The quest giver posts a job");
-const posted = await call("POST", `${pool}/jobs`, client.secret, { kind: "test.echo", input: { text: "turn it into a watercolour" }, files: [input], model: "my-image-model", priority: { class: "interactive", value: 0 } });
+step("The quest giver posts a job of one todo, whose input and files the board knows by hash");
+const posted = await call("POST", `${pool}/jobs`, client.secret, { kind: "test.echo", todos: [{ input: inputDocument, files: [input] }], model: "my-image-model", priority: { class: "interactive", value: 0 } });
 console.log(`job ${posted.id}: ${posted.state}`);
 
 step("The quest giver follows the job");
@@ -134,7 +142,7 @@ await expectMessage(events, "state");
 step("A fake peon connects over the WebSocket and registers");
 const peon = openSocket(`${pool}/workers/connect`, worker.secret);
 await peon.opened;
-peon.send({ type: "register", workerVersion: "0.0.0", plugins: [{ name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [{ name: "a GPU", backends: ["cuda"], vramTotalGb: 8, vramFreeGb: 7 }], ramTotalGb: 32, ramFreeGb: 24 }, loadedFiles: [], filesOnDisk: [weights], cache: { usedBytes: 31, budgetBytes: 1_000_000 } });
+peon.send({ type: "register", protocol: 2, workerVersion: "0.0.0", plugins: [{ name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [{ name: "a GPU", backends: ["cuda"], vramTotalGb: 8, vramFreeGb: 7 }], ramTotalGb: 32, ramFreeGb: 24 }, loadedFiles: [], filesOnDisk: [weights], cache: { usedBytes: 31, budgetBytes: 1_000_000 } });
 await expectMessage(peon, "registered");
 
 step("The peon says it is ready, and is offered the job with a lease");
@@ -143,14 +151,16 @@ const { job: offer } = await expectMessage(peon, "offer");
 await expectMessage(events, "state");
 
 step("The peon sends a heartbeat with progress");
-peon.send({ type: "heartbeat", job: { id: offer.id, attempt: offer.attempt, progress: { stage: "run", step: 1, steps: 2, message: "halfway", preview: null } }, loadedFiles: [weights], freeMemory: { ramGb: 20, vramGb: [1.5] } });
+peon.send({ type: "heartbeat", job: { id: offer.id, attempt: offer.attempt, progress: { stage: "run", step: 1, steps: 2, message: "halfway", preview: null, todo: 1, todos: 1 } }, loadedFiles: [weights], freeMemory: { ramGb: 20, vramGb: [1.5] } });
 await expectMessage(peon, "heartbeatAck");
 await expectMessage(events, "state");
 await expectMessage(events, "progress");
 
-step("The peon uploads its output and reports the job done");
+step("The peon reads its todo's input from the store, uploads its output, and reports the job done");
+const todoInput = await (await fetch(`${server}${pool}/files/${offer.todos[0].input.sha256}`, { headers: { Authorization: `Bearer ${worker.secret}` } })).json();
 const output = await uploadFile(pool, worker.secret, new TextEncoder().encode("the output picture, in bytes"));
-const report = { attempt: offer.attempt, result: { output: { text: offer.input.text, done: true }, files: [output] }, record: { plugin: "test", pluginVersion: "1.0.0", workerVersion: "0.0.0", model: { id: `${offer.model.name}@${offer.model.version}`, files: offer.model.files.map((file) => file.sha256) }, seed: 42, parameters: { steps: 2 }, timings: { run: 1200 } } };
+const outputDocument = await uploadDocument(pool, worker.secret, { output: { text: todoInput.text, done: true }, seed: 42, parameters: { steps: 2 } });
+const report = { attempt: offer.attempt, result: { todos: [{ output: outputDocument, files: [output], error: null }] }, record: { plugin: "test", pluginVersion: "1.0.0", workerVersion: "0.0.0", model: { id: `${offer.model.name}@${offer.model.version}`, files: offer.model.files.map((file) => file.sha256) }, timings: { run: 1200 } } };
 await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 await call("POST", `${pool}/jobs/${offer.id}/done`, worker.secret, report);
 console.log("done, reported twice: both accepted");
@@ -158,11 +168,13 @@ await expectMessage(events, "end");
 // Having read the end, the quest giver closes its connection.
 events.socket.close(1000, "The quest giver read the end.");
 
-step("The quest giver reads the result, and downloads the output file");
+step("The quest giver reads the result, and downloads its todo's output and output file");
 const result = await call("GET", `${pool}/jobs/${posted.id}`, client.secret);
 console.log(JSON.stringify({ state: result.state, result: result.result, attempts: result.attempts }, null, 2));
-const downloaded = await fetch(`${server}${pool}/files/${result.result.files[0]}`, { headers: { Authorization: `Bearer ${client.secret}` } });
-console.log(`output file: ${JSON.stringify(await downloaded.text())}`);
+const [todo] = result.result.todos;
+const read = async (sha256) => (await fetch(`${server}${pool}/files/${sha256}`, { headers: { Authorization: `Bearer ${client.secret}` } })).text();
+console.log(`output: ${await read(todo.output.sha256)}`);
+console.log(`output file: ${JSON.stringify(await read(todo.files[0]))}`);
 
 step("Another user's key can't see the pool's job");
 const stranger = await call("POST", "/accounts", adminKey, { name: "walk-through stranger", email: `stranger-${crypto.randomUUID().slice(0, 8)}@example.test` });

@@ -1,11 +1,14 @@
 // A tAIvern's files, by hash: shown as a picture when they are one, and offered for download. The server reads files
 // only with a key, so the dashboard fetches the bytes and hands the browser a local link to them. A file that went
-// directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown.
+// directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown. A todo's input and
+// output are JSON documents that travel as files (CONTEXT.md, decision 55): shown as JSON when the store holds them.
 
+import type { JsonFile } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api";
 import { bytes, shortId } from "../format";
 import { pictureType } from "../pictures";
+import { JsonView } from "./ui";
 
 interface Loaded {
     url: string;
@@ -64,6 +67,40 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
                 {error !== null && <span class="error-text">{error}</span>}
             </figcaption>
         </figure>
+    );
+}
+
+/** A JSON document by hash: read from the tAIvern's store and shown, when the store holds it. */
+export function DocumentView({ poolId, document, label }: { poolId: string; document: JsonFile; label: string }) {
+    const [value, setValue] = useState<{ json: unknown } | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [elsewhere, setElsewhere] = useState(false);
+
+    useEffect(() => {
+        let gone = false;
+        (async () => {
+            try {
+                const json: unknown = JSON.parse(await (await api.file(poolId, document.sha256)).text());
+                if (!gone) setValue({ json });
+            } catch (failure) {
+                if (gone) return;
+                if (failure instanceof ApiError && failure.status === 404) setElsewhere(true);
+                else setError(failure instanceof Error ? failure.message : String(failure));
+            }
+        })();
+        return () => {
+            gone = true;
+        };
+    }, [poolId, document.sha256]);
+
+    if (value !== null) return <JsonView value={value.json} label={label} />;
+    return (
+        <p class="small">
+            <code title={document.sha256}>{shortId(document.sha256)}</code> <span class="muted">{bytes(document.size)} of JSON</span>{" "}
+            {value === null && error === null && !elsewhere && <span class="muted">loading…</span>}
+            {elsewhere && <span class="muted">not in this tAIvern's store: it went directly between quest giver and peon</span>}
+            {error !== null && <span class="error-text">{error}</span>}
+        </p>
     );
 }
 

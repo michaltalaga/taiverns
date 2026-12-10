@@ -11,9 +11,9 @@ namespace Taiverns.Worker.Plugins.TrellisCpp;
 /// Unlike stable-diffusion-cpp, it runs beside the peon, not in its process: trellis.cpp has no library to call, but a server
 /// of its own, trellis-server, which the plugin starts on this machine's loopback, tied to the peon (CONTEXT.md, decision 53).
 /// <list type="bullet">
-/// <item><c>mesh.generate</c> takes one picture, the subject cut out with transparency, and hands back a GLB: the mesh with
-/// its UVs and PBR textures in WebP. Its input is <see cref="MeshRequest"/>; its output, the mesh's triangles and vertices
-/// and the time each stage took.</item>
+/// <item><c>mesh.generate</c> takes one picture for each of a job's todos, the subject cut out with transparency, and hands
+/// back a GLB for each, one after another: the mesh with its UVs and PBR textures in WebP. A todo's input is
+/// <see cref="MeshRequest"/>; its output, the mesh's triangles and vertices and the time each stage took.</item>
 /// <item>Loading a model makes the folder the server reads it from (<see cref="ModelFolder"/>). The server starts with the
 /// model's first job, and stays up for the next ones while the model is loaded; it reads the weights at every mesh, so
 /// it holds no GPU memory in between. Unloading the model ends it.</item>
@@ -148,11 +148,17 @@ public sealed class TrellisCppPlugin : IEnginePlugin
         return Task.CompletedTask;
     }
 
-    public async Task<JobResult> RunAsync(Job job, IJobContext context)
+    public Task<JobResult> RunAsync(Job job, IJobContext context)
     {
         if (loaded is not { } model || job.Model is null) throw new PluginException($"{job.Kind} needs a model, loaded first.", "noModel");
-        var request = MeshRequest.Parse(job.Input, job.Model.Defaults, model.Roles);
-        var picture = MeshRequest.Picture(job);
+        return job.RunEachAsync(context, (todo, own) => RunAsync(model, job, todo, own));
+    }
+
+    /// <summary>Makes a todo's mesh.</summary>
+    private async Task<TodoResult> RunAsync(Loaded model, Job job, Todo todo, IJobContext context)
+    {
+        var request = MeshRequest.Parse(todo.Input, job.Model!.Defaults, model.Roles);
+        var picture = MeshRequest.Picture(job.Kind, todo);
         var seed = request.Seed ?? Random.Shared.NextInt64(1, int.MaxValue);
         var cancellation = context.Cancellation;
         cancellation.ThrowIfCancellationRequested();
@@ -201,7 +207,7 @@ public sealed class TrellisCppPlugin : IEnginePlugin
             ["vertices"] = counts.Vertices,
             ["stages"] = new JsonArray([.. stages.Timed.Select(timed => (JsonNode)new JsonObject { ["stage"] = timed.Stage, ["seconds"] = Math.Round(timed.Seconds, 2) })]),
         };
-        return new JobResult(output, [file], seed, request.Parameters(seed));
+        return new TodoResult(output, [file], seed, request.Parameters(seed));
     }
 
     public void Unload()

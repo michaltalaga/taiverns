@@ -15,6 +15,12 @@ public sealed class TaivernsException(HttpStatusCode status, string code, string
     public string Code { get; } = code;
 }
 
+/// <summary>A file's bytes to send, on disk or in memory: its size, and how to read them, again for each try.</summary>
+internal sealed record FileSource(long Size, Func<Stream> Open)
+{
+    public static FileSource Of(byte[] bytes) => new(bytes.Length, () => new MemoryStream(bytes, writable: false));
+}
+
 /// <summary>The JSON options of the wire: camelCase names and enums, and nulls written out as the server's types have them.</summary>
 public static class Wire
 {
@@ -56,10 +62,12 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
     /// Uploads a file to the pool by its sha256, unless the pool already holds it, and returns the sha256. A big file goes
     /// in parts, each tried again a few times if it breaks off; the links may go to R2 or to the server, the same either way.
     /// </summary>
-    public async Task<string> UploadAsync(FileInfo file, CancellationToken cancellation, string? sha256 = null)
+    public async Task<string> UploadAsync(FileInfo file, CancellationToken cancellation, string? sha256 = null) => await UploadAsync(new FileSource(file.Length, file.OpenRead), sha256 ?? await Sha256Async(file, cancellation), cancellation);
+
+    /// <summary>Uploads bytes, on disk or in memory, by their sha256, as <see cref="UploadAsync(FileInfo, CancellationToken, string?)"/> does a file.</summary>
+    public async Task<string> UploadAsync(FileSource file, string sha256, CancellationToken cancellation)
     {
-        sha256 ??= await Sha256Async(file, cancellation);
-        var asked = await SendAsync<UploadResponse>(HttpMethod.Post, PoolPath("/files"), new UploadRequest(sha256, file.Length), cancellation);
+        var asked = await SendAsync<UploadResponse>(HttpMethod.Post, PoolPath("/files"), new UploadRequest(sha256, file.Size), cancellation);
         if (asked.Upload is not { } plan) return sha256;
         var completed = new List<CompletedPart>();
         for (var index = 0; index < plan.Parts.Count; index++)
@@ -85,9 +93,9 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
     }
 
     /// <summary>Sends one part's bytes, and returns the ETag its response carried.</summary>
-    private async Task<string> SendPartAsync(FileInfo file, UploadPart part, CancellationToken cancellation)
+    private async Task<string> SendPartAsync(FileSource file, UploadPart part, CancellationToken cancellation)
     {
-        using var stream = file.OpenRead();
+        using var stream = file.Open();
         stream.Seek(part.Offset, SeekOrigin.Begin);
         using var request = new HttpRequestMessage(new HttpMethod(part.Method), part.Url) { Content = new StreamContent(new Slice(stream, part.Length)) };
         foreach (var header in part.Headers) if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value)) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
@@ -121,6 +129,16 @@ internal sealed class Api(Uri server, string pool, string key, HttpClient http)
             socket.Dispose();
             throw;
         }
+    }
+
+    public static string Sha256Of(byte[] bytes)
+    {
+#if NET
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+#else
+        using var hash = SHA256.Create();
+        return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+#endif
     }
 
     public static async Task<string> Sha256Async(FileInfo file, CancellationToken cancellation)

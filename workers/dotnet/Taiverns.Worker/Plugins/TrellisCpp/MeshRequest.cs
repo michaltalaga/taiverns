@@ -4,7 +4,7 @@ using StbImageSharp;
 namespace Taiverns.Worker.Plugins.TrellisCpp;
 
 /// <summary>
-/// One mesh asked for: a job's input over its model version's defaults, the input's settings winning (DESIGN.md, "The first
+/// One mesh asked for: a todo's input over its model version's defaults, the input's settings winning (DESIGN.md, "The first
 /// plugins"). The seed is the input's alone, and random when it gives none. The resolution is what the geometry is made at:
 /// 512 in one pass, or 1024 or 1536, made from 512 in a second pass. <c>removeBackground</c> has the server cut the subject
 /// out with BiRefNet; without it, a picture's own transparency is kept, and one without any is cut out by the server as it
@@ -17,9 +17,9 @@ internal sealed record MeshRequest(long? Seed, int Resolution, bool RemoveBackgr
     /// <summary>The resolutions trellis.cpp makes geometry at; above the first, the model needs its 1024 shape flow.</summary>
     public static IReadOnlyList<int> Resolutions { get; } = [512, 1024, 1536];
 
-    public const string InputWhat = "the job's input", DefaultsWhat = "the model's defaults";
+    public const string InputWhat = "the todo's input", DefaultsWhat = "the model's defaults";
 
-    /// <summary>The keys of a job's input.</summary>
+    /// <summary>The keys of a todo's input.</summary>
     public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "seed", "resolution", "removeBackground" };
 
     /// <summary>The keys of a model version's defaults: an input's, but the seed.</summary>
@@ -42,18 +42,18 @@ internal sealed record MeshRequest(long? Seed, int Resolution, bool RemoveBackgr
     }
 
     /// <summary>
-    /// The job's picture, as its bytes: the job's one file, which must be a picture the server reads (PNG, JPEG, BMP, GIF,
+    /// The todo's picture, as its bytes: the todo's one file, which must be a picture the server reads (PNG, JPEG, BMP, GIF,
     /// TGA, PSD or HDR, by stb_image, as StbImageSharp reads them). The server is sent it as it is, its transparency with it.
     /// </summary>
-    public static byte[] Picture(Job job)
+    public static byte[] Picture(string kind, Todo todo)
     {
-        if (job.Files is not [var file]) throw Fields.Invalid($"{job.Kind} takes one picture, as the job's only file; it has {job.Files.Count}.");
+        if (todo.Files is not [var file]) throw Fields.Invalid($"{kind} takes one picture, as the todo's only file; it has {todo.Files.Count}.");
         var bytes = File.ReadAllBytes(file.FullName);
         using var stream = new MemoryStream(bytes, writable: false);
-        if (ImageInfo.FromStream(stream) is not { Width: > 0, Height: > 0 }) throw Fields.Invalid("The job's file isn't a picture the server reads: PNG, JPEG, BMP, GIF, TGA, PSD or HDR.");
+        if (ImageInfo.FromStream(stream) is not { Width: > 0, Height: > 0 }) throw Fields.Invalid("The todo's file isn't a picture the server reads: PNG, JPEG, BMP, GIF, TGA, PSD or HDR.");
         return bytes;
     }
 
-    /// <summary>What the record keeps to make the mesh again.</summary>
+    /// <summary>What the todo's output document keeps to make the mesh again.</summary>
     public JsonObject Parameters(long seed) => new() { ["seed"] = seed, ["resolution"] = Resolution, ["removeBackground"] = RemoveBackground };
 }

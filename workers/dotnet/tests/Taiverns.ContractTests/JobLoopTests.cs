@@ -30,12 +30,11 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         return worker;
     }
 
-    /// <summary>A user's pool, and a client of it. <paramref name="store"/>: with the server's bucket connected as its store.</summary>
-    private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name, bool store = false)
+    /// <summary>A user's pool, and a client of it. <paramref name="store"/>: with the server's bucket connected as its store, by default where the client needs it (<see cref="User.OpenPoolAsync"/>).</summary>
+    private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name, bool? store = null)
     {
         var user = await server.NewUserAsync($"{name}'s owner");
-        var pool = await user.OpenPoolAsync(name);
-        if (store) await user.ConnectStoreAsync(pool);
+        var pool = await user.OpenPoolAsync(name, store);
         return (user, pool, await user.NewClientAsync(pool));
     }
 
@@ -94,10 +93,47 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal(bytes, await File.ReadAllBytesAsync(output.FullName, Cancellation));
         var attempt = Assert.Single(job.Job.Attempts);
         Assert.Equal(AttemptOutcome.Succeeded, attempt.Outcome);
-        Assert.Equal((PluginNames.Of(worker.Plugin), worker.Plugin.Version, seed, ModelId(model)), (attempt.Record!.Plugin, attempt.Record.PluginVersion, attempt.Record.Seed, attempt.Record.Model!.Id));
-        Assert.Equal(steps, attempt.Record.Parameters!["steps"]!.GetValue<int>());
+        Assert.Equal((PluginNames.Of(worker.Plugin), worker.Plugin.Version, ModelId(model)), (attempt.Record!.Plugin, attempt.Record.PluginVersion, attempt.Record.Model!.Id));
+        Assert.Equal((seed, steps), (result.Seed, result.Parameters!["steps"]!.GetValue<int>()));
         Assert.Equal(DirectOrStore, attempt.Record.Transfer);
         Assert.Equal([ModelId(model)], worker.Plugin.Loaded);
+    }
+
+    [Fact]
+    public async Task A_job_of_several_todos_goes_to_one_worker_which_hands_back_each_ones_loot_or_why_it_failed()
+    {
+        var (user, pool, client) = await NewPoolAsync("several todos");
+        var worker = await StartWorkerAsync(user, pool);
+        byte[][] bytes = ["a first picture"u8.ToArray(), "a third picture"u8.ToArray()];
+        var fail = new { message = "the prompt is empty", code = "emptyPrompt", retryable = false };
+
+        var job = await client.PostTodosAsync(TestPlugin.Kind, [new(new { text = "first", stepMs = 200 }, [await TempFileAsync(bytes[0])]), new(new { stepMs = 200, fail }), new(new { text = "third", stepMs = 200 }, [await TempFileAsync(bytes[1])])], cancellation: Cancellation);
+        var progress = new List<Progress>();
+        await foreach (var reported in job.ProgressAsync(Cancellation)) progress.Add(reported);
+        var results = await job.ResultsAsync(Cancellation);
+
+        Assert.Equal((JobState.Succeeded, 1), (job.Job.State, job.Job.Attempts.Count));
+        Assert.Equal([job.Id], worker.Plugin.Started);
+        Assert.Equal(["first", null, "third"], results.Select(todo => todo.Output?["input"]?["text"]?.GetValue<string>()));
+        Assert.Equal(fail.code, results[1].Error?.Code);
+        Assert.Equal(bytes, [await DownloadAsync(client, Assert.Single(results[0].Files)), await DownloadAsync(client, Assert.Single(results[2].Files))]);
+        Assert.Equal(progress.Select(reported => reported.Todo).Order(), progress.Select(reported => reported.Todo));
+        Assert.Contains(progress, reported => reported is { Todo: 3, Todos: 3 });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => job.ResultAsync(Cancellation));
+    }
+
+    [Fact]
+    public async Task A_job_whose_every_todo_failed_fails_with_the_first_ones_error_and_keeps_each_ones()
+    {
+        var (user, pool, client) = await NewPoolAsync("every todo failed");
+        await StartWorkerAsync(user, pool);
+        var fails = new[] { new { message = "the prompt is empty", code = "emptyPrompt", retryable = false }, new { message = "the size is wrong", code = "invalid", retryable = false } };
+
+        var job = await client.PostTodosAsync(TestPlugin.Kind, [.. fails.Select(fail => new NewTodo(new { steps = 1, fail }))], new JobOptions(MaxAttempts: 1), Cancellation);
+        var results = await job.ResultsAsync(Cancellation);
+
+        Assert.Equal((JobState.Failed, fails[0].code), (job.Job.State, job.Job.Error?.Code));
+        Assert.Equal(fails.Select(fail => fail.code), results.Select(todo => todo.Error?.Code));
     }
 
     [Fact]
@@ -122,7 +158,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     [Fact]
     public async Task A_jobs_files_go_directly_between_quest_giver_and_peon_with_no_store()
     {
-        var (user, pool, client) = await NewPoolAsync("no store");
+        var (user, pool, client) = await NewPoolAsync("no store", store: false);
         await StartWorkerAsync(user, pool);
         var bytes = "an input picture that stays on this machine, but for the peon"u8.ToArray();
         var picture = await TempFileAsync(bytes);

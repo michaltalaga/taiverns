@@ -304,13 +304,12 @@ export interface Requirements {
 export interface PostJobRequest {
     /** Such as "image.edit". A worker takes the job only if one of its plugins runs this kind. */
     kind: string;
-    /** The kind's own input. Default null. */
-    input?: Json;
     /**
-     * Input files, by sha256. A worker fetches each from the pool's store when the pool holds it, and otherwise directly
-     * from the client, which follows the job with `?serve=1` while it is open (DESIGN.md, "Files"). Default [].
+     * The job's work, todo by todo, all of its kind and run with its model version: from 1 to `maxTodos`, with at most
+     * `maxJobFiles` input files listed across them. A worker takes the whole job, runs every todo, and reports a result for
+     * each (CONTEXT.md, decision 55). Default one todo with no input and no files.
      */
-    files?: Sha256[];
+    todos?: Todo[];
     /**
      * A model of the pool, by name: the server resolves it to the version the name points at now, or to version N when
      * written "name@N", and records that version on the job. Default null: the job needs no model.
@@ -320,7 +319,11 @@ export interface PostJobRequest {
     requirements?: Requirements;
     /** Default { class: "batch", value: 0 }. */
     priority?: Priority;
-    /** How long one attempt may run, from its offer. A timed-out attempt is cancelled and counts like a lost one. Default null: no limit. */
+    /**
+     * How long one todo may run. An attempt may run this long for each of the job's todos, from its offer: a job of 10
+     * todos with a timeout of 60 seconds times out 600 seconds after its offer. A timed-out attempt is cancelled and
+     * counts like a lost one. Default null: no limit.
+     */
     timeoutSeconds?: number | null;
     /** How many attempts in all before the job fails. Default 3. */
     maxAttempts?: number;
@@ -343,6 +346,37 @@ export const clientAwayMinSeconds = 60;
 /** The most a job may give its client to come back: a week. */
 export const clientAwayMaxSeconds = 7 * 24 * 60 * 60;
 
+/** The most todos a job may have. A quest giver with more work posts several jobs. */
+export const maxTodos = 256;
+/** The most input files a job may list, across its todos: a file listed by two todos counts twice. Input documents don't count. */
+export const maxJobFiles = 1024;
+/** The most output files a job's result may list, across its todos. */
+export const maxResultFiles = 4096;
+/** The largest JSON document a todo may have as its input or output, in bytes. */
+export const maxJsonBytes = 4 * 1024 * 1024;
+
+/**
+ * A JSON document that travels as a file (CONTEXT.md, decision 55): a todo's input, or its output. It goes between the
+ * quest giver and the worker like any other file, directly or through the pool's store, and the server keeps only its
+ * sha256 and size. Its bytes are JSON, in UTF-8.
+ */
+export interface JsonFile {
+    sha256: Sha256;
+    /** Its size in bytes, at most `maxJsonBytes`. */
+    size: number;
+}
+
+/** One piece of a job's work: its own input and its own input files. */
+export interface Todo {
+    /** The kind's own input, as a JSON document; null for none. */
+    input: JsonFile | null;
+    /**
+     * Input files, by sha256. A worker fetches each from the pool's store when the pool holds it, and otherwise directly
+     * from the client, which follows the job with `?serve=1` while it is open (DESIGN.md, "Files").
+     */
+    files: Sha256[];
+}
+
 /** Progress, as a worker reports it in a heartbeat. */
 export interface Progress {
     stage: string | null;
@@ -351,14 +385,33 @@ export interface Progress {
     message: string | null;
     /** A preview, uploaded like any other file (CONTEXT.md, decision 13). */
     preview: Sha256 | null;
+    /** The todo the worker is on, from 1, out of `todos`; null when it is on none, as while it loads the model. */
+    todo: number | null;
+    todos: number | null;
 }
 
-/** A job's result: the loot. */
+/** A job's result, the loot: one result for each of its todos, in their order. */
 export interface JobResult {
-    /** The kind's own output. */
-    output: Json;
+    todos: TodoResult[];
+}
+
+/** How one todo ended. A todo that fails doesn't fail the others: the job succeeds when one of its todos does. */
+export interface TodoResult {
+    /** The todo's output document (`OutputDocument`): null when it failed, or succeeded with nothing to say. */
+    output: JsonFile | null;
     /** Output files, by sha256: handed to the client directly, or uploaded to the pool's store, before the job is reported done. */
     files: Sha256[];
+    /** Why it failed; null when it succeeded. */
+    error: JobError | null;
+}
+
+/** What a todo's output document holds: the kind's own output, and what the plugin recorded of the todo's run, so that it can be replayed (DESIGN.md, principle 5). */
+export interface OutputDocument {
+    /** The kind's own output. */
+    output: Json;
+    seed: number | null;
+    /** The settings the plugin actually used, defaults included. */
+    parameters: Json;
 }
 
 export interface JobError {
@@ -380,11 +433,8 @@ export interface RunRecord {
     /** The plugin's own version, exactly: a replay knows what ran it. Null in records made before plugins had versions. */
     pluginVersion: string | null;
     workerVersion: string;
-    /** The model used, as "name@version", with the sha256 of each of its files. */
+    /** The model used, as "name@version", with the sha256 of each of its files. Each todo's seed and settings are in its output document (`OutputDocument`). */
     model: { id: string; files: Sha256[] } | null;
-    seed: number | null;
-    /** The settings the plugin actually used, defaults included. */
-    parameters: Json;
     /** Milliseconds by phase, such as { "load": 61000, "run": 120000 }. */
     timings: Record<string, number>;
     /** How the attempt's files moved; null in records made before files moved directly. */
@@ -428,8 +478,8 @@ export interface Job {
     /** The key that posted it: the quest giver. */
     keyId: string;
     kind: string;
-    input: Json;
-    files: Sha256[];
+    /** Its work: each todo's input and files, by sha256. */
+    todos: Todo[];
     /** The model's name. */
     model: string | null;
     /** The version of the model the job runs with, fixed when it was posted. */
@@ -463,7 +513,7 @@ export interface Job {
 // see all of their pool's jobs, whoever posted them (DESIGN.md, principle 7); a client key still sees only its own
 // account's. The board knows workers and jobs by id; `GET /pools/{pool}/members` and `GET /pools/{pool}/keys` name them.
 
-/** A job without its input, result and attempts: a row of the board. */
+/** A job without its todos, result and attempts: a row of the board. */
 export interface JobSummary {
     id: string;
     accountId: string;
@@ -474,6 +524,8 @@ export interface JobSummary {
     modelVersion: number | null;
     requirements: Requirements;
     priority: Priority;
+    /** How many todos it has. */
+    todoCount: number;
     state: JobState;
     /** The worker holding it while it is leased or running. */
     worker: string | null;
@@ -708,6 +760,8 @@ export interface FreeMemory {
  */
 export interface RegisterMessage {
     type: "register";
+    /** The version of this protocol the worker speaks: `workerProtocol`. One that speaks another, or leaves it out as workers did before todos, is refused. */
+    protocol?: number;
     workerVersion: string;
     plugins: Plugin[];
     machine: Machine;
@@ -754,6 +808,9 @@ export interface DeclineMessage {
 
 export type WorkerMessage = RegisterMessage | ReadyMessage | HeartbeatMessage | BusyMessage | DeclineMessage | Signal;
 
+/** The version of the worker's protocol the server speaks: 2 since jobs have todos. */
+export const workerProtocol = 2;
+
 /** The model version a job runs with, as a worker gets it: the plugin it needs, and the files to fetch by hash. */
 export interface OfferedModel {
     name: string;
@@ -769,13 +826,13 @@ export interface OfferedModel {
 export interface JobOffer {
     id: string;
     kind: string;
-    input: Json;
-    files: Sha256[];
+    /** The todos to run, each with its input document and files to fetch by hash. The result has one for each, in this order. */
+    todos: Todo[];
     model: OfferedModel | null;
     requirements: Requirements;
     attempt: number;
     leaseExpiresAt: Instant;
-    /** When the attempt times out, if the job has a timeout. */
+    /** When the attempt times out, if the job has a timeout: its timeout for each todo, from the offer. */
     deadlineAt: Instant | null;
 }
 
@@ -796,9 +853,14 @@ export type ServerMessage =
     | { type: "clientAway"; jobId: string; attempt: number }
     | { type: "error"; code: ErrorCode; message: string };
 
-/** `POST /pools/{pool}/jobs/{id}/done`, with the worker key. 200 with the job, also on a repeat; 409 notLeased when the attempt isn't the worker's any more. */
+/**
+ * `POST /pools/{pool}/jobs/{id}/done`, with the worker key: the attempt ran every todo. 200 with the job, also on a
+ * repeat; 409 notLeased when the attempt isn't the worker's any more. The job succeeds when one of its todos did; when
+ * every todo failed, it fails, with the first todo's error.
+ */
 export interface DoneRequest {
     attempt: number;
+    /** One result for each of the job's todos, in their order. */
     result: JobResult;
     record: RunRecord;
 }

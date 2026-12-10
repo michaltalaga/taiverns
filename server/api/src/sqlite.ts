@@ -21,6 +21,10 @@ export function addMissingColumns(sql: SqlStorage, table: string, columns: Recor
     for (const [name, definition] of Object.entries(columns)) if (!present.has(name)) sql.exec(`alter table ${table} add column ${name} ${definition}`);
 }
 
+export function hasColumn(sql: SqlStorage, table: string, column: string): boolean {
+    return sql.exec<{ name: string }>(`select name from pragma_table_info('${table}')`).toArray().some((row) => row.name === column);
+}
+
 /** Drops the columns a table still has from an older version of the schema. */
 export function dropColumns(sql: SqlStorage, table: string, columns: string[]): void {
     const present = new Set(sql.exec<{ name: string }>(`select name from pragma_table_info('${table}')`).toArray().map((row) => row.name));

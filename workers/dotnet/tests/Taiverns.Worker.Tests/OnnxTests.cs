@@ -293,7 +293,7 @@ public sealed class MattingTests : IDisposable
         var pictures = new[] { Picture(ResamplingTests.Solid(30, 20, red, 255)), Picture(ResamplingTests.Solid(9, 41, grey, 255)) };
         var context = new Context(Work(), CancellationToken.None);
 
-        var result = await plugin.RunAsync(Job(model, new JsonObject { ["mean"] = Numbers(plain), ["deviation"] = Numbers(unit) }, pictures), context);
+        var result = await plugin.RunAsync(Job(model, new JsonObject { ["mean"] = Numbers(plain), ["deviation"] = Numbers(unit) }, pictures), context).OnlyAsync();
 
         var mattes = result.Output!["mattes"]!.AsArray();
         Assert.Equal(pictures.Length, result.Files.Count);
@@ -313,7 +313,7 @@ public sealed class MattingTests : IDisposable
         double[] mean = [0.5, 0.5, 0.5], deviation = [0.1, 0.1, 0.1];
         var model = await LoadAsync(TinyNetworks.Reducing(8, "ReduceMean"), new JsonObject { ["mean"] = Numbers(mean), ["deviation"] = Numbers(deviation) });
 
-        var result = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(12, 12, colour, 255))), new Context(Work(), CancellationToken.None));
+        var result = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(12, 12, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync();
 
         var logit = Enumerable.Range(0, 3).Average(channel => (colour[channel] / 255.0 - mean[channel]) / deviation[channel]);
         AssertMatte(result.Files[0], 12, 12, 1 / (1 + Math.Exp(-logit)));
@@ -327,7 +327,7 @@ public sealed class MattingTests : IDisposable
         var model = await LoadAsync(TinyNetworks.Reducing(8, "ReduceMean", "ReduceMax"));
         var input = new JsonObject { ["mean"] = Numbers(plain), ["deviation"] = Numbers(unit), ["fill"] = new JsonArray([.. fill.Select(channel => (JsonNode)channel)]) };
 
-        var result = await plugin.RunAsync(Job(model, input, Picture(ResamplingTests.Solid(10, 10, [0, 0, 0], 0))), new Context(Work(), CancellationToken.None));
+        var result = await plugin.RunAsync(Job(model, input, Picture(ResamplingTests.Solid(10, 10, [0, 0, 0], 0))), new Context(Work(), CancellationToken.None)).OnlyAsync();
 
         AssertMatte(result.Files[0], 10, 10, fill.Max() / 255.0);
     }
@@ -338,8 +338,8 @@ public sealed class MattingTests : IDisposable
         var model = await LoadAsync(TinyNetworks.Reducing(null, "ReduceMean"), new JsonObject { ["size"] = 64 });
         var picture = Picture(ResamplingTests.Solid(5, 5, [1, 2, 3], 255));
 
-        var sized = await plugin.RunAsync(Job(model, null, picture), new Context(Work(), CancellationToken.None));
-        var unsized = await plugin.RunAsync(Job(model with { Defaults = null }, null, picture), new Context(Work(), CancellationToken.None));
+        var sized = await plugin.RunAsync(Job(model, null, picture), new Context(Work(), CancellationToken.None)).OnlyAsync();
+        var unsized = await plugin.RunAsync(Job(model with { Defaults = null }, null, picture), new Context(Work(), CancellationToken.None)).OnlyAsync();
 
         Assert.Equal(64, sized.Parameters!["size"]!.GetValue<int>());
         Assert.Equal(MatteSettings.DefaultSize, unsized.Parameters!["size"]!.GetValue<int>());
@@ -353,7 +353,7 @@ public sealed class MattingTests : IDisposable
     {
         var model = await LoadAsync(TinyNetworks.Passing([.. shape.Select(size => (long?)size)]));
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), CancellationToken.None)));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), CancellationToken.None)).OnlyAsync());
 
         Assert.False(failure.Retryable);
         Assert.NotEqual(Fields.Invalid("").Code, failure.Code);
@@ -364,7 +364,7 @@ public sealed class MattingTests : IDisposable
     {
         var model = await LoadAsync(TinyNetworks.Passing(1, 3, 8, 8));
 
-        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), CancellationToken.None)));
+        var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), CancellationToken.None)).OnlyAsync());
 
         Assert.False(failure.Retryable);
     }
@@ -374,8 +374,8 @@ public sealed class MattingTests : IDisposable
     {
         var model = await LoadAsync(TinyNetworks.Reducing(8, "ReduceMean"), new JsonObject { ["size"] = 64 });
 
-        var wrongSize = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), CancellationToken.None)));
-        var noPictures = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model with { Defaults = null }, null), new Context(Work(), CancellationToken.None)));
+        var wrongSize = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), CancellationToken.None)).OnlyAsync());
+        var noPictures = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(Job(model with { Defaults = null }, null), new Context(Work(), CancellationToken.None)).OnlyAsync());
 
         Assert.Equal(Fields.Invalid("").Code, wrongSize.Code);
         Assert.Equal(Fields.Invalid("").Code, noPictures.Code);
@@ -394,7 +394,7 @@ public sealed class MattingTests : IDisposable
     {
         var model = await LoadAsync(TinyNetworks.Reducing(8, "ReduceMean"));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), new CancellationToken(canceled: true))));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(4, 4, [1, 2, 3], 255))), new Context(Work(), new CancellationToken(canceled: true))).OnlyAsync());
     }
 
     [Fact]
@@ -417,12 +417,12 @@ public sealed class MattingTests : IDisposable
         var model = new ModelFiles("my-matting-model", 1, [In(named, "model", files[0]), In(named, "data", files[1])], defaults, Folder: named);
 
         await plugin.LoadAsync(model, CancellationToken.None);
-        var apart = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None));
+        var apart = await plugin.RunAsync(Job(model, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync();
         var whole = await LoadAsync(TinyNetworks.Weighing(8, weights).Network, defaults);
-        var inOne = await plugin.RunAsync(Job(whole, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None));
+        var inOne = await plugin.RunAsync(Job(whole, null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync();
 
         Assert.Equal(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync(apart.Files[0].FullName));
-        Assert.NotEqual(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync((await plugin.RunAsync(Job(await LoadAsync(TinyNetworks.Weighing(8, [1, 1, 1]).Network, defaults), null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None))).Files[0].FullName));
+        Assert.NotEqual(await File.ReadAllBytesAsync(inOne.Files[0].FullName), await File.ReadAllBytesAsync((await plugin.RunAsync(Job(await LoadAsync(TinyNetworks.Weighing(8, [1, 1, 1]).Network, defaults), null, Picture(ResamplingTests.Solid(6, 6, colour, 255))), new Context(Work(), CancellationToken.None)).OnlyAsync()).Files[0].FullName));
         // Without its weights beside it, the network doesn't load; nor with them, in a version that names none of its files.
         var alone = await cache.LayOutAsync([files[0]], files.Select(file => file.Sha256).ToHashSet(), CancellationToken.None);
         await Assert.ThrowsAsync<PluginException>(() => plugin.LoadAsync(new ModelFiles("my-matting-model", 2, [In(alone, "model", files[0])], defaults, Folder: alone), CancellationToken.None));
@@ -466,7 +466,7 @@ public sealed class MattingTests : IDisposable
 
     private DirectoryInfo Work() => folder.CreateSubdirectory($"work-{Guid.NewGuid():N}");
 
-    private static Job Job(ModelFiles model, JsonNode? input, params FileInfo[] pictures) => new($"job-{Guid.NewGuid():N}", "image.matte", input, pictures, model, 1, null);
+    private static Job Job(ModelFiles model, JsonNode? input, params FileInfo[] pictures) => OneTodo.Job($"job-{Guid.NewGuid():N}", "image.matte", input, pictures, model, 1, null);
 
     private static JsonArray Numbers(double[] values) => new([.. values.Select(value => (JsonNode)value)]);
 

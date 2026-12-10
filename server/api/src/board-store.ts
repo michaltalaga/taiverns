@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, WorkerStats } from "@taiverns/shared";
+import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, Todo, WorkerStats } from "@taiverns/shared";
 import type { S3Credentials } from "./presign";
 
 export interface JobRow {
@@ -16,8 +16,8 @@ export interface JobRow {
     accountId: string;
     keyId: string;
     kind: string;
-    input: Json;
-    files: Sha256[];
+    /** Its work, todo by todo: each todo's input document and input files, by sha256. */
+    todos: Todo[];
     /** The model's name, as posted. */
     model: string | null;
     /** The model version the name was resolved to when the job was posted, as it was then. */
@@ -44,7 +44,7 @@ export interface JobRow {
     /** The worker holding the job while it is leased or running. */
     workerId: string | null;
     leaseExpiresAt: number | null;
-    /** When the attempt in progress times out, if the job has a timeout. */
+    /** When the attempt in progress times out, if the job has a timeout: its timeout for each todo, from the offer. */
     deadlineAt: number | null;
     progress: Progress | null;
     result: JobResult | null;

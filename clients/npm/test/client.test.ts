@@ -1,10 +1,24 @@
-import type { JobEvent, JobSummary, Progress } from "@taiverns/shared";
+import type { JobEvent, JobSummary, JsonFile, OutputDocument, PostJobRequest, Progress, TodoResult } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { JobFailedError, TaivernsError } from "../src/api";
 import { openStates, parseJobEvent, TaivernsClient } from "../src/client";
-import { fakeFetch, jobIn, json, ScriptedSockets, summaryIn } from "./fakes";
+import { fakeFetch, jobIn, json, ScriptedSockets, type Seen, summaryIn, webCryptoSha256 } from "./fakes";
 
-const progressOf = (step: number): Progress => ({ stage: "run", step, steps: 3, message: null, preview: null });
+const progressOf = (step: number): Progress => ({ stage: "run", step, steps: 3, message: null, preview: null, todo: 1, todos: 1 });
+
+/** A todo's output document, its bytes and how the board names it. */
+async function outputDocument(document: OutputDocument): Promise<{ bytes: Uint8Array<ArrayBuffer>; file: JsonFile }> {
+    const bytes = new TextEncoder().encode(JSON.stringify(document));
+    return { bytes, file: { sha256: await webCryptoSha256(bytes), size: bytes.length } };
+}
+
+/** A server that answers a file's GET from `files`, by sha256, and any other call with `job`. */
+const serving = (job: ReturnType<typeof jobIn>, files: Map<string, Uint8Array<ArrayBuffer>>) => (request: Seen | Request) => {
+    const sha256 = new URL(request.url).pathname.match(/\/files\/([0-9a-f]{64})$/)?.[1];
+    if (sha256 === undefined) return json(job);
+    const bytes = files.get(sha256);
+    return bytes === undefined ? json({ error: { code: "notFound", message: "no such file" } }, 404) : new Response(bytes);
+};
 const progressEvent = (step: number): JobEvent => ({ type: "progress", jobId: "job-1", attempt: 1, progress: progressOf(step) });
 
 /** A client whose server answers GETs of the job with `job`, and whose WebSockets play `scripts`. */
@@ -80,7 +94,7 @@ describe("events", () => {
 
 describe("a posted job", () => {
     it("reports the worker's progress, and keeps the job's latest state", async () => {
-        const ended = jobIn("succeeded", { result: { output: { text: "a watercolour" }, files: [] } });
+        const ended = jobIn("succeeded", { result: { todos: [{ output: null, files: [], error: null }] } });
         const { client } = clientWith([[{ type: "state", job: jobIn("queued") }, progressEvent(1), progressEvent(2), { type: "end", job: ended }]], jobIn("queued"));
         const job = await client.find("job-1");
 
@@ -90,16 +104,45 @@ describe("a posted job", () => {
         expect(job.job).toEqual(ended);
     });
 
-    it("gives its loot once it succeeded, with the output as the kind's own type", async () => {
-        const output = { text: "a watercolour", seed: 42 };
-        const ended = jobIn("succeeded", { result: { output, files: ["a".repeat(64)] } });
-        const { client } = clientWith([[{ type: "state", job: jobIn("running") }, { type: "end", job: ended }]]);
+    it("gives its loot once it succeeded, its output document read as the kind's own type", async () => {
+        const document = { output: { text: "a watercolour", width: 512 }, seed: 42, parameters: { steps: 30 } };
+        const { bytes, file } = await outputDocument(document);
+        const files = ["a".repeat(64)];
+        const ended = jobIn("succeeded", { result: { todos: [{ output: file, files, error: null }] } });
+        const { client } = clientWith([[{ type: "state", job: jobIn("running") }, { type: "end", job: ended }]], jobIn("running"), serving(ended, new Map([[file.sha256, bytes]])));
         const job = await client.find("job-1");
 
-        const result = await job.result<typeof output>();
+        const result = await job.result<typeof document.output>();
 
-        expect(result).toEqual(ended.result);
-        expect(result.output.seed).toBe(output.seed);
+        expect(result).toEqual({ ...document, files, error: null });
+        expect(result.output.width).toBe(document.output.width);
+    });
+
+    it("gives each todo's loot, or why it failed, in their order, and leaves a job of several todos to results()", async () => {
+        const documents = [{ output: "the first", seed: 1, parameters: null }, { output: "the third", seed: 3, parameters: null }];
+        const read = await Promise.all(documents.map(outputDocument));
+        const error = { code: "invalid", message: "the second can't be done", retryable: false };
+        const todos: TodoResult[] = [{ output: read[0]!.file, files: [], error: null }, { output: null, files: [], error }, { output: read[1]!.file, files: [], error: null }];
+        const ended = jobIn("succeeded", { todos: todos.map(() => ({ input: null, files: [] })), result: { todos } });
+        const { client } = clientWith([], ended, serving(ended, new Map(read.map(({ file, bytes }) => [file.sha256, bytes]))));
+        const job = await client.find("job-1");
+
+        expect(await job.results<string>()).toEqual([
+            { ...documents[0], files: [], error: null },
+            { output: null, seed: null, parameters: null, files: [], error },
+            { ...documents[1], files: [], error: null },
+        ]);
+        await expect(job.result()).rejects.toThrow("results()");
+    });
+
+    it("gives the todos' errors when every one failed, and throws the job from result()", async () => {
+        const error = { code: "invalid", message: "nothing to do", retryable: false };
+        const failed = jobIn("failed", { error, result: { todos: [{ output: null, files: [], error }] } });
+        const { client } = clientWith([], failed);
+        const job = await client.find("job-1");
+
+        expect((await job.results()).map((todo) => todo.error)).toEqual([error]);
+        expect(await job.result().catch((thrown: unknown) => thrown)).toBeInstanceOf(JobFailedError);
     });
 
     it("throws the job when it failed or was cancelled, without following a job already ended", async () => {
@@ -137,8 +180,24 @@ describe("posting", () => {
         await client.post("image.edit", input, { model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
         client.close();
 
+        const document = new TextEncoder().encode(JSON.stringify(input));
         expect(seen[0]!.url.pathname).toBe("/pools/my-pool/jobs");
-        expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", input, files: [], model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
+        expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", todos: [{ input: { sha256: await webCryptoSha256(document), size: document.length }, files: [] }], model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
+    });
+
+    it("posts each todo's input as a JSON document by hash, once for todos that share one, and none for a todo with no input", async () => {
+        const { fetch, seen } = fakeFetch(() => json(jobIn("queued"), 201));
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch });
+        const picture = new Uint8Array([1, 2, 3]);
+        const shared = { prompt: "a fox" };
+
+        await client.postTodos("image.generate", [{ input: shared }, { input: shared, files: [picture] }, {}]);
+        client.close();
+
+        const posted = JSON.parse(new TextDecoder().decode(seen[0]!.body)) as PostJobRequest;
+        const document = new TextEncoder().encode(JSON.stringify(shared));
+        const input = { sha256: await webCryptoSha256(document), size: document.length };
+        expect(posted.todos).toEqual([{ input, files: [] }, { input, files: [await webCryptoSha256(picture)] }, { input: null, files: [] }]);
     });
 
     it("throws the server's refusal", async () => {

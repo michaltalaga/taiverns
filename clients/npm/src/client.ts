@@ -6,13 +6,13 @@ import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type JobPage, type JobState, type JobSummary, jobPageLimit, type Json, type Model, type ModelVersion, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest } from "@taiverns/shared";
+import { type AddModelVersionRequest, connectionStringVariable, type Job, type JobEvent, type JobPage, type JobState, type JobSummary, jobPageLimit, type Json, type JsonFile, type Model, type ModelVersion, type OutputDocument, type PostJobRequest, type Priority, type Progress, parseConnectionString, type Requirements, type Sha256, type SetCurrentVersionRequest, type Todo } from "@taiverns/shared";
 import { Api, type CallOptions, JobFailedError, type WebSocketConstructor } from "./api";
 import { copyFile, type DownloadRequest, downloadFile, fetchFile, type FileInput, nameOf, openFile, readFile, sha256Of, uploadFile } from "./files";
 import { HuggingFace } from "./hugging-face";
 import { serveJob } from "./serving";
 import { defaultDirectOptions } from "./transfer";
-import type { JobResult } from "./wire";
+import type { TodoFailure, TodoOutput } from "./wire";
 
 export interface TaivernsClientOptions {
     /** The fetch to call the server with; the global one by default. */
@@ -30,7 +30,7 @@ export interface JobOptions {
     /** What the worker's machine must have, over the model version's own requirements. */
     requirements?: Requirements;
     priority?: Priority;
-    /** How long one attempt may run, from its offer. */
+    /** How long each todo may run: an attempt may run this long for each of the job's todos, from its offer. */
     timeoutSeconds?: number;
     /** How many attempts in all before the job fails. */
     maxAttempts?: number;
@@ -46,6 +46,12 @@ export interface JobOptions {
 
 export interface PostOptions extends JobOptions, CallOptions {
     /** Input files. They stay here, and go to the worker directly; the client keeps them until the job ends. */
+    files?: FileInput[];
+}
+
+/** One todo of a job to post: the kind's own input, and its input files, which stay here and go to the worker directly. */
+export interface NewTodo {
+    input?: unknown;
     files?: FileInput[];
 }
 
@@ -130,22 +136,45 @@ export class TaivernsClient {
         return this.api.pool;
     }
 
-    /** Posts a job: the kind with its input, the kind's own JSON, and its input files, which go to the worker directly. */
-    async post(kind: string, input?: unknown, options: PostOptions = {}): Promise<PostedJob> {
-        const files: Sha256[] = [];
-        const inputs = new Map<Sha256, Blob>();
-        for (const file of options.files ?? []) {
-            const blob = await openFile(file);
-            const sha256 = await sha256Of(blob, options.signal);
-            files.push(sha256);
-            inputs.set(sha256, blob);
-        }
-        return this.postServed(kind, input, files, inputs, options);
+    /**
+     * Posts a job of one todo: the kind with its input, the kind's own JSON, and its input files. The input goes to the
+     * worker as a JSON document, directly like the files, and the server keeps only its hash (CONTEXT.md, decision 55).
+     */
+    post(kind: string, input?: unknown, options: PostOptions = {}): Promise<PostedJob> {
+        return this.postTodos(kind, [{ input, files: options.files }], options);
     }
 
-    /** Posts a job whose input files the pool's store already holds, by sha256 (`upload`). */
-    postUploaded(kind: string, input: unknown, files: Sha256[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
-        return this.postServed(kind, input, files, new Map(), options);
+    /**
+     * Posts a job of several todos, all of the kind and run with one model version: one worker takes them all, and the
+     * result has one for each (`PostedJob.results`). A job has at most `maxTodos` todos, with `maxJobFiles` input files
+     * across them: post more as other jobs. Each todo's input goes to the worker as a JSON document, directly like its
+     * files: the client keeps them all until the job ends.
+     */
+    async postTodos(kind: string, todos: readonly NewTodo[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
+        const inputs = new Map<Sha256, Blob>();
+        const posted: Todo[] = [];
+        for (const todo of todos) {
+            const files: Sha256[] = [];
+            for (const file of todo.files ?? []) {
+                const blob = await openFile(file);
+                const sha256 = await sha256Of(blob, options.signal);
+                files.push(sha256);
+                inputs.set(sha256, blob);
+            }
+            posted.push({ input: await documentOf(todo.input, inputs, options.signal), files });
+        }
+        return this.postServed(kind, posted, inputs, options);
+    }
+
+    /**
+     * Posts a job of one todo whose input files the pool's store already holds, by sha256 (`upload`). Its input goes to
+     * the store too, as a JSON document: the job then needs nothing of this client.
+     */
+    async postUploaded(kind: string, input: unknown, files: Sha256[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
+        const inputs = new Map<Sha256, Blob>();
+        const document = await documentOf(input, inputs, options.signal);
+        for (const [sha256, blob] of inputs) await uploadFile(this.api, blob, sha256, options.signal);
+        return this.postServed(kind, [{ input: document, files }], inputs, options);
     }
 
     /** Stops serving the jobs this client posted: a worker can no longer get their input files from it, nor hand it their loot. */
@@ -153,9 +182,9 @@ export class TaivernsClient {
         this.stopping.abort();
     }
 
-    private async postServed(kind: string, input: unknown, files: Sha256[], inputs: ReadonlyMap<Sha256, Blob>, options: JobOptions & CallOptions): Promise<PostedJob> {
+    private async postServed(kind: string, todos: Todo[], inputs: ReadonlyMap<Sha256, Blob>, options: JobOptions & CallOptions): Promise<PostedJob> {
         const { model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds } = options;
-        const request: PostJobRequest = { kind, input: input as Json | undefined, files, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds };
+        const request: PostJobRequest = { kind, todos, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds };
         const job = await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal);
         // Until the job ends, the client serves it: its input files, and its loot.
         if (!hasEnded(job)) void serveJob(this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
@@ -372,11 +401,43 @@ export class PostedJob {
         }
     }
 
-    /** Waits for the job to end. Its result, its output read as `T`, if it succeeded; a `JobFailedError` if it failed or was cancelled. */
-    async result<T = Json>(options: CallOptions = {}): Promise<JobResult<T>> {
+    /**
+     * Waits for a job of one todo to end, and reads its result: its output as `T`, with the seed and settings it ran
+     * with, and its output files by sha256. A `JobFailedError` if it failed or was cancelled. A job of several todos is
+     * read with `results`.
+     */
+    async result<T = Json>(options: CallOptions = {}): Promise<TodoOutput<T>> {
+        if (this.#job.todos.length !== 1) throw new Error(`The job ${this.id} has ${this.#job.todos.length} todos: read them with results().`);
+        await this.ended(options);
+        if (this.#job.state !== "succeeded") throw new JobFailedError(this.#job);
+        const [todo] = await this.results<T>(options);
+        // A job of one todo that failed failed as a whole.
+        if (todo === undefined || todo.error !== null) throw new JobFailedError(this.#job);
+        return todo;
+    }
+
+    /**
+     * Waits for the job to end, and reads each todo's result, in their order: its output as `T`, with the seed and
+     * settings it ran with, and its output files by sha256; or, for a todo that failed, its error. A `JobFailedError` if
+     * the job failed as a whole, or was cancelled, with no result: every todo failing gives the result still.
+     */
+    async results<T = Json>(options: CallOptions = {}): Promise<(TodoOutput<T> | TodoFailure)[]> {
+        await this.ended(options);
+        const result = this.#job.result;
+        if (result === null) throw new JobFailedError(this.#job);
+        const read: (TodoOutput<T> | TodoFailure)[] = [];
+        for (const todo of result.todos) {
+            if (todo.error !== null) read.push({ output: null, seed: null, parameters: null, files: [], error: todo.error });
+            else {
+                const document = todo.output === null ? null : (JSON.parse(new TextDecoder().decode(await this.client.readFile(todo.output.sha256, options))) as OutputDocument);
+                read.push({ output: (document?.output ?? null) as T, seed: document?.seed ?? null, parameters: document?.parameters ?? null, files: todo.files, error: null });
+            }
+        }
+        return read;
+    }
+
+    private async ended(options: CallOptions): Promise<void> {
         if (!hasEnded(this.#job)) for await (const event of this.client.events(this.id, options)) if (event.type !== "progress") this.#job = event.job;
-        if (this.#job.state !== "succeeded" || this.#job.result === null) throw new JobFailedError(this.#job);
-        return this.#job.result as JobResult<T>;
     }
 
     async cancel(options: CallOptions = {}): Promise<Job> {
@@ -386,4 +447,13 @@ export class PostedJob {
     async refresh(options: CallOptions = {}): Promise<Job> {
         return (this.#job = await this.client.get(this.id, options));
     }
+}
+
+/** A todo's input as a JSON document, which `inputs` then holds to hand over; null for none. */
+async function documentOf(input: unknown, inputs: Map<Sha256, Blob>, signal: AbortSignal | undefined): Promise<JsonFile | null> {
+    if (input === undefined || input === null) return null;
+    const blob = new Blob([JSON.stringify(input)], { type: "application/json" });
+    const sha256 = await sha256Of(blob, signal);
+    inputs.set(sha256, blob);
+    return { sha256, size: blob.size };
 }

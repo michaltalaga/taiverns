@@ -4,8 +4,8 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
-import { clientAwayDefaultSeconds, queuedShown, recentShown } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import { clientAwayDefaultSeconds, queuedShown, recentShown, workerProtocol } from "@taiverns/shared";
 import type { Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
@@ -56,10 +56,25 @@ export const lostAttemptsLimit = 2;
 const errors = {
     lost: (): JobError => ({ code: "lost", message: "The lease expired: the worker stopped sending heartbeats.", retryable: true }),
     abandoned: (): JobError => ({ code: "lost", message: "The worker said it was free while it held the job.", retryable: true }),
-    timedOut: (seconds: number | null): JobError => ({ code: "timedOut", message: `The attempt ran past the job's timeout of ${seconds} seconds.`, retryable: true }),
+    timedOut: (seconds: number | null, todos: number): JobError => ({ code: "timedOut", message: todos === 1 ? `The attempt ran past the job's timeout of ${seconds} seconds.` : `The attempt ran past the job's timeout of ${seconds} seconds for each of its ${todos} todos.`, retryable: true }),
     lostTwice: (): JobError => ({ code: "lostTwice", message: `The job was lost ${lostAttemptsLimit} times; it may be what crashes its workers, so it isn't tried again.`, retryable: false }),
     clientAway: (): JobError => ({ code: "clientAway", message: "Its client went away with the only copy of its input files, and didn't come back in the time the job waits for it.", retryable: false }),
+    /** Every todo failed: the job fails with the first one's error. */
+    everyTodo: (result: JobResult): JobError => {
+        const first = result.todos[0]!.error!;
+        return result.todos.length === 1 ? first : { code: first.code, message: `All ${result.todos.length} todos failed. The first: ${first.message}`, retryable: false };
+    },
 };
+
+/** The files a job's worker fetches, each once: every todo's input document and input files. */
+export function inputFiles(todos: readonly Todo[]): Sha256[] {
+    return [...new Set(todos.flatMap((todo) => (todo.input === null ? todo.files : [todo.input.sha256, ...todo.files])))];
+}
+
+/** The files a worker hands back, each once: every todo's output document and output files. */
+export function outputFiles(result: JobResult): Sha256[] {
+    return [...new Set(result.todos.flatMap((todo) => (todo.output === null ? todo.files : [todo.output.sha256, ...todo.files])))];
+}
 
 export class Board {
     /** The pool's models. */
@@ -84,7 +99,7 @@ export class Board {
         if (modelVersion !== null && !modelVersion.kinds.includes(request.kind)) throw new BoardError("invalid", `The model ${modelVersion.name}, version ${modelVersion.version}, is for ${modelVersion.kinds.join(", ")}, not ${request.kind}.`);
         const resolved = { model: modelVersion?.name ?? null, modelVersion, requirements: { ...modelVersion?.requirements, ...request.requirements } };
         // Its client is there, and comes to serve its files once it has the job's id: the time it may be away starts now, and stops when it comes.
-        const clientAwayEndsAt = (await this.onlyClientHas(request.files)) ? now + (await this.clientAwaySecondsOf(request)) * 1000 : null;
+        const clientAwayEndsAt = (await this.onlyClientHas(inputFiles(request.todos))) ? now + (await this.clientAwaySecondsOf(request)) * 1000 : null;
         const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, clientAwayEndsAt, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
         await this.dispatch();
         if (clientAwayEndsAt !== null) await this.alarm.wakeAt(clientAwayEndsAt, false);
@@ -183,14 +198,16 @@ export class Board {
 
     /**
      * The jobs that can't go to a worker yet for want of their client: they have input files the pool's store doesn't
-     * hold, which only their client has, and no client follows them with `?serve=1` to hand them over.
+     * hold, which only their client has, and no client follows them with `?serve=1` to hand them over. A todo's input
+     * document is such a file too.
      */
     private async waitingForClient(jobs: readonly JobRow[]): Promise<Set<JobRow>> {
         const away = new Set<JobRow>();
         const hasStore = (await this.store.getStoreConfig()) !== null;
         for (const job of jobs) {
-            if (job.files.length === 0 || this.connections.isServing(job.id)) continue;
-            if (!hasStore || (await this.store.missingFiles(job.files)).length > 0) away.add(job);
+            const files = inputFiles(job.todos);
+            if (files.length === 0 || this.connections.isServing(job.id)) continue;
+            if (!hasStore || (await this.store.missingFiles(files)).length > 0) away.add(job);
         }
         return away;
     }
@@ -245,14 +262,25 @@ export class Board {
     // -----------------------------------------------------------------------------------------------------------------
     // Jobs, for workers. Both reports are idempotent: a worker repeats them until they are accepted.
 
-    /** Output files go to the client directly, or to the pool's store, before the job is reported done: the record says which, and the pool must hold those it says went to the store. */
+    /**
+     * The attempt ran every todo, and the result has one for each. Output files, and output documents, go to the client
+     * directly, or to the pool's store, before the job is reported done: the record says which, and the pool must hold
+     * those it says went to the store. The job succeeds when one of its todos did; when none did, it fails.
+     */
     async done(workerId: string, jobId: string, attempt: number, result: JobResult, record: RunRecord): Promise<Job> {
         const { job, current } = await this.reportedAttempt(workerId, jobId, attempt);
-        if (current.outcome === "succeeded") return this.view(job);
+        // A repeat: the attempt ended with this report, its todos having all failed or not.
+        if (current.outcome === "succeeded" || (current.outcome === "failed" && job.result !== null)) return this.view(job);
         if (current.outcome !== null) throw notLeased(job, attempt, current.outcome);
+        if (result.todos.length !== job.todos.length) throw new BoardError("invalid", `The job has ${job.todos.length} todos, and the result ${result.todos.length}: it needs one for each, in their order.`);
         const direct = record.transfer?.outputs === "local" || record.transfer?.outputs === "internet";
-        const missing = direct ? [] : await this.store.missingFiles(result.files);
+        const missing = direct ? [] : await this.store.missingFiles(outputFiles(result));
         if (missing.length > 0) throw new BoardError("missingFiles", `Upload these files to the pool's store first, or hand them to the client directly and say so in the record's transfer: ${missing.join(", ")}.`);
+        if (result.todos.every((todo) => todo.error !== null)) {
+            const error = errors.everyTodo(result);
+            await this.endAttempt(job, "failed", error, record);
+            return this.view(await this.finish(job, "failed", result, error));
+        }
         await this.endAttempt(job, "succeeded", null, record);
         return this.view(await this.finish(job, "succeeded", result, null));
     }
@@ -330,7 +358,7 @@ export class Board {
         if (this.connections.isServing(jobId)) return;
         const job = await this.store.getJob(jobId);
         if (job === null || isEnded(job.state)) return;
-        if (await this.onlyClientHas(job.files)) await this.startClientAway(job);
+        if (await this.onlyClientHas(inputFiles(job.todos))) await this.startClientAway(job);
         if (job.workerId !== null && (job.state === "leased" || job.state === "running")) this.send(job.workerId, { type: "clientAway", jobId, attempt: job.attempts });
     }
 
@@ -348,6 +376,12 @@ export class Board {
     }
 
     private async register(worker: WorkerRow, message: Extract<WorkerMessage, { type: "register" }>): Promise<void> {
+        // A worker that speaks another version of the protocol would fail every job it took: it stays unregistered, and is offered none.
+        if (message.protocol !== workerProtocol) {
+            const older = (message.protocol ?? 1) < workerProtocol;
+            this.send(worker.id, { type: "error", code: "invalid", message: older ? `This peon is older than the server, which needs protocol ${workerProtocol} (jobs with todos): update it.` : `This peon is newer than the server, which speaks protocol ${workerProtocol}.` });
+            return;
+        }
         await this.store.putWorker({ ...worker, version: message.workerVersion, plugins: message.plugins, machine: message.machine, loadedFiles: message.loadedFiles, filesOnDisk: message.filesOnDisk, cache: message.cache, downloadsModels: message.downloadsModels ?? true, lastSeenAt: this.clock.now() });
         // No offer here: the worker answers `registered` with `ready`, `busy` or a heartbeat, which says whether it is free.
         // An offer made now would cross its `ready`, which takes any job it holds as lost, as when it registers again with
@@ -417,7 +451,7 @@ export class Board {
         for (const job of await this.store.listDueJobs(now)) {
             const timedOut = job.deadlineAt !== null && job.deadlineAt <= now;
             if (job.workerId !== null) this.connections.sendToWorker(job.workerId, { type: "cancel", jobId: job.id, attempt: job.attempts, reason: timedOut ? "timedOut" : "lost" });
-            await this.retryOrFail(job, timedOut ? "timedOut" : "lost", timedOut ? errors.timedOut(job.timeoutSeconds) : errors.lost(), null);
+            await this.retryOrFail(job, timedOut ? "timedOut" : "lost", timedOut ? errors.timedOut(job.timeoutSeconds, job.todos.length) : errors.lost(), null);
         }
         for (const job of await this.store.listClientAwayEnded(now)) {
             // One that no longer waits for its client, its files now in the pool's store, has nothing to end.
@@ -524,13 +558,15 @@ export class Board {
     private async lease(job: JobRow, worker: WorkerRow): Promise<void> {
         const now = this.clock.now();
         const attempt = job.attempts + 1;
-        const leased: JobRow = { ...job, state: "leased", attempts: attempt, workerId: worker.id, leaseExpiresAt: now + this.settings.leaseMs, deadlineAt: job.timeoutSeconds === null ? null : now + job.timeoutSeconds * 1000, progress: null, updatedAt: now };
+        // The timeout is each todo's: the attempt has it for every one.
+        const deadlineAt = job.timeoutSeconds === null ? null : now + job.timeoutSeconds * 1000 * job.todos.length;
+        const leased: JobRow = { ...job, state: "leased", attempts: attempt, workerId: worker.id, leaseExpiresAt: now + this.settings.leaseMs, deadlineAt, progress: null, updatedAt: now };
         await this.store.updateJob(leased);
         await this.store.insertAttempt({ jobId: job.id, number: attempt, workerId: worker.id, leasedAt: now, endedAt: null, outcome: null, error: null, record: null });
         await this.store.putWorker({ ...worker, readySince: null });
         this.send(worker.id, {
             type: "offer",
-            job: { id: job.id, kind: job.kind, input: job.input, files: job.files, model: job.modelVersion === null ? null : offeredModel(job.modelVersion), requirements: job.requirements, attempt, leaseExpiresAt: instant(leased.leaseExpiresAt!), deadlineAt: leased.deadlineAt === null ? null : instant(leased.deadlineAt) },
+            job: { id: job.id, kind: job.kind, todos: job.todos, model: job.modelVersion === null ? null : offeredModel(job.modelVersion), requirements: job.requirements, attempt, leaseExpiresAt: instant(leased.leaseExpiresAt!), deadlineAt: leased.deadlineAt === null ? null : instant(leased.deadlineAt) },
         });
         await this.notify(leased);
     }
@@ -604,7 +640,7 @@ export class Board {
         const attempts = await this.store.listAttempts(job.id);
         const waiting = job.state === "queued" ? ((await this.waitingOf()).get(job.id) ?? null) : null;
         return {
-            id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, input: job.input, files: job.files, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
+            id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, todos: job.todos, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
             maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
             attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
         };
@@ -638,7 +674,7 @@ function byActivity(a: WorkerStatus, b: WorkerStatus): number {
 
 function summary(job: JobRow, waiting: Waiting | null): JobSummary {
     return {
-        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
+        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, todoCount: job.todos.length, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
         error: job.error, waiting, createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
     };
 }

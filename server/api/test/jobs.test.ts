@@ -9,15 +9,15 @@ describe("posting jobs", () => {
     it("fills in the defaults", async () => {
         const user = await newUser();
         const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
-        expect(job).toMatchObject({ pool: user.pool.id, accountId: user.account.id, keyId: user.client.id, kind: "test.echo", input: null, files: [], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, clientAwaySeconds: null, idempotencyKey: null, state: "queued", worker: null, result: null, error: null, attempts: [], endedAt: null });
+        expect(job).toMatchObject({ pool: user.pool.id, accountId: user.account.id, keyId: user.client.id, kind: "test.echo", todos: [{ input: null, files: [] }], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, clientAwaySeconds: null, idempotencyKey: null, state: "queued", worker: null, result: null, error: null, attempts: [], endedAt: null });
     });
 
     it("returns the job already posted when the idempotency key comes again from the same account", async () => {
         const user = await newUser();
         const jobs = `/pools/${user.pool.id}/jobs`;
         const idempotencyKey = "turn-42";
-        const first = await expectJson<Job>(201, "POST", jobs, user.client.secret, { kind: "test.echo", input: "first", idempotencyKey });
-        const again = await expectJson<Job>(200, "POST", jobs, user.client.secret, { kind: "test.echo", input: "second", idempotencyKey });
+        const first = await expectJson<Job>(201, "POST", jobs, user.client.secret, { kind: "test.echo", idempotencyKey });
+        const again = await expectJson<Job>(200, "POST", jobs, user.client.secret, { kind: "test.echo", idempotencyKey });
         expect(again).toEqual(first);
 
         const sameAccount = await newKey(user.account.id, "client", "another quest giver", user.pool.id);
@@ -26,17 +26,18 @@ describe("posting jobs", () => {
         const fellow = await newUser("a fellow user");
         await addMember(user, user.pool.id, fellow);
         const fellowClient = await expectJson<CreatedKey>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: user.pool.id });
-        const input = "theirs";
-        const theirs = await expectJson<Job>(201, "POST", jobs, fellowClient.secret, { kind: "test.echo", input, idempotencyKey });
+        const theirs = await expectJson<Job>(201, "POST", jobs, fellowClient.secret, { kind: "test.echo", idempotencyKey });
         expect(theirs.id).not.toBe(first.id);
-        expect(theirs.input).toBe(input);
     });
 
     it("refuses a job that doesn't fit, naming the field", async () => {
         const user = await newUser();
         const refusals: [unknown, string][] = [
             [{}, "kind"],
-            [{ kind: "test.echo", files: ["not a hash"] }, "files[0]"],
+            [{ kind: "test.echo", todos: [{ files: ["not a hash"] }] }, "todos[0].files[0]"],
+            [{ kind: "test.echo", todos: [{ input: { sha256: "not a hash", size: 2 } }] }, "todos[0].input.sha256"],
+            [{ kind: "test.echo", todos: [{ input: { sha256: "a".repeat(64), size: 0 } }] }, "todos[0].input.size"],
+            [{ kind: "test.echo", todos: [] }, "todos"],
             [{ kind: "test.echo", requirements: { vram: 8 } }, "requirements.vram"],
             [{ kind: "test.echo", priority: { class: "urgent" } }, "priority.class"],
             [{ kind: "test.echo", maxAttempts: 0 }, "maxAttempts"],
@@ -59,10 +60,10 @@ describe("a quest giver's own jobs", () => {
         const fellow = await newUser("a fellow user");
         await addMember(user, user.pool.id, fellow);
         const fellowClient = await expectJson<CreatedKey>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: user.pool.id });
-        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: 1 });
-        const theirs = await postJob(user.pool.id, fellowClient.secret, { kind: "test.echo", input: "theirs" });
-        const second = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: 2 });
-        const third = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", input: 3 });
+        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const theirs = await postJob(user.pool.id, fellowClient.secret, { kind: "test.echo" });
+        const second = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const third = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         await expectJson<Job>(200, "POST", `${jobs}/${second.id}/cancel`, user.client.secret);
 
         const all = await expectJson<JobPage>(200, "GET", jobs, user.client.secret);
