@@ -27,6 +27,15 @@ public sealed class McpTests(Server server) : IAsyncLifetime
     /// <summary>A user's pool, a worker of it with the test plugin unless <paramref name="worker"/> says not, and an MCP session over a client of it.</summary>
     private async Task<McpSession> NewPoolAsync(string name, bool? store = null, bool worker = true)
     {
+        var tools = await NewToolsAsync(name, store, worker);
+        var session = new McpSession(new McpServer("taiverns", TaivernsWorker.Version, tools.Instructions, tools.Tools));
+        cleanUps.Add(session.DisposeAsync);
+        return session;
+    }
+
+    /// <summary>A user's pool, a worker of it with the test plugin unless <paramref name="worker"/> says not, and taiverns mcp's tools over a client of it.</summary>
+    private async Task<JobTools> NewToolsAsync(string name, bool? store = null, bool worker = true, bool apart = false)
+    {
         var user = await server.NewUserAsync($"{name}'s owner");
         var pool = await user.OpenPoolAsync(name, store);
         if (worker)
@@ -36,9 +45,9 @@ public sealed class McpTests(Server server) : IAsyncLifetime
         }
         var client = await user.NewClientAsync(pool);
         cleanUps.Add(() => { client.Dispose(); return ValueTask.CompletedTask; });
-        var session = new McpSession(new McpServer("taiverns", TaivernsWorker.Version, JobTools.Instructions, new JobTools(client, [new TestPlugin()], loot, new HuggingFace(server.Http)).Tools));
-        cleanUps.Add(session.DisposeAsync);
-        return session;
+        var tools = new JobTools(client, [new TestPlugin()], loot, new HuggingFace(server.Http), apart);
+        cleanUps.Add(tools.DisposeAsync);
+        return tools;
     }
 
     private async Task<(FileInfo File, byte[] Bytes)> TempFileAsync(string text)
@@ -98,6 +107,59 @@ public sealed class McpTests(Server server) : IAsyncLifetime
         Assert.False(collectedIsError, collected.ToJsonString());
         Assert.Equal("succeeded", collected["state"]!.GetValue<string>());
         Assert.Equal(bytes, await File.ReadAllBytesAsync(collected["results"]![0]!["files"]![0]!["path"]!.GetValue<string>(), Cancellation));
+    }
+
+    [Fact]
+    public async Task A_job_left_running_has_its_loot_saved_once_it_ends_with_no_call_waiting_for_it()
+    {
+        var session = await NewPoolAsync("a job no call waits for");
+        var (picture, bytes) = await TempFileAsync("a picture no call waits for");
+
+        var (left, isError) = await session.CallJsonAsync("run_job", new JsonObject
+        {
+            ["kind"] = TestPlugin.Kind,
+            ["input"] = new JsonObject { ["steps"] = 4, ["stepMs"] = 300 },
+            ["files"] = new JsonArray(picture.FullName),
+            ["waitSeconds"] = 0,
+        }, Cancellation);
+        var place = new DirectoryInfo(Path.Combine(loot.FullName, left["id"]!.GetValue<string>()));
+        FileInfo? saved = null;
+        while (saved is null)
+        {
+            await Task.Delay(200, Cancellation);
+            place.Refresh();
+            saved = place.Exists ? place.EnumerateFiles("todo-1.*").FirstOrDefault(file => file.Extension != ".download") : null;
+        }
+
+        Assert.False(isError, left.ToJsonString());
+        Assert.NotEqual("succeeded", left["state"]!.GetValue<string>());
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(saved.FullName, Cancellation));
+    }
+
+    [Fact]
+    public async Task An_agents_session_runs_a_job_through_taiverns_mcp_served_over_HTTP()
+    {
+        const string token = "the token";
+        var tools = await NewToolsAsync("an agent over HTTP", apart: true);
+        await using var served = await McpHttpServer.StartAsync(new McpServer("taiverns", TaivernsWorker.Version, tools.Instructions, tools.Tools), 0, token, Cancellation);
+        using var agent = new McpHttpClient(served.Url, token);
+        var (picture, bytes) = await TempFileAsync("a picture sent over HTTP");
+        await agent.InitializeAsync(Cancellation);
+
+        var (text, isError, progress) = await agent.CallAsync("run_job", new JsonObject
+        {
+            ["kind"] = TestPlugin.Kind,
+            ["input"] = new JsonObject { ["text"] = "a tavern", ["picture"] = picture.FullName, ["steps"] = 3, ["stepMs"] = 200 },
+            ["files"] = new JsonArray(picture.FullName),
+            ["waitSeconds"] = 60,
+        }, Cancellation, progressToken: "mine");
+
+        var answer = JsonNode.Parse(text)!;
+        Assert.False(isError, text);
+        Assert.Equal("succeeded", answer["state"]!.GetValue<string>());
+        Assert.Equal(Sha256(bytes), answer["results"]![0]!["output"]!["input"]!["picture"]!.GetValue<string>());
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(answer["results"]![0]!["files"]![0]!["path"]!.GetValue<string>(), Cancellation));
+        Assert.Contains(progress, message => message["params"]!["message"]!.GetValue<string>().Contains(TestPlugin.DefaultStage));
     }
 
     [Fact]

@@ -680,15 +680,29 @@ What a project and its plugin share is a kind: its contract, in `kinds/` ("An ag
 
 ### An agent as quest giver
 
-An agent, such as Claude Code, posts quests through `taiverns mcp`, an MCP server it starts on its own machine and talks to over the server's standard input and output (CONTEXT.md, decision 58). It is a quest giver: `Taiverns.Client` behind a few tools, in the program the peon runs in, so it comes as the executable, the .NET tool and the Docker image do. It does nothing of a peon's: no GPU, engine, cache or page. A peon is on most of the time, and an agent's MCP server runs for the agent's session; on one machine, both run side by side.
+An agent, such as Claude Code, posts quests through `taiverns mcp`, an MCP server on its own machine (CONTEXT.md, decision 58). It is a quest giver: `Taiverns.Client` behind a few tools, in the program the peon runs in, so it comes as the executable, the .NET tool and the Docker image do. It does nothing of a peon's: no GPU, engine, cache or page. On one machine, a peon and `taiverns mcp` run side by side. It runs one of two ways.
 
-```sh
-claude mcp add taiverns -e 'TAIVERNS_URL=<connection string>' '--' taiverns mcp
-```
+- **A server of its own, one for a tAIvern,** which its user starts, and which every agent's session on the machine connects to over HTTP, as MCP's Streamable HTTP has it. It is the tAIvern's one quest giver there, so a quest outlasts the session that posted it, and sessions come and go. As it starts, it prints the line that adds it to Claude Code, token included:
 
-The `--` ends `-e`'s values, and is quoted for PowerShell: an npm-installed `claude` is a `.ps1` script there, and PowerShell drops a bare `--` before a script sees it. Quoted, it reaches `claude` from any shell.
+  ```sh
+  taiverns mcp --port 8791 --url '<connection string>'
+  claude mcp add -s user --transport http taiverns http://localhost:8791/mcp --header "Authorization: Bearer <token>"
+  ```
 
-- **It posts with a quest giver key,** from the connection string in `TAIVERNS_URL` ("The clients", above), or `--server`, `--key` and `--pool`. Its loot goes into `--folder`, `taiverns-loot` in the folder it starts in unless given, or a folder the agent names for a call: one folder for each quest, named by its id, and each file named by its todo, `todo-1.png`, its extension from what its first bytes say it is.
+  - **Only this machine's agents reach it.** It listens on localhost, and answers only requests addressed there, with no `Origin` but its own, a body of JSON, which a web page can't send without asking first, and the token, which it makes from the quest giver key (an HMAC of the server and the tAIvern), the same each time it starts, so that the agents' settings keep working.
+  - **Its paths are full ones:** it runs apart from the agents, in a working folder that isn't theirs, and refuses a file or folder given otherwise.
+  - **A session** starts with `initialize`, whose answer names it in `Mcp-Session-Id`, and holds its calls, which its `notifications/cancelled` stops. A session the server doesn't know, as after it started again, is taken as a new one. A call is answered with server-sent events, its progress and then its answer, where the client takes them, and with a comment now and then while it waits; else with JSON. A call whose agent goes stops waiting, and its quest goes on.
+- **A process for one agent's session,** which the agent starts and talks to over the process's standard input and output, for an agent that runs its MCP servers that way alone. It ends with the session:
+
+  ```sh
+  claude mcp add taiverns -e 'TAIVERNS_URL=<connection string>' '--' taiverns mcp
+  ```
+
+  The `--` ends `-e`'s values, and is quoted for PowerShell: an npm-installed `claude` is a `.ps1` script there, and PowerShell drops a bare `--` before a script sees it. Quoted, it reaches `claude` from any shell.
+
+Either way:
+
+- **It posts with a quest giver key,** from a connection string ("The clients", above), in `--url` or `TAIVERNS_URL`, or from `--server`, `--key` and `--pool`. On a machine others share, the variable keeps the key out of the list of processes. Its loot goes into a folder the agent names for a call, else `--folder`, else `taiverns-loot` in the folder it starts in: one folder for each quest, named by its id, and each file named by its todo, `todo-1.png`, its extension from what its first bytes say it is. Each tool that saves loot tells the agent which folder it goes into when none is named.
 - **The tools,** in plain words:
   - `list_models`: the tAIvern's shelf, each model with its version, plugin, kinds, defaults, needs, licence, source and files;
   - `describe_kinds`: each kind's contract, with the plugins and models that run it;
@@ -698,7 +712,8 @@ The `--` ends `-e`'s values, and is quoted for PowerShell: an npm-installed `cla
   - `get_job`: waits for a quest again, and saves its loot once it has ended; `list_jobs` and `cancel_job`.
 - **A kind's contract** is a JSON file in `kinds/` at the repository's root, `image.generate.json`: what the kind does, the files a todo takes, its input as a JSON Schema, its output, its loot, and what a model version's defaults may hold. The worker carries the contracts. `run_job` checks each todo's input against its kind's before it posts the quest, and says what is wrong where it isn't the contract's: a setting the kind doesn't take, with those it takes, one missing, of the wrong type or out of its range. A kind with no contract, a plugin's of one's own, is posted unchecked. The worker's tests fail when a built-in plugin reads a setting that its kind's contract lacks, or the contract has one that the plugin doesn't read.
 - **A quest waits as long as the agent says,** 50 seconds unless it says otherwise, up to an hour. An agent's call has a time limit of its own, which a long quest may outlast, so `run_job` answers with the quest as it stands when the wait ends, and `get_job` waits again; the end of a wait never cancels the quest. While it waits, the quest's state and progress go to the agent as MCP progress, where the agent asked for it.
-- **The quest's files are served while the MCP server runs,** as any client serves them ("Files"): an agent that ends its session while its quests wait for a peon leaves them as any quest giver that goes away leaves its quests ("A quest's life").
+- **Its loot is saved once it ends, whether or not a call still waits for it:** `taiverns mcp` follows each quest it posted, and each a call left waiting, until it ends, and saves its loot once into the folder named, for the calls that ask again.
+- **The quest's files are served while `taiverns mcp` runs,** as any client serves them ("Files"). A session's own process ends with the session, and leaves the quests still waiting for a peon as any quest giver that goes away leaves its quests ("A quest's life"); the server of its own keeps serving them while it runs.
 
 ## How a project moves over
 
