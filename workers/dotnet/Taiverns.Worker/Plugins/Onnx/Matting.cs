@@ -65,6 +65,8 @@ internal sealed class Matting : IOnnxTask
 
     public string Kind => OnnxPlugin.Matte;
 
+    public IReadOnlySet<string> InputKeys => MatteSettings.InputKeys;
+
     public TodoResult Run(OnnxModel model, Job job, Todo todo, IJobContext context)
     {
         var settings = MatteSettings.Parse(todo.Input, job.Model?.Defaults);

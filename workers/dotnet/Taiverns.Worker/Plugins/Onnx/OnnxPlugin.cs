@@ -113,6 +113,8 @@ public sealed class OnnxPlugin : IEnginePlugin
 
     public IReadOnlyList<string> Kinds => Tasks.Select(task => task.Kind).ToList();
 
+    public IReadOnlySet<string>? InputKeys(string kind) => Tasks.FirstOrDefault(task => task.Kind == kind)?.InputKeys;
+
     public IReadOnlyList<FileRole> Roles { get; } =
     [
         new("model", "The model itself, as one ONNX file.", true, ["*.onnx"]),
@@ -171,6 +173,9 @@ public sealed class OnnxPlugin : IEnginePlugin
 internal interface IOnnxTask
 {
     string Kind { get; }
+
+    /// <summary>The settings a todo's input may give for the kind (<see cref="IPlugin.InputKeys"/>).</summary>
+    IReadOnlySet<string> InputKeys { get; }
 
     TodoResult Run(OnnxModel model, Job job, Todo todo, IJobContext context);
 }

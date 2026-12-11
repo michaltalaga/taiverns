@@ -1,0 +1,33 @@
+{
+  "kind": "image.embed",
+  "about": "A picture's embedding: a vector of floats from a vision network, to search, group or compare pictures by. How the network was trained belongs in its model version's defaults; a todo gives a setting only to change it for its own picture.",
+  "files": "One picture.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "resize": { "enum": ["shortSide", "square"], "description": "shortSide: the short side to size, the shape kept. square: stretched to a square of size. shortSide when not given." },
+      "size": { "type": "integer", "minimum": 16, "maximum": 4096, "description": "The size the picture is resized to: the network's side where its input fixes a square, else 224." },
+      "crop": { "type": "integer", "minimum": 16, "maximum": 4096, "description": "A square of this side cut from the middle; none when not given, unless the network fixes a square." },
+      "patch": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Without crop: each side is made a multiple of this. 1 when not given." },
+      "fit": { "enum": ["crop", "pad"], "description": "Without crop: each side cut down to a multiple of patch, or padded up to one with the fill. crop when not given." },
+      "fill": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "The colour behind transparent parts and padding, red, green and blue. Mid grey (128) when not given." },
+      "mean": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 3, "maxItems": 3, "description": "The mean the network was trained with, for red, green and blue on a 0-to-1 scale. ImageNet's when not given." },
+      "deviation": { "type": "array", "items": { "type": "number", "minimum": 0.001, "maximum": 1 }, "minItems": 3, "maxItems": 3, "description": "The deviation the network was trained with, for red, green and blue. ImageNet's when not given." },
+      "channels": { "enum": ["rgb", "bgr"], "description": "The order the network takes the colours in. rgb when not given." },
+      "output": { "type": "string", "description": "The network's output to read, by name; its first when not given." },
+      "pooling": { "enum": ["cls", "mean", "pooled"], "description": "Of an output of tokens: the first token (cls), or the mean of the tokens past skip. From the output's shape when not given." },
+      "skip": { "type": "integer", "minimum": 0, "maximum": 64, "description": "The tokens the mean leaves out at the start, such as a class token and registers. 0 when not given." },
+      "l2": { "type": "boolean", "description": "Whether the vector is scaled to a length of 1. false when not given." }
+    },
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "dimensions": { "type": "integer", "description": "How many floats the vector has." },
+      "embedding": { "type": "string", "description": "The vector's floats, each four bytes little-endian (IEEE 754 single), in base64." }
+    }
+  },
+  "loot": "None: the embedding is in the output.",
+  "defaults": "How the network was trained: any of the input's settings, such as its size, crop, mean, deviation and pooling."
+}

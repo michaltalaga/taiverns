@@ -10,6 +10,7 @@
 //   taiverns engine check <folder> [--plugin <name>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
 //   taiverns model add-local --server … --key … --pool … --name <model> [--folder <folder>] --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
+//   taiverns mcp [--folder <loot folder>] [--server … --key … --pool …]
 // The worker runs with a worker key, which reaches its machine in one of three ways (CONTEXT.md, decision 38): a join link,
 // which taiverns worker join trades once for a key of its own; pairing, which taiverns worker --server with no key asks
 // for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key, the
@@ -42,6 +43,10 @@
 // A model, too, is downloaded once someone says yes (CONTEXT.md, decision 48): the peon takes a quest whose model isn't in
 // the cache once it is fetched ahead, which each start offers at the terminal for the models waiting quests need, the page
 // offers, and taiverns worker model fetch does. With --yes the peon downloads the models of the quests it takes by itself.
+// taiverns mcp is a quest giver for an agent, such as Claude Code, which starts it and talks to it over its input and output
+// (CONTEXT.md, decision 58): an MCP server whose tools list the tAIvern's models and the kinds' contracts, add models, and
+// post jobs, saving their loot into a folder. It posts with the quest giver key of the connection string in TAIVERNS_URL, or
+// with --server, --key and --pool, and does nothing of a peon's: no GPU, no engines, no cache, no page.
 
 using System.Collections.Concurrent;
 using System.Net;
@@ -70,6 +75,7 @@ var usage = $"""
       taiverns engine check <folder> [--plugin <name>]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> [--folder <folder>] --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
+      taiverns mcp [--folder <loot folder>] [--server <url> --key <quest giver key> --pool <pool>]
     taiverns worker join trades a tAIvern's join link for a worker key of this machine's own. taiverns worker --server <url>,
     with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key, the server and
     the pools are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
@@ -97,6 +103,10 @@ var usage = $"""
     which a quest's own input overrides. Each file keeps a name, its path in the version's folder on a peon, where files
     that find each other by name, such as a network and its weights, find each other: add-hf's, its path in the repository;
     add-local's, its own name, or with --folder, its path in that folder, which each --file then gives.
+    taiverns mcp is an MCP server for an agent, such as Claude Code, to post jobs with, over its input and output: claude mcp
+    add taiverns -e {TaivernsClient.ConnectionStringVariable}=<connection string> -- taiverns mcp. It posts with the quest giver key in
+    {TaivernsClient.ConnectionStringVariable}, the connection string the dashboard gives with it, or with --server, --key and --pool, and saves
+    the loot into --folder, taiverns-loot in its working folder unless the agent names another.
     """;
 
 if (args.Length == 0) return Fail();
@@ -152,6 +162,7 @@ switch (command)
     case "model add-hf": return await AddModelAsync(local: false);
     case "model add-local": return await AddModelAsync(local: true);
     case "engine check": return CheckEngine(new DirectoryInfo(line[2]));
+    case "mcp": return await McpAsync();
     default: return Fail();
 }
 
@@ -1047,6 +1058,38 @@ async Task<int> AddModelAsync(bool local)
         added = await client.AddHuggingFaceModelAsync(name, One("--repo")!, files, version, One("--revision") ?? "main", new HuggingFace(http, token: hubToken));
     }
     Console.WriteLine(JsonSerializer.Serialize(added, new JsonSerializerOptions(Wire.Json) { WriteIndented = true }));
+    return 0;
+}
+
+// taiverns mcp: a quest giver for an agent, over the MCP (CONTEXT.md, decision 58).
+async Task<int> McpAsync()
+{
+    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--folder"]).ToList();
+    if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
+    // The output is the client's, which reads every line of it as a message: whatever else is written goes to the error output.
+    var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+    Console.SetOut(Console.Error);
+    TaivernsClient client;
+    try
+    {
+        client = server is null && One("--pool") is null ? new TaivernsClient()
+            : server is not null && key is not null && One("--pool") is { } pool ? new TaivernsClient(server, pool, key)
+            : throw new FormatException("--server, --key (or TAIVERNS_KEY) and --pool go together.");
+    }
+    catch (Exception error) when (error is FormatException or InvalidOperationException)
+    {
+        return Fail($"taiverns mcp posts to a tAIvern with a quest giver key: {error.Message}");
+    }
+    using (client)
+    {
+        using var http = new HttpClient();
+        using var stop = new CancellationTokenSource();
+        StopOnCtrlC(stop);
+        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
+        var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, new DirectoryInfo(Path.GetFullPath(One("--folder") ?? "taiverns-loot")), new HuggingFace(http, token: hubToken));
+        using var input = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false));
+        await new Taiverns.Worker.Mcp.McpServer("taiverns", TaivernsWorker.Version, Taiverns.Worker.Mcp.JobTools.Instructions, tools.Tools).RunAsync(input, output, stop.Token);
+    }
     return 0;
 }
 

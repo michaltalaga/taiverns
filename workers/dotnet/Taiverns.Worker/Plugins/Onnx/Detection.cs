@@ -137,6 +137,8 @@ internal sealed class Detection : IOnnxTask
 
     public string Kind => OnnxPlugin.Detect;
 
+    public IReadOnlySet<string> InputKeys => DetectSettings.Keys;
+
     public TodoResult Run(OnnxModel model, Job job, Todo todo, IJobContext context)
     {
         var settings = DetectSettings.Parse(todo.Input, job.Model?.Defaults);

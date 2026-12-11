@@ -1,0 +1,28 @@
+{
+  "kind": "mesh.generate",
+  "about": "A textured 3D mesh of the subject of one picture, by an image-to-3D model.",
+  "files": "One picture: the subject cut out, with transparency, or on a plain light background.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same seed and settings make the same model again. Random when not given; the result says which was used." },
+      "resolution": { "enum": [512, 1024, 1536], "description": "The detail of the mesh's geometry. Above 512 the model needs its 1024 shape flow. The model version's defaults, then 512, when not given." },
+      "removeBackground": { "type": "boolean", "description": "Whether the model cuts the subject out of the picture's background first, which needs its background remover. false when not given: the picture's own transparency is kept." }
+    },
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "triangles": { "type": "integer" },
+      "vertices": { "type": "integer" },
+      "stages": {
+        "type": "array",
+        "description": "How long each stage took.",
+        "items": { "type": "object", "properties": { "stage": { "type": "string" }, "seconds": { "type": "number" } } }
+      }
+    }
+  },
+  "loot": "One GLB: the mesh with its UVs and PBR textures.",
+  "defaults": "resolution and removeBackground."
+}

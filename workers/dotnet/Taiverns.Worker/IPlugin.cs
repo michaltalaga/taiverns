@@ -24,6 +24,13 @@ public interface IPlugin
     /// </summary>
     IReadOnlyList<FileRole> Roles { get; }
 
+    /// <summary>
+    /// The settings a todo's input may give for one of its kinds, by name: what the kind's contract describes, which belongs
+    /// to the quest givers' side (kinds/&lt;kind&gt;.json, <see cref="KindContracts"/>). The tests hold each built-in plugin
+    /// to its kinds' contracts with it. Null where the plugin doesn't say, as a plugin of the tests'.
+    /// </summary>
+    IReadOnlySet<string>? InputKeys(string kind) => null;
+
     /// <summary>Whether this machine can run the plugin at all. A plugin that can't is not reported to the server.</summary>
     bool CanRunOn(Machine machine);
 

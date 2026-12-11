@@ -97,6 +97,8 @@ public sealed class TrellisCppPlugin : IEnginePlugin
 
     public IReadOnlyList<string> Kinds => [Generate];
 
+    public IReadOnlySet<string>? InputKeys(string kind) => kind == Generate ? MeshRequest.InputKeys : null;
+
     public IReadOnlyList<FileRole> Roles => ModelRoles;
 
     public EngineRelease Release => PinnedRelease;

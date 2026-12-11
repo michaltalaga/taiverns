@@ -41,7 +41,7 @@ test("the npm client runs itself and the .NET contract tests, which run a quest 
 });
 
 test(".NET's code runs .NET and the contract tests; each set of tests runs itself", () => {
-    for (const file of ["clients/dotnet/Taiverns.Client/Api.cs", "workers/dotnet/Taiverns.Worker/Program.cs", "Taiverns.slnx", "Directory.Build.props"]) assert.deepEqual(running(planOf([file])), ["dotnet", "contract"]);
+    for (const file of ["clients/dotnet/Taiverns.Client/Api.cs", "workers/dotnet/Taiverns.Worker/Program.cs", "Taiverns.slnx", "Directory.Build.props", "kinds/image.generate.json"]) assert.deepEqual(running(planOf([file])), ["dotnet", "contract"]);
     assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs"])), ["dotnet"]);
     assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/JobLoopTests.cs"])), ["contract"]);
 });

@@ -57,6 +57,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Page/index.html" LogicalName="Taiverns.Worker.Page.index.html" />
+    <!-- The kinds' contracts (CONTEXT.md, decision 58), which taiverns mcp tells an agent of, and the tests hold the plugins to. -->
+    <EmbeddedResource Include="../../../kinds/*.json" LogicalName="Taiverns.Worker.Kinds.%(Filename)%(Extension)" />
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
