@@ -55,7 +55,9 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 /// A worker (a peon): it keeps a WebSocket open to each pool it serves, takes one job at a time across all of them, runs it
 /// through the plugin for its kind, and reports the outcome over HTTP until it is accepted (DESIGN.md, "The peon").
 /// Stopping it (cancelling <see cref="RunAsync"/>) is like pulling the plug: its connections drop, its job is not
-/// reported, and the job's lease brings it back for another worker. Draining it instead ends it once its job is done: it
+/// reported, and the job's lease brings it back for another worker; <see cref="RunAsync"/> returns once the job has
+/// stopped, as on a cancel, so that nothing the worker started is still at work, in its cache folder or in a plugin, when
+/// its caller cleans up after it. Draining it instead ends it once its job is done: it
 /// takes no new job, and <see cref="RunAsync"/> returns once the job in hand is reported. Given an <see cref="IStatusSink"/>,
 /// it tells it what it is doing, for its page.
 /// </summary>
@@ -78,6 +80,8 @@ public sealed class TaivernsWorker
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly ModelCache cache;
     private RunningJob? current;
+    /// <summary>The task that runs the job in hand, or ran the last one: <see cref="RunAsync"/> returns once it has ended.</summary>
+    private Task runningJob = Task.CompletedTask;
     private Holding? loaded;
     private bool draining;
     private CancellationTokenSource? ending;
@@ -113,8 +117,8 @@ public sealed class TaivernsWorker
     public IReadOnlyList<IPlugin> Plugins => plugins;
 
     /// <summary>
-    /// Connects to every pool and takes jobs until <paramref name="stop"/>, which drops the job in hand, or until
-    /// <paramref name="drain"/>, after which it takes no new job and returns once the job in hand is reported.
+    /// Connects to every pool and takes jobs until <paramref name="stop"/>, which drops the job in hand and returns once it
+    /// has stopped, or until <paramref name="drain"/>, after which it takes no new job and returns once the job in hand is reported.
     /// </summary>
     public async Task RunAsync(CancellationToken stop, CancellationToken drain = default)
     {
@@ -131,6 +135,9 @@ public sealed class TaivernsWorker
         finally
         {
             current?.Cancellation.Cancel();
+            // The job's own task cleans up after it, its work folder among what it leaves: the run ends after it, not beside it.
+            try { await runningJob; }
+            catch (OperationCanceledException) { }
         }
     }
 
@@ -224,7 +231,7 @@ public sealed class TaivernsWorker
             foreach (var other in connections.Where(other => other != connection)) await other.SendAsync(new BusyMessage(), stop);
             await SendHeartbeatUnderGateAsync(connection, stop);
             var running = current;
-            _ = Task.Run(() => RunJobAsync(running, stop), CancellationToken.None);
+            runningJob = Task.Run(() => RunJobAsync(running, stop), CancellationToken.None);
         }
         finally { gate.Release(); }
     }

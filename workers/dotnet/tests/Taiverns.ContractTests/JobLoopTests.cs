@@ -389,6 +389,21 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_stopped_worker_returns_only_once_its_job_in_hand_has_stopped()
+    {
+        var (user, pool, client) = await NewPoolAsync("pulled plug");
+        var worker = await StartWorkerAsync(user, pool);
+
+        // The plugin takes a second to stop, as one that finishes its step first.
+        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 100, stepMs = 100, windDownMs = 1000 }, [], null, Cancellation);
+        await foreach (var _ in job.ProgressAsync(Cancellation)) break;
+        await worker.KillAsync();
+
+        // What the worker started is over, so its caller may clean up after it: its cache folder, the plugins and their engines.
+        Assert.Equal(0, worker.Plugin.Running);
+    }
+
+    [Fact]
     public async Task A_quest_giver_that_started_again_finds_the_jobs_it_left_and_cancels_them()
     {
         var user = await server.NewUserAsync("a project's owner");
