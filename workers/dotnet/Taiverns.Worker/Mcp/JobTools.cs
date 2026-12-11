@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
@@ -10,23 +11,43 @@ using Job = Taiverns.Client.Job;
 /// The tools of taiverns mcp (CONTEXT.md, decision 58). The agent they serve is the quest giver: it knows what it wants
 /// done, how, and with which model. They are a thin layer on Taiverns.Client, with the kinds' contracts to tell the agent
 /// what a kind takes and to check a job's input before it goes, and the plugins built in to tell it what files a model of
-/// each is made of. A job's files are paths on this machine, and its loot is saved into a folder, as files the agent opens.
+/// each is made of. A job's files are paths on this machine, and its loot is saved into a folder, as files the agent opens,
+/// once the job ends, whether or not a call still waits for it: a job posted here is followed until it ends, for as long as
+/// the tools last. <paramref name="apart"/>: taiverns mcp runs apart from the agent, as a server of its own, whose working
+/// folder isn't the agent's, so that paths are taken only in full. <paramref name="log"/> hears what is posted and how it
+/// ends.
 /// </summary>
-internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plugins, DirectoryInfo lootFolder, HuggingFace hub)
+internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plugins, DirectoryInfo lootFolder, HuggingFace hub, bool apart = false, Action<string>? log = null) : IAsyncDisposable
 {
     /// <summary>How long a call waits for its job to end by default: under the minute some clients give a call before they give up on it.</summary>
     public const int DefaultWaitSeconds = 50;
 
     public const int MostWaitSeconds = 3600, DefaultJobs = 20, MostJobs = 100;
 
+    /// <summary>How long a job followed with no call waiting for it waits before it is followed again, after it couldn't be.</summary>
+    private static readonly TimeSpan Retry = TimeSpan.FromMinutes(1);
+
+    private const string Apart = "taiverns mcp runs apart from you, as a server of its own, so give full paths";
+
+    private readonly CancellationTokenSource lifetime = new();
+
+    /// <summary>The jobs followed until they end, by their id and the folder their loot goes into.</summary>
+    private readonly ConcurrentDictionary<(string Job, string Folder), Task> keeping = new();
+
+    /// <summary>The jobs that ended, each with its loot saved into a folder, or being saved, by their id and that folder.</summary>
+    private readonly ConcurrentDictionary<(string Job, string Folder), Lazy<Task<JsonObject>>> ended = new();
+
     /// <summary>What the server tells the agent of itself as it starts.</summary>
-    public const string Instructions = """
+    public string Instructions => apart ? Told + "\nGive files and folders as full paths: taiverns mcp runs apart from you, as a server of its own." : Told;
+
+    private const string Told = """
         tAIverns runs AI jobs (quests) on the GPU machines (peons) of a tAIvern, a queue they share. You are the quest giver: you
         decide what to do, how, and with which model; a peon only runs it.
         - list_models: the models on the tAIvern's shelf, each with the kinds of job it runs and its default settings.
         - describe_kinds: what a kind of job, such as image.generate, takes and gives back (its contract), and which models run it.
         - run_job: posts a job and waits for it, then saves its output files (the loot) into a folder and gives their paths.
-          Its input files are paths on this machine. A job of many todos (one image for each of several prompts) runs on one
+          The loot is saved once the job ends, whether or not a call still waits for it. Its input files are paths on this
+          machine. A job of many todos (one image for each of several prompts) runs on one
           peon with the model loaded once.
         - get_job, list_jobs, cancel_job: wait for a job again, find the jobs posted, or cancel one. A job goes on when a call
           stops waiting for it.
@@ -76,7 +97,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
               "required": ["name", "plugin", "kinds", "files"]
             }
             """), AddModelAsync),
-        new("run_job", "Posts a job to the tAIvern and waits for it to end, then saves its loot into a folder and gives each file's path, with each todo's output. A job left running when the wait is over goes on: get_job waits for it again.", Schema("""
+        new("run_job", "Posts a job to the tAIvern and waits for it to end, then saves its loot into a folder and gives each file's path, with each todo's output. A job left running when the wait is over goes on, and its loot is saved once it ends: get_job waits for it again.", WithFolder(Schema("""
             {
               "type": "object",
               "properties": {
@@ -89,24 +110,24 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
                   "description": "For a job of several todos, instead of input and files: one peon runs them all with the model loaded once, such as one image for each of several prompts. At most 256.",
                   "items": { "type": "object", "properties": { "input": { "type": "object" }, "files": { "type": "array", "items": { "type": "string" } } } }
                 },
-                "folder": { "type": "string", "description": "Where the loot goes, in a folder named after the job's id. taiverns mcp's own when not given: its --folder, or taiverns-loot in the folder it started in." },
+                "folder": { "type": "string" },
                 "waitSeconds": { "type": "integer", "minimum": 0, "maximum": 3600, "description": "How long to wait for the job to end before answering with how it stands. 50 when not given." },
                 "priority": { "enum": ["interactive", "batch"], "description": "interactive, when not given, goes before batch work: someone waits for it." }
               },
               "required": ["kind"]
             }
-            """), RunJobAsync),
-        new("get_job", "How a job stands, waiting for it to end first; once it has, its loot is saved into a folder, as run_job saves it.", Schema("""
+            """)), RunJobAsync),
+        new("get_job", "How a job stands, waiting for it to end first; once it has, its loot is saved into a folder, as run_job saves it.", WithFolder(Schema("""
             {
               "type": "object",
               "properties": {
                 "id": { "type": "string", "description": "The job's id, as run_job or list_jobs gave it." },
                 "waitSeconds": { "type": "integer", "minimum": 0, "maximum": 3600, "description": "How long to wait for it to end. 50 when not given; 0 to answer at once." },
-                "folder": { "type": "string", "description": "Where the loot goes, in a folder named after the job's id. taiverns mcp's own when not given, as for run_job." }
+                "folder": { "type": "string" }
               },
               "required": ["id"]
             }
-            """), GetJobAsync),
+            """)), GetJobAsync),
         new("list_jobs", "The jobs this key posted to the tAIvern, the newest first: by default those still open, queued, leased or running.", Schema("""
             {
               "type": "object",
@@ -126,6 +147,13 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
     ];
 
     private static JsonObject Schema(string json) => JsonNode.Parse(json)!.AsObject();
+
+    /// <summary>The schema, with what its folder is, and where the loot goes without it.</summary>
+    private JsonObject WithFolder(JsonObject schema)
+    {
+        schema["properties"]!["folder"]!["description"] = $"Where the loot goes, in a folder named after the job's id{(apart ? ", as a full path" : "")}, such as a folder of your project. When not given, taiverns mcp's own: {lootFolder.FullName}.";
+        return schema;
+    }
 
     // -----------------------------------------------------------------------------------------------------------------
     // The shelf, the kinds and the plugins.
@@ -219,6 +247,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         else
         {
             var folder = Text(arguments, "folder");
+            if (apart && (folder is null ? files.Values.ToList() : [folder]).FirstOrDefault(path => !Path.IsPathFullyQualified(path)) is { } partial) return McpResult.Error($"{partial} isn't a full path: {Apart}.");
             var locals = files.Select(file => folder is null ? new LocalModelFile(file.Key, new FileInfo(Path.GetFullPath(file.Value))) : new LocalModelFile(file.Key, new FileInfo(Path.GetFullPath(Path.Combine(folder, file.Value))), file.Value.Replace('\\', '/'))).ToList();
             if (locals.Where(file => !file.File.Exists).Select(file => file.File.FullName).ToList() is [_, ..] missing) return McpResult.Error($"No such file: {string.Join(", ", missing)}.");
             var told = new List<Task>();
@@ -257,34 +286,43 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         {
             var (input, paths) = asked[index];
             var which = asked.Count > 1 ? $"todo {index + 1}: " : "";
-            var files = paths.Select(path => new FileInfo(Path.GetFullPath(path))).ToList();
-            var missing = files.Where(file => !file.Exists).ToList();
-            problems.AddRange(missing.Select(file => $"{which}no such file: {file.FullName}"));
+            var files = new List<FileInfo>();
             // Where the input names one of the todo's files by its path, as given or in full, it names it by its sha256.
             var hashes = new Dictionary<string, string>();
-            for (var file = 0; file < files.Count; file++)
+            foreach (var path in paths)
             {
-                if (!files[file].Exists) continue;
-                var sha256 = await Api.Sha256Async(files[file], call.Cancellation);
-                hashes[paths[file]] = sha256;
-                hashes[files[file].FullName] = sha256;
+                if (FileOf(path) is not { } file) problems.Add($"{which}{path} isn't a full path: {Apart}");
+                else if (!file.Exists) problems.Add($"{which}no such file: {file.FullName}");
+                else
+                {
+                    var sha256 = await Api.Sha256Async(file, call.Cancellation);
+                    hashes[path] = sha256;
+                    hashes[file.FullName] = sha256;
+                    files.Add(file);
+                }
             }
             var named = Named(input, hashes);
             if (contract is not null) problems.AddRange(contract.Problems(named).Select(problem => which + problem));
             posted.Add(new NewTodo(named, files));
         }
-        if (problems.Count > 0) return McpResult.Error($"The job wasn't posted:\n- {string.Join("\n- ", problems)}{(contract is null ? "" : $"\ndescribe_kinds with [\"{kind}\"] says what it takes.")}");
+        var folder = Folder(arguments);
+        if (folder is null) problems.Add($"folder {Text(arguments, "folder")} isn't a full path: {Apart}");
+        if (problems.Count > 0 || folder is null) return McpResult.Error($"The job wasn't posted:\n- {string.Join("\n- ", problems)}{(contract is null ? "" : $"\ndescribe_kinds with [\"{kind}\"] says what it takes.")}");
 
         var priority = Text(arguments, "priority") == "batch" ? PriorityClass.Batch : PriorityClass.Interactive;
-        var job = await client.PostTodosAsync(kind, posted, new JobOptions(Model: Text(arguments, "model"), Priority: new Priority(priority, 0)), call.Cancellation);
+        var model = Text(arguments, "model");
+        var job = await client.PostTodosAsync(kind, posted, new JobOptions(Model: model, Priority: new Priority(priority, 0)), call.Cancellation);
+        log?.Invoke($"Posted {job.Id}, {kind}{(model is null ? "" : $" on {model}")}, of {posted.Count} todo{(posted.Count == 1 ? "" : "s")}: its loot goes into {Path.Combine(folder.FullName, job.Id)}.");
+        Keep(job.Job, folder);
         await call.ProgressAsync($"Posted as {job.Id}.");
-        return await AnswerAsync(job.Job, WaitSeconds(arguments), Folder(arguments), call);
+        return await AnswerAsync(job.Job, WaitSeconds(arguments), folder, call);
     }
 
     private async Task<McpResult> GetJobAsync(JsonObject arguments, McpCall call)
     {
         if (Text(arguments, "id") is not { } id) return McpResult.Error("get_job needs a job's id.");
-        return await AnswerAsync(await client.GetAsync(id, call.Cancellation), WaitSeconds(arguments), Folder(arguments), call);
+        if (Folder(arguments) is not { } folder) return McpResult.Error($"folder {Text(arguments, "folder")} isn't a full path: {Apart}.");
+        return await AnswerAsync(await client.GetAsync(id, call.Cancellation), WaitSeconds(arguments), folder, call);
     }
 
     private async Task<McpResult> CancelJobAsync(JsonObject arguments, McpCall call)
@@ -328,11 +366,75 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         job = await FollowAsync(job, waitSeconds, call);
         if (!job.Ended)
         {
+            Keep(job, folder);
             var standing = Standing(job);
-            standing["note"] = "It goes on: get_job with its id waits for it again.";
+            standing["note"] = $"It goes on, and its loot is saved into {Path.Combine(folder.FullName, job.Id)} once it ends: get_job with its id waits for it again.";
             return McpResult.Json(standing);
         }
-        return McpResult.Json(await EndedAsync(job, folder, call.Cancellation), isError: job.State != JobState.Succeeded);
+        return McpResult.Json(await SavedAsync(job, folder, call.Cancellation), isError: job.State != JobState.Succeeded);
+    }
+
+    /// <summary>Follows the job until it ends, and saves its loot into the folder, whether or not a call waits for it; once for a job and a folder.</summary>
+    private void Keep(Job job, DirectoryInfo folder)
+    {
+        var key = (job.Id, folder.FullName);
+        if (lifetime.IsCancellationRequested || keeping.ContainsKey(key)) return;
+        var kept = new TaskCompletionSource();
+        if (!keeping.TryAdd(key, kept.Task)) return;
+        _ = Task.Run(async () =>
+        {
+            try { await KeepAsync(job, folder); }
+            finally
+            {
+                keeping.TryRemove(key, out _);
+                kept.SetResult();
+            }
+        }, CancellationToken.None);
+    }
+
+    private async Task KeepAsync(Job job, DirectoryInfo folder)
+    {
+        var following = new McpCall(lifetime.Token);
+        while (true)
+        {
+            try
+            {
+                while (!job.Ended) job = await FollowAsync(await client.GetAsync(job.Id, lifetime.Token), MostWaitSeconds, following);
+                await SavedAsync(job, folder, lifetime.Token);
+                log?.Invoke(job.State == JobState.Succeeded
+                    ? $"{job.Id} succeeded: its loot is in {Path.Combine(folder.FullName, job.Id)}."
+                    : $"{job.Id} {Word(job.State)}{(job.Error is { } error ? $": {error.Message}" : ".")}");
+                return;
+            }
+            catch (Exception error) when (error is ObjectDisposedException || error is OperationCanceledException && lifetime.IsCancellationRequested) { return; }
+            catch (Exception error)
+            {
+                log?.Invoke($"{job.Id}: couldn't follow it to its end and save its loot ({error.Message}); trying again in {Engines.Words.Duration(Retry)}.");
+                try { await Task.Delay(Retry, lifetime.Token); }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+    }
+
+    /// <summary>The job that ended, with its loot saved into the folder: saved once, by whichever asks first, and again only where that failed.</summary>
+    private async Task<JsonObject> SavedAsync(Job job, DirectoryInfo folder, CancellationToken cancellation)
+    {
+        var key = (job.Id, folder.FullName);
+        var saving = ended.GetOrAdd(key, _ => new Lazy<Task<JsonObject>>(() => EndedAsync(job, folder, lifetime.Token)));
+        try { return (JsonObject)(await saving.Value.WaitAsync(cancellation)).DeepClone(); }
+        catch (Exception) when (saving.Value.IsFaulted || saving.Value.IsCanceled)
+        {
+            ended.TryRemove(KeyValuePair.Create(key, saving));
+            throw;
+        }
+    }
+
+    /// <summary>Stops following the jobs, and waits for the loot being saved.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        await lifetime.CancelAsync();
+        await Task.WhenAll(keeping.Values);
+        lifetime.Dispose();
     }
 
     /// <summary>The job once it has ended, or as it stands once the wait is over; the call's own end stops the wait, but never the job.</summary>
@@ -460,7 +562,11 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
     // -----------------------------------------------------------------------------------------------------------------
     // The arguments.
 
-    private DirectoryInfo Folder(JsonObject arguments) => Text(arguments, "folder") is { } folder ? new DirectoryInfo(Path.GetFullPath(folder)) : lootFolder;
+    /// <summary>The folder the loot goes into: the one asked for, or the tools' own; null for one not given in full, where it must be.</summary>
+    private DirectoryInfo? Folder(JsonObject arguments) => Text(arguments, "folder") is not { } folder ? lootFolder : apart && !Path.IsPathFullyQualified(folder) ? null : new DirectoryInfo(Path.GetFullPath(folder));
+
+    /// <summary>A file given by its path; null for one not given in full, where it must be.</summary>
+    private FileInfo? FileOf(string path) => apart && !Path.IsPathFullyQualified(path) ? null : new FileInfo(Path.GetFullPath(path));
 
     private static int WaitSeconds(JsonObject arguments) => Math.Clamp((int)(Number(arguments, "waitSeconds") ?? DefaultWaitSeconds), 0, MostWaitSeconds);
 

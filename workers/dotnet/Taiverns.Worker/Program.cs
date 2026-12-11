@@ -10,7 +10,7 @@
 //   taiverns engine check <folder> [--plugin <name>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
 //   taiverns model add-local --server … --key … --pool … --name <model> [--folder <folder>] --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
-//   taiverns mcp [--folder <loot folder>] [--server … --key … --pool …]
+//   taiverns mcp [--port <port>] [--folder <loot folder>] [--url <connection string> | --server … --key … --pool …]
 // The worker runs with a worker key, which reaches its machine in one of three ways (CONTEXT.md, decision 38): a join link,
 // which taiverns worker join trades once for a key of its own; pairing, which taiverns worker --server with no key asks
 // for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key, the
@@ -75,7 +75,7 @@ var usage = $"""
       taiverns engine check <folder> [--plugin <name>]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> [--folder <folder>] --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
-      taiverns mcp [--folder <loot folder>] [--server <url> --key <quest giver key> --pool <pool>]
+      taiverns mcp [--port <port>] [--folder <loot folder>] [--url <connection string> | --server <url> --key <quest giver key> --pool <pool>]
     taiverns worker join trades a tAIvern's join link for a worker key of this machine's own. taiverns worker --server <url>,
     with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key, the server and
     the pools are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
@@ -103,11 +103,13 @@ var usage = $"""
     which a quest's own input overrides. Each file keeps a name, its path in the version's folder on a peon, where files
     that find each other by name, such as a network and its weights, find each other: add-hf's, its path in the repository;
     add-local's, its own name, or with --folder, its path in that folder, which each --file then gives.
-    taiverns mcp is an MCP server for an agent, such as Claude Code, to post jobs with, over its input and output: claude mcp
-    add taiverns -e '{TaivernsClient.ConnectionStringVariable}=<connection string>' '--' taiverns mcp (with '--' quoted, PowerShell
-    passes it on). It posts with the quest giver key in
-    {TaivernsClient.ConnectionStringVariable}, the connection string the dashboard gives with it, or with --server, --key and --pool, and saves
-    the loot into --folder, taiverns-loot in its working folder unless the agent names another.
+    taiverns mcp is an MCP server for agents, such as Claude Code, to post jobs with. With --port, it is a server of its own,
+    one for a tAIvern, which you start, and which every agent's session on this machine connects to over HTTP: it says how
+    to add it to Claude Code as it starts. Without, each session starts one of its own, over its input and output: claude
+    mcp add taiverns -e '{TaivernsClient.ConnectionStringVariable}=<connection string>' '--' taiverns mcp (with '--' quoted, PowerShell passes it on).
+    It posts with the quest giver key in --url or {TaivernsClient.ConnectionStringVariable}, the connection string the dashboard gives with it,
+    or with --server, --key and --pool, and saves the loot into the folder the agent names, else --folder, else
+    taiverns-loot in its working folder.
     """;
 
 if (args.Length == 0) return Fail();
@@ -1065,31 +1067,70 @@ async Task<int> AddModelAsync(bool local)
 // taiverns mcp: a quest giver for an agent, over the MCP (CONTEXT.md, decision 58).
 async Task<int> McpAsync()
 {
-    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--folder"]).ToList();
+    var unknownOptions = options.Keys.Except(["--url", "--server", "--key", "--pool", "--folder", "--port"]).ToList();
     if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
-    // The output is the client's, which reads every line of it as a message: whatever else is written goes to the error output.
-    var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
-    Console.SetOut(Console.Error);
-    TaivernsClient client;
+    int? port = null;
+    if (One("--port") is { } portText)
+    {
+        if (!int.TryParse(portText, out var number) || number is < 1 or > 65535) return Fail($"--port takes a port, 1 to 65535, not {portText}.");
+        port = number;
+    }
+    // The tAIvern and the quest giver key: a connection string, from --url or TAIVERNS_URL, or --server, --key (or TAIVERNS_KEY) and --pool.
+    Uri tavernServer;
+    string tavernPool, tavernKey;
     try
     {
-        client = server is null && One("--pool") is null ? new TaivernsClient()
-            : server is not null && key is not null && One("--pool") is { } pool ? new TaivernsClient(server, pool, key)
-            : throw new FormatException("--server, --key (or TAIVERNS_KEY) and --pool go together.");
+        if (One("--url") is not null && (server is not null || One("--key") is not null || One("--pool") is not null)) throw new FormatException("give it --url, or --server, --key and --pool, not both.");
+        if (server is not null || One("--pool") is not null)
+        {
+            if (server is null || key is null || One("--pool") is not { } pool) throw new FormatException("--server, --key (or TAIVERNS_KEY) and --pool go together.");
+            (tavernServer, tavernPool, tavernKey) = (server, pool, key);
+        }
+        else
+        {
+            var connection = One("--url") is { } url ? ConnectionString.Parse(url) : ConnectionString.FromEnvironment();
+            (tavernServer, tavernPool, tavernKey) = (connection.Server, connection.Pool, connection.Key);
+        }
     }
     catch (Exception error) when (error is FormatException or InvalidOperationException)
     {
         return Fail($"taiverns mcp posts to a tAIvern with a quest giver key: {error.Message}");
     }
-    using (client)
+    // Over its input and output, the output is the client's, which reads every line of it as a message: whatever else is
+    // written goes to the error output.
+    var output = port is null ? new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) : null;
+    if (output is not null) Console.SetOut(Console.Error);
+    var lootFolder = new DirectoryInfo(Path.GetFullPath(One("--folder") ?? "taiverns-loot"));
+    using var client = new TaivernsClient(tavernServer, tavernPool, tavernKey);
+    using var http = new HttpClient();
+    using var stop = new CancellationTokenSource();
+    StopOnCtrlC(stop);
+    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
+    await using var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, lootFolder, new HuggingFace(http, token: hubToken), apart: port is not null, log: Console.WriteLine);
+    var mcp = new Taiverns.Worker.Mcp.McpServer("taiverns", TaivernsWorker.Version, tools.Instructions, tools.Tools);
+    if (port is not { } listen)
     {
-        using var http = new HttpClient();
-        using var stop = new CancellationTokenSource();
-        StopOnCtrlC(stop);
-        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
-        var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, new DirectoryInfo(Path.GetFullPath(One("--folder") ?? "taiverns-loot")), new HuggingFace(http, token: hubToken));
         using var input = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false));
-        await new Taiverns.Worker.Mcp.McpServer("taiverns", TaivernsWorker.Version, Taiverns.Worker.Mcp.JobTools.Instructions, tools.Tools).RunAsync(input, output, stop.Token);
+        await mcp.RunAsync(input, output!, stop.Token);
+        return 0;
+    }
+
+    var token = Taiverns.Worker.Mcp.McpHttpServer.TokenFor(tavernServer, tavernPool, tavernKey);
+    Taiverns.Worker.Mcp.McpHttpServer served;
+    try { served = await Taiverns.Worker.Mcp.McpHttpServer.StartAsync(mcp, listen, token, stop.Token); }
+    catch (IOException error) { return Refuse($"taiverns mcp can't listen on port {listen}: {error.Message} Another taiverns mcp may serve there already; --port takes another."); }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
+    await using (served)
+    {
+        Console.WriteLine($"""
+            taiverns mcp serves the tAIvern {tavernPool} of {tavernServer.Host} at {served.Url}, to the agents on this machine, until Ctrl+C.
+            Add it to Claude Code once, for every project:
+              claude mcp add -s user --transport http taiverns {served.Url} --header "Authorization: Bearer {token}"
+            The loot goes into the folder an agent names, else into {lootFolder.FullName}.
+            """);
+        try { await Task.Delay(Timeout.Infinite, stop.Token); }
+        catch (OperationCanceledException) { }
+        Console.WriteLine("Stopping: the jobs posted go on, and get_job saves their loot later.");
     }
     return 0;
 }
