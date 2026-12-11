@@ -80,14 +80,14 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
             return new ReadyEngine(found, build);
         }
 
-        var here = store.Downloaded(plugin, build);
-        log($"{plugin} runs on {release.Engine} {release.Tag}: the {build.Label} build, {choice.Why}.\nIt isn't on this machine yet: {Words.Bytes(build.Size)} to download{Includes(build)}{(here > 0 ? $"; {Words.Bytes(here)} of it came before, and the download goes on from there" : "")}.");
+        var here = store.Downloaded(plugin, release, build);
+        log($"{plugin} runs on {release.Engine} {release.Tag}: the {build.Label} build, {choice.Why}.\n{(here >= build.Size ? $"It has all come, to unpack: {Words.Bytes(build.Size)}" : here > 0 ? $"Part of it is on this machine already: {Words.Bytes(build.Size - here)} to download of its {Words.Bytes(build.Size)}" : $"It isn't on this machine yet: {Words.Bytes(build.Size)} to download")}{Includes(build)}.");
         if (!approved && Ask is null && !Yes && Page is not null) log($"Waiting for a yes: start the download on the peon's page{(PageUrl is null ? "" : $", {PageUrl}")}, or start taiverns worker with --yes.");
         string? failure = null;
         for (var failures = 0; ; )
         {
             var offered = new[] { build }.Concat(choice.Others).ToList();
-            show(State(build, failure is null ? EnginePhase.Waiting : EnginePhase.Failed, choice.Others, bytes: store.Downloaded(plugin, build) is > 0 and var came ? came : null, error: failure));
+            show(State(build, failure is null ? EnginePhase.Waiting : EnginePhase.Failed, choice.Others, bytes: store.Downloaded(plugin, release, build) is > 0 and var came ? came : null, error: failure));
             var answer = approved && failures == 0 ? build : await AnswerAsync(plugin, offered, failures, stop);
             if (answer is null)
             {

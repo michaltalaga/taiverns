@@ -120,7 +120,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
             }
             var choice = ChoiceFor(plugin, chosen?.Build);
             var folder = choice.Build is { } build ? store.Find(name, release, build) : null;
-            views[name] = new EngineView(release.Engine, release.Tag, choice.Build is null ? null : EngineOffer.Of(choice.Build), choice.Why, folder is not null, choice.Build is null ? 0 : store.Downloaded(name, choice.Build), choice.Others.Select(EngineOffer.Of).ToList(), folder?.FullName);
+            views[name] = new EngineView(release.Engine, release.Tag, choice.Build is null ? null : EngineOffer.Of(choice.Build), choice.Why, folder is not null, choice.Build is null ? 0 : store.Downloaded(name, release, choice.Build), choice.Others.Select(EngineOffer.Of).ToList(), folder?.FullName);
         }
         return views;
     }
