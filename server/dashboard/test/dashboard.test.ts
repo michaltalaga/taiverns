@@ -4,7 +4,7 @@
 import { clientAwayMaxSeconds, clientAwayMinSeconds, type CreatedKey, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
-import { ago, between, bytes, duration } from "../src/format";
+import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
 import { type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
@@ -371,6 +371,24 @@ describe("times and sizes", () => {
         for (const [value, count] of counts) expect([value, bytes(value).includes(count)]).toEqual([value, true]);
         expect(new Set([512, 34_000, 2_400_000, 12_000_000_000].map((value) => unit(bytes(value)))).size).toBe(4);
         expect([unit(bytes(999)), unit(bytes(1000))]).toEqual([unit(bytes(512)), unit(bytes(34_000))]);
+    });
+
+    it("says how much of a store is in use, in whole percent", () => {
+        expect(share(30, 120)).toBe(25);
+        expect(share(1, 3)).toBe(Math.round(100 / 3));
+        expect(share(0, 120)).toBe(0);
+        expect(share(120, 120)).toBe(100);
+    });
+
+    it("keeps a store's share in use between none and all, whatever it reports", () => {
+        expect(share(150, 120)).toBe(share(120, 120));
+        expect(share(-5, 120)).toBe(share(0, 120));
+        expect([share(5, 0), share(0, 0), share(5, -1)]).toEqual([share(0, 120), share(0, 120), share(0, 120)]);
+    });
+
+    it("tells a store nearly full from one with room", () => {
+        expect(share(nearlyFull, 100) >= nearlyFull).toBe(true);
+        expect(share(nearlyFull - 1, 100) >= nearlyFull).toBe(false);
     });
 });
 

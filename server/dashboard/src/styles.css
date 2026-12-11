@@ -1,4 +1,5 @@
-/* tAIverns' dashboard: warm, plain and quick to read, on a phone first. Light or dark, as the reader's system is. */
+/* tAIverns' dashboard: warm, plain and quick to read, on a phone first. Light or dark, as the reader's system is.
+   Every colour of text reads at 4.5:1 or more on the backgrounds it is set on (WCAG AA), in both themes. */
 
 :root {
     --bg: #faf6f0;
@@ -6,18 +7,18 @@
     --surface-2: #f3ece2;
     --border: #e4d8c8;
     --text: #2a2018;
-    --muted: #7a6b5b;
-    --accent: #b8701c;
+    --muted: #6e604f;
+    --accent: #9a5a12;
     --accent-text: #ffffff;
-    --waiting: #a86a0b;
+    --waiting: #8c5a07;
     --waiting-bg: #fbefd9;
-    --active: #1f6fb2;
+    --active: #1b66a6;
     --active-bg: #e3eef9;
     --good: #237a3e;
     --good-bg: #e2f3e6;
     --bad: #b8382e;
     --bad-bg: #fbe5e2;
-    --quiet: #7a6f63;
+    --quiet: #6b6054;
     --quiet-bg: #eee8df;
     --shadow: 0 1px 2px rgb(60 40 20 / 0.06), 0 2px 8px rgb(60 40 20 / 0.05);
     --radius: 12px;
@@ -642,6 +643,30 @@ h1 .kind {
     color: var(--bad);
 }
 
+/* On a phone, three small tiles a row: the board's quests come right after them, not a screen below. */
+@media (max-width: 639px) {
+    .tiles {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.45rem;
+    }
+
+    .tile {
+        padding: 0.55rem 0.6rem;
+    }
+
+    .tile-value {
+        font-size: 1.3rem;
+    }
+
+    .tile-label {
+        font-size: 0.85rem;
+    }
+
+    .tile-hint {
+        font-size: 0.75rem;
+    }
+}
+
 /* Tabs and filters */
 
 .tabs {
@@ -672,14 +697,36 @@ h1 .kind {
     border-bottom-color: var(--accent);
 }
 
-@media (max-width: 400px) {
+/* On a phone the tabs don't fit in a row, and a row that scrolls hides those past its edge: they wrap instead, as pills,
+   so that every tab shows. */
+@media (max-width: 639px) {
+    .tabs {
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        overflow: visible;
+        border-bottom: none;
+    }
+
     .tab {
-        padding: 0.55rem 0.45rem;
-        font-size: 0.92rem;
+        padding: 0.3rem 0.75rem;
+        margin: 0;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--surface);
+        font-size: 0.9rem;
+    }
+
+    .tab-current {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     }
 
     .tab .count {
         margin-left: 0.3rem;
+    }
+
+    .tab:focus-visible {
+        outline-offset: 1px;
     }
 }
 
@@ -710,13 +757,55 @@ h1 .kind {
 
 .tag-filter {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.tag-filter label {
+    font-size: 0.85rem;
+    font-weight: 600;
 }
 
 .tag-filter input {
     font-size: 0.85rem;
     padding: 0.3rem 0.75rem;
     border-radius: 999px;
-    width: 12rem;
+    width: 11rem;
+}
+
+@media (max-width: 639px) {
+    .tag-filter {
+        margin-left: 0;
+        width: 100%;
+    }
+
+    .tag-filter input {
+        flex: 1;
+        width: auto;
+        min-width: 0;
+    }
+}
+
+/* What the list is filtered by, and the way back to all of it. */
+.filter-note {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: -0.25rem 0 0.75rem;
+    font-size: 0.9rem;
+}
+
+.filter-note .tag {
+    margin: 0;
+}
+
+/* The tag a list is filtered by, wherever a row shows it. */
+.tag-match {
+    border-color: var(--accent);
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 
 /* Progress and memory */
@@ -1068,6 +1157,28 @@ h1 .kind {
     gap: 0.4rem;
 }
 
+/* A quest's loot: pictures larger than its input's. Many todos sit side by side, input and loot alike, a picture each. */
+.loot .files {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+
+.todos-many {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+    gap: 1rem 0.75rem;
+}
+
+.todos-many .files {
+    grid-template-columns: 1fr;
+}
+
+.output-details summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 500;
+    font-size: 0.88rem;
+}
+
 .attempts {
     list-style: none;
     margin: 0;
@@ -1191,9 +1302,16 @@ input:focus,
 select:focus,
 .button:focus-visible,
 a:focus-visible,
-.filter:focus-visible {
+.filter:focus-visible,
+summary:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
+}
+
+/* A list clips what overflows its rounded corners, and the tabs scroll: there the ring goes inside, or it isn't seen. */
+a.row:focus-visible,
+.tab:focus-visible {
+    outline-offset: -2px;
 }
 
 .form label.check {
@@ -1538,6 +1656,47 @@ a:focus-visible,
     font-weight: 500;
 }
 
+/* A model: one card, its name the heading, with what runs it, its files and its older versions inside. */
+.model-card {
+    margin-top: 1rem;
+}
+
+.model-card-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.model-card-header h2 {
+    font-size: 1.15rem;
+    overflow-wrap: anywhere;
+}
+
+.model-card-version {
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.model-card .facts {
+    border: none;
+    padding: 0;
+    background: none;
+}
+
+.model-card .model-files-title {
+    border-top: 1px solid var(--border);
+    padding-top: 0.75rem;
+}
+
+.section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
 .model-version {
     margin: 0.25rem 0;
 }
@@ -1583,7 +1742,6 @@ a:focus-visible,
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    margin-right: 0.5rem;
     font-weight: 600;
 }
 

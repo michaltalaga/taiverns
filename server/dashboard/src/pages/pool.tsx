@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { JobRow } from "../components/jobs";
-import { Chip, Copy, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, Tile } from "../components/ui";
+import { Chip, Copy, Day, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, Tile } from "../components/ui";
 import { WorkerCard } from "../components/workers";
 import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
@@ -14,7 +14,7 @@ import { InvitePeon } from "./peons";
 import { SettingsTab } from "./settings";
 import { StorageTab } from "./storage";
 import { type PoolNames, useMe, usePoolNames } from "../context";
-import { ago, when } from "../format";
+import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { pairCommand } from "../peon-links";
 import { href, type PoolTab } from "../router";
@@ -115,15 +115,19 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
     const inProgress = view.counts.leased + view.counts.running;
     const total = Object.values(view.counts).reduce((sum, count) => sum + count, 0);
     const workersTab = href({ page: "pool", poolId, tab: "workers" });
+    // A tAIvern with nothing yet, no quest and no peon, shows how to start rather than a row of zeros.
+    const started = total > 0 || view.workers.length > 0;
     return (
         <>
-            <div class="tiles">
-                <Tile label="Waiting" value={view.counts.queued} tone={view.counts.queued > 0 ? "waiting" : undefined} hint={view.queued[0] !== undefined ? <>oldest posted {ago(oldest(view), now)}</> : "nothing on the board"} />
-                <Tile label="In progress" value={inProgress} tone={inProgress > 0 ? "active" : undefined} hint={inProgress === 1 ? "1 quest" : `${inProgress} quests`} />
-                <Tile label="Peons online" value={`${online.length} of ${view.workers.length}`} href={workersTab} hint={online.length === 0 ? "none connected" : [working > 0 && `${working} on a quest`, idle > 0 && `${idle} idle`].filter(Boolean).join(", ") || "busy elsewhere"} />
-                <Tile label="Done in 24 h" value={view.lastDay.succeeded} tone={view.lastDay.succeeded > 0 ? "good" : undefined} hint={`${view.counts.succeeded} in all`} />
-                <Tile label="Failed in 24 h" value={view.lastDay.failed} tone={view.lastDay.failed > 0 ? "bad" : undefined} hint={view.lastDay.cancelled > 0 ? `${view.lastDay.cancelled} cancelled` : `${view.counts.failed} in all`} />
-            </div>
+            {started && (
+                <div class="tiles">
+                    <Tile label="Waiting" value={view.counts.queued} tone={view.counts.queued > 0 ? "waiting" : undefined} hint={view.queued[0] !== undefined ? <>oldest posted {ago(oldest(view), now)}</> : "nothing on the board"} />
+                    <Tile label="In progress" value={inProgress} tone={inProgress > 0 ? "active" : undefined} hint={inProgress === 1 ? "1 quest" : `${inProgress} quests`} />
+                    <Tile label="Peons online" value={`${online.length} of ${view.workers.length}`} href={workersTab} hint={online.length === 0 ? "none connected" : [working > 0 && `${working} on a quest`, idle > 0 && `${idle} idle`].filter(Boolean).join(", ") || "busy elsewhere"} />
+                    <Tile label="Done in 24 h" value={view.lastDay.succeeded} tone={view.lastDay.succeeded > 0 ? "good" : undefined} hint={`${view.counts.succeeded} in all`} />
+                    <Tile label="Failed in 24 h" value={view.lastDay.failed} tone={view.lastDay.failed > 0 ? "bad" : undefined} hint={view.lastDay.cancelled > 0 ? `${view.lastDay.cancelled} cancelled` : `${view.counts.failed} in all`} />
+                </div>
+            )}
 
             {total === 0 && (
                 <Empty title="No quests yet.">
@@ -248,7 +252,7 @@ const filters: { label: string; states: JobState[] }[] = [
 
 function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; now: number }) {
     const [filter, setFilter] = useState(0);
-    // The tag typed, and the one the list shows the quests of, once Enter is pressed: none while it is empty.
+    // The tag typed, and the one the list shows the quests of, once Enter or Show is pressed: none while it is empty.
     const [typed, setTyped] = useState("");
     const [tag, setTag] = useState("");
     const [before, setBefore] = useState<string[]>([]);
@@ -294,31 +298,52 @@ function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; 
                 ))}
                 <form
                     class="tag-filter"
+                    role="search"
                     onSubmit={(event) => {
                         event.preventDefault();
                         showTag(typed);
                     }}
                 >
+                    <label for="history-tag">Tag</label>
                     <input
+                        id="history-tag"
                         type="search"
-                        aria-label="Only the quests with this tag"
-                        placeholder="Tag, then Enter"
                         value={typed}
                         maxLength={maxTagLength}
+                        autoComplete="off"
+                        spellcheck={false}
                         onInput={(event) => {
                             const value = (event.target as HTMLInputElement).value;
                             setTyped(value);
                             if (value === "") showTag("");
                         }}
                     />
+                    <button type="submit" class="button button-small" disabled={typed === tag}>
+                        Show
+                    </button>
                 </form>
             </div>
+            {tag !== "" && (
+                <p class="filter-note" role="status">
+                    Only the quests tagged <span class="tag tag-own tag-match">{tag}</span>
+                    <button
+                        type="button"
+                        class="button button-small"
+                        onClick={() => {
+                            setTyped("");
+                            showTag("");
+                        }}
+                    >
+                        Clear
+                    </button>
+                </p>
+            )}
             <ErrorNote error={pages.error} />
             {current === null && pages.error === null && <Loading />}
             {current !== null && jobs.length === 0 && <Empty title={tag !== "" ? `No ${filter === 0 ? "" : `${filters[filter]!.label.toLowerCase()} `}quests tagged “${tag}”.` : filter === 0 ? "No quests yet." : `No ${filters[filter]!.label.toLowerCase()} quests.`} />}
             <div class="list">
                 {jobs.map((job) => (
-                    <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
+                    <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} tag={tag === "" ? null : tag} />
                 ))}
             </div>
             {next !== null && (
@@ -361,8 +386,13 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                                     {member.deletedAt !== null && <Chip tone="bad">Deleted</Chip>}
                                 </div>
                                 <div class="row-meta">
-                                    joined {when(member.joinedAt)}
-                                    {member.deletedAt !== null && <> · deleted {when(member.deletedAt)}: their peons and quest givers stay stopped until an admin restores them</>}
+                                    joined <Day instant={member.joinedAt} />
+                                    {member.deletedAt !== null && (
+                                        <>
+                                            {" "}
+                                            · deleted <Day instant={member.deletedAt} />: their peons and quest givers stay stopped until an admin restores them
+                                        </>
+                                    )}
                                 </div>
                             </div>
                             {owns && member.accountId !== pool.ownerAccountId && (
@@ -389,6 +419,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                                 Add
                             </button>
                         </div>
+                        <p class="muted small field-note">Each user finds their account id on their Keys page, under Your account.</p>
                         <ErrorNote error={add.error} />
                     </form>
                 )}
@@ -421,7 +452,9 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                     <code class="id">{pool.id}</code>
                     <Copy text={pool.id} />
                 </div>
-                <p class="muted small">Opened {when(pool.createdAt)}. Peons name it by this id, and a quest giver's connection string carries it.</p>
+                <p class="muted small">
+                    Opened <Day instant={pool.createdAt} />. Peons name it by this id, and a quest giver's connection string carries it.
+                </p>
             </Section>
         </>
     );

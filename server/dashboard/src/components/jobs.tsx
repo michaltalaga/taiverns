@@ -7,7 +7,8 @@ import { href } from "../router";
 import { jobStates, ordinal, versionLabel, waitingReason } from "../words";
 import { ProgressBar, Status, Time } from "./ui";
 
-export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: string; names: PoolNames; now: number }) {
+/** `tag`: the tag the list is filtered by, marked where the quest has it. */
+export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job: JobSummary; poolId: string; names: PoolNames; now: number; tag?: string | null }) {
     const state = jobStates[job.state];
     const active = job.state === "leased" || job.state === "running";
     const progress = job.progress;
@@ -21,7 +22,7 @@ export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: s
                     {job.priority.class === "interactive" && <span class="tag">interactive</span>}
                     {job.priority.value !== 0 && <span class="tag">priority {job.priority.value}</span>}
                     {job.tags.map((tag) => (
-                        <span key={tag} class="tag tag-own" title="A tag its quest giver gave it">
+                        <span key={tag} class={tag === filtered ? "tag tag-own tag-match" : "tag tag-own"} title="A tag its quest giver gave it">
                             {tag}
                         </span>
                     ))}

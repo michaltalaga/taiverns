@@ -45,9 +45,23 @@ export function bytes(value: number): string {
     return `${unit === 0 ? size : Number(size.toFixed(size < 10 ? 1 : 0))} ${units[unit]}`;
 }
 
+/** How much of a store is in use, in whole percent from 0 to 100: none of a store of no size. */
+export function share(used: number, total: number): number {
+    if (!(total > 0)) return 0;
+    return Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+}
+
+/** The share in use from which a store shows as nearly full. */
+export const nearlyFull = 90;
+
 /** A date and time in the reader's own zone and language. */
 export function when(instant: string): string {
     return new Date(instant).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+}
+
+/** The day alone, in the reader's own zone and language: when something happened, where the time of day doesn't matter. */
+export function day(instant: string): string {
+    return new Date(instant).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
 /** The first characters of an id, enough to tell it apart on a page. */

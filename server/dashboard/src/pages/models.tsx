@@ -3,9 +3,10 @@
 // and point a name back at an older version; agents add them through the API (DESIGN.md, "Adding a model").
 
 import type { Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";
+import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 import { api } from "../api";
-import { Chip, Empty, ErrorNote, Fact, Facts, JsonView, Loading, Section, Time } from "../components/ui";
+import { Chip, Empty, ErrorNote, Fact, Facts, JsonView, Loading, Time } from "../components/ui";
 import { VersionForm } from "../components/version-form";
 import type { PoolNames } from "../context";
 import { bytes, shortId } from "../format";
@@ -105,28 +106,28 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
         await api.setCurrentVersion(poolId, model.name, version);
         await changed();
     });
+    // One card a model, its name the heading: what it runs on, its files and its older versions all inside it.
     return (
-        <Section
-            title={
-                <>
-                    <span class="model">{model.name}</span> <span class="muted small">version {model.current.version}</span>
-                </>
-            }
-            actions={
-                <>
-                    {owns && (
-                        <button type="button" class="button button-small" onClick={props.onAddVersion}>
-                            Add a version
-                        </button>
-                    )}
-                    {model.versions > 1 && (
-                        <button type="button" class="button button-small" onClick={() => setOpen(!open)}>
-                            {open ? "Hide older versions" : `All ${model.versions} versions`}
-                        </button>
-                    )}
-                </>
-            }
-        >
+        <section class="card model-card">
+            <header class="model-card-header">
+                <h2>
+                    {model.name} <span class="muted model-card-version">version {model.current.version}</span>
+                </h2>
+                {(owns || model.versions > 1) && (
+                    <div class="section-actions">
+                        {owns && (
+                            <button type="button" class="button button-small" onClick={props.onAddVersion}>
+                                Add a version
+                            </button>
+                        )}
+                        {model.versions > 1 && (
+                            <button type="button" class="button button-small" aria-expanded={open} onClick={() => setOpen(!open)}>
+                                {open ? "Hide older versions" : `All ${model.versions} versions`}
+                            </button>
+                        )}
+                    </div>
+                )}
+            </header>
             <VersionView version={model.current} workers={workers} names={names} now={now} />
             {open && (
                 <>
@@ -154,7 +155,7 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
                     )}
                 </>
             )}
-        </Section>
+        </section>
     );
 }
 
@@ -232,10 +233,18 @@ function Holders({ version, workers, names, size }: { version: ModelVersion; wor
             {worker.activity === "offline" && <Chip tone="quiet">offline</Chip>}
         </span>
     );
+    // "desktop-gpu, laptop": names apart, which ran together when only a space parted them.
+    const listed = (some: WorkerStatus[]) =>
+        some.map((worker, index) => (
+            <Fragment key={worker.id}>
+                {index > 0 && ", "}
+                {peon(worker)}
+            </Fragment>
+        ));
     return (
         <div class="holders">
-            {held.loaded.length > 0 && <div>loaded on {held.loaded.map(peon)}</div>}
-            {held.onDisk.length > 0 && <div>in the cache of {held.onDisk.map(peon)}</div>}
+            {held.loaded.length > 0 && <div>loaded on {listed(held.loaded)}</div>}
+            {held.onDisk.length > 0 && <div>in the cache of {listed(held.onDisk)}</div>}
         </div>
     );
 }
