@@ -1,0 +1,56 @@
+{
+  "kind": "image.detect",
+  "about": "The objects in a picture, by a detection network: each one's box, score and class, and its keypoints where the network gives them, such as a face's eyes. How the network was trained belongs in its model version's defaults; a todo gives a setting only to change it for its own picture, such as a higher score.",
+  "files": "One picture.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "layout": { "enum": ["anchorFree", "anchorBased"], "description": "How the network gives its objects: anchorFree, one output as YOLO's networks from v8 on; anchorBased, outputs for each stride, as SCRFD's face detectors. anchorFree when not given." },
+      "keypoints": { "type": "integer", "minimum": 0, "maximum": 100, "description": "anchorFree only: the keypoints each object has. 0 when not given." },
+      "strides": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 1024 }, "minItems": 1, "maxItems": 8, "description": "anchorBased only: the network's strides. 8, 16 and 32 when not given." },
+      "anchors": { "type": "integer", "minimum": 1, "maximum": 16, "description": "anchorBased only: the anchors at each place of a stride's grid. 2 when not given." },
+      "size": { "type": "integer", "minimum": 32, "maximum": 4096, "description": "The side the picture is letterboxed into, where the network leaves it open. 640 when not given." },
+      "letterbox": { "enum": ["centre", "topLeft"], "description": "Where the picture goes in the letterbox. centre when not given." },
+      "fill": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "The colour of the letterbox's padding and behind transparent parts. YOLO's grey (114) when not given." },
+      "mean": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 3, "maxItems": 3, "description": "The mean the network was trained with, for red, green and blue on a 0-to-1 scale. 0 when not given." },
+      "deviation": { "type": "array", "items": { "type": "number", "minimum": 0.001, "maximum": 1 }, "minItems": 3, "maxItems": 3, "description": "The deviation the network was trained with, for red, green and blue. 1 when not given." },
+      "channels": { "enum": ["rgb", "bgr"], "description": "The order the network takes the colours in. rgb when not given." },
+      "score": { "type": "number", "minimum": 0, "maximum": 1, "description": "The lowest score an object is kept at. 0.25 when not given." },
+      "iou": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much two boxes of a class may overlap (intersection over union) before the lower scored is dropped. 0.45 when not given." },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "The most objects kept, the highest scored first. 100 when not given." },
+      "names": { "type": "array", "items": { "type": "string" }, "description": "The classes' names, one for each of the network's classes, in its order." }
+    },
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "width": { "type": "integer" },
+      "height": { "type": "integer" },
+      "detections": {
+        "type": "array",
+        "description": "The objects, the highest scored first.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "box": {
+              "type": "object",
+              "description": "Its top left corner and size, in the picture's pixels.",
+              "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } }
+            },
+            "score": { "type": "number" },
+            "class": { "type": "integer" },
+            "name": { "type": "string", "description": "Only with names." },
+            "keypoints": {
+              "type": "array",
+              "description": "Only where the network gives them.",
+              "items": { "type": "object", "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "score": { "type": "number" } } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "loot": "None: the objects are in the output. What is done with them, such as cutting them out, is the quest giver's.",
+  "defaults": "How the network was trained: any of the input's settings, such as its layout, size, names and score."
+}

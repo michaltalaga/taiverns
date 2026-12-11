@@ -84,6 +84,8 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
 
     public IReadOnlyList<string> Kinds => [Generate, Edit];
 
+    public IReadOnlySet<string>? InputKeys(string kind) => kind is Generate or Edit ? ImageRequest.InputKeys : null;
+
     public IReadOnlyList<FileRole> Roles => ModelRoles.Select(role => role.Role).ToList();
 
     public EngineRelease Release => PinnedRelease;

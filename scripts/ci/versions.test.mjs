@@ -28,8 +28,8 @@ test("each side is released for its own files alone", () => {
     const elsewhere = changed("server/dashboard/src/app.tsx", "server/api/src/index.ts", "DESIGN.md", "package-lock.json", ".github/workflows/ci.yml");
     assert.equal(versionFor(npm, [0, 1], released, "b", elsewhere), null);
     assert.equal(versionFor(dotnet, [0, 1], released, "b", elsewhere), null);
-    // The .NET build's own files at the top count as .NET's.
-    for (const file of ["workers/dotnet/Taiverns.Worker/Program.cs", "Directory.Build.props", "Taiverns.slnx"]) {
+    // The .NET build's own files at the top count as .NET's, and so do the kinds' contracts, which the worker carries.
+    for (const file of ["workers/dotnet/Taiverns.Worker/Program.cs", "Directory.Build.props", "Taiverns.slnx", "kinds/image.generate.json"]) {
         const dotnetCode = changed(file);
         assert.equal(versionFor(npm, [0, 1], released, "b", dotnetCode), null);
         assert.notEqual(versionFor(dotnet, [0, 1], released, "b", dotnetCode), null);

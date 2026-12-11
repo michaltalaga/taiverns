@@ -281,6 +281,8 @@ public static class Downloads
         if (destination.Exists) File.Replace(partial.FullName, destination.FullName, destinationBackupFileName: null);
         else partial.MoveTo(destination.FullName);
 #endif
+        // A FileInfo keeps what it last read of its file: the caller's says the file is there, and its length, as it is now.
+        destination.Refresh();
     }
 }
 

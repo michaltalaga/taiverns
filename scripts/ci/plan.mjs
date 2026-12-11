@@ -42,8 +42,9 @@ const RULES = [
     [/^clients\/npm\//, ["client", "contract"]],
     [/^workers\/dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
-    // The .NET client and the worker are built together, from the solution and the build's settings at the top.
-    [/^(clients|workers)\/dotnet\/|^Taiverns\.slnx$|^Directory\.Build\.props$/, ["dotnet", "contract"]],
+    // The .NET client and the worker are built together, from the solution and the build's settings at the top; the worker carries the
+    // kinds' contracts, which its tests hold its plugins to.
+    [/^(clients|workers)\/dotnet\/|^Taiverns\.slnx$|^Directory\.Build\.props$|^kinds\/[^/]+\.json$/, ["dotnet", "contract"]],
     // Read by people, or by the nightly check, the release and the weekly engine check alone, which CI never runs.
     [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release|engine-check)\.yml$/, []],
 ];

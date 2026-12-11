@@ -1,0 +1,33 @@
+{
+  "kind": "image.matte",
+  "about": "How much of each pixel of each picture belongs to its subject, from 0 to 1, by a matting network: what cuts a subject out of its background.",
+  "files": "The pictures, one or more, with or without transparency.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "mean": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 3, "maxItems": 3, "description": "The mean the network was trained with, for red, green and blue on a 0-to-1 scale. The model version's defaults, then ImageNet's, when not given." },
+      "deviation": { "type": "array", "items": { "type": "number", "minimum": 0.001, "maximum": 1 }, "minItems": 3, "maxItems": 3, "description": "The deviation the network was trained with, for red, green and blue. The model version's defaults, then ImageNet's, when not given." },
+      "fill": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "The colour behind transparent parts, red, green and blue. Mid grey (128) when not given." }
+    },
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "mattes": {
+        "type": "array",
+        "description": "One for each picture, in the todo's order.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "picture": { "type": "string", "description": "The picture's sha256." },
+            "width": { "type": "integer" },
+            "height": { "type": "integer" }
+          }
+        }
+      }
+    }
+  },
+  "loot": "One matte for each picture, in the todo's order: a grey PNG at the picture's size, 255 where a pixel is all subject and 0 where it is none. Used as the picture's alpha, it cuts the subject out; what is done with it is the quest giver's.",
+  "defaults": "The input's settings, and size: the side of the square the network takes, from 32 to 4096, for a network whose input leaves it open; 1024 when not given."
+}

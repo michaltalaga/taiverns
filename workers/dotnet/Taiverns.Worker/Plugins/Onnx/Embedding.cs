@@ -108,6 +108,8 @@ internal sealed class Embedding : IOnnxTask
 
     public string Kind => OnnxPlugin.Embed;
 
+    public IReadOnlySet<string> InputKeys => EmbedSettings.Keys;
+
     public TodoResult Run(OnnxModel model, Job job, Todo todo, IJobContext context)
     {
         var settings = EmbedSettings.Parse(todo.Input, job.Model?.Defaults);
