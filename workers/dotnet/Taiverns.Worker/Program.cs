@@ -104,7 +104,8 @@ var usage = $"""
     that find each other by name, such as a network and its weights, find each other: add-hf's, its path in the repository;
     add-local's, its own name, or with --folder, its path in that folder, which each --file then gives.
     taiverns mcp is an MCP server for an agent, such as Claude Code, to post jobs with, over its input and output: claude mcp
-    add taiverns -e {TaivernsClient.ConnectionStringVariable}=<connection string> -- taiverns mcp. It posts with the quest giver key in
+    add taiverns -e '{TaivernsClient.ConnectionStringVariable}=<connection string>' '--' taiverns mcp (with '--' quoted, PowerShell
+    passes it on). It posts with the quest giver key in
     {TaivernsClient.ConnectionStringVariable}, the connection string the dashboard gives with it, or with --server, --key and --pool, and saves
     the loot into --folder, taiverns-loot in its working folder unless the agent names another.
     """;
