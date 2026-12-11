@@ -102,7 +102,7 @@ public sealed record EngineRelease(string Engine, string Tag, string Commit, IRe
     public IEnumerable<EngineBuild> For(Platform platform) => Builds.Where(build => build.Platform == platform);
 }
 
-/// <summary>The build chosen for a machine, and why, in a few words; and the smaller builds that would run on its GPU instead.</summary>
+/// <summary>The build chosen for a machine, and why, in a few words; and the smaller builds offered instead, which would run on it too.</summary>
 public sealed record EngineChoice(EngineBuild? Build, string Why, IReadOnlyList<EngineBuild> Others);
 
 /// <summary>An engine that can't be had, loaded or used, with what to do about it.</summary>
@@ -164,7 +164,19 @@ public static class EngineChooser
 
     private static Gpu? VulkanGpu(IReadOnlyList<Gpu> gpus) => gpus.Where(gpu => gpu.Backends.Contains("vulkan")).OrderByDescending(gpu => gpu.Backends.Contains("cuda")).FirstOrDefault();
 
-    /// <summary>The builds smaller than the one chosen that would run on one of the machine's GPUs too, and the CPU's where the release offers it.</summary>
-    private static List<EngineBuild> Others(EngineRelease release, EngineBuild chosen, IReadOnlyList<EngineBuild> builds, IReadOnlyList<Gpu> gpus) =>
-        builds.Where(build => build != chosen && build.Size < chosen.Size && (gpus.Any(build.RunsOn) || release.CpuOffered && build.Backend == EngineBackend.Cpu)).OrderBy(build => build.Size).ToList();
+    /// <summary>
+    /// The builds smaller than the one chosen that would run on one of the machine's GPUs too, and the CPU's where the release
+    /// offers it. Of the CUDA builds, only the newest that runs here is ever offered: an older CUDA runs on the same cards or
+    /// fewer, and is for a driver too old for the newer (CONTEXT.md, decision 53). <c>--engine-build</c> still takes any.
+    /// </summary>
+    private static List<EngineBuild> Others(EngineRelease release, EngineBuild chosen, IReadOnlyList<EngineBuild> builds, IReadOnlyList<Gpu> gpus)
+    {
+        var newestCuda = builds.Where(build => build.Backend == EngineBackend.Cuda && gpus.Any(build.RunsOn)).MaxBy(build => build.Cuda?.Cuda ?? 0);
+        return builds.Where(build => build != chosen && build.Size < chosen.Size && (build.Backend != EngineBackend.Cuda || build == newestCuda)
+            && RunsHere(release, build, gpus)).OrderBy(build => build.Size).ToList();
+    }
+
+    /// <summary>Whether <paramref name="build"/> would run on this machine: on one of its GPUs, or the CPU's where the release offers it.</summary>
+    public static bool RunsHere(EngineRelease release, EngineBuild build, IReadOnlyList<Gpu> gpus) =>
+        gpus.Any(build.RunsOn) || release.CpuOffered && build.Backend == EngineBackend.Cpu;
 }

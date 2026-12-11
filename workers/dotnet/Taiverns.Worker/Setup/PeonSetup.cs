@@ -67,7 +67,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         }
         var choice = EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus);
         var name = PluginNames.Of(plugin);
-        if (choice.Build is { } best && store.Find(name, plugin.Release, best) is null && choice.Others.FirstOrDefault(other => store.Find(name, plugin.Release, other) is not null) is { } here)
+        if (choice.Build is { } best && store.Find(name, plugin.Release, best) is null && plugin.Release.For(Platform.Current!).FirstOrDefault(other => other != best && EngineChooser.RunsHere(plugin.Release, other, machine.Gpus) && store.Find(name, plugin.Release, other) is not null) is { } here)
             return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, here.Name) with { Why = "as it is on this machine already" };
         return choice;
     }
