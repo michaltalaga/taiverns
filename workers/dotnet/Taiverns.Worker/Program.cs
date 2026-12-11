@@ -666,11 +666,16 @@ async Task<int> WorkerAsync(string? joinLink)
     // Gets engines ready, showing how it goes on the board, if there is one, and the terminal.
     EngineSetup EngineSetupOf(StatusBoard? board, Uri? pageUrl, HttpClient http)
     {
-        var pace = new Pace();
+        // Each plugin's engine has a pace of its own: two can come at once.
+        var paces = new ConcurrentDictionary<string, Pace>();
         return new EngineSetup(EngineStore.Default, http, Log, state =>
         {
             board?.Engine(state);
-            if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size);
+            if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes })
+            {
+                var pace = paces.GetOrAdd(state.Plugin, _ => new Pace());
+                lock (pace) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size, of: state.Plugin);
+            }
         })
         {
             Ask = terminal.CanAsk ? terminal.AskAsync : null,
@@ -871,7 +876,7 @@ async Task<int> PluginOnAsync(string name)
     var pace = new Pace();
     var engineSetup = new EngineSetup(EngineStore.Default, http, Console.WriteLine, state =>
     {
-        if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size);
+        if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size, of: state.Plugin);
     })
     {
         Ask = terminal.CanAsk ? terminal.AskAsync : null,
