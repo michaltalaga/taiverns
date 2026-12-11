@@ -52,6 +52,35 @@ public sealed class DownloadTests : IDisposable
     }
 
     [Fact]
+    public async Task The_destination_given_says_the_file_is_there_once_it_has_come_whatever_it_said_before()
+    {
+        var server = Serving(_ => Cut.Whole);
+        var source = new FileInfo(Path.Combine(folder.FullName, "source.bin"));
+        await File.WriteAllBytesAsync(source.FullName, bytes);
+
+        foreach (var fetch in new Func<FileInfo, Task>[]
+        {
+            destination => Downloads.FetchAsync(new HttpClient(server), Get, Sha256, destination, CancellationToken.None, retries: Quick),
+            destination => Downloads.FetchAsync(source, Sha256, destination, CancellationToken.None),
+        })
+        {
+            foreach (var there in new[] { false, true })
+            {
+                var destination = Destination;
+                if (there) await File.WriteAllTextAsync(destination.FullName, "what was there");
+                else destination.Delete();
+                Assert.Equal(there, destination.Exists);
+
+                await fetch(destination);
+
+                Assert.True(destination.Exists);
+                Assert.Equal(bytes.Length, destination.Length);
+                destination.MoveTo(Path.Combine(folder.FullName, "moved.bin"), overwrite: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_download_that_goes_silent_is_taken_as_broken_and_goes_on()
     {
         var server = Serving(attempt => attempt == 0 ? new Cut(30_000, Silent: true) : Cut.Whole);
