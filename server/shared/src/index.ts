@@ -634,7 +634,7 @@ export interface BoardView {
     active: JobSummary[];
     /** The first queued jobs, in line order: at most `queuedShown`, of `counts.queued`. */
     queued: JobSummary[];
-    /** The latest ended jobs, newest first: at most `recentShown`. */
+    /** The latest ended jobs, newest first: at most `recentShown`, a glance at what just ended; the history (`GET /pools/{pool}/jobs`) has the rest. */
     recent: JobSummary[];
 }
 
@@ -681,7 +681,7 @@ export interface QueuedJob {
 }
 
 export const queuedShown = 50;
-export const recentShown = 20;
+export const recentShown = 5;
 export const jobPageLimit = 100;
 
 // ---------------------------------------------------------------------------------------------------------------------
