@@ -21,7 +21,7 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
 
    The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, and `new TaivernsClient()` there too, as [its README](clients/npm/README.md) shows. The connection string holds the key, so keep it where you keep secrets.
 
-   Or let an agent such as Claude Code post them: `claude mcp add taiverns -e TAIVERNS_URL=<connection string> -- taiverns mcp`, with the same file the peon runs. It then sees your tAIvern's models and what each kind of quest takes, adds a model when none fits, posts quests, and saves their loot in `taiverns-loot` beside your project.
+   Or let an agent such as Claude Code post them: `claude mcp add taiverns -e 'TAIVERNS_URL=<connection string>' '--' taiverns mcp`, with the same file the peon runs (the quotes around `--` are for PowerShell, which otherwise drops it before an npm-installed `claude`). It then sees your tAIvern's models and what each kind of quest takes, adds a model when none fits, posts quests, and saves their loot in `taiverns-loot` beside your project.
 
    A tAIvern can also keep files in a bucket of yours (R2's, or any S3-compatible one), connected on its **Storage** tab: then a project can hand files over and go, and model files from your computer have somewhere to live.
 

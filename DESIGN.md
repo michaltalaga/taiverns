@@ -683,8 +683,10 @@ What a project and its plugin share is a kind: its contract, in `kinds/` ("An ag
 An agent, such as Claude Code, posts quests through `taiverns mcp`, an MCP server it starts on its own machine and talks to over the server's standard input and output (CONTEXT.md, decision 58). It is a quest giver: `Taiverns.Client` behind a few tools, in the program the peon runs in, so it comes as the executable, the .NET tool and the Docker image do. It does nothing of a peon's: no GPU, engine, cache or page. A peon is on most of the time, and an agent's MCP server runs for the agent's session; on one machine, both run side by side.
 
 ```sh
-claude mcp add taiverns -e TAIVERNS_URL=<connection string> -- taiverns mcp
+claude mcp add taiverns -e 'TAIVERNS_URL=<connection string>' '--' taiverns mcp
 ```
+
+The `--` ends `-e`'s values, and is quoted for PowerShell: an npm-installed `claude` is a `.ps1` script there, and PowerShell drops a bare `--` before a script sees it. Quoted, it reaches `claude` from any shell.
 
 - **It posts with a quest giver key,** from the connection string in `TAIVERNS_URL` ("The clients", above), or `--server`, `--key` and `--pool`. Its loot goes into `--folder`, `taiverns-loot` in the folder it starts in unless given, or a folder the agent names for a call: one folder for each quest, named by its id, and each file named by its todo, `todo-1.png`, its extension from what its first bytes say it is.
 - **The tools,** in plain words:
