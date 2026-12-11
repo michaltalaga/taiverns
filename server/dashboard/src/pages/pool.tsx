@@ -113,6 +113,7 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
     const idle = online.filter((worker) => worker.activity === "idle").length;
     const working = online.filter((worker) => worker.activity === "working").length;
     const inProgress = view.counts.leased + view.counts.running;
+    const open = inProgress + view.counts.queued;
     const total = Object.values(view.counts).reduce((sum, count) => sum + count, 0);
     const workersTab = href({ page: "pool", poolId, tab: "workers" });
     // A tAIvern with nothing yet, no quest and no peon, shows how to start rather than a row of zeros.
@@ -150,24 +151,21 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
                 </Empty>
             )}
 
-            {view.active.length > 0 && (
-                <Section title="In progress" count={view.active.length}>
-                    <div class="list">
-                        {view.active.map((job) => (
-                            <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
-                        ))}
-                    </div>
-                </Section>
-            )}
-
-            {view.counts.queued > 0 && (
-                <Section title="Waiting" count={view.counts.queued}>
-                    <p class="muted small section-note">In line: interactive quests first, then by priority, then the oldest. A peon that has a quest's model loaded may take it out of turn.</p>
-                    <div class="list">
-                        {view.queued.map((job) => (
-                            <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
-                        ))}
-                    </div>
+            {/* What is open matters most, so it always has its place first, each quest in full, even when there is none. */}
+            {total > 0 && (
+                <Section title="Open quests" count={open}>
+                    {open === 0 ? (
+                        <p class="muted small section-note">Nothing is waiting or in progress. A quest shows here, with its progress, from the moment it is posted until it ends.</p>
+                    ) : (
+                        view.counts.queued > 0 && <p class="muted small section-note">In progress first, then those waiting, in line: interactive quests first, then by priority, then the oldest. A peon that has a quest's model loaded may take it out of turn.</p>
+                    )}
+                    {open > 0 && (
+                        <div class="list">
+                            {[...view.active, ...view.queued].map((job) => (
+                                <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
+                            ))}
+                        </div>
+                    )}
                     {view.counts.queued > view.queued.length && (
                         <p class="more">
                             and {view.counts.queued - view.queued.length} more waiting · <a href={href({ page: "pool", poolId, tab: "jobs" })}>see them all</a>
@@ -177,7 +175,7 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
             )}
 
             {view.recent.length > 0 && (
-                <Section title="Recently finished" actions={<a href={href({ page: "pool", poolId, tab: "jobs" })}>All quests ›</a>}>
+                <Section title="Last finished" actions={<a href={href({ page: "pool", poolId, tab: "jobs" })}>All quests in History ›</a>}>
                     <div class="list">
                         {view.recent.map((job) => (
                             <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
@@ -357,6 +355,14 @@ function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; 
     );
 }
 
+/** What a member brings to the tAIvern: their peons and their quest givers, by the keys of theirs that aren't revoked. */
+function holdings(names: PoolNames, accountId: string): string {
+    const theirs = names.keys.filter((key) => key.accountId === accountId && key.revokedAt === null);
+    const peons = theirs.filter((key) => key.role === "worker").length;
+    const questGivers = theirs.filter((key) => key.role === "client").length;
+    return `${peons} ${peons === 1 ? "peon" : "peons"}, ${questGivers} ${questGivers === 1 ? "quest giver" : "quest givers"}`;
+}
+
 function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: PoolNames; now: number; newQuestGiver: ComponentChildren }) {
     const me = useMe();
     const owns = me.admin || pool.ownerAccountId === me.account.id;
@@ -374,7 +380,10 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
     return (
         <>
             <Section title="Members" count={names.members.length}>
-                <p class="muted small section-note">Members share this tAIvern's quests and peons: each sees every quest on the board, and each member's peons take them.</p>
+                <p class="muted small section-note">
+                    Members are the users who share this tAIvern: each sees all its quests, and each one's peons take them. {names.members.length <= 1 ? "So far it is only its owner. " : ""}Quest givers, below, are not members:
+                    they are keys, which apps and projects post quests with.
+                </p>
                 <div class="list">
                     {names.members.map((member) => (
                         <div key={member.accountId} class={member.deletedAt === null ? "row" : "row row-revoked"}>
@@ -386,7 +395,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
                                     {member.deletedAt !== null && <Chip tone="bad">Deleted</Chip>}
                                 </div>
                                 <div class="row-meta">
-                                    joined <Day instant={member.joinedAt} />
+                                    {holdings(names, member.accountId)} · joined <Day instant={member.joinedAt} />
                                     {member.deletedAt !== null && (
                                         <>
                                             {" "}
