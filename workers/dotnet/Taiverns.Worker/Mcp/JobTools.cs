@@ -37,6 +37,13 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
     /// <summary>The jobs that ended, each with its loot saved into a folder, or being saved, by their id and that folder.</summary>
     private readonly ConcurrentDictionary<(string Job, string Folder), Lazy<Task<JsonObject>>> ended = new();
 
+    /// <summary>
+    /// Where the loot goes when neither the agent nor --folder names a folder: taiverns-loot in the user's home for a server
+    /// of its own, which may be started anywhere, the folder of a project included, where its loot would mix with the
+    /// project's files; in the working folder for a session's own, which its agent starts in its project.
+    /// </summary>
+    public static DirectoryInfo DefaultFolder(bool apart) => new(Path.GetFullPath(Path.Combine(apart ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Environment.CurrentDirectory, "taiverns-loot")));
+
     /// <summary>What the server tells the agent of itself as it starts.</summary>
     public string Instructions => apart ? Told + "\nGive files and folders as full paths: taiverns mcp runs apart from you, as a server of its own." : Told;
 

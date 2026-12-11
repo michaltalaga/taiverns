@@ -702,7 +702,7 @@ An agent, such as Claude Code, posts quests through `taiverns mcp`, an MCP serve
 
 Either way:
 
-- **It posts with a quest giver key,** from a connection string ("The clients", above), in `--url` or `TAIVERNS_URL`, or from `--server`, `--key` and `--pool`. On a machine others share, the variable keeps the key out of the list of processes. Its loot goes into a folder the agent names for a call, else `--folder`, else `taiverns-loot` in the folder it starts in: one folder for each quest, named by its id, and each file named by its todo, `todo-1.png`, its extension from what its first bytes say it is. Each tool that saves loot tells the agent which folder it goes into when none is named.
+- **It posts with a quest giver key,** from a connection string ("The clients", above), in `--url` or `TAIVERNS_URL`, or from `--server`, `--key` and `--pool`. On a machine others share, the variable keeps the key out of the list of processes. Its loot goes into a folder the agent names for a call, else `--folder`, else `taiverns-loot`: for the server of its own, in the user's home, since it may be started anywhere, a project's folder included, whose files the loot would mix with; for a session's own, in the folder it starts in, the agent's project. One folder for each quest, named by its id, and each file named by its todo, `todo-1.png`, its extension from what its first bytes say it is. Each tool that saves loot tells the agent which folder it goes into when none is named.
 - **The tools,** in plain words:
   - `list_models`: the tAIvern's shelf, each model with its version, plugin, kinds, defaults, needs, licence, source and files;
   - `describe_kinds`: each kind's contract, with the plugins and models that run it;
