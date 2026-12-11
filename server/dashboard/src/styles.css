@@ -466,6 +466,12 @@ h1 .kind {
     font-weight: 500;
 }
 
+/* A tag a quest giver gave its quest, apart from the board's own words about it. */
+.tag-own {
+    background: transparent;
+    border: 1px solid var(--border);
+}
+
 /* Chips and statuses */
 
 .chips {
@@ -700,6 +706,17 @@ h1 .kind {
     background: var(--text);
     color: var(--bg);
     border-color: var(--text);
+}
+
+.tag-filter {
+    margin-left: auto;
+}
+
+.tag-filter input {
+    font-size: 0.85rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 999px;
+    width: 12rem;
 }
 
 /* Progress and memory */

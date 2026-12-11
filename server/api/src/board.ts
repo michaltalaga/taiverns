@@ -162,7 +162,7 @@ export class Board {
             workers: statuses,
             active: active.map((job) => summary(job, null)),
             queued: shown.map((job, index) => summary(job, waitingFor(connected, away, job, index + 1))),
-            recent: (await this.store.listJobs({ states: endedStates, accountId: null, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
+            recent: (await this.store.listJobs({ states: endedStates, tags: [], accountId: null, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
         };
     }
 
@@ -187,9 +187,10 @@ export class Board {
     /**
      * The jobs the caller may see, newest first, a page at a time: a client key's own account's, so that a quest giver
      * that started again finds what it left; every job of the pool for an account key, whose account belongs to it (the
-     * directory checked); any for an admin. A queued job's place in line is counted among all queued jobs, as `getJob` says it.
+     * directory checked); any for an admin. Of those, the jobs in `states`, or in any state for null, and that carry every
+     * one of `tags`. A queued job's place in line is counted among all queued jobs, as `getJob` says it.
      */
-    async listJobs(principal: Principal, states: readonly JobState[] | null, before: string | null, limit: number): Promise<JobPage> {
+    async listJobs(principal: Principal, states: readonly JobState[] | null, tags: readonly string[], before: string | null, limit: number): Promise<JobPage> {
         const accountId = principal.admin || principal.role === "account" ? null : principal.accountId;
         let beforeSeq: number | null = null;
         if (before !== null) {
@@ -197,7 +198,7 @@ export class Board {
             if (after === null || (accountId !== null && after.accountId !== accountId)) throw new BoardError("invalid", `before names no job of the pool that this key sees: ${before}.`);
             beforeSeq = after.seq;
         }
-        const jobs = await this.store.listJobs({ states, accountId, beforeSeq, limit: limit + 1 });
+        const jobs = await this.store.listJobs({ states, tags, accountId, beforeSeq, limit: limit + 1 });
         const page = jobs.slice(0, limit);
         const waiting = page.some((job) => job.state === "queued") ? await this.waitingOf() : new Map<string, Waiting>();
         return { jobs: page.map((job) => summary(job, waiting.get(job.id) ?? null)), next: jobs.length > limit ? page[page.length - 1]!.id : null };
@@ -688,7 +689,7 @@ export class Board {
         const waiting = job.state === "queued" ? ((waitingOf ?? (await this.waitingOf())).get(job.id) ?? null) : null;
         return {
             id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, todos: job.todos, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
-            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
+            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, tags: job.tags, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
             attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
         };
     }
@@ -726,7 +727,7 @@ function byActivity(a: WorkerStatus, b: WorkerStatus): number {
 
 function summary(job: JobRow, waiting: Waiting | null): JobSummary {
     return {
-        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, todoCount: job.todos.length, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
+        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, tags: job.tags, todoCount: job.todos.length, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
         error: job.error, waiting, createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
     };
 }

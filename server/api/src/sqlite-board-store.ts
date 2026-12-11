@@ -21,6 +21,7 @@ create table if not exists jobs (
     timeout_seconds integer,
     max_attempts integer not null,
     idempotency_key text,
+    tags text not null default '[]',
     client_away_seconds integer,
     client_away_ends_at integer,
     state text not null,
@@ -131,6 +132,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         // Tables made before a job waited for its client only so long. Their jobs start the time when the board next sees them wait.
         addMissingColumns(sql, "jobs", { client_away_seconds: "integer", client_away_ends_at: "integer" });
         sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
+        // Tables made before jobs had tags: theirs have none.
+        addMissingColumns(sql, "jobs", { tags: "text not null default '[]'" });
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
         // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 55).
         if (hasColumn(sql, "jobs", "input")) moveToTodos(sql, Date.now());
@@ -138,9 +141,9 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
         this.sql.exec(
-            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.todos), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey, job.clientAwaySeconds, job.clientAwayEndsAt,
+            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.todos), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey, JSON.stringify(job.tags), job.clientAwaySeconds, job.clientAwayEndsAt,
             job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.createdAt, job.updatedAt, job.endedAt,
         );
         const stored = await this.getJob(job.id);
@@ -195,6 +198,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         if (query.states !== null) {
             conditions.push(`state in (${query.states.map(() => "?").join(", ") || "null"})`);
             bindings.push(...query.states);
+        }
+        for (const tag of query.tags) {
+            conditions.push("exists (select 1 from json_each(jobs.tags) where json_each.value = ?)");
+            bindings.push(tag);
         }
         if (query.accountId !== null) {
             conditions.push("account_id = ?");
@@ -393,7 +400,7 @@ function moveToTodos(sql: SqlStorage, now: number): void {
 function toJob(row: Row): JobRow {
     return {
         id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), todos: fromJson(row.todos), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
-        requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key),
+        requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key), tags: fromJson(row.tags),
         clientAwaySeconds: nullableInteger(row.client_away_seconds), clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
         state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),
         progress: fromNullableJson(row.progress), result: fromNullableJson(row.result), error: fromNullableJson(row.error), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at), endedAt: nullableInteger(row.ended_at),

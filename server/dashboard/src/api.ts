@@ -64,8 +64,8 @@ export const api = {
     approvePairing: (code: string, pools: string[]) => call<Pairing>("POST", "/pairings/approve", { code, pools }),
 
     board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
-    jobs: (id: string, states: readonly JobState[], before: string | null, limit = 30) => {
-        const search = new URLSearchParams(states.map((state) => ["state", state]));
+    jobs: (id: string, states: readonly JobState[], tags: readonly string[], before: string | null, limit = 30) => {
+        const search = new URLSearchParams([...states.map((state) => ["state", state]), ...tags.map((tag) => ["tag", tag])]);
         if (before !== null) search.set("before", before);
         search.set("limit", String(limit));
         return call<JobPage>("GET", `${pool(id)}/jobs?${search}`);

@@ -58,6 +58,8 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
           peon with the model loaded once.
         - get_job, list_jobs, cancel_job: wait for a job again, find the jobs posted, or cancel one. A job goes on when a call
           stops waiting for it.
+        - Tag your jobs (run_job's tags), such as with your project's name and what they are for: other agents post with the
+          same key, and list_jobs with your tags finds yours among theirs, after your context was cleared or in a new session.
         - add_model, with list_plugins for the files a model of each plugin is made of: puts a model on the shelf, from Hugging
           Face or from this machine, when no model there fits. Only the tAIvern's owner's keys may. A peon downloads a model only
           once its owner says yes, so a new model's jobs wait until one has.
@@ -104,7 +106,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
               "required": ["name", "plugin", "kinds", "files"]
             }
             """), AddModelAsync),
-        new("run_job", "Posts a job to the tAIvern and waits for it to end, then saves its loot into a folder and gives each file's path, with each todo's output. A job left running when the wait is over goes on, and its loot is saved once it ends: get_job waits for it again.", WithFolder(Schema("""
+        new("run_job", "Posts a job to the tAIvern and waits for it to end, then saves its loot into a folder and gives each file's path, with each todo's output. A job left running when the wait is over goes on, and its loot is saved once it ends: get_job waits for it again.", WithFolder(Schema($$"""
             {
               "type": "object",
               "properties": {
@@ -119,7 +121,8 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
                 },
                 "folder": { "type": "string" },
                 "waitSeconds": { "type": "integer", "minimum": 0, "maximum": 3600, "description": "How long to wait for the job to end before answering with how it stands. 50 when not given." },
-                "priority": { "enum": ["interactive", "batch"], "description": "interactive, when not given, goes before batch work: someone waits for it." }
+                "priority": { "enum": ["interactive", "batch"], "description": "interactive, when not given, goes before batch work: someone waits for it." },
+                "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": {{JobLimits.MaxTagLength}} }, "maxItems": {{JobLimits.MaxTags}}, "description": "Words to find the job by later with list_jobs, such as your project's name and what the job is for: other agents post with the same key." }
               },
               "required": ["kind"]
             }
@@ -135,11 +138,12 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
               "required": ["id"]
             }
             """)), GetJobAsync),
-        new("list_jobs", "The jobs this key posted to the tAIvern, the newest first: by default those still open, queued, leased or running.", Schema("""
+        new("list_jobs", "The jobs this key posted to the tAIvern, the newest first: by default those still open, queued, leased or running; given tags, those that carry them, in any state.", Schema("""
             {
               "type": "object",
               "properties": {
-                "states": { "type": "array", "items": { "enum": ["queued", "leased", "running", "succeeded", "failed", "cancelled"] }, "description": "The states of the jobs to list. Queued, leased and running when not given." },
+                "states": { "type": "array", "items": { "enum": ["queued", "leased", "running", "succeeded", "failed", "cancelled"] }, "description": "The states of the jobs to list. When not given: any state with tags, else queued, leased and running." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Only the jobs that carry every one of these tags, as run_job gave them." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "The most jobs to list. 20 when not given." }
               }
             }
@@ -318,8 +322,9 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
 
         var priority = Text(arguments, "priority") == "batch" ? PriorityClass.Batch : PriorityClass.Interactive;
         var model = Text(arguments, "model");
-        var job = await client.PostTodosAsync(kind, posted, new JobOptions(Model: model, Priority: new Priority(priority, 0)), call.Cancellation);
-        log?.Invoke($"Posted {job.Id}, {kind}{(model is null ? "" : $" on {model}")}, of {posted.Count} todo{(posted.Count == 1 ? "" : "s")}: its loot goes into {Path.Combine(folder.FullName, job.Id)}.");
+        var tags = Strings(arguments, "tags");
+        var job = await client.PostTodosAsync(kind, posted, new JobOptions(Model: model, Priority: new Priority(priority, 0), Tags: tags.Count > 0 ? tags : null), call.Cancellation);
+        log?.Invoke($"Posted {job.Id}, {kind}{(model is null ? "" : $" on {model}")}, of {posted.Count} todo{(posted.Count == 1 ? "" : "s")}{(tags.Count == 0 ? "" : $", tagged {string.Join(", ", job.Job.Tags)}")}: its loot goes into {Path.Combine(folder.FullName, job.Id)}.");
         Keep(job.Job, folder);
         await call.ProgressAsync($"Posted as {job.Id}.");
         return await AnswerAsync(job.Job, WaitSeconds(arguments), folder, call);
@@ -346,15 +351,17 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
             if (!Enum.TryParse<JobState>(state, ignoreCase: true, out var known)) return McpResult.Error($"No job is {state}: a job is queued, leased, running, succeeded, failed or cancelled.");
             states.Add(known);
         }
+        var tags = Strings(arguments, "tags");
         var limit = Math.Clamp((int)(Number(arguments, "limit") ?? DefaultJobs), 1, MostJobs);
         var jobs = new JsonArray();
-        await foreach (var job in client.ListAsync(states.Count > 0 ? states : JobStates.Open, call.Cancellation))
+        await foreach (var job in client.ListAsync(states.Count > 0 ? states : tags.Count > 0 ? null : JobStates.Open, tags, call.Cancellation))
         {
             jobs.Add(new JsonObject
             {
                 ["id"] = job.Id,
                 ["kind"] = job.Kind,
                 ["model"] = ModelOf(job.Model, job.ModelVersion),
+                ["tags"] = TagsOf(job.Tags),
                 ["state"] = Word(job.State),
                 ["todos"] = job.TodoCount,
                 ["waiting"] = job.Waiting is { } waiting ? WaitingWords(waiting) : null,
@@ -541,6 +548,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         ["id"] = job.Id,
         ["kind"] = job.Kind,
         ["model"] = ModelOf(job.Model, job.ModelVersion),
+        ["tags"] = TagsOf(job.Tags),
         ["state"] = Word(job.State),
         ["todos"] = job.Todos.Count,
         ["waiting"] = job.Waiting is { } waiting ? WaitingWords(waiting) : null,
@@ -548,6 +556,8 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         ["attempts"] = job.Attempts.Count,
         ["error"] = job.Error is { } error ? ErrorView(error) : null,
     };
+
+    private static JsonArray? TagsOf(IReadOnlyList<string> tags) => tags.Count == 0 ? null : [.. tags.Select(tag => JsonValue.Create(tag))];
 
     private static string? ModelOf(string? model, int? version) => model is null ? null : version is { } number ? $"{model}@{number}" : model;
 

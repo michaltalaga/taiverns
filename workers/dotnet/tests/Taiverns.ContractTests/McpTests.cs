@@ -25,9 +25,11 @@ public sealed class McpTests(Server server) : IAsyncLifetime
     }
 
     /// <summary>A user's pool, a worker of it with the test plugin unless <paramref name="worker"/> says not, and an MCP session over a client of it.</summary>
-    private async Task<McpSession> NewPoolAsync(string name, bool? store = null, bool worker = true)
+    private async Task<McpSession> NewPoolAsync(string name, bool? store = null, bool worker = true) => SessionOf(await NewToolsAsync(name, store, worker));
+
+    /// <summary>An agent's MCP session of taiverns mcp's tools.</summary>
+    private McpSession SessionOf(JobTools tools)
     {
-        var tools = await NewToolsAsync(name, store, worker);
         var session = new McpSession(new McpServer("taiverns", TaivernsWorker.Version, tools.Instructions, tools.Tools));
         cleanUps.Add(session.DisposeAsync);
         return session;
@@ -216,6 +218,27 @@ public sealed class McpTests(Server server) : IAsyncLifetime
         Assert.Contains("promt", refusal);
         Assert.Contains("prompt", refusal);
         Assert.Empty(jobs["jobs"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task An_agent_finds_the_jobs_it_tagged_among_those_others_posted_with_the_same_key_open_or_ended()
+    {
+        // Two agents' sessions of one taiverns mcp, which posts with one key.
+        var tools = await NewToolsAsync("tagged by agents");
+        var (session, other) = (SessionOf(tools), SessionOf(tools));
+        JsonArray mine = ["my project", "the sketches"];
+        var (ended, _) = await session.CallJsonAsync("run_job", new JsonObject { ["kind"] = TestPlugin.Kind, ["input"] = new JsonObject { ["text"] = "ends" }, ["tags"] = mine.DeepClone(), ["waitSeconds"] = 60 }, Cancellation);
+        var (open, _) = await session.CallJsonAsync("run_job", new JsonObject { ["kind"] = TestPlugin.Kind, ["input"] = new JsonObject { ["steps"] = 100, ["stepMs"] = 200 }, ["tags"] = mine.DeepClone(), ["waitSeconds"] = 0 }, Cancellation);
+        await other.CallJsonAsync("run_job", new JsonObject { ["kind"] = TestPlugin.Kind, ["input"] = new JsonObject { ["text"] = "theirs" }, ["tags"] = new JsonArray("their project"), ["waitSeconds"] = 0 }, Cancellation);
+
+        var (found, _) = await other.CallJsonAsync("list_jobs", new JsonObject { ["tags"] = new JsonArray(mine[0]!.DeepClone()) }, Cancellation);
+        var (stillOpen, _) = await session.CallJsonAsync("list_jobs", new JsonObject { ["tags"] = mine.DeepClone(), ["states"] = new JsonArray("queued", "leased", "running") }, Cancellation);
+
+        Assert.Equal("succeeded", ended["state"]!.GetValue<string>());
+        Assert.Equal([open["id"]!.GetValue<string>(), ended["id"]!.GetValue<string>()], found["jobs"]!.AsArray().Select(job => job!["id"]!.GetValue<string>()));
+        Assert.All(found["jobs"]!.AsArray(), job => Assert.True(JsonNode.DeepEquals(mine, job!["tags"])));
+        Assert.Equal([open["id"]!.GetValue<string>()], stillOpen["jobs"]!.AsArray().Select(job => job!["id"]!.GetValue<string>()));
+        await session.CallJsonAsync("cancel_job", new JsonObject { ["id"] = open["id"]!.DeepClone() }, Cancellation);
     }
 
     [Fact]

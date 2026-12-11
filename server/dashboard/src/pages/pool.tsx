@@ -1,7 +1,7 @@
 // A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
 // owner, where its files are stored, a key for each new quest giver, and invitations for peons.
 
-import type { BoardView, CreatedKey, JobPage, JobState, Pool } from "@taiverns/shared";
+import { type BoardView, type CreatedKey, type JobPage, type JobState, maxTagLength, type Pool } from "@taiverns/shared";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
@@ -248,23 +248,31 @@ const filters: { label: string; states: JobState[] }[] = [
 
 function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; now: number }) {
     const [filter, setFilter] = useState(0);
+    // The tag typed, and the one the list shows the quests of, once Enter is pressed: none while it is empty.
+    const [typed, setTyped] = useState("");
+    const [tag, setTag] = useState("");
     const [before, setBefore] = useState<string[]>([]);
     const states = filters[filter]!.states;
+    const tags = tag === "" ? [] : [tag];
     const pages = useLoad(
         async () => {
-            const loaded = [await api.jobs(poolId, states, null)];
-            for (const cursor of before) loaded.push(await api.jobs(poolId, states, cursor));
+            const loaded = [await api.jobs(poolId, states, tags, null)];
+            for (const cursor of before) loaded.push(await api.jobs(poolId, states, tags, cursor));
             return loaded;
         },
-        [poolId, filter, before.length],
+        [poolId, filter, tag, before.length],
         before.length === 0 ? 5_000 : null,
     );
+    const showTag = (value: string) => {
+        setTag(value);
+        setBefore([]);
+    };
     // What was shown stays while older pages load, so that the list doesn't blank out and lose its place.
-    const [shown, setShown] = useState<{ filter: number; pages: JobPage[] } | null>(null);
+    const [shown, setShown] = useState<{ filter: number; tag: string; pages: JobPage[] } | null>(null);
     useEffect(() => {
-        if (pages.data !== null) setShown({ filter, pages: pages.data });
+        if (pages.data !== null) setShown({ filter, tag, pages: pages.data });
     }, [pages.data]);
-    const current = pages.data ?? (shown?.filter === filter ? shown.pages : null);
+    const current = pages.data ?? (shown?.filter === filter && shown.tag === tag ? shown.pages : null);
     const jobs = (current ?? []).flatMap((page) => page.jobs);
     const next = current?.[current.length - 1]?.next ?? null;
     return (
@@ -284,10 +292,30 @@ function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; 
                         {entry.label}
                     </button>
                 ))}
+                <form
+                    class="tag-filter"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        showTag(typed);
+                    }}
+                >
+                    <input
+                        type="search"
+                        aria-label="Only the quests with this tag"
+                        placeholder="Tag, then Enter"
+                        value={typed}
+                        maxLength={maxTagLength}
+                        onInput={(event) => {
+                            const value = (event.target as HTMLInputElement).value;
+                            setTyped(value);
+                            if (value === "") showTag("");
+                        }}
+                    />
+                </form>
             </div>
             <ErrorNote error={pages.error} />
             {current === null && pages.error === null && <Loading />}
-            {current !== null && jobs.length === 0 && <Empty title={filter === 0 ? "No quests yet." : `No ${filters[filter]!.label.toLowerCase()} quests.`} />}
+            {current !== null && jobs.length === 0 && <Empty title={tag !== "" ? `No ${filter === 0 ? "" : `${filters[filter]!.label.toLowerCase()} `}quests tagged “${tag}”.` : filter === 0 ? "No quests yet." : `No ${filters[filter]!.label.toLowerCase()} quests.`} />}
             <div class="list">
                 {jobs.map((job) => (
                     <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />

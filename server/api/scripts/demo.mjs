@@ -1,5 +1,5 @@
 // Fills a running server with a demo, to look at the dashboard with: two users, their tAIverns, quest givers and
-// peons, finished quests with loot, a failed and a cancelled one, quests that wait for different reasons, and a peon
+// peons, finished quests with loot and tags, a failed and a cancelled one, quests that wait for different reasons, and a peon
 // that keeps working through the queue while a quest giver keeps posting. Fake peons and fake loot: no GPU needed.
 //
 //   npx wrangler dev                   (in server/api/)
@@ -305,8 +305,8 @@ const input = await upload(lab.id, photoApp.secret, photo());
 const post = (giver, job) => call("POST", `/pools/${lab.id}/jobs`, giver.secret, job);
 // A todo's input is a JSON document, which goes to the lab's store like any file: the board keeps its hash.
 const todo = async (giver, value, files = []) => ({ input: await uploadDocument(lab.id, giver.secret, value), files });
-const edit = async (prompt, extra = {}, strength = 0.6) => post(photoApp, { kind: "image.edit", model: "my-edit-model", todos: [await todo(photoApp, { prompt, strength }, [input])], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, ...extra });
-const generate = async (prompts, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", todos: await Promise.all([prompts].flat().map((prompt) => todo(photoApp, { prompt, width: 256, height: 192 }))), ...extra });
+const edit = async (prompt, extra = {}, strength = 0.6) => post(photoApp, { kind: "image.edit", model: "my-edit-model", todos: [await todo(photoApp, { prompt, strength }, [input])], requirements: { gpu: ["cuda", "vulkan"], vramGb: 8 }, tags: ["holiday album"], ...extra });
+const generate = async (prompts, extra = {}) => post(photoApp, { kind: "image.generate", model: "my-image-model", todos: await Promise.all([prompts].flat().map((prompt) => todo(photoApp, { prompt, width: 256, height: 192 }))), tags: ["gallery"], ...extra });
 
 console.log("Finished quests…");
 await desktop.connect();
@@ -330,7 +330,7 @@ await edit("turn it into an oil painting", { priority: { class: "interactive", v
 await desktop.take();
 const working = desktop.run(40, 1500);
 await generate("a harbour at dawn");
-await generate(["a market in spring", "a market in summer", "a market in autumn", "a market in winter"], { priority: { class: "batch", value: 5 } });
+await generate(["a market in spring", "a market in summer", "a market in autumn", "a market in winter"], { priority: { class: "batch", value: 5 }, tags: ["gallery", "seasons"] });
 await post(notesSearch, { kind: "mesh.generate", model: "my-3d-model", todos: [{ input: null, files: [input] }] });
 await edit("print it as a poster", { requirements: { gpu: ["cuda"], vramGb: 24 } });
 await generate("a lantern-lit street");
