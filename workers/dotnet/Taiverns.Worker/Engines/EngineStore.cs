@@ -46,19 +46,27 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
 
     /// <summary>
     /// Downloads the build's archives, checks each against its sha256, and unpacks them into the build's folder, in the first
-    /// root that can be written. <paramref name="progress"/> hears how many of the build's bytes are on disk, and
-    /// <paramref name="unpacking"/> when they all are. A download that breaks off is tried again from where it stopped, as
+    /// root that can be written. A build installed before it gained archives, as a plugin's build may, downloads only those it
+    /// gained, and their files join what its folder holds (a copy of it, where that folder is in another root).
+    /// <paramref name="progress"/> hears how many of the build's bytes are on disk, and <paramref name="unpacking"/> when they
+    /// all are. A download that breaks off is tried again from where it stopped, as
     /// <paramref name="retries"/> says (<see cref="DownloadRetries.Default"/> when null).
     /// </summary>
     public async Task<DirectoryInfo> InstallAsync(string plugin, EngineRelease release, EngineBuild build, HttpClient http, Action<long> progress, Action unpacking, CancellationToken cancellation, DownloadRetries? retries = null)
     {
-        var home = new DirectoryInfo(Path.Combine(WritableRoot().FullName, plugin));
+        var root = WritableRoot();
+        var home = new DirectoryInfo(Path.Combine(root.FullName, plugin));
         home.Create();
-        using var held = Hold(home);
+        using var holding = Hold(home);
         var downloads = new DirectoryInfo(Path.Combine(home.FullName, Downloads));
+        var folder = FolderOf(root, plugin, release, build);
+        var source = Roots.Select(other => FolderOf(other, plugin, release, build)).FirstOrDefault(other => Held(other, release, build).Count > 0);
+        var held = source is null ? new HashSet<string>() : Held(source, release, build);
+        var inPlace = source is not null && Path.GetFullPath(source.FullName) == Path.GetFullPath(folder.FullName);
+        var missing = build.Archives.Where(archive => !held.Contains(archive.Sha256)).ToList();
         var files = new List<FileInfo>();
-        var done = 0L;
-        foreach (var archive in build.Archives)
+        var done = build.Size - missing.Sum(archive => archive.Size);
+        foreach (var archive in missing)
         {
             var file = new FileInfo(Path.Combine(downloads.FullName, archive.Sha256));
             if (!file.Exists)
@@ -80,26 +88,42 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         }
 
         unpacking();
-        var folder = FolderOf(home.Parent!, plugin, release, build);
         var unpacked = new DirectoryInfo(folder.FullName + Unpacking);
         if (unpacked.Exists) unpacked.Delete(recursive: true);
         unpacked.Create();
-        foreach (var (archive, file) in build.Archives.Zip(files)) await Task.Run(() => EngineArchives.Unpack(file, archive.Take, unpacked), cancellation);
+        if (source is not null && !inPlace) await Task.Run(() => Move(source, unpacked, copy: true), cancellation);
+        foreach (var (archive, file) in missing.Zip(files)) await Task.Run(() => EngineArchives.Unpack(file, archive.Take, unpacked), cancellation);
         await File.WriteAllTextAsync(Path.Combine(unpacked.FullName, Record), JsonSerializer.Serialize(new BuildRecord(release.Tag, build.Name, build.Archives.Select(archive => archive.Sha256).ToList()), Wire.Json), cancellation);
-        if (folder.Exists) folder.Delete(recursive: true);
-        unpacked.MoveTo(folder.FullName);
+        if (inPlace)
+        {
+            // What the folder holds stays, loaded or not: the new files join it, and the record last, once they all have.
+            Move(unpacked, folder, copy: false);
+            unpacked.Delete(recursive: true);
+        }
+        else
+        {
+            if (folder.Exists) folder.Delete(recursive: true);
+            unpacked.MoveTo(folder.FullName);
+        }
         foreach (var file in files) file.Delete();
         RemoveLeftovers(home);
         return new DirectoryInfo(folder.FullName);
     }
 
-    /// <summary>How many of the build's bytes are on the machine already: from a download that broke off, or archives not unpacked yet.</summary>
-    public long Downloaded(string plugin, EngineBuild build) => build.Archives.Sum(archive => Roots.Max(root =>
+    /// <summary>
+    /// How many of the build's bytes are on the machine already: from a download that broke off, archives not unpacked yet, or
+    /// those its folder holds from before it gained others.
+    /// </summary>
+    public long Downloaded(string plugin, EngineRelease release, EngineBuild build)
     {
-        var file = new FileInfo(Path.Combine(root.FullName, plugin, Downloads, archive.Sha256));
-        var partial = new FileInfo(file.FullName + ".partial");
-        return file.Exists ? archive.Size : partial.Exists ? partial.Length : 0;
-    }));
+        var held = Roots.Select(root => Held(FolderOf(root, plugin, release, build), release, build)).FirstOrDefault(archives => archives.Count > 0) ?? new HashSet<string>();
+        return build.Archives.Sum(archive => held.Contains(archive.Sha256) ? archive.Size : Roots.Max(root =>
+        {
+            var file = new FileInfo(Path.Combine(root.FullName, plugin, Downloads, archive.Sha256));
+            var partial = new FileInfo(file.FullName + ".partial");
+            return file.Exists ? archive.Size : partial.Exists ? partial.Length : 0;
+        }));
+    }
 
     /// <summary>The first root a file can be written in.</summary>
     public DirectoryInfo WritableRoot()
@@ -122,6 +146,28 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
     private static DirectoryInfo FolderOf(DirectoryInfo root, string plugin, EngineRelease release, EngineBuild build) => new(Path.Combine(root.FullName, plugin, $"{release.Tag}-{build.Name}"));
 
     private static bool Holds(DirectoryInfo folder, EngineRelease release, EngineBuild build) => ReadRecord(folder) is { } record && record.Release == release.Tag && record.Build == build.Name && record.Archives.SequenceEqual(build.Archives.Select(archive => archive.Sha256));
+
+    /// <summary>
+    /// The archives a folder of the build was installed from, where they are all still the build's: a build that has gained
+    /// archives since. None where the folder holds another release or build, or an archive the build no longer has, which only
+    /// a whole download replaces.
+    /// </summary>
+    private static IReadOnlySet<string> Held(DirectoryInfo folder, EngineRelease release, EngineBuild build) =>
+        ReadRecord(folder) is { } record && record.Release == release.Tag && record.Build == build.Name && record.Archives.All(sha256 => build.Archives.Any(archive => archive.Sha256 == sha256))
+            ? record.Archives.ToHashSet()
+            : new HashSet<string>();
+
+    /// <summary>Every file in <paramref name="from"/> into the same place in <paramref name="into"/>, replacing what is there, and the record last; copied, or moved.</summary>
+    private static void Move(DirectoryInfo from, DirectoryInfo into, bool copy)
+    {
+        foreach (var file in from.EnumerateFiles("*", SearchOption.AllDirectories).OrderBy(file => file.Name == Record))
+        {
+            var to = new FileInfo(Path.Combine(into.FullName, Path.GetRelativePath(from.FullName, file.FullName)));
+            to.Directory!.Create();
+            if (copy) file.CopyTo(to.FullName, overwrite: true);
+            else file.MoveTo(to.FullName, overwrite: true);
+        }
+    }
 
     private static BuildRecord? ReadRecord(DirectoryInfo folder)
     {

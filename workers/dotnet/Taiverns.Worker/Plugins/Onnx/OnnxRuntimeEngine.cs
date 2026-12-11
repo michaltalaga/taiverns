@@ -33,7 +33,7 @@ internal static class OnnxRuntimeEngine
     private const uint Nvidia = 0x10DE;
 
     /// <summary>What ONNX Runtime's CUDA provider needs of NVIDIA's on Linux, each before what needs it, for CUDA 13 and CUDA 12: a build has one or the other.</summary>
-    private static readonly string[] NvidiaLibraries = ["libcudart.so.13", "libcudart.so.12", "libcublasLt.so.13", "libcublasLt.so.12", "libcublas.so.13", "libcublas.so.12", "libcurand.so.10", "libcufft.so.12", "libcufft.so.11", "libcudnn.so.9"];
+    private static readonly string[] NvidiaLibraries = ["libcudart.so.13", "libcudart.so.12", "libcublasLt.so.13", "libcublasLt.so.12", "libcublas.so.13", "libcublas.so.12", "libcurand.so.10", "libcufft.so.12", "libcufft.so.11", "libnvrtc-builtins.so.13.0", "libnvrtc-builtins.so.12.9", "libnvrtc.so.13", "libnvrtc.so.12", "libcudnn.so.9"];
 
     private static readonly Lock gate = new();
     private static Loaded? loaded;

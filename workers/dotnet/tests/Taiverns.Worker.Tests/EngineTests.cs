@@ -291,7 +291,7 @@ public sealed class EngineStoreTests : IDisposable
         partial.Directory!.Create();
         await File.WriteAllBytesAsync(partial.FullName, bytes[..(bytes.Length / 2)]);
         var server = FakeServer.Files(served.Files);
-        Assert.Equal(bytes.Length / 2, store.Downloaded("my-plugin", build));
+        Assert.Equal(bytes.Length / 2, store.Downloaded("my-plugin", served.Release, build));
 
         var installed = await InstallAsync(store, build, server);
 
@@ -336,6 +336,90 @@ public sealed class EngineStoreTests : IDisposable
 
         Assert.StartsWith(store.Roots[1].FullName, installed.FullName, StringComparison.Ordinal);
         Assert.Equal(installed.FullName, store.Find("my-plugin", served.Release, build)?.FullName);
+    }
+
+    /// <summary>A release whose one build, for CUDA, has <paramref name="archives"/>; the same release and build, whatever its archives.</summary>
+    private static EngineRelease WithCuda(params EngineArchive[] archives) => new("my-engine", "v1", "abc1234", [new("cuda", "CUDA", Engines.Windows, EngineBackend.Cuda, archives)]);
+
+    private static (EngineArchive Archive, byte[] Bytes) Served(Dictionary<string, byte[]> files, string name, string file, string text)
+    {
+        var zip = Engines.Zip(name, file, text);
+        files[zip.Archive.Url.AbsolutePath] = zip.Bytes;
+        return zip;
+    }
+
+    [Fact]
+    public async Task A_build_that_gained_an_archive_downloads_only_that_one_and_keeps_what_its_folder_holds_in_use()
+    {
+        var store = Store();
+        var files = new Dictionary<string, byte[]>();
+        var engine = Served(files, "engine", "engine.dll", "the engine");
+        var gained = Served(files, "gained", "gained.dll", "a library it gained");
+        var before = WithCuda(engine.Archive);
+        var after = WithCuda(engine.Archive, gained.Archive);
+        var build = after.Build(Engines.Windows, "cuda");
+        var installed = await InstallAsync(store, before.Build(Engines.Windows, "cuda"), FakeServer.Files(files), release: before);
+        var server = FakeServer.Files(files);
+        var progress = new List<long>();
+        Assert.Null(store.Find("my-plugin", after, build));
+        Assert.Equal(engine.Archive.Size, store.Downloaded("my-plugin", after, build));
+
+        // As a peon that has the engine loaded holds its files.
+        using (File.Open(Path.Combine(installed.FullName, "engine.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Equal(installed.FullName, (await InstallAsync(store, build, server, progress, after)).FullName);
+
+        Assert.Equal(gained.Archive.Url, server.Requests.Single().RequestUri);
+        Assert.Equal(engine.Archive.Size, progress[0]);
+        Assert.Equal(build.Size, progress[^1]);
+        Assert.Equal(installed.FullName, store.Find("my-plugin", after, build)?.FullName);
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "engine.dll")));
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "gained.dll")));
+    }
+
+    [Fact]
+    public async Task A_build_held_where_it_cant_be_completed_is_copied_to_where_it_can_with_only_what_it_gained_downloaded()
+    {
+        var beside = new DirectoryInfo(Path.Combine(folder.FullName, "beside"));
+        var files = new Dictionary<string, byte[]>();
+        var engine = Served(files, "engine", "engine.dll", "the engine");
+        var gained = Served(files, "gained", "gained.dll", "a library it gained");
+        var before = WithCuda(engine.Archive);
+        var after = WithCuda(engine.Archive, gained.Archive);
+        var build = after.Build(Engines.Windows, "cuda");
+        var old = await InstallAsync(new EngineStore([beside]), before.Build(Engines.Windows, "cuda"), FakeServer.Files(files), release: before);
+        var store = new EngineStore([new DirectoryInfo(Path.Combine(folder.FullName, "home")), beside]);
+        var server = FakeServer.Files(files);
+        Assert.Equal(engine.Archive.Size, store.Downloaded("my-plugin", after, build));
+
+        var installed = await InstallAsync(store, build, server, release: after);
+
+        Assert.Equal(gained.Archive.Url, server.Requests.Single().RequestUri);
+        Assert.StartsWith(store.Roots[0].FullName, installed.FullName, StringComparison.Ordinal);
+        Assert.Equal(installed.FullName, store.Find("my-plugin", after, build)?.FullName);
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "engine.dll")));
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "gained.dll")));
+        Assert.True(File.Exists(Path.Combine(old.FullName, "engine.dll")));
+    }
+
+    [Fact]
+    public async Task A_build_that_lost_an_archive_is_downloaded_whole_in_place_of_what_its_folder_held()
+    {
+        var store = Store();
+        var files = new Dictionary<string, byte[]>();
+        var engine = Served(files, "engine", "engine.dll", "the engine");
+        var lost = Served(files, "lost", "lost.dll", "a library it lost");
+        var replaced = Served(files, "replaced", "engine.dll", "the engine, rebuilt");
+        var before = WithCuda(engine.Archive, lost.Archive);
+        var after = WithCuda(replaced.Archive);
+        var build = after.Build(Engines.Windows, "cuda");
+        await InstallAsync(store, before.Build(Engines.Windows, "cuda"), FakeServer.Files(files), release: before);
+        Assert.Equal(0, store.Downloaded("my-plugin", after, build));
+
+        var installed = await InstallAsync(store, build, FakeServer.Files(files), release: after);
+
+        Assert.Equal("the engine, rebuilt", await File.ReadAllTextAsync(Path.Combine(installed.FullName, "engine.dll")));
+        Assert.False(File.Exists(Path.Combine(installed.FullName, "lost.dll")));
+        Assert.Equal(installed.FullName, store.Find("my-plugin", after, build)?.FullName);
     }
 
     [Fact]

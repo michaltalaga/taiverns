@@ -883,7 +883,7 @@ async Task<int> PluginOnAsync(string name)
         {
             if (!terminal.CanAsk) return Refuse($"{name}'s engine, {Words.Bytes(chosen.Size)}, isn't on this machine: add --yes to download it.");
             // A yes for each build that runs here, unless --engine-build named one.
-            var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, chosen));
+            var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, engine.Release, chosen));
             int picked;
             try { picked = await Menu.AskAsync(terminal.AskAsync, $"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token, no: installs.Count); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }

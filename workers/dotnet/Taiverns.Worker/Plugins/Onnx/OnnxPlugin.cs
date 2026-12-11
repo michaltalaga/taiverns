@@ -34,9 +34,10 @@ public sealed class OnnxPlugin : IEnginePlugin
     /// ONNX Runtime 1.26.0, with a build for each system, GPU and processor it publishes one for (CONTEXT.md, decision 52):
     /// <list type="bullet">
     /// <item>CUDA 13's and CUDA 12's, for an NVIDIA GPU, on Windows and Linux on x64: ONNX Runtime's own, with the libraries of
-    /// NVIDIA's it needs beside it, cuBLAS, cuFFT, cuDNN 9.14, cuRAND on Linux, and the CUDA runtime, but for CUDA 13 on Windows,
-    /// whose libraries each carry their own: NVIDIA's own archives on Windows, and NVIDIA's packages for Python (wheels, which are
-    /// zips) on Linux, where its archives are tars compressed with xz, which .NET doesn't unpack. CUDA 13's come from ONNX
+    /// NVIDIA's it needs beside it, cuBLAS, cuFFT, cuDNN 9.14, NVRTC, which cuDNN compiles some of its engines with as it runs,
+    /// cuRAND on Linux, and the CUDA runtime, but for CUDA 13 on Windows, whose libraries each carry their own: NVIDIA's own
+    /// archives on Windows, but for NVRTC, whose package for Python is a quarter of its archive's size; and NVIDIA's packages
+    /// for Python (wheels, which are zips) on Linux, where its archives are tars compressed with xz, which .NET doesn't unpack. CUDA 13's come from ONNX
     /// Runtime's release on GitHub, which alone publishes them, with NVIDIA's libraries of CUDA 13.0, which it was built with;
     /// CUDA 12's from its NuGet package on Windows, which unlike the zip on GitHub leaves out the debug symbols, and its release
     /// on Linux, with CUDA 12.9's.</item>
@@ -61,6 +62,7 @@ public sealed class OnnxPlugin : IEnginePlugin
             Nvidias("cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-12.0.0.61-archive.zip", "4f2695ea50f895618316ee32636f5d0e5e0bc330e74b3e0876bff002af9e1eb3", 212_026_245, "cufft", Cuda13Dlls),
             Nvidias("cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.1.1.3-archive.zip", "d6dfb0f7ad09730bafa1fd948bc65472e28c8a6dc30b4a2b32191f2380f9282b", 403_660_026, "cublas", Cuda13Dlls),
             Nvidias("cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.14.0.64_cuda13-archive.zip", "9b98b51bcead704e32640eca1770cadecec1bdf67c6db4093ff4fbcc4a206bd8", 334_801_105, "cudnn"),
+            Wheel("4a/af/345fedb9f4c76c84ab4fa445b36bd4048a4d9db60e6bc76b4f913ff4b852/nvidia_cuda_nvrtc-13.0.88-py3-none-win_amd64.whl", "6bcd4e7f8e205cbe644f5a98f2f799bef9556fefc89dd786e79a16312ce49872", 76_807_835, "nvrtc", "nvidia/cu13/bin/x86_64/nvrtc64_130_0.dll", "nvidia/cu13/bin/x86_64/nvrtc-builtins64_130.dll"),
         ], Cuda13),
         new("cuda12", "CUDA 12", Windows, EngineBackend.Cuda,
         [
@@ -70,6 +72,7 @@ public sealed class OnnxPlugin : IEnginePlugin
             Nvidias("cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-11.4.1.4-archive.zip", "f26f80bb9abff3269c548e1559e8c2b4ba58ccb8acc6095bbc6404fc962d4b80", 198_361_265, "cufft"),
             Nvidias("cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip", "d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed", 549_755_186, "cublas"),
             Nvidias("cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.14.0.64_cuda12-archive.zip", "27db1cf50f830a1335de991cf1edde43afb4fc65c365dbf013245f1364ec2b12", 624_633_536, "cudnn"),
+            Wheel("52/de/823919be3b9d0ccbf1f784035423c5f18f4267fb0123558d58b813c6ec86/nvidia_cuda_nvrtc_cu12-12.9.86-py3-none-win_amd64.whl", "72972ebdcf504d69462d3bcd67e7b81edd25d0fb85a2c46d3ea3517666636349", 76_408_187, "nvrtc", "nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll", "nvidia/cuda_nvrtc/bin/nvrtc-builtins64_129.dll"),
         ], Cuda12),
         new("cpu", "CPU", Windows, EngineBackend.Cpu, [Released("onnxruntime-win-x64-1.26.0.zip", "6ebe99b5564bf4d029b6e93eac9ff423682b6212eade769e9ca3f685eaf500b4", 75_675_381, "*/lib/*.dll")]),
         new("cpu", "CPU", WindowsArm, EngineBackend.Cpu, [Released("onnxruntime-win-arm64-1.26.0.zip", "852e89621fb752b261821dda131042ed7c7fa18d8bb06768bd4eb7fa7086d87f", 77_548_904, "*/lib/*.dll")]),
@@ -81,6 +84,7 @@ public sealed class OnnxPlugin : IEnginePlugin
             Wheel("a5/9f/be0a41ca4a4917abf5cb9ae0daff1a6060cc5de950aec0396de9f3b52bc5/nvidia_curand-10.4.0.35-py3-none-manylinux_2_27_x86_64.whl", "1aee33a5da6e1db083fe2b90082def8915f30f3248d5896bcec36a579d941bfc", 59_544_258, "curand"),
             Wheel("3b/cd/154ca20c38269e05eff77c1464e6c1da89f50a6390b565e9d82e06bc11e1/nvidia_cublas-13.1.1.3-py3-none-manylinux_2_27_x86_64.whl", "37936a16db8fe4ac1f065c2139360608a543a09275cb1a1af612e08cfa065436", 423_138_758, "cublas"),
             Wheel("f6/7c/8dac39238533dba5fdab06ea19a0876a3df15f6b38d9183e953ef9b5af5c/nvidia_cudnn_cu13-9.14.0.64-py3-none-manylinux_2_27_x86_64.whl", "024ce8f7571d322991ecadbe82907df2e89b5f36597d03436413ec6dd7c9fe54", 350_763_257, "cudnn"),
+            Wheel("c3/68/483a78f5e8f31b08fb1bb671559968c0ca3a065ac7acabfc7cee55214fd6/nvidia_cuda_nvrtc-13.0.88-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", "ad9b6d2ead2435f11cbb6868809d2adeeee302e9bb94bcf0539c7a40d80e8575", 90_215_200, "nvrtc", "nvidia/cu13/lib/libnvrtc.so.13", "nvidia/cu13/lib/libnvrtc-builtins.so.13.0"),
         ], Cuda13),
         new("cuda12", "CUDA 12", Linux, EngineBackend.Cuda,
         [
@@ -90,6 +94,7 @@ public sealed class OnnxPlugin : IEnginePlugin
             Wheel("31/44/193a0e171750ca9f8320626e8a1f2381e4077a65e69e2fb9708bd479e34a/nvidia_curand_cu12-10.3.10.19-py3-none-manylinux_2_27_x86_64.whl", "49b274db4780d421bd2ccd362e1415c13887c53c214f0d4b761752b8f9f6aa1e", 68_295_626, "curand"),
             Wheel("77/3c/aa88abe01f3be3d1f8f787d1d33dc83e76fec05945f9a28fbb41cfb99cd5/nvidia_cublas_cu12-12.9.1.4-py3-none-manylinux_2_27_x86_64.whl", "453611eb21a7c1f2c2156ed9f3a45b691deda0440ec550860290dc901af5b4c2", 581_242_350, "cublas"),
             Wheel("4e/15/9104f2882a9eb44ff8fa352f8510d59517426477a0fa08ea45509362784d/nvidia_cudnn_cu12-9.14.0.64-py3-none-manylinux_2_27_x86_64.whl", "f7c123b5b35afba2134ea25b8e89a902eb0b46fabad722c3cbe10ac1302afc9b", 647_135_842, "cudnn"),
+            Wheel("b8/85/e4af82cc9202023862090bfca4ea827d533329e925c758f0cde964cb54b7/nvidia_cuda_nvrtc_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl", "210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4", 89_568_129, "nvrtc", "nvidia/cuda_nvrtc/lib/libnvrtc.so.12", "nvidia/cuda_nvrtc/lib/libnvrtc-builtins.so.12.9"),
         ], Cuda12),
         new("cpu", "CPU", Linux, EngineBackend.Cpu, [Released("onnxruntime-linux-x64-1.26.0.tgz", "1254da24fb389cf39dc0ff3451ab48301740ffbfcbaf646849df92f80ee92c57", 8_590_023, "*/lib/libonnxruntime*.so*")]),
         new("cpu", "CPU", LinuxArm, EngineBackend.Cpu, [Released("onnxruntime-linux-aarch64-1.26.0.tgz", "34ff1c2d0f12e2cf3d33a0c5f82e39792e1d581fbd6968fd7c30d173654be01a", 7_608_947, "*/lib/libonnxruntime*.so*")]),
@@ -152,8 +157,11 @@ public sealed class OnnxPlugin : IEnginePlugin
         model = null;
     }
 
-    /// <summary>One of NVIDIA's packages of a library for Python on Linux, a zip, which gives its libraries and its licence (in one of two places, as the package has it).</summary>
-    private static EngineArchive Wheel(string path, string sha256, long size, string library) => new(new Uri(PyPi + path), sha256, size, [new("nvidia/*/lib/lib*.so*"), Licence("*.dist-info/License.txt", library), Licence("*.dist-info/licenses/License.txt", library)]);
+    /// <summary>
+    /// One of NVIDIA's packages of a library for Python, a zip, which gives its libraries and its licence (in one of two places,
+    /// as the package has it): those <paramref name="libraries"/> name, or else every library of a package for Linux.
+    /// </summary>
+    private static EngineArchive Wheel(string path, string sha256, long size, string library, params string[] libraries) => new(new Uri(PyPi + path), sha256, size, [.. (libraries.Length > 0 ? libraries : ["nvidia/*/lib/lib*.so*"]).Select(pattern => new EngineFiles(pattern)), Licence("*.dist-info/License.txt", library), Licence("*.dist-info/licenses/License.txt", library)]);
 
     /// <summary>
     /// One of NVIDIA's archives of a library, which gives its libraries, those <paramref name="libraries"/> matches (its one
