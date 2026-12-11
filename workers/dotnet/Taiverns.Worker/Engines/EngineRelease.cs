@@ -114,9 +114,9 @@ public static class EngineChooser
     /// <summary>
     /// The build to use: the one <paramref name="asked"/> names, if any; else on a Mac, Metal's, or Core ML's; for an NVIDIA
     /// GPU, the newest of the CUDA builds that its driver and its card run; Vulkan's for any other GPU (AMD's, Intel's, and
-    /// NVIDIA's where no CUDA build runs on it); and the CPU's with no GPU, or none the release has a build for. A build ROCm's
-    /// is only ever asked for: Vulkan runs on more of AMD's
-    /// GPUs. Null, with why, where the release has no build for this system.
+    /// NVIDIA's where no CUDA build runs on it); and the CPU's with no GPU, or none that a build of the release runs on. A build
+    /// ROCm's is only ever asked for: Vulkan runs on more of AMD's GPUs. Null, with why, where the release has no build for
+    /// this system.
     /// </summary>
     public static EngineChoice Choose(EngineRelease release, Platform? platform, IReadOnlyList<Gpu> gpus, string? asked = null)
     {
@@ -143,6 +143,7 @@ public static class EngineChooser
             (_, _, { } gpu, { } fits, _, _, _) => (fits, $"for the {gpu.Name}"),
             (_, _, { } gpu, null, _, { } vulkan, _) => (vulkan, $"for the {gpu.Name}, through Vulkan: {NoCuda(gpu)}"),
             (_, _, _, _, { } gpu, { } vulkan, _) => (vulkan, $"for the {gpu.Name}"),
+            (_, _, { } gpu, null, _, _, { } cpu) when cudaBuilds.Count > 0 => (cpu, $"since none of its CUDA builds runs on the {gpu.Name} ({NoCuda(gpu)}): it works, but slowly"),
             (_, _, _, _, _, _, { } cpu) => (cpu, gpus.Count == 0 ? "since no GPU was found: it works, but slowly" : "since no build for this machine's GPU was found: it works, but slowly"),
             _ => ((EngineBuild?)null, nvidia is not null && cudaBuilds.Count > 0 ? $"none of {release.Engine}'s builds runs on the {nvidia.Name}: {NoCuda(nvidia)}" : $"{release.Engine} publishes no build for this machine's GPU: give one of your own with --engine"),
         };

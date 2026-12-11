@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using StbImageSharp;
 using Taiverns.Client;
+using Taiverns.Worker.Engines;
 using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.Onnx;
 
@@ -581,5 +582,69 @@ public sealed class MattingTests : IDisposable
         public CancellationToken Cancellation => cancellation;
         public DirectoryInfo WorkDirectory => work;
         public void Report(Progress progress) => Reported.Add(progress);
+    }
+}
+
+/// <summary>The release of ONNX Runtime the plugin pins, and the build each machine gets of it.</summary>
+public sealed class OnnxReleaseTests
+{
+    private static readonly EngineRelease Release = OnnxPlugin.PinnedRelease;
+
+    private static readonly Platform[] WithCuda = [new(EngineOs.Windows, Architecture.X64), new(EngineOs.Linux, Architecture.X64)];
+
+    private static Gpu Nvidia(string? cuda, string? capability) => new("my GPU", ["cuda", "vulkan"], 16, null, cuda is null ? null : Version.Parse(cuda), capability is null ? null : Version.Parse(capability));
+
+    [Fact]
+    public void Windows_and_Linux_on_x64_have_a_CUDA_build_for_CUDA_13_and_one_for_CUDA_12_beside_the_CPU_one_each_checked_by_its_hash()
+    {
+        Assert.Equal(WithCuda, Release.Builds.Where(build => build.Backend == EngineBackend.Cuda).Select(build => build.Platform).Distinct());
+        foreach (var system in WithCuda)
+        {
+            var builds = Release.For(system).ToList();
+            Assert.Equal([12, 13], builds.Where(build => build.Backend == EngineBackend.Cuda).Select(build => build.Cuda!.Cuda).Order());
+            Assert.Single(builds, build => build.Backend == EngineBackend.Cpu);
+            Assert.Equal(builds.Count, builds.Select(build => build.Name).Distinct().Count());
+        }
+        var archives = Release.Builds.SelectMany(build => build.Archives).ToList();
+        Assert.All(archives, archive =>
+        {
+            Assert.Matches("^[0-9a-f]{64}$", archive.Sha256);
+            Assert.True(archive.Size > 0);
+            Assert.NotEmpty(archive.Take!);
+        });
+        Assert.Equal(archives.Count, archives.Select(archive => archive.Url).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData("13.3", "8.9", 13)]
+    [InlineData("13.0", "7.5", 13)]
+    [InlineData("12.9", "8.9", 12)]
+    [InlineData("12.0", "7.5", 12)]
+    [InlineData(null, null, 13)]
+    public void An_NVIDIA_GPU_gets_the_newest_CUDA_build_its_driver_runs_and_is_offered_the_CPU_one(string? cuda, string? capability, int chosen)
+    {
+        foreach (var system in WithCuda)
+        {
+            var choice = EngineChooser.Choose(Release, system, [Nvidia(cuda, capability)]);
+
+            Assert.Equal(chosen, choice.Build?.Cuda?.Cuda);
+            Assert.Contains(choice.Others, build => build.Backend == EngineBackend.Cpu);
+        }
+    }
+
+    [Theory]
+    [InlineData("13.1", "7.0")]
+    [InlineData("13.0", "6.1")]
+    [InlineData("12.4", "5.2")]
+    [InlineData("11.8", "8.9")]
+    public void An_NVIDIA_GPU_no_CUDA_build_runs_on_gets_the_CPU_build_and_is_told_why(string cuda, string capability)
+    {
+        foreach (var system in WithCuda)
+        {
+            var choice = EngineChooser.Choose(Release, system, [Nvidia(cuda, capability)]);
+
+            Assert.Equal(EngineBackend.Cpu, choice.Build?.Backend);
+            Assert.Contains(Version.Parse(cuda).Major < 12 ? cuda : capability, choice.Why, StringComparison.Ordinal);
+        }
     }
 }

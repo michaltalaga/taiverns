@@ -32,8 +32,8 @@ internal static class OnnxRuntimeEngine
     /// <summary>The PCI vendor id of NVIDIA's GPUs, among the devices ONNX Runtime lists.</summary>
     private const uint Nvidia = 0x10DE;
 
-    /// <summary>What ONNX Runtime's CUDA provider needs of NVIDIA's on Linux, each before what needs it.</summary>
-    private static readonly string[] NvidiaLibraries = ["libcudart.so.12", "libcublasLt.so.12", "libcublas.so.12", "libcurand.so.10", "libcufft.so.11", "libcudnn.so.9"];
+    /// <summary>What ONNX Runtime's CUDA provider needs of NVIDIA's on Linux, each before what needs it, for CUDA 13 and CUDA 12: a build has one or the other.</summary>
+    private static readonly string[] NvidiaLibraries = ["libcudart.so.13", "libcudart.so.12", "libcublasLt.so.13", "libcublasLt.so.12", "libcublas.so.13", "libcublas.so.12", "libcurand.so.10", "libcufft.so.12", "libcufft.so.11", "libcudnn.so.9"];
 
     private static readonly Lock gate = new();
     private static Loaded? loaded;
@@ -70,7 +70,12 @@ internal static class OnnxRuntimeEngine
         {
             if (loaded is { } before)
             {
-                if (before.Folder == folder.FullName) return before.Engine;
+                // The same build loaded again, by a later run in this process: its messages go to that run's log now.
+                if (before.Folder == folder.FullName)
+                {
+                    log = logTo;
+                    return before.Engine;
+                }
                 throw new EngineException($"ONNX Runtime is already loaded from {before.Folder}: one process loads one build.");
             }
             log = logTo;
@@ -106,7 +111,7 @@ internal static class OnnxRuntimeEngine
                     using var probe = new SessionOptions();
                     probe.AppendExecutionProvider_CUDA(0);
                 }
-                catch (OnnxRuntimeException error) { throw new EngineException($"ONNX Runtime {version} in {folder.FullName} has CUDA's provider, but it didn't load: {error.Message.Trim()} The build needs NVIDIA's CUDA 12 runtime, cuBLAS, cuFFT, cuRAND and cuDNN 9 beside it, and NVIDIA's driver."); }
+                catch (OnnxRuntimeException error) { throw new EngineException($"ONNX Runtime {version} in {folder.FullName} has CUDA's provider, but it didn't load: {error.Message.Trim()} The build needs NVIDIA's CUDA runtime, cuBLAS, cuFFT, cuRAND and cuDNN 9 beside it, of the CUDA it was built for, and NVIDIA's driver for that CUDA."); }
                 var gpus = hardware.Where(device => device.Type == OrtHardwareDeviceType.GPU && device.VendorId == Nvidia).Select(gpu => new EngineDevice("CUDA", Name(gpu, "GPU"))).ToList();
                 var where = gpus.Count > 0 ? $"the {gpus[0].Description}, through CUDA" : "an NVIDIA GPU, through CUDA";
                 if (gpus.Count == 0) gpus.Add(new EngineDevice("CUDA", "an NVIDIA GPU"));
