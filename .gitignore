@@ -7,6 +7,8 @@ server/dashboard/dist/
 clients/npm/dist/
 .wrangler/
 .dev.vars
+# The loot taiverns mcp saves where it was started, when no folder is named.
+taiverns-loot/
 # .NET's builds and test results.
 bin/
 obj/

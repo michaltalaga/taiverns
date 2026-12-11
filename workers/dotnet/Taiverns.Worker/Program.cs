@@ -109,7 +109,7 @@ var usage = $"""
     mcp add taiverns -e '{TaivernsClient.ConnectionStringVariable}=<connection string>' '--' taiverns mcp (with '--' quoted, PowerShell passes it on).
     It posts with the quest giver key in --url or {TaivernsClient.ConnectionStringVariable}, the connection string the dashboard gives with it,
     or with --server, --key and --pool, and saves the loot into the folder the agent names, else --folder, else
-    taiverns-loot in its working folder.
+    taiverns-loot: in your home folder for the server of its own, in its working folder for a session's.
     """;
 
 if (args.Length == 0) return Fail();
@@ -1100,7 +1100,7 @@ async Task<int> McpAsync()
     // written goes to the error output.
     var output = port is null ? new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) : null;
     if (output is not null) Console.SetOut(Console.Error);
-    var lootFolder = new DirectoryInfo(Path.GetFullPath(One("--folder") ?? "taiverns-loot"));
+    var lootFolder = One("--folder") is { } folder ? new DirectoryInfo(Path.GetFullPath(folder)) : Taiverns.Worker.Mcp.JobTools.DefaultFolder(apart: port is not null);
     using var client = new TaivernsClient(tavernServer, tavernPool, tavernKey);
     using var http = new HttpClient();
     using var stop = new CancellationTokenSource();
