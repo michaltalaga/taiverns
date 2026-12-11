@@ -318,7 +318,10 @@ let board = null;
 // How fast a download comes, the quest's file or an engine, smoothed over the states that report it; null until known,
 // or once it stalls. A download is known by its key.
 const speedOf = () => ({ key: null, bytes: 0, at: 0, perSecond: null });
-const questSpeed = speedOf(), engineSpeed = speedOf();
+const questSpeed = speedOf();
+// Each engine coming has a speed of its own, by its plugin and build: two can come at once.
+const engineSpeeds = new Map();
+const engineSpeed = (key) => engineSpeeds.get(key) ?? speedOf();
 
 function measure(speed, key, bytes) {
     const at = Date.now();
@@ -523,7 +526,7 @@ function engineCard(state, engine) {
         body.push(buttons(false));
     } else if (engine.phase === "downloading") {
         const key = `${engine.plugin}/${build.name}`;
-        body.push(h("div", { style: "margin-top:12px" }, meter(`Downloading the ${build.label} build`, pace(engineSpeed, key, engine.bytes ?? 0, build.size), (engine.bytes ?? 0) / build.size, "active")));
+        body.push(h("div", { style: "margin-top:12px" }, meter(`Downloading the ${build.label} build`, pace(engineSpeed(key), key, engine.bytes ?? 0, build.size), (engine.bytes ?? 0) / build.size, "active")));
     } else if (engine.phase === "unpacking") {
         body.push(h("div", { style: "margin-top:12px" }, meter("Downloaded, and it matches its sha256: unpacking", bytes(build.size), null, "active")));
     } else if (engine.phase === "failed") {
@@ -548,7 +551,7 @@ function drawEngines() {
     if (board === null) return;
     const state = board;
     const shown = state.engines.filter((engine) => engine.phase !== "ready" || (state.worker?.engines ?? []).some((load) => load.plugin === engine.plugin && load.error));
-    const drawn = JSON.stringify([shown, (state.worker?.engines ?? []).filter((load) => load.error), [...requests], engineSpeed.perSecond]);
+    const drawn = JSON.stringify([shown, (state.worker?.engines ?? []).filter((load) => load.error), [...requests], [...engineSpeeds.values()].map((speed) => speed.perSecond)]);
     if (drawn === enginesDrawn) return;
     enginesDrawn = drawn;
     document.getElementById("engines").replaceChildren(...shown.map((engine) => engineCard(state, engine)));
@@ -732,6 +735,11 @@ function noPluginCard(where) {
     const runnable = setup.plugins.filter((plugin) => plugin.canRun);
     const ready = runnable.filter((plugin) => !downloads(plugin));
     const names = (plugins) => plugins.map((plugin) => plugin.name).join(", ");
+    // Plugins whose engines are on their way come on by themselves: nothing more to install for them.
+    const coming = runnable.filter((plugin) => ["downloading", "unpacking"].includes(pluginEngine(plugin.name)?.phase));
+    if (coming.length > 0) return h("section", { class: "card full lead" },
+        h("p", { class: "big" }, "No plugin is on yet, so this peon takes no quests."),
+        h("p", { class: "muted" }, `${names(coming)} ${coming.length === 1 ? "comes" : "come"} on once ${coming.length === 1 ? "its engine is" : "their engines are"} here: ${coming.length === 1 ? "its card" : "their cards"} above ${coming.length === 1 ? "shows" : "show"} how far.`));
     const words = runnable.length === 0 ? "No plugin built into this worker can run on this machine."
         : ready.length === runnable.length ? `Nothing needs downloading: ${ready.length === 1 ? "its engine is" : "their engines are"} on this machine already. Turn ${ready.length === 1 ? "it" : "one"} on, and the peon starts taking quests.`
         : ready.length > 0 ? `${names(ready)} ${ready.length === 1 ? "needs" : "need"} nothing downloaded: turn ${ready.length === 1 ? "it" : "one"} on here. The others' buttons ${where} say how much each downloads.`
@@ -766,6 +774,15 @@ function engineWords(engine) {
     return `${engine.engine} ${engine.release}, the ${engine.build.label} build, ${engine.why}. ${here}`;
 }
 
+// The phases of an engine whose card on top shows how it goes, and what a plugin's row says of it.
+const enginesCarded = ["waiting", "downloading", "unpacking", "failed"];
+const engineCardWords = {
+    waiting: "Its engine waits for a yes, in its card above.",
+    downloading: "Its engine is on its way: its card above shows how far.",
+    unpacking: "Its engine is on its way: its card above shows how far.",
+    failed: "Its engine didn't come: its card above says why, and can try again.",
+};
+
 function setupPluginsCard() {
     const when = setup.applies === "onceIdle" ? "A change reaches the peon once its quest in hand is done: its watchdog starts it again." : "A change reaches the peon the next time it starts: it runs without a watchdog.";
     return card("Plugins", "full", h("ul", { class: "plain" }, setup.plugins.map((plugin) => {
@@ -778,12 +795,12 @@ function setupPluginsCard() {
         const body = [];
         if (plugin.engine !== null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, !plugin.on && plugin.canRun && downloads(plugin) ? installWords(plugin) : engineWords(plugin.engine)));
         if (!plugin.canRun) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It can't run here: ${plugin.why}.`));
-        if (engine?.phase === "downloading") body.push(h("div", { style: "margin-top:10px" }, meter(`Downloading the ${engine.build.label} build`, pace(engineSpeed, `${engine.plugin}/${engine.build.name}`, engine.bytes ?? 0, engine.build.size), (engine.bytes ?? 0) / engine.build.size, "active")));
-        else if (engine?.phase === "unpacking") body.push(h("div", { style: "margin-top:10px" }, meter("Downloaded, and it matches its sha256: unpacking", bytes(engine.build.size), null, "active")));
-        else if (engine?.phase === "failed" && engine.error) body.push(h("div", { class: "error" }, engine.error));
-        const buttons = !plugin.canRun ? []
+        // An engine that isn't ready has its card on top, with how far it is and its buttons: the plugin points to it.
+        const carded = enginesCarded.includes(engine?.phase);
+        const buttons = !plugin.canRun || carded ? []
             : plugin.on ? [h("button", { type: "button", disabled: changeOf(what).pending, "data-turn": plugin.name, "data-on": "false" }, `Turn ${plugin.name} off`)]
             : turnOnButtons(plugin, true);
+        if (carded && changeNote(what) === null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, engineCardWords[engine.phase]));
         return h("li", { class: "setup-plugin" },
             h("div", { class: "row" }, h("span", { class: "label" }, plugin.name, h("span", { class: "muted small" }, ` v${plugin.version}`)), pill(look.label, look.tone)),
             h("div", { class: "kinds" }, plugin.kinds.map((kind) => h("code", {}, kind))),
@@ -887,7 +904,7 @@ function modelsCard(pool) {
 
 function drawSetup() {
     const live = board === null ? null : [board.engines.filter((engine) => engine.phase !== "ready").map((engine) => [engine.plugin, engine.phase, engine.bytes, engine.error]), board.fetches];
-    const drawn = JSON.stringify([setup, setupError, [...changes], live, engineSpeed.perSecond, fetchSpeed.perSecond]);
+    const drawn = JSON.stringify([setup, setupError, [...changes], live, fetchSpeed.perSecond]);
     if (drawn === setupDrawn) return;
     setupDrawn = drawn;
     document.getElementById("setup-dot").hidden = setup === null || setup.plugins.some((plugin) => plugin.on);
@@ -1040,8 +1057,12 @@ function listen() {
         clockOffset = ms(board.now) - Date.now();
         const download = board.worker?.job?.download ?? null;
         measure(questSpeed, download?.sha256 ?? null, download?.bytes ?? 0);
-        const engine = board.engines.find((engine) => engine.phase === "downloading") ?? null;
-        measure(engineSpeed, engine === null ? null : `${engine.plugin}/${engine.build.name}`, engine?.bytes ?? 0);
+        const coming = new Map(board.engines.filter((engine) => engine.phase === "downloading").map((engine) => [`${engine.plugin}/${engine.build.name}`, engine.bytes ?? 0]));
+        for (const key of [...engineSpeeds.keys()]) if (!coming.has(key)) engineSpeeds.delete(key);
+        for (const [key, done] of coming) {
+            if (!engineSpeeds.has(key)) engineSpeeds.set(key, speedOf());
+            measure(engineSpeeds.get(key), key, done);
+        }
         const fetching = board.fetches.find((fetch) => fetch.phase === "fetching") ?? null;
         measure(fetchSpeed, fetching === null ? null : `${fetching.pool}/${fetching.model}@${fetching.version}`, fetching?.bytes ?? 0);
         // The setup is read again when an engine or a model comes, or the peon starts with other plugins.

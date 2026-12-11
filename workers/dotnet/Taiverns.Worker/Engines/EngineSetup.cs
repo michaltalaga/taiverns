@@ -112,10 +112,10 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
                     show(State(downloading, EnginePhase.Downloading, bytes: bytes));
                 }, () =>
                 {
-                    log($"Downloaded in {Words.Duration(clock.Elapsed)}, and it matches its sha256. Unpacking it.");
+                    log($"{plugin}: its engine came in {Words.Duration(clock.Elapsed)}, and it matches its sha256. Unpacking it.");
                     show(State(downloading, EnginePhase.Unpacking, bytes: downloading.Size));
                 }, stop, Retries);
-                log($"Unpacked into {folder.FullName}.");
+                log($"{plugin}: its engine is unpacked into {folder.FullName}.");
                 show(State(build, EnginePhase.Ready, folder: folder.FullName));
                 return new ReadyEngine(folder, build);
             }

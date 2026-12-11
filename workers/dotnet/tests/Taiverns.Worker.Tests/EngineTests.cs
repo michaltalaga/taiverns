@@ -126,12 +126,27 @@ public sealed class EngineChooserTests
     }
 
     [Fact]
-    public void The_older_CUDA_build_is_offered_beside_the_newer_where_both_run_and_not_where_it_doesnt()
+    public void Only_the_newest_CUDA_build_that_runs_is_offered_and_smaller_builds_of_other_kinds_beside_it()
     {
         var twoCudas = TwoCudas();
 
-        Assert.Contains(twoCudas.Build(Engines.Windows, "cuda12"), EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith("13.1", "8.9")]).Others);
-        Assert.DoesNotContain(twoCudas.Build(Engines.Windows, "cuda12"), EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith("13.1", "5.2")]).Others);
+        var choice = EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith("13.1", "8.9")]);
+
+        Assert.Same(twoCudas.Build(Engines.Windows, "cuda"), choice.Build);
+        Assert.DoesNotContain(choice.Others, build => build.Backend == EngineBackend.Cuda);
+        Assert.Contains(twoCudas.Build(Engines.Windows, "vulkan"), choice.Others);
+    }
+
+    [Fact]
+    public void A_build_asked_for_leaves_the_newest_CUDA_build_that_runs_offered_and_no_older_one()
+    {
+        // Every CUDA build smaller than the Vulkan one asked for, so that size alone would offer both.
+        var twoCudas = TwoCudas();
+        var sized = twoCudas with { Builds = [.. twoCudas.Builds.Select(build => build with { Archives = [build.Archives[0] with { Size = build.Backend == EngineBackend.Vulkan ? 100 : 10 }] })] };
+
+        var others = EngineChooser.Choose(sized, Engines.Windows, [NvidiaWith("13.1", "8.9")], asked: "vulkan").Others;
+
+        Assert.Equal([sized.Build(Engines.Windows, "cuda")], others.Where(build => build.Backend == EngineBackend.Cuda));
     }
 
     [Theory]
@@ -692,6 +707,77 @@ public sealed class TerminalTests
 
         Assert.Equal(2, output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
     }
+
+    [Fact]
+    public void Two_progresses_at_once_are_drawn_side_by_side_and_each_end_stays_on_a_line_of_its_own()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
+
+        terminal.Progress(0.2, "a fifth", of: "first");
+        terminal.Progress(0.5, "half", of: "second");
+        var both = LastDrawn(output.ToString());
+        terminal.Progress(1, "all", done: true, of: "first");
+        terminal.Progress(0.6, "more", of: "second");
+
+        Assert.Contains("first", both, StringComparison.Ordinal);
+        Assert.Contains("second", both, StringComparison.Ordinal);
+        var lines = output.ToString().Split(Environment.NewLine);
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("first", LastDrawn(lines[0]), StringComparison.Ordinal);
+        Assert.DoesNotContain("second", LastDrawn(lines[0]), StringComparison.Ordinal);
+        Assert.Contains("second", LastDrawn(lines[1]), StringComparison.Ordinal);
+        Assert.DoesNotContain("first", LastDrawn(lines[1]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_progress_longer_than_the_terminal_is_cut_so_that_it_never_wraps()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false) { Width = () => 40 };
+
+        terminal.Progress(0.5, new string('x', 100), of: "one");
+
+        Assert.True(LastDrawn(output.ToString()).Length < 40);
+    }
+
+    [Fact]
+    public void Where_the_output_isnt_a_terminal_each_progress_comes_by_its_name_on_its_own_time()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: false, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
+
+        terminal.Progress(0.1, "a tenth", of: "first");
+        terminal.Progress(0.1, "a tenth", of: "second");
+        terminal.Progress(0.2, "a fifth", of: "first");
+
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.Contains("first", lines[0], StringComparison.Ordinal);
+        Assert.Contains("second", lines[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void While_another_process_shares_the_console_progress_comes_in_lines_and_is_never_drawn_in_place()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
+
+        terminal.Progress(0.1, "a tenth", of: "first");
+        terminal.Shared = true;
+        var from = output.ToString().Length;
+        terminal.Progress(0.2, "a fifth", of: "first");
+        terminal.Progress(0.3, "more", of: "first");
+
+        // The line drawn before is ended, and what follows is whole lines: one now, the next only after a while.
+        Assert.EndsWith(Environment.NewLine, output.ToString()[..from], StringComparison.Ordinal);
+        var after = output.ToString()[from..].Replace(Environment.NewLine, "\n", StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', after);
+        Assert.Single(after.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    // What a line drawn in place shows last: what follows its last carriage return.
+    private static string LastDrawn(string text) => text[(text.LastIndexOf('\r') + 1)..];
 
     [Fact]
     public void A_line_written_during_progress_clears_it_first()

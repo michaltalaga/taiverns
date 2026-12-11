@@ -4,8 +4,9 @@ using System.Threading.Channels;
 namespace Taiverns.Worker;
 
 /// <summary>
-/// The console the person reads: lines with the time, how far a download is, redrawn in place on a terminal and written
-/// every few seconds where the output goes elsewhere, and questions, asked only where someone can answer them.
+/// The console the person reads: lines with the time, how far each download is, redrawn in place on a terminal (several at
+/// once side by side, on one line) and written every few seconds where the output goes elsewhere, and questions, asked only
+/// where someone can answer them.
 /// </summary>
 /// <param name="inPlace">Whether the output is a terminal, where a line can be drawn again.</param>
 /// <param name="canAsk">Whether someone can answer: the input and output are both a terminal.</param>
@@ -18,15 +19,47 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
     private Channel<string>? typed;
     private int drawn;
     private bool asking;
-    private DateTimeOffset written = DateTimeOffset.MinValue;
+    // The progresses under way, in the order they began, by what each is of (null for one that says not).
+    private readonly List<(string? Of, double Fraction, string Text)> shown = [];
+    private readonly Dictionary<string, DateTimeOffset> written = [];
 
     /// <summary>The process's console.</summary>
-    public static Terminal Console { get; } = new(System.Console.Out, System.Console.In, !System.Console.IsOutputRedirected, !System.Console.IsInputRedirected && !System.Console.IsOutputRedirected);
+    public static Terminal Console { get; } = new(System.Console.Out, System.Console.In, !System.Console.IsOutputRedirected, !System.Console.IsInputRedirected && !System.Console.IsOutputRedirected)
+    {
+        Width = () =>
+        {
+            try { return System.Console.WindowWidth; }
+            catch (Exception error) when (error is IOException or PlatformNotSupportedException) { return 0; }
+        },
+    };
 
     public bool CanAsk { get; } = canAsk;
 
     /// <summary>How often progress is written where it can't be drawn in place.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Whether another process writes to the console too, as the watched peon does: a progress is then written in lines now and
+    /// then, as where the output isn't a terminal, since the other's lines would land in a line drawn in place.
+    /// </summary>
+    public bool Shared
+    {
+        get { lock (gate) return shared; }
+        set
+        {
+            lock (gate)
+            {
+                if (value && drawn > 0) output.WriteLine();
+                if (value) drawn = 0;
+                shared = value;
+            }
+        }
+    }
+
+    private bool shared;
+
+    /// <summary>How many characters a line holds, where it is drawn in place: a longer progress is cut, since a line that wraps can't be drawn again. 0 where unknown.</summary>
+    public Func<int> Width { get; init; } = () => 0;
 
     /// <summary>Writes a line, after the time; a line break in it starts a line under the text.</summary>
     public void Line(string text)
@@ -38,28 +71,62 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
         }
     }
 
-    /// <summary>Shows how far something is, <paramref name="fraction"/> of the way, with a few words; at the end, a line of its own stays.</summary>
-    public void Progress(double fraction, string text, bool done = false)
+    /// <summary>
+    /// Shows how far something is, <paramref name="fraction"/> of the way, with a few words; at the end, a line of its own stays.
+    /// <paramref name="of"/> names what it is, where several can go on at once, as two plugins' engines: each is shown by its
+    /// name, side by side on one line, and each one's end on a line of its own.
+    /// </summary>
+    public void Progress(double fraction, string text, bool done = false, string? of = null)
     {
-        var percent = $"{(int)Math.Floor(Math.Clamp(fraction, 0, 1) * 100)}%";
+        fraction = Math.Clamp(fraction, 0, 1);
         lock (gate)
         {
-            if (inPlace)
+            var at = shown.FindIndex(progress => progress.Of == of);
+            if (inPlace && !shared)
             {
-                var bar = new string('#', (int)Math.Round(Math.Clamp(fraction, 0, 1) * 24)).PadRight(24, '-');
-                var line = $"{Indent}[{bar}] {percent,4}  {text}";
                 if (asking) output.WriteLine();
                 asking = false;
-                output.Write("\r" + line.PadRight(drawn));
-                drawn = done ? 0 : line.Length;
-                if (done) output.WriteLine();
+                if (done)
+                {
+                    if (at >= 0) shown.RemoveAt(at);
+                    Draw(Fit($"{Indent}{Entry(of, fraction, text, 24)}"));
+                    output.WriteLine();
+                    drawn = 0;
+                    if (shown.Count == 0) return;
+                }
+                else if (at >= 0) shown[at] = (of, fraction, text);
+                else shown.Add((of, fraction, text));
+                Draw(Fit(Indent + (shown.Count == 1 ? Entry(shown[0].Of, shown[0].Fraction, shown[0].Text, 24) : string.Join("  |  ", shown.Select(progress => Entry(progress.Of, progress.Fraction, progress.Text, 10))))));
             }
-            else if (done || DateTimeOffset.UtcNow - written >= ProgressEvery)
+            else
             {
-                written = DateTimeOffset.UtcNow;
-                output.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {percent}, {text}");
+                var key = of ?? "";
+                if (done || !written.TryGetValue(key, out var last) || DateTimeOffset.UtcNow - last >= ProgressEvery)
+                {
+                    written[key] = DateTimeOffset.UtcNow;
+                    output.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}");
+                }
+                if (done) written.Remove(key);
+                if (at >= 0 && done) shown.RemoveAt(at);
+                else if (at >= 0) shown[at] = (of, fraction, text);
             }
         }
+    }
+
+    private static string Percent(double fraction) => $"{(int)Math.Floor(fraction * 100)}%";
+
+    // One progress: its name, if it has one, a bar of so many characters, how far, and its words.
+    private static string Entry(string? of, double fraction, string text, int bar) =>
+        $"{(of is null ? "" : $"{of} ")}[{new string('#', (int)Math.Round(fraction * bar)).PadRight(bar, '-')}] {Percent(fraction),4}  {text}";
+
+    // Cuts a line to what the terminal holds, short of its last column, where a line wraps.
+    private string Fit(string line) => Width() is var width and > 4 && line.Length >= width ? line[..(width - 4)] + "..." : line;
+
+    // Draws the progress line again over the one drawn, wiping what is left of a longer one.
+    private void Draw(string line)
+    {
+        output.Write("\r" + line.PadRight(drawn));
+        drawn = line.Length;
     }
 
     /// <summary>
@@ -96,6 +163,7 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
             if (asking || drawn > 0) output.WriteLine();
             asking = false;
             drawn = 0;
+            shown.Clear();
         }
     }
 
