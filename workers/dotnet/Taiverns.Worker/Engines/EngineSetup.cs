@@ -81,7 +81,7 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
         }
 
         var here = store.Downloaded(plugin, release, build);
-        log($"{plugin} runs on {release.Engine} {release.Tag}: the {build.Label} build, {choice.Why}.\n{(here > 0 ? $"Part of it is on this machine already: {Words.Bytes(build.Size - here)} to download of its {Words.Bytes(build.Size)}" : $"It isn't on this machine yet: {Words.Bytes(build.Size)} to download")}{Includes(build)}.");
+        log($"{plugin} runs on {release.Engine} {release.Tag}: the {build.Label} build, {choice.Why}.\n{(here >= build.Size ? $"It has all come, to unpack: {Words.Bytes(build.Size)}" : here > 0 ? $"Part of it is on this machine already: {Words.Bytes(build.Size - here)} to download of its {Words.Bytes(build.Size)}" : $"It isn't on this machine yet: {Words.Bytes(build.Size)} to download")}{Includes(build)}.");
         if (!approved && Ask is null && !Yes && Page is not null) log($"Waiting for a yes: start the download on the peon's page{(PageUrl is null ? "" : $", {PageUrl}")}, or start taiverns worker with --yes.");
         string? failure = null;
         for (var failures = 0; ; )
