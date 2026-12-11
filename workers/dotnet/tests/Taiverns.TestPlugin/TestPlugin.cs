@@ -13,6 +13,8 @@ namespace Taiverns.Testing;
 /// <item><c>steps</c> (default 3), each reported as progress, <c>stepMs</c> apart (default 0);</item>
 /// <item><c>stages</c>, the stages to report the steps in, one after another (default one, <see cref="DefaultStage"/>);</item>
 /// <item><c>seed</c>, kept as the todo's seed;</item>
+/// <item><c>windDownMs</c>, how long it takes to stop once the job is cancelled mid-step (default 0), as a plugin that
+/// finishes its step first;</item>
 /// <item><c>fail</c>: <c>{ "message", "code", "retryable" }</c>, to fail after the steps: the todo alone, or, when
 /// retryable, the whole attempt.</item>
 /// </list>
@@ -40,6 +42,12 @@ public sealed class TestPlugin : IPlugin
 
     /// <summary>The most jobs it ran at once.</summary>
     public int MostAtOnce { get; private set; }
+
+    /// <summary>How many jobs it is running now.</summary>
+    public int Running
+    {
+        get { lock (counting) return running; }
+    }
 
     /// <summary>The jobs it started, by id, in order.</summary>
     public List<string> Started { get; } = [];
@@ -106,10 +114,16 @@ public sealed class TestPlugin : IPlugin
         var steps = input?["steps"]?.Deserialize<int>() ?? 3;
         var stepMs = input?["stepMs"]?.Deserialize<int>() ?? 0;
         var stages = input?["stages"]?.Deserialize<string[]>() ?? [DefaultStage];
+        var windDownMs = input?["windDownMs"]?.Deserialize<int>() ?? 0;
         foreach (var stage in stages)
             for (var step = 1; step <= steps; step++)
             {
-                await Task.Delay(stepMs, context.Cancellation);
+                try { await Task.Delay(stepMs, context.Cancellation); }
+                catch (OperationCanceledException) when (windDownMs > 0)
+                {
+                    await Task.Delay(windDownMs);
+                    throw;
+                }
                 context.Report(new Progress(stage, step, steps, $"step {step} of {steps}"));
             }
         if (input?["fail"] is JsonObject fail) throw new PluginException(fail["message"]?.Deserialize<string>() ?? "asked to fail", fail["code"]?.Deserialize<string>(), fail["retryable"]?.Deserialize<bool>() ?? false);
