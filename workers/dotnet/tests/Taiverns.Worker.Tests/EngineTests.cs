@@ -137,16 +137,21 @@ public sealed class EngineChooserTests
     [Theory]
     [InlineData("11.8", "8.9")]
     [InlineData("13.1", "5.2")]
-    public void Where_no_CUDA_build_runs_on_the_NVIDIA_GPU_it_gets_the_Vulkan_build_and_is_told_why(string cuda, string capability)
+    public void Where_no_CUDA_build_runs_on_the_NVIDIA_GPU_it_gets_the_Vulkan_build_else_the_CPU_one_and_is_told_why(string cuda, string capability)
     {
         var twoCudas = TwoCudas();
+        var withoutVulkan = twoCudas with { Builds = [.. twoCudas.Builds.Where(build => build.Backend != EngineBackend.Vulkan)] };
         var gpu = NvidiaWith(cuda, capability);
+        var lacking = Version.Parse(cuda) < new Version(12, 0) ? cuda : capability;
 
         var choice = EngineChooser.Choose(twoCudas, Engines.Windows, [gpu]);
+        var onCpu = EngineChooser.Choose(withoutVulkan, Engines.Windows, [gpu]);
 
         Assert.Same(twoCudas.Build(Engines.Windows, "vulkan"), choice.Build);
-        Assert.Contains(Version.Parse(cuda) < new Version(12, 0) ? cuda : capability, choice.Why, StringComparison.Ordinal);
+        Assert.Contains(lacking, choice.Why, StringComparison.Ordinal);
         Assert.DoesNotContain(choice.Others, build => build.Backend == EngineBackend.Cuda);
+        Assert.Same(withoutVulkan.Build(Engines.Windows, "cpu"), onCpu.Build);
+        Assert.Contains(lacking, onCpu.Why, StringComparison.Ordinal);
         Assert.Null(EngineChooser.Choose(twoCudas with { Builds = [.. twoCudas.Builds.Where(build => build.Backend == EngineBackend.Cuda)] }, Engines.Windows, [gpu]).Build);
     }
 
