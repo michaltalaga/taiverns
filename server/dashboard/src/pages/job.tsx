@@ -10,10 +10,11 @@ import { type PoolNames, useMe, usePoolNames } from "../context";
 import { between, duration, when } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { href } from "../router";
-import { jobStates, ordinal, outcomes, requirements, waitingReason } from "../words";
+import { jobStates, kindWords, ordinal, outcomes, requirements, waitingReason } from "../words";
 
 export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
     const job = useLoad(() => api.job(poolId, jobId), [poolId, jobId], 2_000);
+    const pool = useLoad(() => api.pool(poolId), [poolId]);
     const names = usePoolNames(poolId);
     const now = useNow();
     const me = useMe();
@@ -21,7 +22,8 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
         await api.cancel(poolId, jobId);
         await job.refresh();
     });
-    const back = { href: href({ page: "pool", poolId, tab: "board" }), label: "Board" };
+    // The way back names the tAIvern, once it is known: with two open, "Board" says neither which nor where.
+    const back = { href: href({ page: "pool", poolId, tab: "board" }), label: pool.data?.name ?? "Board" };
 
     if (job.data === null) {
         return (
@@ -40,6 +42,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
     return (
         <main class="page">
             <PageHeader back={back} title={<span class="kind">{quest.kind}</span>}>
+                {kindWords[quest.kind] !== undefined && <p class="lead">{kindWords[quest.kind]}</p>}
                 <div class="chips">
                     <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
                     {quest.model !== null && <span class="model">{modelLabel(quest)}</span>}
@@ -212,11 +215,11 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
     );
 }
 
-/** Each todo's input: its JSON document and its files. */
+/** Each todo's input: its JSON document and its files; many todos' side by side. */
 function TodoInputs({ poolId, todos }: { poolId: string; todos: readonly Todo[] }) {
     const many = todos.length > 1;
     return (
-        <ol class="todos">
+        <ol class={many ? "todos todos-many" : "todos"}>
             {todos.map((todo, index) => (
                 <li key={index} class="todo">
                     {many && <strong>Todo {index + 1}</strong>}
@@ -229,11 +232,15 @@ function TodoInputs({ poolId, todos }: { poolId: string; todos: readonly Todo[] 
     );
 }
 
-/** Each todo's loot: its output document and files, or why it failed. */
+/**
+ * Each todo's loot: its files and output document, or why it failed. The files come first, since they are what a quest
+ * is posted for; beside them the document (a seed, the settings used) folds away. A todo whose loot is only its
+ * document shows it open. Many todos' loot sits side by side, a picture each.
+ */
 function TodoResults({ poolId, result }: { poolId: string; result: JobResult }) {
     const many = result.todos.length > 1;
     return (
-        <ol class="todos">
+        <ol class={many ? "todos todos-many loot" : "todos loot"}>
             {result.todos.map((todo, index) => (
                 <li key={index} class="todo">
                     {many && <strong>Todo {index + 1}</strong>}
@@ -242,8 +249,16 @@ function TodoResults({ poolId, result }: { poolId: string; result: JobResult }) 
                             {todo.error.code !== null && <code>{todo.error.code}</code>} {todo.error.message}
                         </p>
                     )}
-                    {todo.output !== null && <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} />}
                     <FileList poolId={poolId} files={todo.files} label="Loot file" />
+                    {todo.output !== null &&
+                        (todo.files.length === 0 ? (
+                            <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} />
+                        ) : (
+                            <details class="output-details">
+                                <summary>Output details</summary>
+                                <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} />
+                            </details>
+                        ))}
                     {todo.error === null && todo.output === null && todo.files.length === 0 && <p class="muted small">Done, with no output.</p>}
                 </li>
             ))}

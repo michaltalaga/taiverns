@@ -30,12 +30,6 @@ export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise
                 <p class="lead">Each peon and each quest giver has a key of its own, so that you can revoke one without touching the others. Your account keys are your passwords.</p>
             </PageHeader>
 
-            <Section title={account.name}>
-                <IdLine label="Your account id" id={account.id} />
-                <p class="muted small">Give it to a tAIvern's owner, so that they can add you to it.</p>
-                <AccountDetails account={account} onChanged={onAccountChanged} />
-            </Section>
-
             {created !== null && <CreatedNotice created={created} poolName={created.pool === null ? null : (poolNames.get(created.pool) ?? created.pool)} onDone={() => setCreated(null)} />}
 
             <NewKey
@@ -64,6 +58,13 @@ export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise
                         </Section>
                     );
                 })}
+
+            {/* The keys first, with the page's action, as other pages put theirs under their title; the account after. */}
+            <Section title="Your account">
+                <IdLine label="Account id" id={account.id} />
+                <p class="muted small">Give it to a tAIvern's owner, so that they can add you to it.</p>
+                <AccountDetails account={account} onChanged={onAccountChanged} />
+            </Section>
 
             {me.role === "account" && <DeleteAccount account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} />}
         </main>

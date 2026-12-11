@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import { ago, when } from "../format";
+import { ago, day, nearlyFull, share, when } from "../format";
 import type { Tone } from "../words";
 
 export function Chip({ tone, title, children }: { tone: Tone; title?: string; children: ComponentChildren }) {
@@ -31,6 +31,15 @@ export function Time({ instant, now }: { instant: string; now: number }) {
     );
 }
 
+/** The day something happened, with its time on hover. */
+export function Day({ instant }: { instant: string }) {
+    return (
+        <time dateTime={instant} title={when(instant)}>
+            {day(instant)}
+        </time>
+    );
+}
+
 /** Steps done out of how many; with no count, a bar that moves to show work under way. */
 export function ProgressBar({ step, steps, label }: { step: number | null; steps: number | null; label?: string }) {
     const known = step !== null && steps !== null && steps > 0;
@@ -45,14 +54,18 @@ export function ProgressBar({ step, steps, label }: { step: number | null; steps
 /** Memory in use out of the total, with what is free; only the total where the driver doesn't say what is free. */
 export function MemoryBar({ label, free, total }: { label: string; free: number | null; total: number }) {
     const used = free === null ? null : Math.max(0, total - free);
-    const percent = used === null ? 0 : total > 0 ? Math.round((used / total) * 100) : 0;
+    return <UsageBar label={label} percent={used === null ? 0 : share(used, total)} text={used === null ? `${formatGb(total)}, use unknown` : `${formatGb(used)} of ${formatGb(total)} in use`} />;
+}
+
+/** A store's use as a bar, with its label and what it holds in words: a machine's memory, a peon's model cache. */
+export function UsageBar({ label, percent, text, title }: { label: string; percent: number; text: string; title?: string }) {
     return (
-        <div class="memory">
+        <div class="memory" title={title}>
             <div class="memory-label">
                 <span>{label}</span>
-                <span class="muted">{used === null ? `${formatGb(total)}, use unknown` : `${formatGb(used)} of ${formatGb(total)} in use`}</span>
+                <span class="muted">{text}</span>
             </div>
-            <div class={`memory-bar ${percent >= 90 ? "memory-full" : ""}`}>
+            <div class={`memory-bar ${percent >= nearlyFull ? "memory-full" : ""}`}>
                 <div class="memory-fill" style={{ width: `${percent}%` }} />
             </div>
         </div>
