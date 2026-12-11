@@ -296,6 +296,24 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.NotNull(ended.Reason);
     }
 
+    [Fact]
+    public async Task A_job_done_ends_as_done_on_the_worker_though_its_heartbeats_cross_the_report()
+    {
+        var (user, pool, client) = await NewPoolAsync("crossed");
+        var heard = new RecordingSink();
+        // The server takes the report at once, and the peon hears so a second later: meanwhile its heartbeats still carry
+        // the job, which is no longer its own, and the server answers each with a cancel.
+        var worker = await user.StartWorkerWithLateReportsAsync(heard, TimeSpan.FromSeconds(1), pool);
+        workers.Add(worker);
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { steps = 1 }, [], cancellation: Cancellation);
+        await job.ResultAsync(Cancellation);
+        EndedJob? ended;
+        while ((ended = heard.Ended.FirstOrDefault(each => each.Id == job.Id)) is null) await Task.Delay(50, Cancellation);
+
+        Assert.Equal((JobOutcome.Done, null), (ended.Outcome, ended.Reason));
+    }
+
     private sealed class RecordingSink : IStatusSink
     {
         public System.Collections.Concurrent.ConcurrentQueue<WorkerStatus> Statuses { get; } = new();

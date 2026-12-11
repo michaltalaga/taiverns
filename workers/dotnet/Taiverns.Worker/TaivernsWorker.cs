@@ -236,6 +236,10 @@ public sealed class TaivernsWorker
         {
             if (current is { } running && running.Connection == connection && running.Offer.Id == cancel.JobId && running.Offer.Attempt == cancel.Attempt)
             {
+                // A job whose end is being reported is left to the report: the server's answer to it says how the job ended.
+                // A cancel heard now either crossed the report, as the one that answers a heartbeat reaching the server after
+                // it, or ended the attempt before it, and then the report is refused.
+                if (running.Reporting) return;
                 log($"{connection.Api.Pool}: job {cancel.JobId} stopped: {cancel.Reason}.");
                 running.StopReason = cancel.Reason;
                 running.Cancellation.Cancel();
@@ -428,6 +432,7 @@ public sealed class TaivernsWorker
             var results = result.Todos.Select((todo, index) => todo.Error is { } error ? new Client.TodoResult(null, [], new JobError(error.Code, error.Message, Retryable: false)) : new Client.TodoResult(documents[index], todo.Files.Select(file => hashOf[file.FullName]).ToList(), null)).ToList();
             timings["upload"] = Lap(clock);
 
+            // From here a cancel leaves the job be: the server's answer to the report says how it ended (CancelledAsync).
             running.Enter(JobPhase.Reporting);
             var record = Record(plugin, model, timings, inputs, outputs);
             var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(results), record), cancellation);
@@ -582,6 +587,12 @@ public sealed class TaivernsWorker
 
         /// <summary>The plugin's progress, on its way to the pool.</summary>
         public ProgressOutbox Outbox { get; } = new();
+
+        /// <summary>Whether the job's end is being reported, or has been.</summary>
+        public bool Reporting
+        {
+            get { lock (progressLock) return phase == JobPhase.Reporting; }
+        }
 
         private string? ModelId => Offer.Model is { } model ? ModelFiles.IdOf(model.Name, model.Version) : null;
 

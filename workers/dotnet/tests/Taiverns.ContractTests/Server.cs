@@ -192,6 +192,12 @@ public sealed class User(Server server, string accountId, string accountKey)
     /// <summary>A peon that tells a sink what it is doing.</summary>
     public async Task<RunningWorker> StartWorkerWithStatusAsync(IStatusSink status, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, status: status);
 
+    /// <summary>
+    /// A peon that hears the answer to each report of a job's end only <paramref name="late"/> after the server took it, and
+    /// sends a heartbeat every 100 ms meanwhile: its heartbeats cross its report, as a slow network can make them.
+    /// </summary>
+    public async Task<RunningWorker> StartWorkerWithLateReportsAsync(IStatusSink status, TimeSpan late, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, status: status, http: new HttpClient(new LateReports(late)), heartbeat: TimeSpan.FromMilliseconds(100));
+
     /// <summary>A peon whose test plugin is at a given version.</summary>
     public async Task<RunningWorker> StartWorkerWithPluginAsync(string pluginVersion, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, pluginVersion);
 }
@@ -207,13 +213,15 @@ public sealed class RunningWorker : IAsyncDisposable
     public string Key { get; private init; } = null!;
     public TaivernsWorker Worker { get; private set; } = null!;
 
-    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true)
+    /// <param name="http">The peon's own HTTP client, for its requests and its WebSockets; by default the tests' one.</param>
+    /// <param name="heartbeat">How often the peon sends a heartbeat; by default, as the lease says.</param>
+    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null)
     {
         var worker = new RunningWorker { Key = key, Plugin = new TestPlugin { Version = pluginVersion } };
-        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100) };
+        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100), HeartbeatInterval = heartbeat };
         if (!direct) options = options with { Direct = null };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));
-        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, server.Http, status: status);
+        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, http ?? server.Http, status: status);
         worker.running = Task.Run(() => worker.Worker.RunAsync(worker.stop.Token));
         return worker;
     }
@@ -229,5 +237,16 @@ public sealed class RunningWorker : IAsyncDisposable
     {
         await KillAsync();
         try { cache.Delete(recursive: true); } catch (IOException) { }
+    }
+}
+
+/// <summary>Hands a peon the server's answer to each report of a job's end (<c>POST …/jobs/{id}/done</c>) only <paramref name="late"/> after the server gave it.</summary>
+internal sealed class LateReports(TimeSpan late) : DelegatingHandler(new HttpClientHandler())
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var response = await base.SendAsync(request, cancellationToken);
+        if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.EndsWith("/done", StringComparison.Ordinal)) await Task.Delay(late, cancellationToken);
+        return response;
     }
 }
