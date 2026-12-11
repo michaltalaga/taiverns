@@ -336,7 +336,11 @@ async Task<int> WorkerAsync(string? joinLink)
             board?.PeonStarted();
             // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets
             // the plugins whose engines are ready, and each engine's build, as planned when it starts.
-            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain);
+            // The peon writes to the same console: while it runs, a download of the watchdog's is written in lines, now and then.
+            terminal.Shared = true;
+            int exitCode;
+            try { exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain); }
+            finally { terminal.Shared = false; }
             board?.PeonExited(exitCode);
             return exitCode;
         }, Log, wait: (delay, token) =>
@@ -740,8 +744,11 @@ async Task<int> WorkerAsync(string? joinLink)
         var name = PluginNames.Of(plugin);
         try
         {
-            var loaded = plugin.LoadEngine(engine.Folder, EngineChooser.GpuFor(engine.Build, machine.Gpus), Log);
-            Log($"{name}: loaded {plugin.Release.Engine}{(loaded.Commit is { } commit ? $" {commit}" : "")}, on {Words.Devices(loaded)}.");
+            var gpu = EngineChooser.GpuFor(engine.Build, machine.Gpus);
+            var loaded = plugin.LoadEngine(engine.Folder, gpu, Log);
+            // An engine that lists no devices, as one run as a program of its own, is said to be for the GPU it was given.
+            var on = loaded.Devices.Count > 0 ? $", on {Words.Devices(loaded)}" : gpu is not null ? $", for the {gpu.Name}" : "";
+            Log($"{name}: loaded {plugin.Release.Engine}{(loaded.Commit is { } commit ? $" {commit}" : "")}{on}.");
             return new EngineLoad(name, plugin.Release.Tag, engine.Build?.Name, engine.Folder.FullName, loaded);
         }
         catch (Exception error) when (error is not OperationCanceledException)

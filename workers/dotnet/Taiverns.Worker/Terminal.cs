@@ -38,6 +38,26 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
     /// <summary>How often progress is written where it can't be drawn in place.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// Whether another process writes to the console too, as the watched peon does: a progress is then written in lines now and
+    /// then, as where the output isn't a terminal, since the other's lines would land in a line drawn in place.
+    /// </summary>
+    public bool Shared
+    {
+        get { lock (gate) return shared; }
+        set
+        {
+            lock (gate)
+            {
+                if (value && drawn > 0) output.WriteLine();
+                if (value) drawn = 0;
+                shared = value;
+            }
+        }
+    }
+
+    private bool shared;
+
     /// <summary>How many characters a line holds, where it is drawn in place: a longer progress is cut, since a line that wraps can't be drawn again. 0 where unknown.</summary>
     public Func<int> Width { get; init; } = () => 0;
 
@@ -62,7 +82,7 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
         lock (gate)
         {
             var at = shown.FindIndex(progress => progress.Of == of);
-            if (inPlace)
+            if (inPlace && !shared)
             {
                 if (asking) output.WriteLine();
                 asking = false;
@@ -87,6 +107,8 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
                     output.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}");
                 }
                 if (done) written.Remove(key);
+                if (at >= 0 && done) shown.RemoveAt(at);
+                else if (at >= 0) shown[at] = (of, fraction, text);
             }
         }
     }

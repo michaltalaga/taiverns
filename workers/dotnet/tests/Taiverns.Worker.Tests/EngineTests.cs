@@ -757,6 +757,25 @@ public sealed class TerminalTests
         Assert.Contains("second", lines[1], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void While_another_process_shares_the_console_progress_comes_in_lines_and_is_never_drawn_in_place()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
+
+        terminal.Progress(0.1, "a tenth", of: "first");
+        terminal.Shared = true;
+        var from = output.ToString().Length;
+        terminal.Progress(0.2, "a fifth", of: "first");
+        terminal.Progress(0.3, "more", of: "first");
+
+        // The line drawn before is ended, and what follows is whole lines: one now, the next only after a while.
+        Assert.EndsWith(Environment.NewLine, output.ToString()[..from], StringComparison.Ordinal);
+        var after = output.ToString()[from..].Replace(Environment.NewLine, "\n", StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', after);
+        Assert.Single(after.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
     // What a line drawn in place shows last: what follows its last carriage return.
     private static string LastDrawn(string text) => text[(text.LastIndexOf('\r') + 1)..];
 
