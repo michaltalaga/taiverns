@@ -435,10 +435,27 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal([.. left, ended], (await ListAsync(again)).Select(job => job.Id));
     }
 
-    private async Task<List<JobSummary>> ListAsync(TaivernsClient client, IEnumerable<JobState>? states = null)
+    [Fact]
+    public async Task A_quest_giver_finds_the_jobs_it_tagged_among_its_others()
+    {
+        var (_, _, client) = await NewPoolAsync("tagged");
+        string[] project = ["my project"];
+        var first = await client.PostAsync(TestPlugin.Kind, new { text = "first" }, [], new JobOptions(Tags: [.. project, "first task"]), Cancellation);
+        var second = await client.PostAsync(TestPlugin.Kind, new { text = "second" }, [], new JobOptions(Tags: [.. project, "second task", .. project]), Cancellation);
+        await client.PostAsync(TestPlugin.Kind, new { text = "other" }, [], new JobOptions(Tags: ["another project"]), Cancellation);
+        var untagged = await client.PostAsync(TestPlugin.Kind, new { text = "untagged" }, [], null, Cancellation);
+
+        Assert.Equal([.. project, "second task"], second.Job.Tags);
+        Assert.Empty(untagged.Job.Tags);
+        Assert.Equal([(second.Id, second.Job.Tags), (first.Id, first.Job.Tags)], (await ListAsync(client, null, project)).Select(job => (job.Id, job.Tags)));
+        Assert.Equal([first.Id], (await ListAsync(client, JobStates.Open, first.Job.Tags)).Select(job => job.Id));
+        Assert.Equal(first.Job.Tags, (await client.GetAsync(first.Id, Cancellation)).Tags);
+    }
+
+    private async Task<List<JobSummary>> ListAsync(TaivernsClient client, IEnumerable<JobState>? states = null, IEnumerable<string>? tags = null)
     {
         var listed = new List<JobSummary>();
-        await foreach (var job in client.ListAsync(states, Cancellation)) listed.Add(job);
+        await foreach (var job in client.ListAsync(states, tags, Cancellation)) listed.Add(job);
         return listed;
     }
 

@@ -142,6 +142,19 @@ describe("a job", () => {
         expect(found.job).toMatchObject({ id: posted.id, state: "queued", priority: options.priority, maxAttempts: options.maxAttempts, idempotencyKey: options.idempotencyKey });
     });
 
+    it("is found by the tags it was posted with, among its quest giver's others", async () => {
+        const { client } = await newPool("tagged");
+        const first = await client.post(testKind, { text: "first" }, { tags: ["my project", "first task"] });
+        const second = await client.post(testKind, { text: "second" }, { tags: ["my project", "second task"] });
+        await client.post(testKind, { text: "other" }, { tags: ["another project"] });
+        await client.post(testKind, { text: "untagged" });
+
+        expect((await all(client.list({ tags: ["my project"] }))).map((job) => [job.id, job.tags])).toEqual([second, first].map((job) => [job.id, job.job.tags]));
+        expect((await all(client.list({ tags: ["my project", "first task"] }))).map((job) => job.id)).toEqual([first.id]);
+        expect(first.job.tags).toEqual(["my project", "first task"]);
+        for (const job of await all(client.list({ states: openStates }))) await client.cancel(job.id);
+    });
+
     it("left by a quest giver that started again is found among its open ones, and cancelled", async () => {
         const { user, pool } = await newPool("started again");
         const key = await user.newKey("client", "a quest giver", pool);

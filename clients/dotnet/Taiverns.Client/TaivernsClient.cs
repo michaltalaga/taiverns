@@ -13,8 +13,12 @@ namespace Taiverns.Client;
 /// may run that long for each of the job's todos. <c>ClientAwaySeconds</c>: how long the job waits for this client once it
 /// has gone, while only this client has the job's input files or documents; the job is then cancelled, with the reason
 /// <c>clientAway</c>, rather than wait for ever. From a minute to a week; null for the tAIvern's own setting, or else an hour.
+/// <c>Tags</c>: words to find the job by later, such as the project, task or session it is for, where one key posts for
+/// several: <see cref="TaivernsClient.ListAsync(IEnumerable{JobState}?, IEnumerable{string}?, CancellationToken)"/> gives
+/// the jobs that carry every tag asked for. At most <see cref="JobLimits.MaxTags"/>, each of 1 to <see cref="JobLimits.MaxTagLength"/>
+/// characters with no control characters, matched as written.
 /// </summary>
-public sealed record JobOptions(string? Model = null, Requirements? Requirements = null, Priority? Priority = null, int? TimeoutSeconds = null, int? MaxAttempts = null, string? IdempotencyKey = null, int? ClientAwaySeconds = null);
+public sealed record JobOptions(string? Model = null, Requirements? Requirements = null, Priority? Priority = null, int? TimeoutSeconds = null, int? MaxAttempts = null, string? IdempotencyKey = null, int? ClientAwaySeconds = null, IReadOnlyList<string>? Tags = null);
 
 /// <summary>One todo of a job to post: the kind's own input, any value that serializes to its JSON, or null for none; and its input files.</summary>
 public sealed record NewTodo(object? Input = null, IEnumerable<FileInfo>? Files = null);
@@ -134,7 +138,7 @@ public sealed class TaivernsClient : IDisposable
     private async Task<PostedJob> PostAsync(string kind, IReadOnlyList<Todo> todos, IReadOnlyDictionary<string, FileSource> inputs, JobOptions? options, CancellationToken cancellation)
     {
         options ??= new();
-        var request = new PostJobRequest(kind, todos, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey, options.ClientAwaySeconds);
+        var request = new PostJobRequest(kind, todos, options.Model, options.Requirements, options.Priority, options.TimeoutSeconds, options.MaxAttempts, options.IdempotencyKey, options.ClientAwaySeconds, options.Tags);
         var job = await api.SendAsync<Job>(HttpMethod.Post, api.PoolPath("/jobs"), request, cancellation);
 #if NET
         // Until the job ends, the client serves it: its input files, and its loot.
@@ -160,9 +164,17 @@ public sealed class TaivernsClient : IDisposable
     /// out. A quest giver that started again finds the jobs it left this way, such as those still open
     /// (<see cref="JobStates.Open"/>), to follow them (<see cref="FindAsync"/>) or cancel them. It asks for a page at a time, as it goes.
     /// </summary>
-    public async IAsyncEnumerable<JobSummary> ListAsync(IEnumerable<JobState>? states = null, [EnumeratorCancellation] CancellationToken cancellation = default)
+    public IAsyncEnumerable<JobSummary> ListAsync(IEnumerable<JobState>? states = null, CancellationToken cancellation = default) => ListAsync(states, null, cancellation);
+
+    /// <summary>
+    /// The jobs of this key's account in the pool, newest first: those in <paramref name="states"/>, or all of them when null,
+    /// and of those, the ones that carry every one of <paramref name="tags"/> (<see cref="JobOptions"/>), or any job when null.
+    /// It asks for a page at a time, as it goes.
+    /// </summary>
+    public async IAsyncEnumerable<JobSummary> ListAsync(IEnumerable<JobState>? states, IEnumerable<string>? tags, [EnumeratorCancellation] CancellationToken cancellation = default)
     {
-        var filter = string.Concat((states ?? []).Distinct().Select(state => $"&state={JsonNamingPolicy.CamelCase.ConvertName(state.ToString())}"));
+        var filter = string.Concat((states ?? []).Distinct().Select(state => $"&state={JsonNamingPolicy.CamelCase.ConvertName(state.ToString())}"))
+            + string.Concat((tags ?? []).Distinct().Select(tag => $"&tag={Uri.EscapeDataString(tag)}"));
         string? before = null;
         do
         {

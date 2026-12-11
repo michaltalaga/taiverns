@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
 import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -15,6 +15,7 @@ export interface NewJob {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    tags: string[];
     clientAwaySeconds: number | null;
 }
 
@@ -58,8 +59,16 @@ export function parsePostJob(body: unknown): NewJob {
         timeoutSeconds: nullable(fields.timeoutSeconds, "timeoutSeconds", (value, path) => number(value, path, { integer: true, min: 1 })),
         maxAttempts: optional(fields.maxAttempts, "maxAttempts", defaultMaxAttempts, (value, path) => number(value, path, { integer: true, min: 1, max: maxAttemptsLimit })),
         idempotencyKey: nullable(fields.idempotencyKey, "idempotencyKey", (value, path) => string(value, path)),
+        tags: optional(fields.tags, "tags", [], (value, path) => [...new Set(array(value, path, tag, maxTags))]),
         clientAwaySeconds: nullable(fields.clientAwaySeconds, "clientAwaySeconds", clientAwaySeconds),
     };
+}
+
+/** A job's tag, to find it by: 1 to `maxTagLength` characters, none of them a control character. */
+function tag(value: unknown, path: string): string {
+    const text = string(value, path, maxTagLength);
+    if (/\p{Cc}/u.test(text)) throw new BoardError("invalid", `${path} may hold no control characters, such as a line break.`);
+    return text;
 }
 
 /** A job's todos: from 1 to `maxTodos`, listing at most `maxJobFiles` input files in all. */
@@ -266,9 +275,11 @@ export function parseSetCurrentVersion(body: unknown): number {
     return number(object(body, "the version").version, "version", { integer: true, min: 1 });
 }
 
-/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&before=…&limit=…` asks for it. */
+/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&tag=…&before=…&limit=…` asks for it. */
 export interface JobListQuery {
     states: JobState[] | null;
+    /** The tags the jobs must all carry; empty for any job. */
+    tags: string[];
     before: string | null;
     limit: number;
 }
@@ -280,6 +291,7 @@ export function parseJobListQuery(search: URLSearchParams): JobListQuery {
     const limit = search.get("limit");
     return {
         states: states.length === 0 ? null : states,
+        tags: [...new Set(array(search.getAll("tag"), "tag", tag, maxTags))],
         before: search.get("before"),
         limit: limit === null ? 50 : number(Number(limit), "limit", { integer: true, min: 1, max: jobPageLimit }),
     };

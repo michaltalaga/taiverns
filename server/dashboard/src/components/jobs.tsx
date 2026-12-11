@@ -20,6 +20,11 @@ export function JobRow({ job, poolId, names, now }: { job: JobSummary; poolId: s
                     {job.model !== null && <span class="model">{modelLabel(job)}</span>}
                     {job.priority.class === "interactive" && <span class="tag">interactive</span>}
                     {job.priority.value !== 0 && <span class="tag">priority {job.priority.value}</span>}
+                    {job.tags.map((tag) => (
+                        <span key={tag} class="tag tag-own" title="A tag its quest giver gave it">
+                            {tag}
+                        </span>
+                    ))}
                 </div>
                 <div class="row-meta">
                     <span>from {names.key(job.keyId)}</span>

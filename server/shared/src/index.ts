@@ -330,6 +330,12 @@ export interface PostJobRequest {
     /** Posting again with the same key, from the same account, returns the job already posted. */
     idempotencyKey?: string | null;
     /**
+     * Words to find the job by later, such as the project, the task or the session it was posted for, where one key posts
+     * for several: `GET /pools/{pool}/jobs?tag=…` lists the jobs that carry every tag given. At most `maxTags`, each of 1
+     * to `maxTagLength` characters and no control characters, matched as written; a tag given twice counts once. Default none.
+     */
+    tags?: string[];
+    /**
      * How long the job waits for its client once the client has gone, while only that client has its input files: queued,
      * it is then cancelled (its `error` says why: `clientAway`) rather than wait for ever. The time runs from when the
      * last client serving the job went, or from the post if none came, and stops while one serves it again. Left out or
@@ -350,6 +356,10 @@ export const clientAwayMaxSeconds = 7 * 24 * 60 * 60;
 export const maxTodos = 256;
 /** The most input files a job may list, across its todos: a file listed by two todos counts twice. Input documents don't count. */
 export const maxJobFiles = 1024;
+/** The most tags a job may carry (`PostJobRequest.tags`), and a listing may ask for. */
+export const maxTags = 16;
+/** The longest a job's tag may be, in characters. */
+export const maxTagLength = 100;
 /** The most output files a job's result may list, across its todos. */
 export const maxResultFiles = 4096;
 /** The largest JSON document a todo may have as its input or output, in bytes. */
@@ -490,6 +500,8 @@ export interface Job {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    /** Words to find it by, as posted (`PostJobRequest.tags`). */
+    tags: string[];
     /** How long it waits for its client once the client has gone, while only that client has its input files, as posted; null when it takes its pool's setting (`PostJobRequest.clientAwaySeconds`). */
     clientAwaySeconds: number | null;
     state: JobState;
@@ -524,6 +536,8 @@ export interface JobSummary {
     modelVersion: number | null;
     requirements: Requirements;
     priority: Priority;
+    /** Words to find it by, as posted (`PostJobRequest.tags`). */
+    tags: string[];
     /** How many todos it has. */
     todoCount: number;
     state: JobState;
@@ -625,11 +639,12 @@ export interface BoardView {
 }
 
 /**
- * `GET /pools/{pool}/jobs?state=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own account's,
- * as `GET /pools/{pool}/jobs/{id}` shows them, so that a quest giver that started again finds the jobs it left, to follow
- * or cancel them; with an account key of the pool's, all of them; with an admin's, all of them. `state` may be given
- * several times, such as `state=queued&state=leased&state=running` for those still open; `before` is the `next` of the
- * page before; `limit` is at most `jobPageLimit`, 50 when left out.
+ * `GET /pools/{pool}/jobs?state=…&tag=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own
+ * account's, as `GET /pools/{pool}/jobs/{id}` shows them, so that a quest giver that started again finds the jobs it left,
+ * to follow or cancel them; with an account key of the pool's, all of them; with an admin's, all of them. `state` may be
+ * given several times, such as `state=queued&state=leased&state=running` for those still open; `tag` too, at most
+ * `maxTags` times, for the jobs that carry every one of those tags; `before` is the `next` of the page before; `limit`
+ * is at most `jobPageLimit`, 50 when left out.
  */
 export interface JobPage {
     jobs: JobSummary[];

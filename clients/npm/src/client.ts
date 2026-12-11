@@ -37,6 +37,12 @@ export interface JobOptions {
     /** Posting again with the same key returns the job already posted. */
     idempotencyKey?: string;
     /**
+     * Words to find the job by later, such as the project, task or session it is for, where one key posts for several:
+     * `list({ tags })` gives the jobs that carry every tag asked for. At most `maxTags`, each of 1 to `maxTagLength`
+     * characters with no control characters, matched as written.
+     */
+    tags?: string[];
+    /**
      * How long the job waits for this client once it has gone, while only this client has the job's input files: the job
      * is then cancelled, with the reason `clientAway`, rather than wait for ever. From a minute to a week. Left out, the
      * tAIvern's own setting, or else an hour.
@@ -175,8 +181,8 @@ export class TaivernsClient {
     }
 
     private async postServed(kind: string, todos: Todo[], inputs: ReadonlyMap<Sha256, Blob>, options: JobOptions & CallOptions): Promise<PostedJob> {
-        const { model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds } = options;
-        const request: PostJobRequest = { kind, todos, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, clientAwaySeconds };
+        const { model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, tags, clientAwaySeconds } = options;
+        const request: PostJobRequest = { kind, todos, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, tags, clientAwaySeconds };
         const job = await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal);
         // Until the job ends, the client serves it: its input files, and its loot.
         if (!hasEnded(job)) void serveJob(this.following, this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
@@ -198,13 +204,15 @@ export class TaivernsClient {
     }
 
     /**
-     * The jobs of this key's account in the pool, newest first: those in `states`, or all of them when left out. A quest
-     * giver that started again finds the jobs it left this way, such as those still open (`openStates`), to follow them
-     * (`find`) or cancel them. It asks for a page at a time, as it goes.
+     * The jobs of this key's account in the pool, newest first: those in `states`, or all of them when left out, and of
+     * those, the ones that carry every one of `tags`. A quest giver that started again finds the jobs it left this way,
+     * such as those still open (`openStates`), or those it tagged, to follow them (`find`) or cancel them. It asks for a
+     * page at a time, as it goes.
      */
-    async *list(options: CallOptions & { states?: readonly JobState[] } = {}): AsyncGenerator<JobSummary, void, undefined> {
+    async *list(options: CallOptions & { states?: readonly JobState[]; tags?: readonly string[] } = {}): AsyncGenerator<JobSummary, void, undefined> {
         const search = new URLSearchParams({ limit: String(jobPageLimit) });
         for (const state of new Set(options.states ?? [])) search.append("state", state);
+        for (const tag of new Set(options.tags ?? [])) search.append("tag", tag);
         for (;;) {
             const page = await this.api.send<JobPage>("GET", this.api.poolPath(`/jobs?${search}`), undefined, options.signal);
             yield* page.jobs;

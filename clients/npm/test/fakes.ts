@@ -58,6 +58,7 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
         timeoutSeconds: null,
         maxAttempts: 3,
         idempotencyKey: null,
+        tags: [],
         clientAwaySeconds: null,
         state,
         worker: null,
@@ -76,8 +77,8 @@ export function jobIn(state: Job["state"], changes: Partial<Job> = {}): Job {
 
 /** A job as a list of jobs gives it, in a given state. */
 export function summaryIn(state: Job["state"], changes: Partial<JobSummary> = {}): JobSummary {
-    const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, worker, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt } = jobIn(state);
-    return { id, accountId, keyId, kind, model, modelVersion, requirements, priority, todoCount: 1, state, worker, attemptCount: 0, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt, ...changes };
+    const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, worker, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt } = jobIn(state);
+    return { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, todoCount: 1, state, worker, attemptCount: 0, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt, ...changes };
 }
 
 /**

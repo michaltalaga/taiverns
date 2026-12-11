@@ -110,6 +110,15 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                             {duration(quest.timeoutSeconds * 1000)} a todo{quest.todos.length > 1 && <>, so {duration(quest.timeoutSeconds * 1000 * quest.todos.length)} a try</>}
                         </Fact>
                     )}
+                    {quest.tags.length > 0 && (
+                        <Fact label="Tags">
+                            {quest.tags.map((tag) => (
+                                <span key={tag} class="tag tag-own">
+                                    {tag}
+                                </span>
+                            ))}
+                        </Fact>
+                    )}
                     {quest.idempotencyKey !== null && (
                         <Fact label="Idempotency key">
                             <code>{quest.idempotencyKey}</code>

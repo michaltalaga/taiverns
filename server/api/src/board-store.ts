@@ -28,6 +28,8 @@ export interface JobRow {
     timeoutSeconds: number | null;
     maxAttempts: number;
     idempotencyKey: string | null;
+    /** Words to find it by, as posted. */
+    tags: string[];
     /**
      * How long the job waits for its client once the client has gone, while only that client has its input files, as its
      * client posted it; null to take the pool's setting (`SettingsRow`), or else the server's default.
@@ -104,6 +106,8 @@ export interface WorkerStatsRow extends WorkerStats {
 export interface JobQuery {
     /** Only jobs in these states; null for all. */
     states: readonly JobState[] | null;
+    /** Only jobs that carry every one of these tags; empty for any job. */
+    tags: readonly string[];
     /** Only jobs this account posted; null for every account's. */
     accountId: string | null;
     /** Only jobs posted before this `seq`; null to start at the newest. */

@@ -215,12 +215,14 @@ describe("posting", () => {
         const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch });
         const input = { prompt: "turn it into a watercolour", seed: 42 };
 
-        await client.post("image.edit", input, { model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
+        const tags = ["my project", "my task"];
+
+        await client.post("image.edit", input, { model: "my-image-model@2", maxAttempts: 1, tags, clientAwaySeconds: 600 });
         client.close();
 
         const document = new TextEncoder().encode(JSON.stringify(input));
         expect(seen[0]!.url.pathname).toBe("/pools/my-pool/jobs");
-        expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", todos: [{ input: { sha256: await webCryptoSha256(document), size: document.length }, files: [] }], model: "my-image-model@2", maxAttempts: 1, clientAwaySeconds: 600 });
+        expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ kind: "image.edit", todos: [{ input: { sha256: await webCryptoSha256(document), size: document.length }, files: [] }], model: "my-image-model@2", maxAttempts: 1, tags, clientAwaySeconds: 600 });
     });
 
     it("posts each todo's input as a JSON document by hash, once for todos that share one, and none for a todo with no input", async () => {
@@ -297,5 +299,19 @@ describe("finding the jobs it posted", () => {
         for await (const job of client.list()) if (job.id === summaries[0]!.id) break;
 
         expect(seen.map((request) => request.url.searchParams.getAll("state"))).toEqual([[]]);
+    });
+
+    it("asks for the jobs that carry every tag given, each once, on every page", async () => {
+        const summaries = ["job-3", "job-2", "job-1"].map((id) => summaryIn("succeeded", { id }));
+        const { fetch, seen } = fakeFetch(pages(summaries, 2));
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch });
+        const tags = ["my project", "my task"];
+
+        await all(client.list({ tags: [...tags, tags[0]!] }));
+
+        expect(seen.map((request) => [request.url.searchParams.getAll("tag"), request.url.searchParams.getAll("state")])).toEqual([
+            [tags, []],
+            [tags, []],
+        ]);
     });
 });

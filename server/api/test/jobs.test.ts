@@ -1,7 +1,7 @@
-// Posting jobs: defaults, the idempotency key, and refusals that name the field; and a quest giver finding the jobs it posted.
+// Posting jobs: defaults, the idempotency key, tags, and refusals that name the field; and a quest giver finding the jobs it posted.
 
 import type { CreatedKey, ErrorResponse, Job, JobPage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, maxTagLength, maxTags } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { addMember, callJson, expectJson, getJob, newKey, newUser, postJob } from "./helpers";
 
@@ -9,7 +9,7 @@ describe("posting jobs", () => {
     it("fills in the defaults", async () => {
         const user = await newUser();
         const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
-        expect(job).toMatchObject({ pool: user.pool.id, accountId: user.account.id, keyId: user.client.id, kind: "test.echo", todos: [{ input: null, files: [] }], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, clientAwaySeconds: null, idempotencyKey: null, state: "queued", worker: null, result: null, error: null, attempts: [], endedAt: null });
+        expect(job).toMatchObject({ pool: user.pool.id, accountId: user.account.id, keyId: user.client.id, kind: "test.echo", todos: [{ input: null, files: [] }], model: null, requirements: {}, priority: { class: "batch", value: 0 }, timeoutSeconds: null, maxAttempts: 3, clientAwaySeconds: null, idempotencyKey: null, tags: [], state: "queued", worker: null, result: null, error: null, attempts: [], endedAt: null });
     });
 
     it("returns the job already posted when the idempotency key comes again from the same account", async () => {
@@ -44,6 +44,12 @@ describe("posting jobs", () => {
             [{ kind: "test.echo", timeoutSeconds: 1.5 }, "timeoutSeconds"],
             [{ kind: "test.echo", clientAwaySeconds: clientAwayMinSeconds - 1 }, "clientAwaySeconds"],
             [{ kind: "test.echo", clientAwaySeconds: clientAwayMaxSeconds + 1 }, "clientAwaySeconds"],
+            [{ kind: "test.echo", tags: "a tag" }, "tags"],
+            [{ kind: "test.echo", tags: Array.from({ length: maxTags + 1 }, (_, index) => `tag ${index}`) }, "tags"],
+            [{ kind: "test.echo", tags: ["fine", ""] }, "tags[1]"],
+            [{ kind: "test.echo", tags: ["x".repeat(maxTagLength + 1)] }, "tags[0]"],
+            [{ kind: "test.echo", tags: ["two\nlines"] }, "tags[0]"],
+            [{ kind: "test.echo", tags: [7] }, "tags[0]"],
         ];
         for (const [body, field] of refusals) {
             const response = await callJson<ErrorResponse>("POST", `/pools/${user.pool.id}/jobs`, user.client.secret, body);
@@ -80,5 +86,28 @@ describe("a quest giver's own jobs", () => {
         expect((await callJson<ErrorResponse>("GET", `${jobs}?before=${first.id}`, fellowClient.secret)).body.error.code).toBe("invalid");
         expect((await expectJson<JobPage>(200, "GET", jobs, user.key.secret)).jobs.map((job) => job.id)).toEqual([third.id, second.id, theirs.id, first.id]);
         expect((await callJson<ErrorResponse>("GET", jobs, user.worker.secret)).status).toBe(403);
+    });
+
+    it("keeps the tags a job was posted with, each once, and lists the jobs that carry every tag asked for", async () => {
+        const user = await newUser();
+        const jobs = `/pools/${user.pool.id}/jobs`;
+        const plain = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", tags: ["project one", "first task", "project one"] });
+        const second = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", tags: ["project one", "second task"] });
+        const other = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", tags: ["project two"] });
+        expect([plain.tags, first.tags, second.tags, other.tags]).toEqual([[], ["project one", "first task"], ["project one", "second task"], ["project two"]]);
+        expect((await getJob(user.pool.id, user.client.secret, first.id)).tags).toEqual(first.tags);
+
+        const listed = async (search: string) => (await expectJson<JobPage>(200, "GET", `${jobs}?${search}`, user.client.secret)).jobs.map((job) => [job.id, job.tags]);
+        expect(await listed(`tag=${encodeURIComponent("project one")}`)).toEqual([second, first].map((job) => [job.id, job.tags]));
+        expect(await listed(`tag=${encodeURIComponent("project one")}&tag=${encodeURIComponent("second task")}`)).toEqual([[second.id, second.tags]]);
+        expect(await listed(`tag=${encodeURIComponent("project one")}&tag=${encodeURIComponent("project two")}`)).toEqual([]);
+        expect(await listed(`tag=${encodeURIComponent("project")}`)).toEqual([]);
+        expect(await listed(`tag=${encodeURIComponent("project one")}&limit=1&before=${second.id}`)).toEqual([[first.id, first.tags]]);
+        await expectJson<Job>(200, "POST", `${jobs}/${second.id}/cancel`, user.client.secret);
+        expect(await listed(`tag=${encodeURIComponent("project one")}&state=queued`)).toEqual([[first.id, first.tags]]);
+
+        const refused = await callJson<ErrorResponse>("GET", `${jobs}?tag=`, user.client.secret);
+        expect([refused.status, refused.body.error.code]).toEqual([400, "invalid"]);
     });
 });

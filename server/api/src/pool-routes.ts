@@ -80,7 +80,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
         }
         if (id === undefined && method === "GET") {
             const query = parseJobListQuery(new URL(request.url).searchParams);
-            return json(await board.listJobs(allow(principal, "client", "account"), query.states, query.before, query.limit));
+            return json(await board.listJobs(allow(principal, "client", "account"), query.states, query.tags, query.before, query.limit));
         }
         if (id !== undefined) {
             if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account"), id));

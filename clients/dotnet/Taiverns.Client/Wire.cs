@@ -76,6 +76,10 @@ public static class JobLimits
     public const int MaxJobFiles = 1024;
     public const int MaxResultFiles = 4096;
     public const int MaxJsonBytes = 4 * 1024 * 1024;
+    /// <summary>The most tags a job may carry (<see cref="JobOptions.Tags"/>), and a listing may ask for.</summary>
+    public const int MaxTags = 16;
+    /// <summary>The longest a job's tag may be, in characters.</summary>
+    public const int MaxTagLength = 100;
 }
 
 /// <summary>
@@ -134,6 +138,9 @@ public sealed record Job(
     JobState State, string? Worker, DateTimeOffset? LeaseExpiresAt, Progress? Progress, JobResult? Result, JobError? Error, Waiting? Waiting, IReadOnlyList<Attempt> Attempts, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt,
     int? ClientAwaySeconds = null)
 {
+    /// <summary>Words to find it by, as posted (<see cref="JobOptions.Tags"/>).</summary>
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
     [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 }
 
@@ -144,10 +151,13 @@ public static class JobStates
     public static IReadOnlyList<JobState> Open { get; } = [JobState.Queued, JobState.Leased, JobState.Running];
 }
 
-/// <summary>A job without its todos, result and attempts, but with how many todos it has, as <see cref="TaivernsClient.ListAsync"/> gives it; <see cref="TaivernsClient.FindAsync"/> gets the whole of it.</summary>
+/// <summary>A job without its todos, result and attempts, but with how many todos it has, as <see cref="TaivernsClient.ListAsync(IEnumerable{JobState}?, IEnumerable{string}?, CancellationToken)"/> gives it; <see cref="TaivernsClient.FindAsync"/> gets the whole of it.</summary>
 public sealed record JobSummary(
     string Id, string AccountId, string KeyId, string Kind, string? Model, int? ModelVersion, Requirements Requirements, Priority Priority, int TodoCount, JobState State, string? Worker, int AttemptCount, int MaxAttempts, Progress? Progress, JobError? Error, Waiting? Waiting, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? EndedAt)
 {
+    /// <summary>Words to find it by, as posted (<see cref="JobOptions.Tags"/>).</summary>
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
     [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 }
 
@@ -155,7 +165,7 @@ public sealed record JobSummary(
 internal sealed record JobPage(IReadOnlyList<JobSummary> Jobs, string? Next);
 
 /// <summary>What <c>POST /pools/{pool}/jobs</c> takes. Null fields are left out, and take the server's defaults.</summary>
-internal sealed record PostJobRequest(string Kind, IReadOnlyList<Todo> Todos, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ClientAwaySeconds);
+internal sealed record PostJobRequest(string Kind, IReadOnlyList<Todo> Todos, string? Model, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Requirements? Requirements, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Priority? Priority, int? TimeoutSeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxAttempts, string? IdempotencyKey, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ClientAwaySeconds, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Tags);
 
 /// <summary>What <c>GET /pools/{pool}/events</c> sends of a job the client follows: its state now and at each change, progress, then the end.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
