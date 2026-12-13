@@ -2,7 +2,7 @@
 
 import type { ErrorResponse, Job, Model, ModelVersion } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addModel, adminKey, callJson, connectStore, expectJson, filesOf, getJob, newUser, postJob, sha256Of, TestWorker, testPlugin, uploadTo, useManualClock } from "./helpers";
+import { addModel, adminKey, callJson, connectStore, expectJson, filesOf, getJob, joinPool, newUser, postJob, sha256Of, TestWorker, testPlugin, uploadTo, useManualClock } from "./helpers";
 
 describe("models", () => {
     it("adds versions, points the name at the newest, and keeps the old ones", async () => {
@@ -100,6 +100,7 @@ describe("models", () => {
         const owner = await newUser("the owner");
         const fellow = await newUser("a fellow");
         await expectJson(200, "POST", `/pools/${owner.pool.id}/members`, owner.key.secret, { accountId: fellow.account.id });
+        await joinPool(fellow, owner.pool.id, fellow.worker.id);
         const fellowsGiver = await expectJson<{ id: string; secret: string }>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's project", pool: owner.pool.id });
         for (const key of [owner.key.secret, owner.client.secret, adminKey]) await addModel(owner.pool.id, key, `model-${await sha256Of(key)}`.slice(0, 40));
         for (const key of [owner.worker.secret, fellow.key.secret, fellowsGiver.secret, fellow.worker.secret]) {
@@ -153,7 +154,7 @@ describe("jobs with a model", () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
         const model = await addModel(user.pool.id, user.client.secret, "my-image-model");
-        const other = await expectJson<{ id: string; secret: string }>(201, "POST", `/accounts/${user.account.id}/keys`, user.key.secret, { role: "worker", name: "a peon with the files" });
+        const other = await expectJson<{ id: string; secret: string }>(201, "POST", `/accounts/${user.account.id}/keys`, user.key.secret, { role: "worker", name: "a peon with the files", pools: [user.pool.id] });
         const without = await TestWorker.start(user.pool.id, user.worker.secret);
         const holding = await TestWorker.start(user.pool.id, other.secret, { filesOnDisk: filesOf(model) });
         expect([await without.ready(), await holding.ready()]).toEqual([null, null]);

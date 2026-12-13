@@ -169,7 +169,23 @@ public sealed class User(Server server, string accountId, string accountKey)
 
     public Task AddMemberAsync(string pool, User member) => server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/members", AccountKey, new { accountId = member.AccountId });
 
-    public async Task<string> NewKeyAsync(string role, string name, string? pool = null) => (await server.CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{AccountId}/keys", AccountKey, new { role, name, pool })).GetProperty("secret").GetString()!;
+    /// <summary>A new key's secret: a client key posts to <paramref name="pool"/>, and a worker key has joined it, if it is given.</summary>
+    public async Task<string> NewKeyAsync(string role, string name, string? pool = null) => role == "worker"
+        ? (await NewWorkerKeyAsync(name, pool is null ? [] : [pool])).Secret
+        : (await server.CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{AccountId}/keys", AccountKey, new { role, name, pool })).GetProperty("secret").GetString()!;
+
+    /// <summary>A new worker key, which has joined the pools (CONTEXT.md, decision 60).</summary>
+    public async Task<(string Id, string Secret)> NewWorkerKeyAsync(string name, params string[] pools)
+    {
+        var created = await server.CallAsync<JsonElement>(HttpMethod.Post, $"/accounts/{AccountId}/keys", AccountKey, new { role = "worker", name, pools });
+        return (created.GetProperty("id").GetString()!, created.GetProperty("secret").GetString()!);
+    }
+
+    /// <summary>Adds a peon of this user's to a pool, as its Peons tab does: its key joins the pool.</summary>
+    public Task AddPeonAsync(string pool, string keyId) => server.CallAsync<JsonElement>(HttpMethod.Put, $"/pools/{pool}/keys/{keyId}", AccountKey, null);
+
+    /// <summary>Removes a peon from a pool, as its Peons tab does: its key leaves the pool.</summary>
+    public Task RemovePeonAsync(string pool, string keyId) => server.CallAsync<JsonElement>(HttpMethod.Delete, $"/pools/{pool}/keys/{keyId}", AccountKey, null);
 
     /// <summary>A quest giver: a client key of the pool, in a client made from its connection string, with a loot folder of its own.</summary>
     public async Task<TaivernsClient> NewClientAsync(string pool) => new(ConnectionString.Make(server.Url, pool, await NewKeyAsync("client", "a quest giver", pool)), server.Http) { LootFolder = Directory.CreateTempSubdirectory("taiverns-loot-") };
@@ -183,23 +199,23 @@ public sealed class User(Server server, string accountId, string accountKey)
     /// <summary>Approves the pairing that shows a code, for pools of this user's own.</summary>
     public Task ApprovePairingAsync(string code, params string[] pools) => server.CallAsync<JsonElement>(HttpMethod.Post, "/pairings/approve", AccountKey, new { code, pools });
 
-    /// <summary>A peon serving the pools with the test plugin, started; stopping it is pulling its plug.</summary>
-    public async Task<RunningWorker> StartWorkerAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools);
+    /// <summary>A peon whose key has joined the pools, with the test plugin, started; stopping it is pulling its plug.</summary>
+    public async Task<RunningWorker> StartWorkerAsync(params string[] pools) => RunningWorker.Start(server, await NewWorkerKeyAsync("a peon", pools));
 
     /// <summary>A peon that never connects directly to a quest giver, as when no path can be made: files go through the pool's store.</summary>
-    public async Task<RunningWorker> StartWorkerWithNoDirectPathAsync(params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon with no direct path"), pools, direct: false);
+    public async Task<RunningWorker> StartWorkerWithNoDirectPathAsync(params string[] pools) => RunningWorker.Start(server, await NewWorkerKeyAsync("a peon with no direct path", pools), direct: false);
 
     /// <summary>A peon that tells a sink what it is doing.</summary>
-    public async Task<RunningWorker> StartWorkerWithStatusAsync(IStatusSink status, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, status: status);
+    public async Task<RunningWorker> StartWorkerWithStatusAsync(IStatusSink status, params string[] pools) => RunningWorker.Start(server, await NewWorkerKeyAsync("a peon", pools), status: status);
 
     /// <summary>
     /// A peon that hears the answer to each report of a job's end only <paramref name="late"/> after the server took it, and
     /// sends a heartbeat every 100 ms meanwhile: its heartbeats cross its report, as a slow network can make them.
     /// </summary>
-    public async Task<RunningWorker> StartWorkerWithLateReportsAsync(IStatusSink status, TimeSpan late, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, status: status, http: new HttpClient(new LateReports(late)), heartbeat: TimeSpan.FromMilliseconds(100));
+    public async Task<RunningWorker> StartWorkerWithLateReportsAsync(IStatusSink status, TimeSpan late, params string[] pools) => RunningWorker.Start(server, await NewWorkerKeyAsync("a peon", pools), status: status, http: new HttpClient(new LateReports(late)), heartbeat: TimeSpan.FromMilliseconds(100));
 
     /// <summary>A peon whose test plugin is at a given version.</summary>
-    public async Task<RunningWorker> StartWorkerWithPluginAsync(string pluginVersion, params string[] pools) => RunningWorker.Start(server, await NewKeyAsync("worker", "a peon"), pools, pluginVersion);
+    public async Task<RunningWorker> StartWorkerWithPluginAsync(string pluginVersion, params string[] pools) => RunningWorker.Start(server, await NewWorkerKeyAsync("a peon", pools), pluginVersion);
 }
 
 /// <summary>A worker running in the test's process, with its own test plugin and cache.</summary>
@@ -211,14 +227,21 @@ public sealed class RunningWorker : IAsyncDisposable
 
     public TestPlugin Plugin { get; private init; } = new();
     public string Key { get; private init; } = null!;
+    /// <summary>Its key's id, where the test made the key: for adding the peon to a pool, or removing it.</summary>
+    public string? KeyId { get; private init; }
     public TaivernsWorker Worker { get; private set; } = null!;
 
+    /// <summary>A peon with a key the test made: it serves the pools the key has joined.</summary>
+    public static RunningWorker Start(Server server, (string Id, string Secret) key, string pluginVersion = TestPlugin.DefaultVersion, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null) =>
+        Start(server, key.Secret, pluginVersion, status: status, direct: direct, http: http, heartbeat: heartbeat, keyId: key.Id);
+
+    /// <summary>A peon with a key: it serves the pools the key has joined.</summary>
     /// <param name="http">The peon's own HTTP client, for its requests and its WebSockets; by default the tests' one.</param>
     /// <param name="heartbeat">How often the peon sends a heartbeat; by default, as the lease says.</param>
-    public static RunningWorker Start(Server server, string key, IReadOnlyList<string> pools, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null)
+    public static RunningWorker Start(Server server, string key, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null, string? keyId = null)
     {
-        var worker = new RunningWorker { Key = key, Plugin = new TestPlugin { Version = pluginVersion } };
-        var options = new WorkerOptions(server.Url, key, pools, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100), HeartbeatInterval = heartbeat };
+        var worker = new RunningWorker { Key = key, KeyId = keyId, Plugin = new TestPlugin { Version = pluginVersion } };
+        var options = new WorkerOptions(server.Url, key, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100), HeartbeatInterval = heartbeat };
         if (!direct) options = options with { Direct = null };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));
         worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, http ?? server.Http, status: status);

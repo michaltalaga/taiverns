@@ -1,7 +1,7 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AddModelVersionRequest, ClientEvent, CreatedKey, Job, JobOffer, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import type { Account, AddModelVersionRequest, ClientEvent, CreatedKey, Job, JobOffer, Key, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
 import { workerProtocol } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
@@ -58,17 +58,23 @@ export interface User {
 }
 
 /** An admin makes a key for an account; a client key posts to `pool`. */
+/** A key of the account's, made by an admin: a client key posting to `pool`, or a worker key that joins it. */
 export async function newKey(accountId: string, role: Role, name: string, pool?: string): Promise<CreatedKey> {
-    return expectJson<CreatedKey>(201, "POST", `/accounts/${accountId}/keys`, adminKey, { role, name, pool });
+    return expectJson<CreatedKey>(201, "POST", `/accounts/${accountId}/keys`, adminKey, role === "worker" ? { role, name, pools: pool === undefined ? undefined : [pool] } : { role, name, pool });
 }
 
-/** An account, with its own key, a private pool it opened, and a client key for the pool and a worker key. */
+/** A worker key joins a pool its account belongs to, by its own user. */
+export async function joinPool(user: User, poolId: string, keyId: string): Promise<Key> {
+    return expectJson<Key>(200, "PUT", `/pools/${poolId}/keys/${keyId}`, user.key.secret);
+}
+
+/** An account, with its own key, a private pool it opened, and a client key for the pool and a worker key that joined it. */
 export async function newUser(name = "a user"): Promise<User> {
     const account = await expectJson<Account>(201, "POST", "/accounts", adminKey, { name, email: newEmail(name) });
     const key = await newKey(account.id, "account", "the user's own key");
     const pool = await newPool(key.secret, "a pool");
     const client = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "client", name: "a quest giver", pool: pool.id });
-    const worker = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "worker", name: "a peon" });
+    const worker = await expectJson<CreatedKey>(201, "POST", `/accounts/${account.id}/keys`, key.secret, { role: "worker", name: "a peon", pools: [pool.id] });
     return { account, key, pool, client, worker };
 }
 

@@ -2,7 +2,7 @@
 // only to fit the DirectoryStore interface.
 
 import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow } from "./directory-store";
-import { addMissingColumns, fromNullableJson, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+import { addMissingColumns, fromNullableJson, hasTable, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists accounts (
@@ -64,12 +64,23 @@ create table if not exists pairings (
     pool_ids text
 );
 create index if not exists pairings_by_address on pairings(address);
+create table if not exists worker_pools (
+    key_id text not null references keys(id),
+    pool_id text not null references pools(id),
+    joined_at integer not null,
+    primary key (key_id, pool_id)
+);
+create index if not exists worker_pools_by_pool on worker_pools(pool_id);
 `;
 
 export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore {
     constructor(sql: SqlStorage) {
         super(sql);
+        const workerPoolsAreNew = !hasTable(sql, "worker_pools");
         sql.exec(schema);
+        // Before each worker key had pools of its own (CONTEXT.md, decision 60), one reached every pool its account belonged
+        // to: each keeps those, so that nothing it reached is lost, and nothing is added.
+        if (workerPoolsAreNew) sql.exec("insert into worker_pools (key_id, pool_id, joined_at) select keys.id, members.pool_id, max(keys.created_at, members.joined_at) from keys join members on members.account_id = keys.account_id where keys.role = 'worker'");
         addMissingColumns(sql, "accounts", { deleted_at: "integer", role: "text not null default 'user'", email: "text" });
         sql.exec("create unique index if not exists accounts_by_email on accounts(email)");
         // Admin was once a key's role, not a user's: a user who held an admin key is an admin, and the key their account key.
@@ -148,6 +159,28 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
 
     async listMemberships(accountId: string): Promise<MemberRow[]> {
         return this.all("select * from members where account_id = ? order by joined_at, pool_id", [accountId], toMember);
+    }
+
+    async joinPool(keyId: string, poolId: string, joinedAt: number): Promise<void> {
+        this.sql.exec("insert into worker_pools (key_id, pool_id, joined_at) values (?, ?, ?) on conflict do nothing", keyId, poolId, joinedAt);
+    }
+
+    async leavePool(keyId: string, poolId: string): Promise<boolean> {
+        return this.sql.exec("delete from worker_pools where key_id = ? and pool_id = ?", keyId, poolId).rowsWritten > 0;
+    }
+
+    async listWorkerPools(keyId: string): Promise<string[]> {
+        return this.all("select pool_id from worker_pools where key_id = ? order by joined_at, pool_id", [keyId], (row) => text(row.pool_id));
+    }
+
+    async listPoolWorkers(poolId: string): Promise<string[]> {
+        return this.all("select key_id from worker_pools where pool_id = ? order by joined_at, key_id", [poolId], (row) => text(row.key_id));
+    }
+
+    async leavePoolForAccount(poolId: string, accountId: string): Promise<string[]> {
+        const keys = this.all("select key_id from worker_pools where pool_id = ? and key_id in (select id from keys where account_id = ?) order by key_id", [poolId, accountId], (row) => text(row.key_id));
+        this.sql.exec("delete from worker_pools where pool_id = ? and key_id in (select id from keys where account_id = ?)", poolId, accountId);
+        return keys;
     }
 
     async insertJoinLink(link: JoinLinkRow): Promise<void> {

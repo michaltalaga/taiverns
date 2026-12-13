@@ -55,7 +55,7 @@ public sealed class WorkerKeyTests(Server server) : IAsyncLifetime
     {
         Assert.True(SavedWorker.SameServer(server.Url, peon.Server));
         Assert.Equal([pool], peon.Pools);
-        var worker = RunningWorker.Start(server, peon.Key, peon.Pools);
+        var worker = RunningWorker.Start(server, peon.Key);
         workers.Add(worker);
         var text = "a quest for a peon with a key of its own";
 

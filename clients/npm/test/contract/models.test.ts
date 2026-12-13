@@ -78,7 +78,7 @@ describe("a model of local files", () => {
 
     it("isn't added with a peon's key, which only runs what it is given", async () => {
         const { user, pool } = await newPool("no models from peons", { store: true });
-        const peonsKey = new TaivernsClient(serverUrl, pool, await user.newKey("worker", "a peon that may not add models"));
+        const peonsKey = new TaivernsClient(serverUrl, pool, await user.newKey("worker", "a peon that may not add models", pool));
         const small = await fakeFile("weights a peon has", 1024);
 
         const refused = await peonsKey.addLocalModel("my-image-model", { weights: small.path }, forTestPlugin).catch((error: unknown) => error);

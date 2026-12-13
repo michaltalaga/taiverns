@@ -1,5 +1,5 @@
-// What the form for a new key sends: the key's role, its name and, for a quest giver's, the tAIvern it posts to. And
-// what a new quest giver key is given to its project as: its connection string.
+// What the form for a new key sends: the key's role, its name and, for a quest giver's, the tAIvern it posts to, or for a
+// peon's, the tAIverns it joins. And what a new quest giver key is given to its project as: its connection string.
 
 import { type CreatedKey, type CreateKeyRequest, connectionString, type Role } from "@taiverns/shared";
 
@@ -8,12 +8,15 @@ export interface KeyForm {
     name: string;
     /** The tAIvern a quest giver key posts to, by id, or "" while none is chosen. Other keys post to none. */
     pool: string;
+    /** The tAIverns a peon key joins, by id, which its peon serves (CONTEXT.md, decision 60): none is fine, as it joins others later. Other keys join none. */
+    pools: string[];
 }
 
 /** The request the form makes, or null while it lacks a name or, for a quest giver key, a tAIvern. */
 export function keyRequest(form: KeyForm): CreateKeyRequest | null {
     const name = form.name.trim();
     if (name === "") return null;
+    if (form.role === "worker") return { role: form.role, name, pools: [...new Set(form.pools)] };
     if (form.role !== "client") return { role: form.role, name };
     return form.pool === "" ? null : { role: form.role, name, pool: form.pool };
 }

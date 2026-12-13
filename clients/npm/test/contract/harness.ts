@@ -65,8 +65,10 @@ export class User {
         await call("PUT", `/pools/${pool}/store`, this.accountKey, bucket);
     }
 
+    /** A new key's secret: a quest giver key posts to `pool`, and a peon key has joined it, if it is given. */
     async newKey(role: "client" | "worker" | "account", name: string, pool?: string): Promise<string> {
-        return (await call<{ secret: string }>("POST", `/accounts/${this.accountId}/keys`, this.accountKey, { role, name, pool })).secret;
+        const body = role === "worker" ? { role, name, pools: pool === undefined ? [] : [pool] } : { role, name, pool };
+        return (await call<{ secret: string }>("POST", `/accounts/${this.accountId}/keys`, this.accountKey, body)).secret;
     }
 
     /** A quest giver: a client key of the pool, in a client. */
@@ -76,7 +78,7 @@ export class User {
 
     /** A peon serving the pool with the test plugin, started. `direct: false`: it never connects directly to a quest giver, as when no path can be made. */
     async startPeon(pool: string, options: { direct?: boolean } = {}): Promise<Peon> {
-        return Peon.start(pool, await this.newKey("worker", "a peon"), options.direct ?? true);
+        return Peon.start(pool, await this.newKey("worker", "a peon", pool), options.direct ?? true);
     }
 
     readJob(pool: string, id: string): Promise<Job> {

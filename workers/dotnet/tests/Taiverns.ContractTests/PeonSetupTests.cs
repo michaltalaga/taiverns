@@ -44,9 +44,9 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
         await user.ConnectStoreAsync(pool);
         using var client = await user.NewClientAsync(pool);
         var model = await AddTestModelAsync(client);
-        var key = await user.NewKeyAsync("worker", "a careful peon");
+        var key = await user.NewKeyAsync("worker", "a careful peon", pool);
         var plugin = new TestPlugin();
-        var options = new WorkerOptions(server.Url, key, [pool], CacheFolder) { DownloadsModels = false, CacheCheckInterval = TimeSpan.FromMilliseconds(200) };
+        var options = new WorkerOptions(server.Url, key, CacheFolder) { DownloadsModels = false, CacheCheckInterval = TimeSpan.FromMilliseconds(200) };
         var worker = new TaivernsWorker(options, [plugin], new FixedMachineProbe(Machine), server.Http);
         using var stop = new CancellationTokenSource();
         var running = Task.Run(() => worker.RunAsync(stop.Token));
@@ -79,7 +79,7 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
         using var client = await user.NewClientAsync(pool);
         var model = await AddTestModelAsync(client);
         var job = await client.PostAsync(TestPlugin.Kind, new { text = "waiting for a peon" }, null, new JobOptions(Model: model.Name), Cancellation);
-        var key = await user.NewKeyAsync("worker", "a fresh peon");
+        var key = await user.NewKeyAsync("worker", "a fresh peon", pool);
         var plugin = new TestPlugin();
         var choices = new FileInfo(Path.Combine(home.FullName, "plugins.json"));
         var cache = TaivernsWorker.CacheIn(CacheFolder, 1L << 30, []);
@@ -99,7 +99,7 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
 
         // The peon starts with the plugins kept, and takes the quest with the model fetched ahead.
         var kept = PluginChoices.Load(choices)!;
-        var worker = new TaivernsWorker(new WorkerOptions(server.Url, key, [pool], CacheFolder), kept.On.Select(chosen => chosen.Name == PluginNames.Of(plugin) ? plugin : null).OfType<IPlugin>(), new FixedMachineProbe(Machine), server.Http);
+        var worker = new TaivernsWorker(new WorkerOptions(server.Url, key, CacheFolder), kept.On.Select(chosen => chosen.Name == PluginNames.Of(plugin) ? plugin : null).OfType<IPlugin>(), new FixedMachineProbe(Machine), server.Http);
         using var stop = new CancellationTokenSource();
         var running = Task.Run(() => worker.RunAsync(stop.Token));
         await job.ResultAsync(Cancellation);
@@ -118,7 +118,7 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
         await user.ConnectStoreAsync(pool);
         using var client = await user.NewClientAsync(pool);
         var plugin = new TestPlugin();
-        var worker = new TaivernsWorker(new WorkerOptions(server.Url, await user.NewKeyAsync("worker", "a peon to drain"), [pool], CacheFolder), [plugin], new FixedMachineProbe(Machine), server.Http);
+        var worker = new TaivernsWorker(new WorkerOptions(server.Url, await user.NewKeyAsync("worker", "a peon to drain", pool), CacheFolder), [plugin], new FixedMachineProbe(Machine), server.Http);
         using var stop = new CancellationTokenSource();
         using var drain = new CancellationTokenSource();
         var running = Task.Run(() => worker.RunAsync(stop.Token, drain.Token));

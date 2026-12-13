@@ -199,7 +199,7 @@ describe("keys", () => {
 
     it("of a peon posts no jobs", async () => {
         const { user, pool } = await newPool("a peon's key");
-        const peonsKey = new TaivernsClient(serverUrl, pool, await user.newKey("worker", "a peon that may not post"));
+        const peonsKey = new TaivernsClient(serverUrl, pool, await user.newKey("worker", "a peon that may not post", pool));
 
         const refused = await peonsKey.post(testKind).catch((error: unknown) => error);
 

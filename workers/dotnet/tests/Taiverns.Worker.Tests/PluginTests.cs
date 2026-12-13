@@ -114,14 +114,6 @@ public sealed class PluginTests
     }
 
     [Fact]
-    public void A_worker_serves_at_least_one_pool()
-    {
-        var options = new WorkerOptions(new Uri("http://localhost:8787"), "a key", [], new DirectoryInfo(Path.GetTempPath()));
-
-        Assert.Throws<ArgumentException>(() => new TaivernsWorker(options, [new TestPlugin()]));
-    }
-
-    [Fact]
     public void A_fixed_machine_reports_its_own_free_memory()
     {
         var (ramFree, vramFree) = (20d, 6.5);

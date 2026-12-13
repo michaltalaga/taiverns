@@ -1,9 +1,9 @@
 // Pools (tAIverns): who belongs to which, what a key can reach, and a peon serving several pools one job at a time.
 
-import type { BoardView, CreatedKey, ErrorResponse, Member, PluginRole, Pool, UploadResponse } from "@taiverns/shared";
+import type { BoardView, CreatedKey, ErrorResponse, Me, Member, PluginRole, Pool, UploadResponse } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { addMember, adminKey, call, callJson, done, expectJson, getJob, machine, newKey, newUser, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
+import { addMember, adminKey, call, callJson, done, expectJson, getJob, joinPool, machine, newKey, newUser, newPool, poolObject, postJob, TestWorker, testPlugin, workerVersion } from "./helpers";
 
 const sorted = (ids: string[]) => [...ids].sort();
 
@@ -46,6 +46,7 @@ describe("pools", () => {
         expect((await callJson<ErrorResponse>("GET", `/pools/${open.id}/members`, stranger.key.secret)).status).toBe(404);
 
         expect(sorted((await expectJson<Member[]>(200, "POST", `/pools/${open.id}/join`, stranger.key.secret)).map((member) => member.accountId))).toEqual(sorted([owner.account.id, stranger.account.id]));
+        await joinPool(stranger, open.id, stranger.worker.id);
         const worker = await TestWorker.start(open.id, stranger.worker.secret);
         expect(await worker.ready()).toBeNull();
         worker.close();
@@ -102,6 +103,7 @@ describe("pools", () => {
         const user = await newUser();
         const second = await newPool(user.key.secret, "a second pool");
         const secondClient = await newKey(user.account.id, "client", "a quest giver for the second pool", second.id);
+        await joinPool(user, second.id, user.worker.id);
         const inFirst = await TestWorker.start(user.pool.id, user.worker.secret);
         const inSecond = await TestWorker.start(second.id, user.worker.secret);
         expect(await inFirst.ready()).toBeNull();
@@ -127,6 +129,7 @@ describe("pools", () => {
         const user = await newUser();
         const second = await newPool(user.key.secret, "a second pool");
         const secondClient = await newKey(user.account.id, "client", "a quest giver for the second pool", second.id);
+        await joinPool(user, second.id, user.worker.id);
         const inFirst = await TestWorker.start(user.pool.id, user.worker.secret);
         const inSecond = await TestWorker.start(second.id, user.worker.secret);
         expect(await inFirst.ready()).toBeNull();
@@ -157,14 +160,20 @@ describe("pools", () => {
         const owner = await newUser("the owner");
         const fellow = await newUser("a fellow user");
         await addMember(owner, owner.pool.id, fellow);
+        await joinPool(fellow, owner.pool.id, fellow.worker.id);
         const fellowInOwners = await TestWorker.start(owner.pool.id, fellow.worker.secret);
         const fellowInOwn = await TestWorker.start(fellow.pool.id, fellow.worker.secret);
         await expectJson<Member[]>(200, "DELETE", `/pools/${owner.pool.id}/members/${fellow.account.id}`, owner.key.secret);
+        // Each of its connections hears the pools it serves now; the one to the pool it left is closed.
+        expect((await fellowInOwners.expect("pools")).pools).toEqual([fellow.pool.id]);
         await fellowInOwners.closed;
+        expect((await fellowInOwn.expect("pools")).pools).toEqual([fellow.pool.id]);
         expect(await fellowInOwn.ready()).toBeNull();
         expect((await call("GET", `/pools/${owner.pool.id}/workers/connect`, fellow.worker.secret, undefined, { Upgrade: "websocket" })).status).toBe(404);
+        expect((await expectJson<Me>(200, "GET", "/me", fellow.worker.secret)).pools).toEqual([fellow.pool.id]);
 
         const second = await newPool(fellow.key.secret, "the fellow's second pool");
+        await joinPool(fellow, second.id, fellow.worker.id);
         const fellowInSecond = await TestWorker.start(second.id, fellow.worker.secret);
         await expectJson(200, "DELETE", `/accounts/${fellow.account.id}/keys/${fellow.worker.id}`, fellow.key.secret);
         await Promise.all([fellowInOwn.closed, fellowInSecond.closed]);

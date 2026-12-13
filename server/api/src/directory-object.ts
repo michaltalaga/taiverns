@@ -21,7 +21,9 @@
 //   GET    /pools                                 any key: the pools its account belongs to and the public ones; all for an admin
 //   GET    /pools/{pool}                          any key of a member, or any key for a public pool
 //   GET    /pools/{pool}/members                  any key of a member
-//   GET    /pools/{pool}/keys                     any key of a member: the pool's quest givers and its members' workers
+//   GET    /pools/{pool}/keys                     any key of a member: the pool's quest givers and its members' workers, and which joined it
+//   PUT    /pools/{pool}/keys/{keyId}             the worker key's own account key, admin: it joins the pool its account belongs to
+//   DELETE /pools/{pool}/keys/{keyId}             the worker key's own account key, the pool's owner, admin: it leaves the pool
 //   POST   /pools/{pool}/members                  the owner's account key, admin
 //   DELETE /pools/{pool}/members/{accountId}      the owner's account key, admin
 //   POST   /pools/{pool}/join                     account key, for a public pool
@@ -51,7 +53,10 @@ export class DirectoryObject extends DurableObject<Env> {
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
-        const boards: PoolBoards = { closeConnections: (poolId, keyIds, reason) => env.POOLS.get(env.POOLS.idFromName(poolId)).closeConnections(keyIds, reason) };
+        const boards: PoolBoards = {
+            closeConnections: (poolId, keyIds, reason) => env.POOLS.get(env.POOLS.idFromName(poolId)).closeConnections(keyIds, reason),
+            workerPools: (poolId, keyId, pools) => env.POOLS.get(env.POOLS.idFromName(poolId)).workerPools(keyId, pools, pools.includes(poolId)),
+        };
         this.directory = new Directory(new SqliteDirectoryStore(ctx.storage.sql), { now: () => this.clock.now() }, boards);
     }
 
@@ -127,6 +132,8 @@ export class DirectoryObject extends DurableObject<Env> {
                 if (partId !== undefined && method === "DELETE") return json(await this.directory.removeMember(principal, id, partId));
             }
             if (id !== undefined && part === "keys" && partId === undefined && method === "GET") return json(await this.directory.listPoolKeys(principal, id));
+            if (id !== undefined && part === "keys" && partId !== undefined && method === "PUT") return json(await this.directory.joinPool(principal, id, partId));
+            if (id !== undefined && part === "keys" && partId !== undefined && method === "DELETE") return json(await this.directory.leavePool(principal, id, partId));
             if (id !== undefined && part === "join" && partId === undefined && method === "POST") return json(await this.directory.join(principal, id));
             if (id !== undefined && part === "join-links") {
                 if (partId === undefined && method === "POST") return json(await this.directory.createJoinLink(principal, id), 201);

@@ -310,14 +310,13 @@ public sealed class WatchedPeonTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var cache = Directory.CreateTempSubdirectory("taiverns-watched-");
         var board = new StatusBoard(watched: true);
-        var pool = "my-pool";
-        // A server nobody answers at: the peon keeps trying to connect, and says so.
-        var arguments = new[] { typeof(TaivernsWorker).Assembly.Location, "worker", "--server", "http://127.0.0.1:9", "--key", "a worker key", "--pool", pool, "--cache", cache.FullName, "--watched" };
+        // A server nobody answers at: the peon can't learn which pools it serves, and keeps asking, and says so.
+        var arguments = new[] { typeof(TaivernsWorker).Assembly.Location, "worker", "--server", "http://127.0.0.1:9", "--key", "a worker key", "--cache", cache.FullName, "--watched" };
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
 
         board.PeonStarted();
         var running = Watchdog.RunProcessAsync(host, arguments, TimeSpan.FromSeconds(10), stop.Token, board);
-        while (board.Snapshot().Worker is null || board.LogAfter(0).Count == 0)
+        while (board.Snapshot().Worker?.PoolsNote is null || board.LogAfter(0).Count == 0)
         {
             Assert.False(running.IsCompleted, "The peon ended before it said anything.");
             await board.WaitForChangeAsync(board.Version, timeout.Token);
@@ -326,7 +325,7 @@ public sealed class WatchedPeonTests
         var exitCode = await running.WaitAsync(timeout.Token);
 
         Assert.Equal(0, exitCode);
-        Assert.Equal([pool], board.Snapshot().Worker!.Pools.Select(status => status.Pool));
+        Assert.Empty(board.Snapshot().Worker!.Pools);
         try { cache.Delete(recursive: true); } catch (IOException) { }
     }
 
@@ -338,7 +337,7 @@ public sealed class WatchedPeonTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var cache = Directory.CreateTempSubdirectory("taiverns-watched-");
         var board = new StatusBoard(watched: true);
-        var arguments = new[] { typeof(TaivernsWorker).Assembly.Location, "worker", "--server", "http://127.0.0.1:9", "--key", "a worker key", "--pool", "my-pool", "--cache", cache.FullName, "--watched" };
+        var arguments = new[] { typeof(TaivernsWorker).Assembly.Location, "worker", "--server", "http://127.0.0.1:9", "--key", "a worker key", "--cache", cache.FullName, "--watched" };
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
 
         board.PeonStarted();

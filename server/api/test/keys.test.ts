@@ -81,7 +81,7 @@ describe("keys", () => {
         const key = await newKey(account.id, "worker", keyName);
         expect((await expectJson<Me>(200, "GET", "/me", key.secret)).key?.id).toBe(key.id);
         const listed = await expectJson<Key[]>(200, "GET", `/accounts/${account.id}/keys`, adminKey);
-        expect(listed).toEqual([{ id: key.id, accountId: account.id, role: "worker", name: keyName, pool: null, createdAt: key.createdAt, revokedAt: null }]);
+        expect(listed).toEqual([{ id: key.id, accountId: account.id, role: "worker", name: keyName, pool: null, pools: [], createdAt: key.createdAt, revokedAt: null }]);
         expect(JSON.stringify(listed)).not.toContain(key.secret);
 
         expect((await callJson<ErrorResponse>("POST", "/accounts/no-such-account/keys", adminKey, { role: "client", name: "x" })).status).toBe(404);
@@ -93,12 +93,14 @@ describe("keys", () => {
         const user = await newUser();
         const stranger = await newUser("a stranger");
         const keys = `/accounts/${user.account.id}/keys`;
-        expect((await expectJson<Key[]>(200, "GET", keys, user.key.secret)).map((key) => [key.role, key.pool])).toEqual([["account", null], ["client", user.pool.id], ["worker", null]]);
+        expect((await expectJson<Key[]>(200, "GET", keys, user.key.secret)).map((key) => [key.role, key.pool, key.pools])).toEqual([["account", null, null], ["client", user.pool.id, null], ["worker", null, [user.pool.id]]]);
 
         const refusals: [unknown, number, string][] = [
             [{ role: "client", name: "x" }, 400, "invalid"],
             [{ role: "worker", name: "x", pool: user.pool.id }, 400, "invalid"],
             [{ role: "client", name: "x", pool: stranger.pool.id }, 404, "notFound"],
+            [{ role: "client", name: "x", pool: user.pool.id, pools: [user.pool.id] }, 400, "invalid"],
+            [{ role: "worker", name: "x", pools: [user.pool.id, stranger.pool.id] }, 404, "notFound"],
         ];
         for (const [body, status, code] of refusals) {
             const response = await callJson<ErrorResponse>("POST", keys, user.key.secret, body);

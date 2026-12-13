@@ -14,7 +14,7 @@ namespace Taiverns.Worker.Setup;
 /// <param name="DownloadsModels">Whether the peon downloads the model of a quest it takes by itself, as with --yes; if not, a quest whose model isn't in the cache waits until someone fetches it.</param>
 /// <param name="Machine">The machine, by its totals, which a quest's requirements are matched against; null where not known.</param>
 /// <param name="CacheFolder">Where the peon keeps the models' files it downloads; null where not known.</param>
-public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false, Machine? Machine = null, string? CacheFolder = null);
+public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false, Machine? Machine = null, string? CacheFolder = null, string? PoolsNote = null);
 
 /// <summary>When a change of the plugins turned on reaches the peon.</summary>
 public enum SetupApplies

@@ -1,0 +1,25 @@
+using Taiverns.Client;
+
+namespace Taiverns.Worker;
+
+/// <summary>
+/// The pools a peon's key has joined, which it serves, as the server says them in <c>GET /me</c> (CONTEXT.md, decision 60):
+/// nothing on the machine chooses them. The peon reads them when it starts, and its page and commands when they show its tAIverns.
+/// </summary>
+public static class ServedPools
+{
+    /// <summary>What the peon says while its key serves no pool.</summary>
+    public const string None = "This peon serves no tAIvern yet: add it to one on that tAIvern's Peons tab, on the dashboard. It starts taking its quests within a minute, with no new command.";
+
+    /// <summary>What the peon says when the server refuses its key.</summary>
+    public const string Refused = "The server refused this peon's key: it was revoked, or its user deleted. Join again with a new link, or pair the machine again.";
+
+    /// <summary>The pools the key serves. Throws <see cref="TaivernsException"/> when the server refuses it (code <c>unauthorized</c>), and <see cref="HttpRequestException"/> when it doesn't answer.</summary>
+    public static async Task<IReadOnlyList<string>> ReadAsync(Uri server, string key, HttpClient http, CancellationToken cancellation) =>
+        (await new Api(server, "", key, http).SendAsync<KeyPools>(HttpMethod.Get, "/me", null, cancellation)).Pools;
+
+    /// <summary>Whether the server refused the key itself, as for one revoked, rather than failing to answer.</summary>
+    public static bool IsRefusal(Exception error) => error is TaivernsException { Code: "unauthorized" };
+
+    private sealed record KeyPools(IReadOnlyList<string> Pools);
+}

@@ -6,8 +6,9 @@ using Taiverns.Client;
 namespace Taiverns.Worker;
 
 /// <summary>
-/// What a machine keeps once it has a worker key of its own (CONTEXT.md, decision 38): the server, the key and the pools
-/// it serves, so that later `taiverns worker` alone starts its peon.
+/// What a machine keeps once it has a worker key of its own (CONTEXT.md, decision 38): the server and the key, so that
+/// later `taiverns worker` alone starts its peon; and the pools its key joined then, for older copies of the worker sharing
+/// the home, which read them. This one serves the pools its key has joined now, which it learns from the server (decision 60).
 /// </summary>
 public sealed record SavedWorker(Uri Server, string Key, IReadOnlyList<string> Pools)
 {

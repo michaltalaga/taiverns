@@ -20,9 +20,10 @@ public sealed record LogLine(DateTimeOffset At, string Text);
 
 /// <summary>
 /// The worker now: what it runs, its machine with the memory free now, its connections, its job, its cache, and its plugins'
-/// engines as it loaded them.
+/// engines as it loaded them. While it serves no pool, <c>PoolsNote</c> says why: its key has joined none, the server
+/// refused the key, or it didn't answer (CONTEXT.md, decision 60).
 /// </summary>
-public sealed record WorkerStatus(string WorkerVersion, Uri Server, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<PoolStatus> Pools, JobStatus? Job, LoadedModel? Loaded, CacheUse Cache, int CachedFiles, IReadOnlyList<EngineLoad>? Engines = null);
+public sealed record WorkerStatus(string WorkerVersion, Uri Server, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<PoolStatus> Pools, JobStatus? Job, LoadedModel? Loaded, CacheUse Cache, int CachedFiles, IReadOnlyList<EngineLoad>? Engines = null, string? PoolsNote = null);
 
 public enum ConnectionState { Connecting, Connected, Disconnected }
 

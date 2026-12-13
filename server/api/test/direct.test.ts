@@ -98,7 +98,7 @@ describe("direct transfer", () => {
         await client.follow([watched.id]);
         const workers = [];
         for (const job of [...served, watched]) {
-            const worker = await TestWorker.start(user.pool.id, (await newKey(user.account.id, "worker", `the peon for ${job.id}`)).secret);
+            const worker = await TestWorker.start(user.pool.id, (await newKey(user.account.id, "worker", `the peon for ${job.id}`, user.pool.id)).secret);
             const offer = (await worker.ready())!;
             workers.push({ worker, offer });
         }
