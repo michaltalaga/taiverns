@@ -72,7 +72,7 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
             )}
             <ErrorNote error={revoke.error} />
             <p class="muted small">
-                For scripts, where nobody is at the machine, a peon still starts with a peon key from <a href={href({ page: "keys" })}>your keys</a>: <code>taiverns worker --server {origin} --key &lt;the peon key&gt; --pool {pool.id}</code>.
+                For scripts, where nobody is at the machine, a peon still starts with a peon key from <a href={href({ page: "keys" })}>your keys</a>, which serves the tAIverns picked when it is made and those it is added to here: <code>taiverns worker --server {origin} --key &lt;the peon key&gt;</code>.
             </p>
         </Section>
     );
@@ -221,6 +221,7 @@ export function PairPage() {
                                     </span>
                                 </label>
                             ))}
+                            <p class="muted small">Add it to others, or remove it, later on each tAIvern's Peons tab: it follows without being started again.</p>
                         </fieldset>
                     )}
                     <ErrorNote error={approve.error} />

@@ -9,9 +9,11 @@ import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolR
 import { BoardError } from "./errors";
 import { newSecret, sha256Hex } from "./secrets";
 
-/** Reaches the pools' boards, to drop the connections of keys that may no longer act in them: workers' and quest givers'. */
+/** Reaches the pools' boards, to drop the connections of keys that may no longer act in them, workers' and quest givers', and to tell a worker which pools it serves. */
 export interface PoolBoards {
     closeConnections(poolId: string, keyIds: string[], reason: string): Promise<void>;
+    /** The pools the worker key serves now, for its connection to the pool's board, which it leaves if the pool isn't among them (CONTEXT.md, decision 60). */
+    workerPools(poolId: string, keyId: string, pools: string[]): Promise<void>;
 }
 
 export type Authorization = { principal: Principal; refusal: null } | { principal: null; refusal: { code: ErrorCode; message: string } };
@@ -31,8 +33,9 @@ export class Directory {
 
     /**
      * Whether a key may reach a pool's jobs, files and workers' connections: an admin's always; others' when their
-     * account belongs to the pool, and a client key's only in the pool it posts to. A pool the caller doesn't belong to
-     * is not found, so that nobody learns which pools exist; nor is a closed one, whose owner was deleted.
+     * account belongs to the pool, a client key's only in the pool it posts to, and a worker key's only in the pools it
+     * has joined (CONTEXT.md, decision 60). A pool the caller doesn't belong to is not found, so that nobody learns which
+     * pools exist; nor is a closed one, whose owner was deleted.
      */
     async authorize(secret: string | null, poolId: string): Promise<Authorization> {
         const principal = await this.authenticate(secret);
@@ -44,6 +47,7 @@ export class Directory {
         if (await this.closed(pool)) return notFound;
         if ((await this.store.getMember(poolId, principal.accountId)) === null) return notFound;
         if (principal.role === "client" && (await this.store.getKey(principal.keyId))?.poolId !== poolId) return refuse("forbidden", "This client key posts to another pool.");
+        if (principal.role === "worker" && !(await this.store.listWorkerPools(principal.keyId)).includes(poolId)) return refuse("notFound", `This peon key hasn't joined pool ${poolId}: its user adds it on the pool's Peons tab.`);
         return { principal: { ...principal, ownsPool: principal.accountId === pool.ownerAccountId }, refusal: null };
     }
 
@@ -55,14 +59,19 @@ export class Directory {
     // -----------------------------------------------------------------------------------------------------------------
     // Accounts and keys
 
-    /** Who a key is: its role, whether it does what an admin does, its account, and the open pools the account belongs to. */
+    /**
+     * Who a key is: its role, whether it does what an admin does, its account, and the open pools the account belongs to;
+     * for a worker key, those it has joined, which its worker serves and learns here (CONTEXT.md, decision 60).
+     */
     async me(principal: Principal): Promise<Me> {
         const account = await this.store.getAccount(principal.accountId);
         const key = await this.store.getKey(principal.keyId);
         if (account === null || key === null) throw new Error(`The key ${principal.keyId} or its account is gone.`);
+        const view = await this.keyView(key);
         const pools: string[] = [];
-        for (const membership of await this.store.listMemberships(account.id)) if (await this.inOpenPool(membership.poolId, account.id)) pools.push(membership.poolId);
-        return { role: principal.role, admin: principal.admin, account: accountView(account), key: keyView(key), pools };
+        if (view.pools !== null) pools.push(...view.pools);
+        else for (const membership of await this.store.listMemberships(account.id)) if (await this.inOpenPool(membership.poolId, account.id)) pools.push(membership.poolId);
+        return { role: principal.role, admin: principal.admin, account: accountView(account), key: view, pools };
     }
 
     /** Whether the server waits for its first admin: while no admin can sign in, whoever sets it up first is one (CONTEXT.md, decision 45). */
@@ -76,7 +85,7 @@ export class Directory {
         await this.freeEmail(request.email, null);
         const account: AccountRow = { id: crypto.randomUUID(), name: request.name, email: request.email, role: "admin", createdAt: this.clock.now(), deletedAt: null };
         await this.store.insertAccount(account);
-        return { account: accountView(account), key: await this.newKey(account.id, "account", "Password", null) };
+        return { account: accountView(account), key: await this.newKey(account.id, "account", "Password", null, []) };
     }
 
     /** Signs a user in: their email, and one of their account keys as the password. */
@@ -141,7 +150,10 @@ export class Directory {
         return accountView(deleted);
     }
 
-    /** An admin restores a deleted user: their keys work again, but for those revoked, and the pools they own open again. */
+    /**
+     * An admin restores a deleted user: their keys work again, but for those revoked, and the pools they own open again.
+     * The workers that joined those pools hear that they serve them again.
+     */
     async restoreAccount(principal: Principal, accountId: string): Promise<Account> {
         allowAdmin(principal);
         const account = await this.store.getAccount(accountId);
@@ -149,22 +161,38 @@ export class Directory {
         if (account.deletedAt === null) return accountView(account);
         const restored = { ...account, deletedAt: null };
         await this.store.updateAccount(restored);
+        const told = new Set<string>();
+        for (const pool of await this.store.listPools(null)) {
+            if (pool.ownerAccountId !== accountId) continue;
+            for (const keyId of await this.store.listPoolWorkers(pool.id)) {
+                const key = await this.store.getKey(keyId);
+                if (key === null || told.has(key.id)) continue;
+                told.add(key.id);
+                await this.tellWorker(key, []);
+            }
+        }
         return accountView(restored);
     }
 
-    /** An admin makes any account's keys; an account key makes its own account's. A client key posts to one pool, which its account must belong to. */
+    /**
+     * An admin makes any account's keys; an account key makes its own account's. A client key posts to one pool, which its
+     * account must belong to. A worker key joins the pools given, among those its account belongs to, or none.
+     */
     async createKey(principal: Principal, accountId: string, request: CreateKeyRequest): Promise<CreatedKey> {
         const account = await this.actFor(principal, accountId);
         if (account.deletedAt !== null) throw new BoardError("conflict", `${account.name} was deleted as a user: restore them first.`);
         if (request.role === "client" && request.pool === undefined) throw new BoardError("invalid", "pool must be given for a client key: the pool it posts to.");
         if (request.role !== "client" && request.pool !== undefined) throw new BoardError("invalid", "pool is only for client keys.");
-        if (request.pool !== undefined && !(await this.inOpenPool(request.pool, accountId))) throw new BoardError("notFound", `Account ${accountId} doesn't belong to a pool ${request.pool}.`);
-        return this.newKey(accountId, request.role, request.name, request.pool ?? null);
+        if (request.role !== "worker" && request.pools !== undefined) throw new BoardError("invalid", "pools is only for worker keys.");
+        for (const poolId of [...(request.pool === undefined ? [] : [request.pool]), ...(request.pools ?? [])]) {
+            if (!(await this.inOpenPool(poolId, accountId))) throw new BoardError("notFound", `Account ${accountId} doesn't belong to a pool ${poolId}.`);
+        }
+        return this.newKey(accountId, request.role, request.name, request.pool ?? null, request.pools ?? []);
     }
 
     async listKeys(principal: Principal, accountId: string): Promise<Key[]> {
         await this.actFor(principal, accountId);
-        return (await this.store.listKeys(accountId)).map(keyView);
+        return Promise.all((await this.store.listKeys(accountId)).map((key) => this.keyView(key)));
     }
 
     /** Revokes a key. A worker key's connections to its pools are closed, and a client key's to its pool. */
@@ -172,13 +200,13 @@ export class Directory {
         await this.actFor(principal, accountId);
         const key = await this.store.getKey(keyId);
         if (key === null || key.accountId !== accountId) throw new BoardError("notFound", `Account ${accountId} has no key ${keyId}.`);
-        if (key.revokedAt !== null) return keyView(key);
+        if (key.revokedAt !== null) return this.keyView(key);
         if (key.role === "account") await this.keepAnAdmin(accountId, key.id);
         const revoked = { ...key, revokedAt: this.clock.now() };
         await this.store.updateKey(revoked);
-        if (key.role === "worker") for (const membership of await this.store.listMemberships(accountId)) await this.boards.closeConnections(membership.poolId, [key.id], "The key was revoked.");
+        if (key.role === "worker") for (const poolId of await this.store.listWorkerPools(key.id)) await this.boards.closeConnections(poolId, [key.id], "The key was revoked.");
         if (key.role === "client" && key.poolId !== null) await this.boards.closeConnections(key.poolId, [key.id], "The key was revoked.");
-        return keyView(revoked);
+        return this.keyView(revoked);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -222,13 +250,53 @@ export class Directory {
 
     /**
      * The keys that act in a pool, without their secrets, so that its members can put names to the ids on its board:
-     * the client keys that post to it, and its members' worker keys. Revoked ones too, since the board remembers them.
+     * the client keys that post to it, and its members' worker keys, each with whether it has joined the pool (`pools`
+     * this pool alone, or none). Revoked ones too, since the board remembers them.
      */
     async listPoolKeys(principal: Principal, poolId: string): Promise<Key[]> {
         const pool = await this.memberPool(principal, poolId);
         const keys: KeyRow[] = [];
         for (const member of await this.store.listMembers(pool.id)) keys.push(...(await this.store.listKeys(member.accountId)).filter((key) => key.role === "worker" || (key.role === "client" && key.poolId === pool.id)));
-        return keys.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).map(keyView);
+        const joined = new Set(await this.store.listPoolWorkers(pool.id));
+        return keys.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).map((key) => poolKeyView(key, pool.id, joined.has(key.id)));
+    }
+
+    /**
+     * A worker key joins a pool its account belongs to (CONTEXT.md, decision 60), by its own user's account key or an
+     * admin: its user chooses each machine for each pool. Its worker hears of it, and starts serving the pool. Joining
+     * twice changes nothing. Answers the key as the pool's list of keys has it.
+     */
+    async joinPool(principal: Principal, poolId: string, keyId: string): Promise<Key> {
+        allow(principal, "account");
+        const key = await this.store.getKey(keyId);
+        if (key === null || (!principal.admin && key.accountId !== principal.accountId)) throw new BoardError("notFound", `You have no key ${keyId}.`);
+        if (key.role !== "worker") throw new BoardError("invalid", "Only a peon key joins a pool: a quest giver key posts to the pool it was made for.");
+        if (key.revokedAt !== null) throw new BoardError("conflict", "The key was revoked.");
+        if (await this.deleted(key.accountId)) throw new BoardError("conflict", "The key's user was deleted: an admin restores them first.");
+        if (!(await this.inOpenPool(poolId, key.accountId))) throw new BoardError("notFound", `The key's account doesn't belong to a pool ${poolId}: the pool's owner adds its user first.`);
+        const before = await this.store.listWorkerPools(key.id);
+        if (!before.includes(poolId)) {
+            await this.store.joinPool(key.id, poolId, this.clock.now());
+            await this.tellWorker(key, before);
+        }
+        return poolKeyView(key, poolId, true);
+    }
+
+    /**
+     * A worker key leaves a pool, by its own user's account key, the pool's owner or an admin. Its worker hears of it: its
+     * job in the pool goes back on the board at once, and its connection to the pool is closed. Leaving a pool it hadn't
+     * joined changes nothing. Answers the key as the pool's list of keys has it.
+     */
+    async leavePool(principal: Principal, poolId: string, keyId: string): Promise<Key> {
+        allow(principal, "account");
+        const key = await this.store.getKey(keyId);
+        const pool = await this.store.getPool(poolId);
+        const before = key === null ? [] : await this.store.listWorkerPools(key.id);
+        const ownsPool = pool !== null && pool.ownerAccountId === principal.accountId && before.includes(pool.id);
+        if (key === null || !(principal.admin || key.accountId === principal.accountId || ownsPool)) throw new BoardError("notFound", `There is no key ${keyId} in pool ${poolId} that you may remove.`);
+        if (key.role !== "worker") throw new BoardError("invalid", "Only a peon key leaves a pool: revoke a quest giver key instead.");
+        if (await this.store.leavePool(key.id, poolId)) await this.tellWorker(key, before);
+        return poolKeyView(key, poolId, false);
     }
 
     /** The pool's owner (with an account key) or an admin adds an account to a pool. Adding a member twice changes nothing. */
@@ -241,13 +309,20 @@ export class Directory {
         return this.members(pool.id);
     }
 
-    /** The pool's owner or an admin removes a member, whose workers' and quest givers' connections to the pool are closed. The owner stays. */
+    /**
+     * The pool's owner or an admin removes a member. Their worker keys leave the pool, and their workers hear of it, as
+     * when each leaves it by itself; their quest givers' connections to the pool are closed. The owner stays.
+     */
     async removeMember(principal: Principal, poolId: string, accountId: string): Promise<Member[]> {
         const pool = await this.ownedPool(principal, poolId);
         if (accountId === pool.ownerAccountId) throw new BoardError("conflict", "The pool's owner can't be removed from it.");
         await this.store.deleteMember(pool.id, accountId);
-        const keys = await this.connectingKeys(pool.id, [accountId]);
-        if (keys.length > 0) await this.boards.closeConnections(pool.id, keys, "The key's account left the pool.");
+        for (const keyId of await this.store.leavePoolForAccount(pool.id, accountId)) {
+            const key = await this.store.getKey(keyId);
+            if (key !== null) await this.tellWorker(key, [...(await this.store.listWorkerPools(key.id)), pool.id]);
+        }
+        const clients = (await this.store.listKeys(accountId)).filter((key) => key.role === "client" && key.poolId === pool.id).map((key) => key.id);
+        if (clients.length > 0) await this.boards.closeConnections(pool.id, clients, "The key's account left the pool.");
         return this.members(pool.id);
     }
 
@@ -297,10 +372,12 @@ export class Directory {
         const link = await this.store.getJoinLinkByHash(await sha256Hex(request.code));
         const gone = new BoardError("notFound", "This join link isn't known, or was used, revoked or expired: ask the tAIvern's owner for another.");
         if (link === null || link.usedAt !== null || link.expiresAt <= this.clock.now() || (await this.deleted(link.accountId))) throw gone;
+        if (!(await this.inOpenPool(link.poolId, link.accountId))) throw gone;
         const { row, secret } = await this.newWorkerKey(link.accountId, request.machine);
         if (!(await this.store.useJoinLink(link.id, row.createdAt, request.machine, row.id))) throw gone;
         await this.store.insertKey(row);
-        return { key: { ...keyView(row), secret }, pools: [link.poolId] };
+        await this.store.joinPool(row.id, link.poolId, row.createdAt);
+        return { key: { ...(await this.keyView(row)), secret }, pools: [link.poolId] };
     }
 
     /**
@@ -340,7 +417,11 @@ export class Directory {
         const { row, secret: keySecret } = await this.newWorkerKey(pairing.accountId!, pairing.machine);
         if (!(await this.store.deletePairing(pairing.id))) throw unknown;
         await this.store.insertKey(row);
-        return { state: "approved", key: { ...keyView(row), secret: keySecret }, pools: pairing.poolIds! };
+        // The pools picked that the approver still belongs to, which the key joins.
+        const pools: string[] = [];
+        for (const poolId of pairing.poolIds!) if (await this.inOpenPool(poolId, row.accountId)) pools.push(poolId);
+        for (const poolId of pools) await this.store.joinPool(row.id, poolId, row.createdAt);
+        return { state: "approved", key: { ...(await this.keyView(row)), secret: keySecret }, pools };
     }
 
     /** What a user sees of the machine that shows a code, before approving it. */
@@ -405,6 +486,23 @@ export class Directory {
         return pool !== null && !(await this.closed(pool)) && (await this.store.getMember(poolId, accountId)) !== null;
     }
 
+    /**
+     * Tells the worker's connections which pools it serves now: each pool it had joined, `before`, and each it has joined
+     * now. One it no longer serves gives its job back and closes its connection.
+     */
+    private async tellWorker(key: KeyRow, before: readonly string[]): Promise<void> {
+        const serves = (await this.keyView(key)).pools ?? [];
+        for (const poolId of new Set([...before, ...(await this.store.listWorkerPools(key.id))])) await this.boards.workerPools(poolId, key.id, serves);
+    }
+
+    /** The key, without its secret: a worker key with the open pools it has joined, which it serves. */
+    private async keyView(key: KeyRow): Promise<Key> {
+        if (key.role !== "worker") return keyView(key, null);
+        const pools: string[] = [];
+        for (const poolId of await this.store.listWorkerPools(key.id)) if (await this.inOpenPool(poolId, key.accountId)) pools.push(poolId);
+        return keyView(key, pools);
+    }
+
     /** The ids of the accounts' keys that connect to the pool, revoked ones too: their worker keys, and their client keys for the pool. */
     private async connectingKeys(poolId: string, accountIds: string[]): Promise<string[]> {
         const keys: string[] = [];
@@ -430,12 +528,13 @@ export class Directory {
         return pool;
     }
 
-    /** A new key for the account, with its secret, which is shown this once. */
-    private async newKey(accountId: string, role: Role, name: string, poolId: string | null): Promise<CreatedKey> {
+    /** A new key for the account, with its secret, which is shown this once; a worker key joins `pools`. */
+    private async newKey(accountId: string, role: Role, name: string, poolId: string | null, pools: readonly string[]): Promise<CreatedKey> {
         const secret = newSecret("taiverns_");
         const key: KeyRow = { id: crypto.randomUUID(), accountId, role, name, poolId, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null };
         await this.store.insertKey(key);
-        return { ...keyView(key), secret };
+        for (const pool of new Set(pools)) await this.store.joinPool(key.id, pool, key.createdAt);
+        return { ...(await this.keyView(key)), secret };
     }
 
     /** Refuses an email another user has. */
@@ -487,8 +586,13 @@ function accountView(account: AccountRow): Account {
     return { id: account.id, name: account.name, email: account.email, role: account.role, createdAt: instant(account.createdAt), deletedAt: account.deletedAt === null ? null : instant(account.deletedAt) };
 }
 
-function keyView(key: KeyRow): Key {
-    return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt) };
+function keyView(key: KeyRow, pools: string[] | null): Key {
+    return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, pools, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt) };
+}
+
+/** A key as a pool's list of keys has it: a worker key with whether it has joined that pool, and nothing of others. */
+function poolKeyView(key: KeyRow, poolId: string, joined: boolean): Key {
+    return keyView(key, key.role === "worker" ? (joined ? [poolId] : []) : null);
 }
 
 function joinLinkView(link: JoinLinkRow): JoinLink {

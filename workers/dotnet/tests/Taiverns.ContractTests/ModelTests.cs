@@ -63,7 +63,7 @@ public sealed class ModelTests(Server server) : IAsyncLifetime
         var (user, pool, client) = await NewPoolAsync("a model of our own");
         var big = FakeFile("diffusion weights", (int)Server.SingleUploadMaxBytes + 1024 * 1024);
         var small = FakeFile("vae weights", 4096);
-        using var peonKey = new TaivernsClient(server.Url, pool, await user.NewKeyAsync("worker", "a peon that may not add models"), server.Http);
+        using var peonKey = new TaivernsClient(server.Url, pool, await user.NewKeyAsync("worker", "a peon that may not add models", pool), server.Http);
         var refused = await Assert.ThrowsAsync<TaivernsException>(() => peonKey.AddLocalModelAsync("my-image-model", new Dictionary<string, FileInfo> { ["vae"] = small }, ForTestPlugin(), cancellation: Cancellation));
         Assert.Equal(HttpStatusCode.Forbidden, refused.Status);
 

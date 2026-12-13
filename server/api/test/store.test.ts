@@ -4,7 +4,7 @@
 import type { ConnectStoreRequest, ErrorResponse, PoolStore, UploadResponse } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { FakeS3 } from "./fake-s3";
-import { addMember, adminKey, callJson, expectJson, newUser, sha256Of, useStoreFetch } from "./helpers";
+import { addMember, adminKey, callJson, expectJson, joinPool, newUser, sha256Of, useStoreFetch } from "./helpers";
 
 function connection(fake: FakeS3): ConnectStoreRequest {
     const { endpoint, bucket, accessKeyId, secretAccessKey, region } = fake.credentials;
@@ -59,6 +59,7 @@ describe("a pool's store", () => {
         const fellow = await newUser("a member");
         const stranger = await newUser("a stranger");
         await addMember(owner, owner.pool.id, fellow);
+        await joinPool(fellow, owner.pool.id, fellow.worker.id);
         const fake = new FakeS3();
         await useStoreFetch(owner.pool.id, fake.fetch);
         const store = `/pools/${owner.pool.id}/store`;

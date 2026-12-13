@@ -167,6 +167,7 @@ export function parseCreateKey(body: unknown): CreateKeyRequest {
     const fields = object(body, "the key");
     const key: CreateKeyRequest = { role: oneOf(fields.role, "role", ["client", "worker", "account"] as const satisfies readonly Role[]), name: string(fields.name, "name") };
     if (fields.pool !== undefined && fields.pool !== null) key.pool = string(fields.pool, "pool");
+    if (fields.pools !== undefined && fields.pools !== null) key.pools = [...new Set(array(fields.pools, "pools", (value, path) => string(value, path), 100))];
     return key;
 }
 

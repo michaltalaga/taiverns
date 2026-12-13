@@ -3,7 +3,7 @@
 
 import type { ErrorResponse, QueueView } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addMember, addModel, callJson, document, expectJson, machine, newUser, postJob, TestWorker } from "./helpers";
+import { addMember, addModel, callJson, document, expectJson, joinPool, machine, newUser, postJob, TestWorker } from "./helpers";
 
 const queue = (poolId: string, key: string) => expectJson<QueueView>(200, "GET", `/pools/${poolId}/queue`, key);
 
@@ -52,6 +52,9 @@ describe("the queue, for a pool's peons", () => {
         const stranger = await newUser("a stranger");
         await addMember(owner, owner.pool.id, fellow);
         await postJob(owner.pool.id, owner.client.secret, { kind: "test.echo" });
+        // A member's peon reads it once its key has joined the pool.
+        expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/queue`, fellow.worker.secret)).status).toBe(404);
+        await joinPool(fellow, owner.pool.id, fellow.worker.id);
 
         for (const key of [owner.worker.secret, owner.key.secret, fellow.worker.secret]) expect((await queue(owner.pool.id, key)).count).toBe(1);
         expect((await callJson<ErrorResponse>("GET", `/pools/${owner.pool.id}/queue`, owner.client.secret)).status).toBe(403);

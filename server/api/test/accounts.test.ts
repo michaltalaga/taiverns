@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { AccountRow } from "../src/directory-store";
 import { dropColumns } from "../src/sqlite";
 import { SqliteDirectoryStore } from "../src/sqlite-directory-store";
-import { addMember, adminKey, call, callJson, expectJson, newUser, postJob, TestWorker } from "./helpers";
+import { addMember, adminKey, call, callJson, expectJson, joinPool, newUser, postJob, TestWorker } from "./helpers";
 
 const sorted = (ids: string[]) => [...ids].sort();
 
@@ -64,6 +64,8 @@ describe("deleting users", () => {
         const fellow = await newUser("a fellow user");
         await addMember(owner, owner.pool.id, fellow);
         await addMember(fellow, fellow.pool.id, owner);
+        await joinPool(fellow, owner.pool.id, fellow.worker.id);
+        await joinPool(owner, fellow.pool.id, owner.worker.id);
         const fellowInOwners = await TestWorker.start(owner.pool.id, fellow.worker.secret);
         const ownerInFellows = await TestWorker.start(fellow.pool.id, owner.worker.secret);
         const fellowInOwn = await TestWorker.start(fellow.pool.id, fellow.worker.secret);

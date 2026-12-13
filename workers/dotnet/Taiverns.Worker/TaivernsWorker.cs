@@ -10,8 +10,11 @@ using Taiverns.Worker.Engines;
 
 namespace Taiverns.Worker;
 
-/// <summary>What a worker needs to run: where the server is, its worker key, the pools it serves, and where it keeps files.</summary>
-public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string> Pools, DirectoryInfo Cache)
+/// <summary>
+/// What a worker needs to run: where the server is, its worker key, and where it keeps files. It serves the pools its key
+/// has joined, which it learns from the server (CONTEXT.md, decision 60).
+/// </summary>
+public sealed record WorkerOptions(Uri Server, string Key, DirectoryInfo Cache)
 {
     /// <summary>How much disk the model files may take unless told: 100 GB.</summary>
     public const long DefaultCacheBudgetBytes = 100L * 1024 * 1024 * 1024;
@@ -27,6 +30,15 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 
     /// <summary>How long to wait before connecting again after a connection fails or drops.</summary>
     public TimeSpan ReconnectDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How often the worker asks the server which pools its key has joined, in case it missed word of a change.</summary>
+    public TimeSpan PoolsCheckInterval { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How often it asks while it serves no pool: no connection brings it word then.</summary>
+    public TimeSpan IdlePoolsCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long it waits before asking again once a connection was closed or refused, so that a server that is down isn't asked over and over.</summary>
+    public TimeSpan PoolsRecheckDelay { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>How often the worker's status goes to its <see cref="IStatusSink"/>, when it has one.</summary>
     public TimeSpan StatusInterval { get; init; } = TimeSpan.FromMilliseconds(500);
@@ -53,7 +65,9 @@ public sealed record WorkerOptions(Uri Server, string Key, IReadOnlyList<string>
 
 /// <summary>
 /// A worker (a peon): it keeps a WebSocket open to each pool it serves, takes one job at a time across all of them, runs it
-/// through the plugin for its kind, and reports the outcome over HTTP until it is accepted (DESIGN.md, "The peon").
+/// through the plugin for its kind, and reports the outcome over HTTP until it is accepted (DESIGN.md, "The peon"). The pools
+/// are those its key has joined: it reads them from the server when it starts, hears over its connections when they change,
+/// and connects to those it joins and leaves the others without starting again (CONTEXT.md, decision 60).
 /// Stopping it (cancelling <see cref="RunAsync"/>) is like pulling the plug: its connections drop, its job is not
 /// reported, and the job's lease brings it back for another worker; <see cref="RunAsync"/> returns once the job has
 /// stopped, as on a cancel, so that nothing the worker started is still at work, in its cache folder or in a plugin, when
@@ -76,7 +90,24 @@ public sealed class TaivernsWorker
     private readonly Action<string> log;
     private readonly IStatusSink? status;
     private readonly IReadOnlyList<EngineLoad> engines;
-    private readonly List<PoolConnection> connections;
+    private readonly Lock pooling = new();
+    /// <summary>The connection to each pool served, and what stops it, under <see cref="pooling"/>.</summary>
+    private readonly Dictionary<string, Serving> serving = [];
+    /// <summary>The connections, in the order of the pools: replaced whole under <see cref="pooling"/>, read without it.</summary>
+    private IReadOnlyList<PoolConnection> connections = [];
+    /// <summary>Why the pools served aren't known, or there are none: the key refused, or the server not answering; null otherwise.</summary>
+    private string? poolsNote;
+    /// <summary>Word that the pools may have changed: a connection closed or refused.</summary>
+    private readonly Channel<bool> askPools = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+    private CancellationToken run;
+    /// <summary>Whether it has served the pools it learned once yet: before, its status says nothing of serving none.</summary>
+    private bool served;
+    /// <summary>Whether the server didn't answer the last question of which pools the worker serves: said once, until it answers.</summary>
+    private bool unanswered;
+    /// <summary>How many times word of the pools came over a connection: an answer to a question asked before the last word is older than it, and is dropped.</summary>
+    private int heard;
+    /// <summary>The loops of the connections closed while the worker runs, under <see cref="pooling"/>: waited for when it stops.</summary>
+    private readonly List<Task> closing = [];
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly ModelCache cache;
     private RunningJob? current;
@@ -90,7 +121,6 @@ public sealed class TaivernsWorker
     /// <param name="engines">The plugins' engines as loaded, or not, before the worker starts, for its status.</param>
     public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Action<string>? log = null, IStatusSink? status = null, IReadOnlyList<EngineLoad>? engines = null)
     {
-        if (options.Pools.Count == 0) throw new ArgumentException("A worker serves at least one pool.", nameof(options));
         this.options = options;
         this.probe = probe ?? new SystemMachineProbe();
         machine = this.probe.Describe();
@@ -99,7 +129,6 @@ public sealed class TaivernsWorker
         this.log = log ?? (_ => { });
         this.status = status;
         this.engines = engines ?? [];
-        connections = options.Pools.Distinct().Select(pool => new PoolConnection(this, new Api(options.Server, pool, options.Key, this.http))).ToList();
         cache = CacheIn(options.Cache, options.CacheBudgetBytes, options.ModelFolders, this.log);
     }
 
@@ -117,17 +146,19 @@ public sealed class TaivernsWorker
     public IReadOnlyList<IPlugin> Plugins => plugins;
 
     /// <summary>
-    /// Connects to every pool and takes jobs until <paramref name="stop"/>, which drops the job in hand and returns once it
-    /// has stopped, or until <paramref name="drain"/>, after which it takes no new job and returns once the job in hand is reported.
+    /// Connects to every pool its key has joined and takes jobs until <paramref name="stop"/>, which drops the job in hand and
+    /// returns once it has stopped, or until <paramref name="drain"/>, after which it takes no new job and returns once the job
+    /// in hand is reported.
     /// </summary>
     public async Task RunAsync(CancellationToken stop, CancellationToken drain = default)
     {
         using var running = CancellationTokenSource.CreateLinkedTokenSource(stop);
         ending = running;
+        run = running.Token;
         using var draining = drain.Register(() => _ = DrainAsync(running));
         try
         {
-            var tasks = connections.Select(connection => connection.RunAsync(running.Token)).ToList();
+            List<Task> tasks = [ServePoolsAsync(running.Token)];
             if (status is not null) tasks.Add(SendStatusAsync(status, running.Token));
             tasks.Add(WatchCacheAsync(running.Token));
             await Task.WhenAll(tasks);
@@ -164,6 +195,156 @@ public sealed class TaivernsWorker
         catch (OperationCanceledException) { }
     }
 
+    // ---------------------------------------------------------------------------------------------------------------------
+    // The pools it serves
+
+    /// <summary>
+    /// Serves the pools its key has joined, as the server says them: at the start, when a connection was closed or refused,
+    /// and every so often in case it missed word of a change, more often while it serves none. Word that comes over a
+    /// connection (`pools`) is served at once (<see cref="ServeAsync"/>). Returns once the run stops, with every connection closed.
+    /// </summary>
+    private async Task ServePoolsAsync(CancellationToken stop)
+    {
+        try
+        {
+            while (true)
+            {
+                var before = Volatile.Read(ref heard);
+                if (await AskPoolsAsync(stop) is { } pools && Volatile.Read(ref heard) == before) await ServeAsync(pools);
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                var asked = askPools.Reader.WaitToReadAsync(waiting.Token).AsTask();
+                var due = Task.Delay(connections.Count == 0 ? options.IdlePoolsCheckInterval : options.PoolsCheckInterval, waiting.Token);
+                var woken = await Task.WhenAny(asked, due);
+                await waiting.CancelAsync();
+                stop.ThrowIfCancellationRequested();
+                if (woken != asked) continue;
+                askPools.Reader.TryRead(out _);
+                await Task.Delay(options.PoolsRecheckDelay, stop);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            Serving[] all;
+            Task[] closed;
+            lock (pooling)
+            {
+                all = serving.Values.ToArray();
+                serving.Clear();
+                connections = [];
+                closed = closing.ToArray();
+            }
+            foreach (var each in all) each.Stop.Cancel();
+            await Task.WhenAll(all.Select(each => each.Loop).Concat(closed));
+            foreach (var each in all) each.Stop.Dispose();
+        }
+    }
+
+    /// <summary>Word of the pools over a connection, newer than any answer to a question asked before it.</summary>
+    private Task HeardPoolsAsync(IReadOnlyList<string> pools)
+    {
+        Interlocked.Increment(ref heard);
+        return ServeAsync(pools);
+    }
+
+    /// <summary>The pools the server says the key serves; none for a key it refuses; null when it didn't answer, and the pools served stay as they are.</summary>
+    private async Task<IReadOnlyList<string>?> AskPoolsAsync(CancellationToken stop)
+    {
+        try
+        {
+            var pools = await ServedPools.ReadAsync(options.Server, options.Key, http, stop);
+            poolsNote = null;
+            unanswered = false;
+            return pools;
+        }
+        catch (Exception refused) when (ServedPools.IsRefusal(refused))
+        {
+            if (poolsNote != ServedPools.Refused) log(ServedPools.Refused);
+            poolsNote = ServedPools.Refused;
+            unanswered = false;
+            return [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaivernsException or TaskCanceledException && !stop.IsCancellationRequested)
+        {
+            if (!unanswered) log($"The server didn't say which tAIverns this peon serves: {error.Message}");
+            unanswered = true;
+            if (connections.Count == 0) poolsNote = $"The server didn't say which tAIverns this peon serves yet: {error.Message}";
+            return null;
+        }
+    }
+
+    /// <summary>A connection was closed or refused: the pools may have changed, so the server is asked again, soon.</summary>
+    private void AskPoolsAgain() => askPools.Writer.TryWrite(true);
+
+    /// <summary>
+    /// Serves exactly these pools: connects to those it doesn't, and closes its connections to the others. A job of a pool
+    /// it leaves stops, unless its end is being reported: the server gave it back when the key left the pool.
+    /// </summary>
+    private async Task ServeAsync(IReadOnlyList<string> pools)
+    {
+        var wanted = pools.Distinct().ToList();
+        List<Serving> left = [];
+        List<string> joined = [];
+        bool first;
+        lock (pooling)
+        {
+            if (run.IsCancellationRequested) return;
+            foreach (var (pool, each) in serving.Where(pair => !wanted.Contains(pair.Key)).ToList())
+            {
+                serving.Remove(pool);
+                left.Add(each);
+            }
+            foreach (var pool in wanted.Where(pool => !serving.ContainsKey(pool)))
+            {
+                var connection = new PoolConnection(this, new Api(options.Server, pool, options.Key, http));
+                var stop = CancellationTokenSource.CreateLinkedTokenSource(run);
+                serving[pool] = new Serving(connection, stop, Task.Run(() => connection.RunAsync(stop.Token), CancellationToken.None));
+                joined.Add(pool);
+            }
+            connections = wanted.Select(pool => serving[pool].Connection).ToList();
+            if (wanted.Count > 0) poolsNote = null;
+            first = !served;
+            served = true;
+        }
+        foreach (var pool in joined) log($"{pool}: serving it.");
+        if (wanted.Count == 0 && (first || left.Count > 0) && poolsNote is null) log(ServedPools.None);
+        foreach (var each in left)
+        {
+            log($"{each.Connection.Api.Pool}: no longer served: this peon's key left it.");
+            await StopJobOfAsync(each.Connection);
+            // Its loop isn't waited for here: this may run on that very loop, which ends once it returns. The worker waits
+            // for it when it stops.
+            await each.Stop.CancelAsync();
+            var closed = each.Loop.ContinueWith(_ => each.Stop.Dispose(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            lock (pooling)
+            {
+                closing.RemoveAll(task => task.IsCompleted);
+                closing.Add(closed);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stops the job in hand if it is of the connection's pool, which the worker no longer serves, unless its end is being
+    /// reported. A job runs on the worker's own token, not its connection's, so that closing the connection doesn't cut its report.
+    /// </summary>
+    private async Task StopJobOfAsync(PoolConnection connection)
+    {
+        try { await gate.WaitAsync(run); }
+        catch (OperationCanceledException) { return; }
+        try
+        {
+            if (current is not { } running || running.Connection != connection || running.Reporting) return;
+            log($"{connection.Api.Pool}: job {running.Offer.Id} stopped: left.");
+            running.StopReason = "left";
+            running.Cancellation.Cancel();
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>A pool's connection, what stops it, and its loop.</summary>
+    private sealed record Serving(PoolConnection Connection, CancellationTokenSource Stop, Task Loop);
+
     /// <summary>Tells the pools of the cache's files again whenever they change by other ways than the worker's own jobs.</summary>
     private async Task WatchCacheAsync(CancellationToken stop)
     {
@@ -179,7 +360,7 @@ public sealed class TaivernsWorker
     }
 
     /// <summary>What the worker is doing now: its connections, its job and how far it is, the model it holds, and its machine's free memory.</summary>
-    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines);
+    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines, connections.Count == 0 ? poolsNote ?? (served ? ServedPools.None : null) : null);
 
     private async Task SendStatusAsync(IStatusSink sink, CancellationToken stop)
     {
@@ -226,12 +407,14 @@ public sealed class TaivernsWorker
                 await connection.SendAsync(new DeclineMessage(offer.Id, offer.Attempt), stop);
                 return;
             }
-            current = new RunningJob(connection, offer, CancellationTokenSource.CreateLinkedTokenSource(stop));
+            // The job runs on the worker's token, not the connection's: a pool the worker leaves closes its connection, and
+            // a job whose end is being reported then is left to finish its report (StopJobOfAsync).
+            current = new RunningJob(connection, offer, CancellationTokenSource.CreateLinkedTokenSource(run));
             log($"{connection.Api.Pool}: took job {offer.Id} ({offer.Kind}), attempt {offer.Attempt}.");
             foreach (var other in connections.Where(other => other != connection)) await other.SendAsync(new BusyMessage(), stop);
             await SendHeartbeatUnderGateAsync(connection, stop);
             var running = current;
-            runningJob = Task.Run(() => RunJobAsync(running, stop), CancellationToken.None);
+            runningJob = Task.Run(() => RunJobAsync(running, run), CancellationToken.None);
         }
         finally { gate.Release(); }
     }
@@ -690,10 +873,15 @@ public sealed class TaivernsWorker
                                 case ClientAwayMessage away:
                                     worker.Heard(this, away.JobId, away.Attempt, away);
                                     break;
+                                case PoolsMessage pools:
+                                    await worker.HeardPoolsAsync(pools.Pools);
+                                    break;
                             }
                         }
                         worker.log($"{Api.Pool}: the connection closed: {opened.CloseStatusDescription}");
                         Status = new PoolStatus(Api.Pool, ConnectionState.Disconnected, DateTimeOffset.UtcNow, Error: opened.CloseStatusDescription);
+                        // Closed by the server, as when the key left the pool or was revoked: which pools it serves may have changed.
+                        if (!stop.IsCancellationRequested) worker.AskPoolsAgain();
                     }
                     finally
                     {
@@ -708,6 +896,8 @@ public sealed class TaivernsWorker
                 {
                     worker.log($"{Api.Pool}: the connection failed: {error.Message}");
                     Status = new PoolStatus(Api.Pool, ConnectionState.Disconnected, DateTimeOffset.UtcNow, Error: error.Message);
+                    // Refused, as for a pool the key no longer serves, or the server is down: asking says which.
+                    worker.AskPoolsAgain();
                 }
                 try { await Task.Delay(worker.options.ReconnectDelay, stop); }
                 catch (OperationCanceledException) { return; }

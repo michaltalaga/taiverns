@@ -514,7 +514,7 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         var read = await Assert.ThrowsAsync<TaivernsException>(() => reaching.GetAsync(job.Id, Cancellation));
         var downloaded = await Assert.ThrowsAsync<TaivernsException>(() => reaching.DownloadAsync(sha256, new FileInfo(Path.GetTempFileName()), Cancellation));
         var fromOwnPool = await Assert.ThrowsAsync<TaivernsException>(() => strangersClient.DownloadAsync(sha256, new FileInfo(Path.GetTempFileName()), Cancellation));
-        var strangersWorkerKey = await stranger.NewKeyAsync("worker", "a reaching peon");
+        var strangersWorkerKey = await stranger.NewKeyAsync("worker", "a reaching peon", strangersPool);
         var connecting = await Assert.ThrowsAsync<WebSocketException>(() => ConnectAsync(pool, strangersWorkerKey));
 
         Assert.Equal(HttpStatusCode.NotFound, read.Status);

@@ -1,8 +1,8 @@
 // The command, taiverns:
 //   taiverns worker join https://…/#/join/<code> [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
-//   taiverns worker [--server https://…] [--key … --pool … [--pool …]] [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
+//   taiverns worker [--server https://…] [--key …] [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
 //     the engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
-//   taiverns worker plugins [--server … --key … --pool …]
+//   taiverns worker plugins [--server … --key …]
 //   taiverns worker plugin on <name> [--yes] [--engine-build <build>] [--engine <folder>]
 //   taiverns worker plugin off <name>
 //   taiverns worker models [--pool <pool>] [--server … --key …] [--cache <folder>] [--models <folder> …]
@@ -13,8 +13,8 @@
 //   taiverns mcp [--port <port>] [--folder <loot folder>] [--url <connection string> | --server … --key … --pool …]
 // The worker runs with a worker key, which reaches its machine in one of three ways (CONTEXT.md, decision 38): a join link,
 // which taiverns worker join trades once for a key of its own; pairing, which taiverns worker --server with no key asks
-// for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key, the
-// server and the pools in worker.json in the peon's home (taiverns in the user's local application data, or the folder
+// for, showing a code that a signed-in user approves; or --key, for Docker and scripts. The first two keep the key and the
+// server in worker.json in the peon's home (taiverns in the user's local application data, or the folder
 // TAIVERNS_HOME names), and from then on taiverns worker alone starts the peon. Models are added with the tAIvern's owner's
 // account key or one of the owner's quest giver keys: a peon's key adds none, since a peon only reports what it has and runs
 // what it is given. The key may come from TAIVERNS_KEY instead, which keeps it out of the list of processes; a Hugging Face
@@ -65,7 +65,7 @@ var usage = $"""
     Usage:
       taiverns worker join <join link> [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
       taiverns worker [--server <url>] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
-      taiverns worker --server <url> --key <worker key> --pool <pool> [--pool <pool> …] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
+      taiverns worker --server <url> --key <worker key> [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
         engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
       taiverns worker plugins
       taiverns worker plugin on <name> [--yes] [--engine-build <build>] [--engine <folder>]
@@ -77,8 +77,11 @@ var usage = $"""
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> [--folder <folder>] --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
       taiverns mcp [--port <port>] [--folder <loot folder>] [--url <connection string> | --server <url> --key <quest giver key> --pool <pool>]
     taiverns worker join trades a tAIvern's join link for a worker key of this machine's own. taiverns worker --server <url>,
-    with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key, the server and
-    the pools are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
+    with no key, pairs this machine instead: a signed-in user approves the code it shows. Either way the key and the server
+    are kept in {SavedWorker.DefaultFile.FullName}, and from then on taiverns worker alone starts the peon.
+    A peon serves the tAIverns its key has joined, which it learns from the server: add it to another, or remove it, on
+    that tAIvern's Peons tab, and it starts or stops taking its quests with no new command. --pool picks one of them for
+    taiverns worker models and model fetch; taiverns worker takes it and ignores it.
     The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN. {WorkerHome.Variable} names another folder
     to keep the peon's key, plugins, cache and engines in, for a second peon on the machine.
     The plugins turned on are kept in {PluginChoices.DefaultFile.FullName}. The first start asks which to
@@ -214,7 +217,9 @@ async Task<int> WorkerAsync(string? joinLink)
     StopOnCtrlC(stop);
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
 
-    // The peon's server, key and pools. The watched peon never joins or pairs: its watchdog did, and saved what it got.
+    // The peon's server and key. The watched peon never joins or pairs: its watchdog did, and saved what it got. It serves the
+    // pools its key has joined, which it learns from the server: worker.json's pools are for older copies of the worker, and
+    // --pool, which once chose them, is taken and ignored, so that older commands still start (CONTEXT.md, decision 60).
     var savedFile = SavedWorker.DefaultFile;
     SavedWorker identity;
     if (joinLink is not null)
@@ -229,17 +234,13 @@ async Task<int> WorkerAsync(string? joinLink)
         var saved = SavedWorker.Load(savedFile);
         var at = server ?? saved?.Server;
         if (at is null) return Fail("Give the peon a join link, or a --server to pair with.");
-        var pools = All("--pool");
-        if (key is not null)
-        {
-            if (pools.Count == 0) return Fail("A peon started with a key needs the pools it serves: --pool.");
-            identity = new SavedWorker(at, key, pools);
-        }
-        else if (saved is not null && SavedWorker.SameServer(saved.Server, at)) identity = pools.Count == 0 ? saved : saved with { Pools = pools };
+        if (key is not null) identity = new SavedWorker(at, key, []);
+        else if (saved is not null && SavedWorker.SameServer(saved.Server, at)) identity = saved;
         else if (watched) return Fail($"The watched peon found no key for {at} in {savedFile.FullName}.");
         else if (await EnrolAsync(http => Enrolment.PairAsync(http, at, Environment.MachineName, pairing => ShowPairing(at, pairing), Enrolment.PairingPollInterval, stop.Token)) is not { } paired) return 1;
-        else identity = pools.Count == 0 ? paired : paired with { Pools = pools };
+        else identity = paired;
     }
+    if (All("--pool").Count > 0 && !watched) Console.WriteLine("--pool is ignored: a peon serves the tAIverns its key has joined, which are changed on the dashboard, on each tAIvern's Peons tab.");
 
     static Task ShowPairing(Uri server, NewPairing pairing)
     {
@@ -277,7 +278,7 @@ async Task<int> WorkerAsync(string? joinLink)
         }
     }
 
-    var workerOptions = new WorkerOptions(identity.Server, identity.Key, identity.Pools, cache.Folder)
+    var workerOptions = new WorkerOptions(identity.Server, identity.Key, cache.Folder)
     {
         UrlAuthorization = urlAuthorization,
         ModelFolders = modelFolders,
@@ -309,7 +310,7 @@ async Task<int> WorkerAsync(string? joinLink)
     // What the person reads first: whom the peon serves, and the GPUs found.
     void Introduce(Machine machine)
     {
-        Log($"A peon of {identity.Server}, serving {string.Join(", ", identity.Pools)}.");
+        Log($"A peon of {identity.Server}, serving the tAIverns its key has joined.");
         Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM{(gpu.Cuda is { } cuda ? $", a driver for CUDA {cuda}" : "")}{(gpu.Capability is { } capability ? $", compute capability {capability}" : "")}.")));
     }
     // The page's setup view and its changes, in the process that serves the page.
@@ -813,25 +814,26 @@ async Task<bool> YesAsync(string question, CancellationToken cancellation)
     One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(WorkerHome.Folder.FullName, "worker")),
     One("--cache-gb") is { } gb ? (long)(double.Parse(gb, System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024 * 1024) : null);
 
-// The setup as the commands see it, with the peon's server, key and pools as given or kept; without them, the plugins alone.
+// The setup as the commands see it, with the peon's server and key as given or kept, and the tAIverns --pool picks among
+// those its key has joined; without a key, the plugins alone.
 PeonSetup CommandSetup(HttpClient http, SavedWorker? identity)
 {
     Machine machine;
     using (var probe = new SystemMachineProbe(Console.Error.WriteLine)) machine = probe.Describe();
     var (folder, budget) = CacheFolder();
     var cache = TaivernsWorker.CacheIn(folder, budget ?? WorkerOptions.DefaultCacheBudgetBytes, All("--models").Select(path => new DirectoryInfo(path)).ToList(), Console.Error.WriteLine);
-    return new PeonSetup(builtIn, machine, EngineStore.Default, choicesFile, identity, cache, http, urlAuthorization);
+    return new PeonSetup(builtIn, machine, EngineStore.Default, choicesFile, identity, cache, http, urlAuthorization) { Only = All("--pool") is { Count: > 0 } picked ? picked : null };
 }
 
-// The peon's server, key and pools for the commands that read its tAIverns: as given (--server, --key, --pool), or as kept.
+// The peon's server and key for the commands that read its tAIverns: as given (--server, --key), or as kept.
 SavedWorker? CommandIdentity()
 {
     var saved = SavedWorker.Load(SavedWorker.DefaultFile);
     var at = server ?? saved?.Server;
     if (at is null) return null;
-    if (key is not null) return All("--pool").Count > 0 ? new SavedWorker(at, key, All("--pool")) : null;
+    if (key is not null) return new SavedWorker(at, key, []);
     if (saved is null || !SavedWorker.SameServer(saved.Server, at)) return null;
-    return All("--pool").Count > 0 ? saved with { Pools = saved.Pools.Where(All("--pool").Contains).ToList() } : saved;
+    return saved;
 }
 
 // taiverns worker plugins: the plugins built in, on or off, their engines, and the quests a plugin turned on would take.
@@ -852,7 +854,7 @@ async Task<int> ShowPluginsAsync()
 async Task<int> ShowModelsAsync()
 {
     if (options.Keys.Except(["--server", "--key", "--pool", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
-    if (CommandIdentity() is not { } identity) return Refuse($"This machine isn't a peon of a tAIvern{(server is null ? "" : $" of {server}")} yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
+    if (CommandIdentity() is not { } identity) return Refuse($"This machine isn't a peon of a tAIvern{(server is null ? "" : $" of {server}")} yet: join one with taiverns worker join <link>, or give --server and --key.");
     using var http = new HttpClient();
     var setup = CommandSetup(http, identity);
     try
@@ -937,14 +939,16 @@ async Task<int> FetchModelAsync(string named)
         version = number;
         named = named[..at];
     }
-    if (CommandIdentity() is not { } identity) return Refuse("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server, --key and --pool.");
-    if (identity.Pools is not [var pool]) return Refuse(identity.Pools.Count == 0 ? $"This peon doesn't serve {One("--pool")}." : $"Say which tAIvern's model it is: --pool {string.Join(" or --pool ", identity.Pools)}.");
+    if (CommandIdentity() is not { } identity) return Refuse("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server and --key.");
     using var stop = new CancellationTokenSource();
     StopOnCtrlC(stop);
     using var http = new HttpClient();
     var setup = CommandSetup(http, identity);
     try
     {
+        // One of the tAIverns its key has joined: the only one, or the one --pool picks.
+        var served = await setup.ServedPoolsAsync(stop.Token);
+        if (served is not [var pool]) return Refuse($"Say which tAIvern's model it is: --pool {string.Join(" or --pool ", served)}.");
         var found = await setup.FindVersionAsync(pool, named, version, stop.Token);
         var size = SetupPlanner.SizeOf(found);
         var files = setup.Cache.Files().ToHashSet();

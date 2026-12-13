@@ -50,7 +50,7 @@ describe("matching, through the server", () => {
     it("sends a new job to the free worker that has its model loaded", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const second = await newKey(user.account.id, "worker", "a second peon");
+        const second = await newKey(user.account.id, "worker", "a second peon", user.pool.id);
         const withoutModel = await TestWorker.start(user.pool.id, user.worker.secret);
         expect(await withoutModel.ready()).toBeNull();
         const model = await addModel(user.pool.id, user.client.secret, "my-image-model");
@@ -68,7 +68,7 @@ describe("matching, through the server", () => {
     it("offers a job only to a worker with the plugin its model version names, at that version or newer", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const [older, newer] = await Promise.all([newKey(user.account.id, "worker", "a peon with an older plugin"), newKey(user.account.id, "worker", "a peon with a newer plugin")]);
+        const [older, newer] = await Promise.all([newKey(user.account.id, "worker", "a peon with an older plugin", user.pool.id), newKey(user.account.id, "worker", "a peon with a newer plugin", user.pool.id)]);
         const model = await addModel(user.pool.id, user.client.secret, "my-image-model", { pluginVersion: "1.10" });
         const withOther = await TestWorker.start(user.pool.id, user.worker.secret, { plugins: [{ ...testPlugin, name: "another-plugin" }] });
         const withOlder = await TestWorker.start(user.pool.id, older.secret, { plugins: [{ ...testPlugin, version: "1.9.5" }] });

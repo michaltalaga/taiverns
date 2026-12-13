@@ -116,10 +116,14 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         await this.board.finishUpload(token);
     }
 
-    // The directory calls this when keys are revoked or their account leaves the pool.
+    // The directory calls these when keys are revoked or their account leaves the pool, and when a worker key's pools change.
 
     async closeConnections(keyIds: string[], reason: string): Promise<void> {
         await this.board.closeConnections(keyIds, reason);
+    }
+
+    async workerPools(workerId: string, pools: string[], serves: boolean): Promise<void> {
+        await this.board.workerPools(workerId, pools, serves);
     }
 
     private async clientMessage(principal: Principal, connectionId: string, text: string): Promise<void> {

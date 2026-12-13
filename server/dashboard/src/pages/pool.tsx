@@ -1,7 +1,7 @@
 // A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
 // owner, where its files are stored, a key for each new quest giver, and invitations for peons.
 
-import { type BoardView, type CreatedKey, type JobPage, type JobState, maxTagLength, type Pool } from "@taiverns/shared";
+import { type BoardView, type CreatedKey, type JobPage, type JobState, type Key, maxTagLength, type Pool } from "@taiverns/shared";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
@@ -195,11 +195,12 @@ function oldest(view: BoardView): string {
 function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolean; view: BoardView; names: PoolNames; now: number }) {
     const poolId = pool.id;
     const seen = new Set(view.workers.map((worker) => worker.id));
-    const neverConnected = names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && !seen.has(key.id));
+    // The peons whose keys have joined the tAIvern, connected or not: those it hands quests to (CONTEXT.md, decision 60).
+    const joined = names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && (key.pools ?? []).includes(poolId));
     return (
         <>
             <p class="lead small">Peons are the programs that run quests, on machines with a GPU. Each runs one quest at a time, and takes the quest whose model it already has, when it can.</p>
-            {view.workers.length === 0 && (
+            {view.workers.length === 0 && joined.length === 0 && (
                 <Empty title="No peon has joined this tAIvern yet.">
                     {owns ? (
                         <p>
@@ -218,24 +219,80 @@ function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolea
                     <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />
                 ))}
             </div>
-            {neverConnected.length > 0 && (
-                <Section title="Peon keys that never connected here" count={neverConnected.length}>
-                    <div class="list">
-                        {neverConnected.map((key) => (
-                            <div key={key.id} class="row">
-                                <div class="row-main">
-                                    <div class="row-title">{key.name}</div>
-                                    <div class="row-meta">
-                                        {names.account(key.accountId)}'s · made {ago(key.createdAt, now)}
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </Section>
-            )}
+            <PoolPeons pool={pool} owns={owns} joined={joined} seen={seen} names={names} now={now} />
             {owns && <InvitePeon pool={pool} names={names} now={now} />}
         </>
+    );
+}
+
+/**
+ * The peons that serve the tAIvern, whose keys have joined it, each removed by its own user or the tAIvern's owner; and
+ * the user's own peons that don't serve it yet, to add. A peon follows at once, with no new command (CONTEXT.md, decision 60).
+ */
+function PoolPeons({ pool, owns, joined, seen, names, now }: { pool: Pool; owns: boolean; joined: Key[]; seen: Set<string>; names: PoolNames; now: number }) {
+    const me = useMe();
+    const yours = me.role === "account" ? names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && key.accountId === me.account.id && !(key.pools ?? []).includes(pool.id)) : [];
+    const [adding, setAdding] = useState("");
+    const add = useAction(async (keyId: string) => {
+        await api.addPeon(pool.id, keyId);
+        setAdding("");
+        await names.refresh();
+    });
+    const remove = useAction(async (key: Key) => {
+        await api.removePeon(pool.id, key.id);
+        await names.refresh();
+    });
+    if (joined.length === 0 && yours.length === 0) return null;
+    return (
+        <Section title="Peons of this tAIvern" count={joined.length}>
+            <p class="muted small section-note">A peon serves each tAIvern it is added to, and starts or stops taking a tAIvern's quests within seconds of being added or removed, with no new command.</p>
+            {joined.length > 0 && (
+                <div class="list">
+                    {joined.map((key) => (
+                        <div key={key.id} class="row">
+                            <div class="row-main">
+                                <div class="row-title">
+                                    {key.name}
+                                    {seen.has(key.id) ? <Chip tone="good">Connected</Chip> : <Chip tone="quiet">Not connected</Chip>}
+                                </div>
+                                <div class="row-meta">
+                                    {names.account(key.accountId)}'s · made {ago(key.createdAt, now)}
+                                </div>
+                            </div>
+                            {(owns || key.accountId === me.account.id) && (
+                                <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(`Remove ${key.name} from ${pool.name}? It stops taking its quests at once, and a quest it is on goes back to the board.`) && remove.run(key)}>
+                                    Remove
+                                </button>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
+            <ErrorNote error={remove.error} />
+            {yours.length > 0 && (
+                <form
+                    class="toolbar"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (adding !== "") void add.run(adding);
+                    }}
+                >
+                    <label for="add-peon">Add a peon of yours</label>
+                    <select id="add-peon" value={adding} onChange={(event) => setAdding((event.target as HTMLSelectElement).value)}>
+                        <option value="">Choose a peon</option>
+                        {yours.map((key) => (
+                            <option key={key.id} value={key.id}>
+                                {key.name}
+                            </option>
+                        ))}
+                    </select>
+                    <button type="submit" class="button button-small" disabled={add.busy || adding === ""}>
+                        Add
+                    </button>
+                </form>
+            )}
+            <ErrorNote error={add.error} />
+        </Section>
     );
 }
 

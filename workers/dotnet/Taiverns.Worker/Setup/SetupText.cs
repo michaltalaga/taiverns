@@ -30,7 +30,7 @@ public static class SetupText
     /// <summary>Each tAIvern: what its waiting quests need that this peon lacks, first; then its models, each with how much of it the cache holds.</summary>
     public static IEnumerable<string> Pools(SetupView view)
     {
-        if (view.Pools.Count == 0) yield return "This machine isn't a peon of any tAIvern yet: join one with taiverns worker join <link>.";
+        if (view.Pools.Count == 0) yield return view.PoolsNote ?? PeonSetup.NotAPeon;
         foreach (var pool in view.Pools)
         {
             if (pool.Error is { } error && pool.Models.Count == 0)

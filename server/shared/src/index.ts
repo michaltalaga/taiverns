@@ -121,6 +121,12 @@ export interface Key {
     name: string;
     /** The pool a client key posts to; null for other roles. */
     pool: string | null;
+    /**
+     * The open pools a worker key has joined, which its worker serves (CONTEXT.md, decision 60); null for other roles. In a
+     * pool's list of keys (`GET /pools/{pool}/keys`), that pool alone, or none: the list says nothing of other pools.
+     * `PUT /pools/{pool}/keys/{keyId}` joins one, by the key's own account key; `DELETE` leaves it, by that or the pool's owner.
+     */
+    pools: string[] | null;
     createdAt: Instant;
     revokedAt: Instant | null;
 }
@@ -131,6 +137,8 @@ export interface CreateKeyRequest {
     name: string;
     /** Required for a client key: a pool the account belongs to. */
     pool?: string;
+    /** For a worker key: the pools it joins, among those the account belongs to. None if not given: it is added to them later. */
+    pools?: string[];
 }
 
 /** The secret is shown once and stored only hashed: send it as `Authorization: Bearer <secret>`. */
@@ -177,7 +185,7 @@ export interface Me {
     account: Account;
     /** The key, without its secret. */
     key: Key;
-    /** The open pools the account belongs to, by id. */
+    /** The open pools the account belongs to, by id; for a worker key, those of them it has joined, which its worker serves. */
     pools: string[];
 }
 
@@ -890,8 +898,11 @@ export interface JobOffer {
     deadlineAt: Instant | null;
 }
 
-/** Why a worker must stop a job: the quest giver cancelled it, it timed out, or its lease is no longer the worker's. */
-export type CancelReason = "cancelled" | "timedOut" | "lost";
+/**
+ * Why a worker must stop a job: the quest giver cancelled it, it timed out, its lease is no longer the worker's, or the
+ * worker left the pool (its key was removed from it, or revoked), and the job went back on the board.
+ */
+export type CancelReason = "cancelled" | "timedOut" | "lost" | "left";
 
 export type ServerMessage =
     | { type: "registered"; workerId: string; leaseSeconds: number }
@@ -901,6 +912,8 @@ export type ServerMessage =
     | { type: "busyAck" }
     | { type: "declineAck" }
     | { type: "cancel"; jobId: string; attempt: number; reason: CancelReason }
+    /** The pools the worker's key has joined, which it serves, whenever they change: it connects to those it doesn't, and leaves the others. */
+    | { type: "pools"; pools: string[] }
     /** A signal from the job's client, for the attempt the worker holds. */
     | Signal
     /** No client serves the job: a signal the worker sent for it went nowhere. */
