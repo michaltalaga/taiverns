@@ -1,6 +1,6 @@
 // The theme's words, for what people see (DESIGN.md, "Words"): the API's plain values, as the dashboard says them.
 
-import type { AccountRole, AttemptOutcome, JobState, ModelRef, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
+import type { AccountRole, AttemptOutcome, JobState, KeptFor, ModelRef, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
 
 /** How each state looks: its label, and the tone that colours it. */
 export type Tone = "waiting" | "active" | "good" | "bad" | "quiet";
@@ -90,4 +90,21 @@ export function ordinal(position: number): string {
     const tens = position % 100;
     const suffix = tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][position % 10] ?? "th");
     return `${position}${suffix}`;
+}
+
+/** Why a file of the tAIvern's bucket goes, or went: what kept it last. */
+export const keptForWords: Record<KeptFor, string> = {
+    input: "a quest's input",
+    output: "a quest's loot",
+    model: "a removed model version's file",
+    unused: "nothing needed it",
+};
+
+/** When a file goes, a time after something: "30 days after it came", "an hour after the quest ends", or "as the quest ends". */
+export function keptAfter(seconds: number, event: string): string {
+    if (seconds === 0) return `as ${event}`;
+    const units: [number, string][] = [[24 * 60 * 60, "day"], [60 * 60, "hour"], [60, "minute"], [1, "second"]];
+    const [size, unit] = units.find(([size]) => seconds % size === 0)!;
+    const count = seconds / size;
+    return `${count === 1 ? (unit === "hour" ? "an" : "a") : count} ${unit}${count === 1 ? "" : "s"} after ${event}`;
 }

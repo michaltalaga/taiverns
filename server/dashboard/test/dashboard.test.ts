@@ -1,7 +1,7 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import { clientAwayMaxSeconds, clientAwayMinSeconds, type CreatedKey, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
@@ -9,9 +9,9 @@ import { type KeyForm, keyRequest, questGiverConnection } from "../src/key-form"
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
-import { settingsForm, settingsRequest } from "../src/settings-form";
+import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
-import { ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
+import { keptAfter, keptForWords, ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
 
 describe("addresses", () => {
     const routes: Route[] = [
@@ -146,8 +146,13 @@ describe("opening a tAIvern", () => {
 });
 
 describe("a tAIvern's settings", () => {
+    const keepNone = { keepInputsSeconds: null, keepOutputsSeconds: null, keepModelFilesSeconds: null };
+
     it("fills the form with the settings, and sends back what it shows unchanged", () => {
-        for (const settings of [{ clientAwaySeconds: null }, { clientAwaySeconds: 90 * 60 }, { clientAwaySeconds: 90 }] satisfies PoolSettings[]) expect([settings, settingsRequest(settingsForm(settings))]).toEqual([settings, settings]);
+        for (const away of [null, 90 * 60, 90]) {
+            const settings: PoolSettings = { clientAwaySeconds: away, ...keepNone };
+            expect([away, settingsRequest(settingsForm(settings))]).toEqual([away, { clientAwaySeconds: away }]);
+        }
     });
 
     it("sends minutes as seconds, and nothing typed as the server's default", () => {
@@ -158,6 +163,46 @@ describe("a tAIvern's settings", () => {
     it("waits for a number of minutes within the server's bounds", () => {
         for (const typed of ["an hour", "-5", String(clientAwayMinSeconds / 60 / 2), String(clientAwayMaxSeconds / 60 + 1)]) expect([typed, settingsRequest({ clientAwayMinutes: typed })]).toEqual([typed, null]);
         for (const seconds of [clientAwayMinSeconds, clientAwayMaxSeconds]) expect(settingsRequest({ clientAwayMinutes: String(seconds / 60) })).toEqual({ clientAwaySeconds: seconds });
+    });
+});
+
+describe("how long a tAIvern's bucket keeps files", () => {
+    const day = 24 * 60 * 60;
+    const defaults: KeepTimes = { inputsSeconds: keepInputsDefaultSeconds, outputsSeconds: keepOutputsDefaultSeconds, modelFilesSeconds: keepModelFilesDefaultSeconds, unusedSeconds: keepUnusedSeconds };
+
+    it("fills the form with the times, and sends back what it shows unchanged", () => {
+        for (const times of [
+            { keepInputsSeconds: null, keepOutputsSeconds: null, keepModelFilesSeconds: null },
+            { keepInputsSeconds: 0, keepOutputsSeconds: 90 * day, keepModelFilesSeconds: day / 2 },
+        ]) expect(keepRequest(keepForm({ clientAwaySeconds: 600, ...times }))).toEqual(times);
+    });
+
+    it("sends days as seconds, each on its own, and nothing typed as the server's default", () => {
+        expect(keepRequest({ inputsDays: " 2 ", outputsDays: "", modelFilesDays: "0.5" })).toEqual({ keepInputsSeconds: 2 * day, keepOutputsSeconds: null, keepModelFilesSeconds: day / 2 });
+    });
+
+    it("waits for days within the server's bounds: loot kept long enough to collect, nothing past ten years", () => {
+        const fine = { inputsDays: "", outputsDays: "", modelFilesDays: "" };
+        for (const change of [{ inputsDays: "a week" }, { inputsDays: "-1" }, { modelFilesDays: String(keepMaxSeconds / day + 1) }, { outputsDays: "0" }, { outputsDays: String(keepOutputsMinSeconds / day / 2) }]) expect([change, keepRequest({ ...fine, ...change })]).toEqual([change, null]);
+        expect(keepRequest({ inputsDays: "0", outputsDays: String(keepOutputsMinSeconds / day), modelFilesDays: String(keepMaxSeconds / day) })).toEqual({ keepInputsSeconds: 0, keepOutputsSeconds: keepOutputsMinSeconds, keepModelFilesSeconds: keepMaxSeconds });
+    });
+
+    it("tells which times a change shortens, the server's default counting as the time when none is set", () => {
+        const now: KeepTimes = { ...defaults, inputsSeconds: 2 * defaults.inputsSeconds };
+        expect(shortenedTimes(now, { keepInputsSeconds: null, keepOutputsSeconds: defaults.outputsSeconds, keepModelFilesSeconds: defaults.modelFilesSeconds + 1 }, defaults)).toEqual(["inputs"]);
+        expect(shortenedTimes(defaults, { keepInputsSeconds: defaults.inputsSeconds, keepOutputsSeconds: defaults.outputsSeconds - 1, keepModelFilesSeconds: 0 }, defaults)).toEqual(["loot", "model files"]);
+        expect(shortenedTimes(defaults, { keepInputsSeconds: null, keepOutputsSeconds: null, keepModelFilesSeconds: null }, defaults)).toEqual([]);
+    });
+
+    it("says each reason a file goes in its own words, and each time with what it counts from", () => {
+        const reasons: KeptFor[] = ["input", "output", "model", "unused"];
+        expect(new Set(reasons.map((reason) => keptForWords[reason])).size).toBe(reasons.length);
+        const event = "the quest ends";
+        const times = [0, 1, 60, 3600, 2 * 3600, day, 30 * day, 90 * 60];
+        const said = times.map((seconds) => keptAfter(seconds, event));
+        for (const words of said) expect(words).toContain(event);
+        expect(new Set(said).size).toBe(times.length);
+        for (const seconds of [2 * 3600, 30 * day]) expect(keptAfter(seconds, event)).toContain(String(seconds / (seconds % day === 0 ? day : 3600)));
     });
 });
 

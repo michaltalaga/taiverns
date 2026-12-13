@@ -141,8 +141,14 @@ public sealed record Job(
     /// <summary>Words to find it by, as posted (<see cref="JobOptions.Tags"/>).</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
 
+    /// <summary>Until when the pool's store keeps the ended job's input and output files, unless another job or a model version still names them; null while it is open. After that its files may be gone (<c>gone</c>), and the job, which keeps their hashes, can't be replayed from the store.</summary>
+    public FilesKeptUntil? KeptUntil { get; init; }
+
     [JsonIgnore] public bool Ended => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 }
+
+/// <summary>Until when the pool's store keeps an ended job's input files, and its output files, by the pool's times.</summary>
+public sealed record FilesKeptUntil(DateTimeOffset Inputs, DateTimeOffset Outputs);
 
 /// <summary>The states a job can be in while it is still open: those it ends from.</summary>
 public static class JobStates

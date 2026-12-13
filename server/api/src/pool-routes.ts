@@ -17,11 +17,14 @@
 //   GET  /pools/{pool}/models/{name}/versions/{n}            any key of the pool
 //   POST /pools/{pool}/models/{name}/versions                the owner's own account and client keys, admin: adds a version, and points the name at it
 //   PUT  /pools/{pool}/models/{name}/current                 the owner's own account and client keys, admin: points the name at another version
+//   DELETE /pools/{pool}/models/{name}/versions/{n}          the owner's account key, admin: removes a version, but for the one the name points at
+//   DELETE /pools/{pool}/models/{name}                       the owner's account key, admin: removes the model with all its versions
 //   GET    /pools/{pool}/store                               the owner's account key, admin: the bucket connected as the pool's store, without its secret
 //   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
 //   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
 //   GET    /pools/{pool}/settings                            account (of a member), admin: the pool's settings
 //   PATCH  /pools/{pool}/settings                            the owner's account key, admin: changes them
+//   GET    /pools/{pool}/storage                             the owner's account key, admin: what the store holds, and what the pool deletes from it
 //
 // "admin" is an admin's own account key.
 
@@ -62,6 +65,10 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     if (number !== undefined) return notFound(request);
     if (collection === "store" && id === undefined) return store(request, board, principal, probe);
     if (collection === "settings" && id === undefined) return settings(request, board, principal);
+    if (collection === "storage" && id === undefined && method === "GET") {
+        ownerOnly(principal, "A pool's storage is seen by its owner's own account key, or an admin.");
+        return json(await board.storageView());
+    }
 
     if (collection === "board" && id === undefined && method === "GET") {
         allow(principal, "account");
@@ -112,6 +119,10 @@ async function models(request: Request, board: Board, principal: Principal, name
     const method = request.method;
     if (name === undefined) return method === "GET" ? json(await board.models.list()) : notFound(request);
     if (part === undefined && method === "GET") return json(await board.models.get(name));
+    if (part === undefined && method === "DELETE") {
+        ownerOnly(principal, "A pool's models are removed by its owner's own account key, or an admin.");
+        return json(await board.removeModel(name));
+    }
     if (part === "versions" && number === undefined) {
         if (method === "GET") return json(await board.models.versions(name));
         if (method === "POST") {
@@ -120,16 +131,23 @@ async function models(request: Request, board: Board, principal: Principal, name
             return json(added.version, added.created ? 201 : 200);
         }
     }
-    if (part === "versions" && number !== undefined && method === "GET") {
+    if (part === "versions" && number !== undefined && (method === "GET" || method === "DELETE")) {
         const version = Number(number);
         if (!Number.isInteger(version)) return notFound(request);
-        return json(await board.models.version(name, version));
+        if (method === "GET") return json(await board.models.version(name, version));
+        ownerOnly(principal, "A pool's model versions are removed by its owner's own account key, or an admin.");
+        return json(await board.removeModelVersion(name, version));
     }
     if (part === "current" && number === undefined && method === "PUT") {
         mayChangeModels(principal);
         return json(await board.models.setCurrent(name, parseSetCurrentVersion(await readJson(request))));
     }
     return notFound(request);
+}
+
+/** For the pool's owner's own account key and admins alone: not a client key, even the owner's, whose agents add models but don't take them away (CONTEXT.md, decision 61). */
+function ownerOnly(principal: Principal, message: string): void {
+    if (!principal.admin && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", message);
 }
 
 function mayChangeModels(principal: Principal): void {
@@ -179,7 +197,7 @@ async function settings(request: Request, board: Board, principal: Principal): P
 }
 
 function settingsView(settings: SettingsRow): PoolSettings {
-    return { clientAwaySeconds: settings.clientAwaySeconds };
+    return { clientAwaySeconds: settings.clientAwaySeconds, keepInputsSeconds: settings.keepInputsSeconds, keepOutputsSeconds: settings.keepOutputsSeconds, keepModelFilesSeconds: settings.keepModelFilesSeconds };
 }
 
 /** Field by field, so that the secret can't slip in. */

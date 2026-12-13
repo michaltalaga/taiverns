@@ -1,5 +1,5 @@
 // A bucket in memory that answers the S3 API's calls the way S3Store makes them: objects with their checksums, uploads
-// in parts, Range. It checks which access key signed a request, but not the signature itself, which presign.test.ts
+// in parts and their abort, Range, and a listing by prefix. It checks which access key signed a request, but not the signature itself, which presign.test.ts
 // checks against AWS's own example. Tests hand its fetch to S3Store, or to a pool's Durable Object in place of the network;
 // the contract tests reach it over HTTP (fake-s3-server.mjs), so it is TypeScript that Node runs as it is.
 
@@ -45,9 +45,18 @@ export class FakeS3 {
             this.uploads.set(id, { key, parts: new Map() });
             return xml(`<InitiateMultipartUploadResult><Bucket>${bucket}</Bucket><Key>${key}</Key><UploadId>${escape(id)}</UploadId></InitiateMultipartUploadResult>`);
         }
+        if (request.method === "GET" && key === "" && url.searchParams.get("list-type") === "2") {
+            const prefix = url.searchParams.get("prefix") ?? "";
+            const keys = [...this.objects.keys()].filter((name) => name.startsWith(prefix)).sort();
+            return xml(`<ListBucketResult><Name>${bucket}</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((name) => `<Contents><Key>${escape(name)}</Key><Size>${this.objects.get(name)!.bytes.length}</Size></Contents>`).join("")}</ListBucketResult>`);
+        }
         if (uploadId !== null) {
             const upload = this.uploads.get(uploadId);
             if (upload === undefined || upload.key !== key) return error(404, "NoSuchUpload", "The upload doesn't exist.");
+            if (request.method === "DELETE") {
+                this.uploads.delete(uploadId);
+                return new Response(null, { status: 204 });
+            }
             if (request.method === "PUT") {
                 const number = Number(url.searchParams.get("partNumber"));
                 const bytes = new Uint8Array(await request.arrayBuffer());
@@ -90,6 +99,11 @@ export class FakeS3 {
         }
         return error(405, "MethodNotAllowed", "The method isn't allowed.");
     };
+
+    /** The ids of the uploads in parts begun and neither completed nor aborted. */
+    uploadIds(): string[] {
+        return [...this.uploads.keys()];
+    }
 
     /** The requests that reached a key, as method and key. */
     calls(): [string, string][] {

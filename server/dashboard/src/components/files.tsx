@@ -23,6 +23,7 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
     const [loaded, setLoaded] = useState<Loaded | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [elsewhere, setElsewhere] = useState(false);
+    const [deleted, setDeleted] = useState(false);
 
     useEffect(() => {
         let url: string | null = null;
@@ -37,6 +38,7 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
             } catch (failure) {
                 if (gone) return;
                 if (failure instanceof ApiError && failure.status === 404) setElsewhere(true);
+                else if (failure instanceof ApiError && failure.code === "gone") setDeleted(true);
                 else setError(failure instanceof Error ? failure.message : String(failure));
             }
         })();
@@ -62,19 +64,24 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
                         Download
                     </a>
                 )}
-                {loaded === null && error === null && !elsewhere && <span class="muted">loading…</span>}
+                {loaded === null && error === null && !elsewhere && !deleted && <span class="muted">loading…</span>}
                 {elsewhere && <span class="muted">not in this tAIvern's store: it went directly between quest giver and peon</span>}
+                {deleted && <span class="muted">{deletedWords}</span>}
                 {error !== null && <span class="error-text">{error}</span>}
             </figcaption>
         </figure>
     );
 }
 
+/** What a file the tAIvern's bucket deleted, its time over, shows in its place. */
+const deletedWords = "deleted from this tAIvern's store, its time over: the quest keeps its hash, but can't be replayed from the store";
+
 /** A JSON document by hash: read from the tAIvern's store and shown, when the store holds it. */
 export function DocumentView({ poolId, document, label }: { poolId: string; document: JsonFile; label: string }) {
     const [value, setValue] = useState<{ json: unknown } | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [elsewhere, setElsewhere] = useState(false);
+    const [deleted, setDeleted] = useState(false);
 
     useEffect(() => {
         let gone = false;
@@ -85,6 +92,7 @@ export function DocumentView({ poolId, document, label }: { poolId: string; docu
             } catch (failure) {
                 if (gone) return;
                 if (failure instanceof ApiError && failure.status === 404) setElsewhere(true);
+                else if (failure instanceof ApiError && failure.code === "gone") setDeleted(true);
                 else setError(failure instanceof Error ? failure.message : String(failure));
             }
         })();
@@ -97,8 +105,9 @@ export function DocumentView({ poolId, document, label }: { poolId: string; docu
     return (
         <p class="small">
             <code title={document.sha256}>{shortId(document.sha256)}</code> <span class="muted">{bytes(document.size)} of JSON</span>{" "}
-            {value === null && error === null && !elsewhere && <span class="muted">loading…</span>}
+            {value === null && error === null && !elsewhere && !deleted && <span class="muted">loading…</span>}
             {elsewhere && <span class="muted">not in this tAIvern's store: it went directly between quest giver and peon</span>}
+            {deleted && <span class="muted">{deletedWords}</span>}
             {error !== null && <span class="error-text">{error}</span>}
         </p>
     );

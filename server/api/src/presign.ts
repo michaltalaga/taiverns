@@ -32,9 +32,10 @@ export interface PresignRequest {
     now: Date;
 }
 
-/** A link to an object of the bucket, signed for one request. */
+/** A link to an object of the bucket, signed for one request; to the bucket itself, as for a listing, when `key` is empty. */
 export function s3Presign(credentials: S3Credentials, method: PresignRequest["method"], key: string, options: { query?: Record<string, string>; headers?: Record<string, string>; expiresSeconds: number; now: Date }): Promise<string> {
-    const url = `${credentials.endpoint}/${encodePath(credentials.bucket)}/${encodePath(key)}`;
+    const bucket = `${credentials.endpoint}/${encodePath(credentials.bucket)}`;
+    const url = key === "" ? bucket : `${bucket}/${encodePath(key)}`;
     return presign({ method, url, region: credentials.region, service: "s3", accessKeyId: credentials.accessKeyId, secretAccessKey: credentials.secretAccessKey, ...options });
 }
 

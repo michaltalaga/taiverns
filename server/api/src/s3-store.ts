@@ -92,6 +92,19 @@ export class S3Store implements FileStore {
         return object.size;
     }
 
+    async abortUpload(key: string, uploadId: string): Promise<void> {
+        const response = await this.send("DELETE", key, { query: { uploadId } });
+        if (response.ok || response.status === 404) return drain(response);
+        throw this.refusal("abort an upload in parts", response, await s3Error(response));
+    }
+
+    async list(prefix: string): Promise<string[]> {
+        const response = await this.send("GET", "", { query: { "list-type": "2", prefix } });
+        const text = await response.text();
+        if (!response.ok) throw this.refusal(`list the objects under ${prefix}`, response, parseS3Error(text));
+        return [...text.matchAll(/<Contents>[\s\S]*?<\/Contents>/g)].map((contents) => xmlText("Key", contents[0])).filter((key) => key !== null);
+    }
+
     /** One request to the bucket, signed for a minute. Headers in `signed` are part of the signature; those in `unsigned` aren't. */
     private async send(method: PresignRequest["method"], key: string, options: { query?: Record<string, string>; signed?: Record<string, string>; unsigned?: Record<string, string>; body?: BodyInit }): Promise<Response> {
         const url = await s3Presign(this.credentials, method, key, { query: options.query, headers: options.signed, expiresSeconds: requestSeconds, now: this.now() });

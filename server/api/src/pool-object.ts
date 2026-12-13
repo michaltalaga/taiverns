@@ -7,11 +7,11 @@ import type { ClientEvent, JobEvent, ServerMessage, Sha256, Signal } from "@taiv
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
-import type { StoreConfigRow, UploadRow } from "./board-store";
+import type { DeletedFileRow, StoreConfigRow, UploadRow } from "./board-store";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { handlePoolRequest, type WebSocketAcceptor } from "./pool-routes";
-import { type FetchLike, probeStore } from "./s3-store";
+import { type FetchLike, probeStore, S3Store } from "./s3-store";
 import { SqliteBoardStore } from "./sqlite-board-store";
 import { SqliteFollows } from "./sqlite-follows";
 import { parseClientMessage, parseWorkerMessage } from "./validate";
@@ -37,7 +37,10 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
         const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000 };
-        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), { now: () => this.clock.now() }, new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql)), new StorageAlarm(ctx.storage), settings);
+        const clock = { now: () => this.clock.now() };
+        const openStore = (config: StoreConfigRow) => new S3Store(config, (request) => this.fetcher(request), () => new Date(this.clock.now()));
+        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), clock, new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql)), new StorageAlarm(ctx.storage), settings, openStore);
+        void ctx.blockConcurrencyWhile(() => this.board.storage.wakeIfUnmarked());
     }
 
     override async fetch(request: Request): Promise<Response> {
@@ -98,6 +101,11 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
 
     async holdsFile(sha256: Sha256): Promise<boolean> {
         return this.board.holdsFile(sha256);
+    }
+
+    /** The file, if the pool deleted it from its store in the last year: when, and why. */
+    async deletedFile(sha256: Sha256): Promise<DeletedFileRow | null> {
+        return this.board.storage.deleted(sha256);
     }
 
     async addFile(sha256: Sha256, size: number): Promise<void> {

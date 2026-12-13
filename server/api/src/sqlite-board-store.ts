@@ -1,8 +1,8 @@
 // A pool's board's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the BoardStore interface.
 
-import type { JobState, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, FileRow, JobQuery, JobRow, ModelRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { JobState, KeptFor, Sha256 } from "@taiverns/shared";
+import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, hasColumn, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -84,7 +84,10 @@ create table if not exists uploads (
 );
 create table if not exists settings (
     id integer primary key check (id = 1),
-    client_away_seconds integer
+    client_away_seconds integer,
+    keep_inputs_seconds integer,
+    keep_outputs_seconds integer,
+    keep_model_files_seconds integer
 );
 create table if not exists file_store (
     id integer primary key check (id = 1),
@@ -99,7 +102,8 @@ create table if not exists models (
     name text primary key,
     current integer not null,
     created_at integer not null,
-    updated_at integer not null
+    updated_at integer not null,
+    removed_at integer
 );
 create table if not exists model_versions (
     name text not null,
@@ -115,13 +119,40 @@ create table if not exists model_versions (
     account_id text,
     key_id text,
     created_at integer not null,
+    removed_at integer,
     primary key (name, version)
+);
+create table if not exists job_files (
+    job_id text not null,
+    sha256 text not null,
+    role text not null,
+    primary key (job_id, sha256, role)
+);
+create index if not exists job_files_by_file on job_files(sha256);
+create table if not exists deleted_files (
+    sha256 text primary key,
+    size integer not null,
+    deleted_at integer not null,
+    kept_for text not null
+);
+create index if not exists deleted_files_by_time on deleted_files(deleted_at);
+create table if not exists storage_state (
+    id integer primary key check (id = 1),
+    since integer not null,
+    claim_id text not null,
+    claimed_store text,
+    claimed_at integer,
+    deleted_files integer not null default 0,
+    deleted_bytes integer not null default 0,
+    problem text
 );
 `;
 
 export class SqliteBoardStore extends SqliteTable implements BoardStore {
-    constructor(sql: SqlStorage) {
+    /** `now`, when the board's storage is made or updated: the jobs of a board made before files were deleted count from then. */
+    constructor(sql: SqlStorage, now: number = Date.now()) {
         super(sql);
+        const namedFiles = sql.exec("select 1 from sqlite_master where type = 'table' and name = 'job_files'").toArray().length > 0;
         sql.exec(schema);
         // Tables made before models came (DESIGN.md, plan, step 2).
         addMissingColumns(sql, "jobs", { model_version: "text" });
@@ -137,6 +168,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
         // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 55).
         if (hasColumn(sql, "jobs", "input")) moveToTodos(sql, Date.now());
+        // Tables made before files were deleted (CONTEXT.md, decision 61): their jobs name the files they named, and count from now.
+        addMissingColumns(sql, "settings", { keep_inputs_seconds: "integer", keep_outputs_seconds: "integer", keep_model_files_seconds: "integer" });
+        addMissingColumns(sql, "models", { removed_at: "integer" });
+        addMissingColumns(sql, "model_versions", { removed_at: "integer" });
+        if (!namedFiles) nameJobFiles(sql);
+        sql.exec("insert into storage_state (id, since, claim_id) values (1, ?, ?) on conflict (id) do nothing", now, crypto.randomUUID());
     }
 
     async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
@@ -278,11 +315,102 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async putFile(file: FileRow): Promise<void> {
-        this.sql.exec("insert into files (sha256, size, added_at) values (?, ?, ?) on conflict (sha256) do nothing", file.sha256, file.size, file.addedAt);
+        // Uploaded again, as when its store lacked it, it came again: its own day starts again (listKeptFiles).
+        this.sql.exec("insert into files (sha256, size, added_at) values (?, ?, ?) on conflict (sha256) do update set size = excluded.size, added_at = excluded.added_at", file.sha256, file.size, file.addedAt);
     }
 
     async missingFiles(hashes: readonly Sha256[]): Promise<Sha256[]> {
         return hashes.filter((sha256) => this.sql.exec("select 1 from files where sha256 = ?", sha256).toArray().length === 0);
+    }
+
+    async fileTotals(): Promise<{ files: number; bytes: number }> {
+        return this.sql.exec<{ files: number; bytes: number }>("select count(*) as files, coalesce(sum(size), 0) as bytes from files").one();
+    }
+
+    async addJobFiles(jobId: string, hashes: readonly Sha256[], role: JobFileRole): Promise<void> {
+        for (const sha256 of hashes) this.sql.exec("insert or ignore into job_files (job_id, sha256, role) values (?, ?, ?)", jobId, sha256, role);
+    }
+
+    /**
+     * Each file's names (DESIGN.md, "Files", "Deleting files"), each with when it runs out, or none while it is open, and
+     * the file kept until the last runs out. A name: a job's, for its inputs or outputs, counted from its end, or from
+     * `since` if it ended before; a model version's, counted from its removal; and an upload link's, until it expires. Of
+     * several that run out last at once, any says why. A file that came while none of those was left, nothing having named
+     * it yet or all having run out, as one uploaded again to replay an old job, is kept for a while after it came instead.
+     */
+    async listKeptFiles(query: KeptFileQuery): Promise<KeptFileRow[]> {
+        const { times, since, sha256 } = query;
+        const one = (column: string) => (sha256 === null ? "" : `where ${column} = :sha256`);
+        const statement = `
+            with names (sha256, until, kept_for, open) as (
+                select job_files.sha256, max(jobs.ended_at, :since) + (case job_files.role when 'input' then :inputs else :outputs end), job_files.role, jobs.ended_at is null
+                from job_files join jobs on jobs.id = job_files.job_id ${one("job_files.sha256")}
+                union all
+                select json_extract(file.value, '$.sha256'), model_versions.removed_at + :models, 'model', model_versions.removed_at is null
+                from model_versions, json_each(model_versions.files) as file ${one("json_extract(file.value, '$.sha256')")}
+                union all
+                select sha256, expires_at, 'unused', 0 from uploads ${one("sha256")}
+            ),
+            others (sha256, until, kept_for, open) as (
+                select sha256, max(until), kept_for, sum(open) > 0 from names group by sha256
+            ),
+            kept (sha256, size, kept_until, kept_for, open) as (
+                select files.sha256, files.size,
+                    case when others.sha256 is null or (others.open = 0 and max(files.added_at, :since) > others.until) then max(files.added_at, :since) + :unused else others.until end,
+                    case when others.sha256 is null or (others.open = 0 and max(files.added_at, :since) > others.until) then 'unused' else others.kept_for end,
+                    coalesce(others.open, 0)
+                from files left join others on others.sha256 = files.sha256 ${one("files.sha256")}
+            )
+            select sha256, size, kept_until, kept_for, open from kept
+            ${query.dueBy === null ? "" : "where open = 0 and kept_until <= :due_by"}
+            order by open, kept_until, sha256
+            ${query.limit === null ? "" : "limit :limit"}`;
+        const named: Record<string, SqlStorageValue> = { since, inputs: times.inputsSeconds * 1000, outputs: times.outputsSeconds * 1000, models: times.modelFilesSeconds * 1000, unused: times.unusedSeconds * 1000 };
+        if (sha256 !== null) named.sha256 = sha256;
+        if (query.dueBy !== null) named.due_by = query.dueBy;
+        if (query.limit !== null) named.limit = query.limit;
+        const { text: positional, bindings } = positionally(statement, named);
+        return this.all(positional, bindings, (row) => ({ sha256: text(row.sha256), size: integer(row.size), keptUntil: integer(row.open) === 0 ? integer(row.kept_until) : null, keptFor: text(row.kept_for) as KeptFor }));
+    }
+
+    async forgetFile(sha256: Sha256, deletedAt: number, keptFor: KeptFor): Promise<FileRow | null> {
+        const file = this.first("select * from files where sha256 = ?", [sha256], toFile);
+        if (file === null) return null;
+        this.sql.exec("delete from files where sha256 = ?", sha256);
+        this.sql.exec("insert into deleted_files (sha256, size, deleted_at, kept_for) values (?, ?, ?, ?) on conflict (sha256) do update set size = excluded.size, deleted_at = excluded.deleted_at, kept_for = excluded.kept_for", sha256, file.size, deletedAt, keptFor);
+        this.sql.exec("update storage_state set deleted_files = deleted_files + 1, deleted_bytes = deleted_bytes + ?", file.size);
+        return file;
+    }
+
+    async restoreFile(file: FileRow, deletedAt: number): Promise<void> {
+        this.sql.exec("insert into files (sha256, size, added_at) values (?, ?, ?) on conflict (sha256) do nothing", file.sha256, file.size, file.addedAt);
+        this.sql.exec("delete from deleted_files where sha256 = ? and deleted_at = ?", file.sha256, deletedAt);
+        this.sql.exec("update storage_state set deleted_files = deleted_files - 1, deleted_bytes = deleted_bytes - ?", file.size);
+    }
+
+    async deletedFile(sha256: Sha256): Promise<DeletedFileRow | null> {
+        return this.first("select * from deleted_files where sha256 = ?", [sha256], toDeletedFile);
+    }
+
+    async listDeletedFiles(limit: number): Promise<DeletedFileRow[]> {
+        return this.all("select * from deleted_files order by deleted_at desc, sha256 limit ?", [limit], toDeletedFile);
+    }
+
+    async pruneDeletedFiles(before: number): Promise<void> {
+        this.sql.exec("delete from deleted_files where deleted_at < ?", before);
+    }
+
+    async getStorageState(): Promise<StorageStateRow> {
+        return this.first("select * from storage_state where id = 1", [], (row) => ({
+            since: integer(row.since), claimId: text(row.claim_id), claimedStore: nullableText(row.claimed_store), claimedAt: nullableInteger(row.claimed_at), deletedFiles: integer(row.deleted_files), deletedBytes: integer(row.deleted_bytes), problem: fromNullableJson(row.problem),
+        }))!;
+    }
+
+    async putStorageState(state: StorageStateRow): Promise<void> {
+        this.sql.exec(
+            "update storage_state set since = ?, claim_id = ?, claimed_store = ?, claimed_at = ?, deleted_files = ?, deleted_bytes = ?, problem = ? where id = 1",
+            state.since, state.claimId, state.claimedStore, state.claimedAt, state.deletedFiles, state.deletedBytes, toJson(state.problem),
+        );
     }
 
     async insertUpload(upload: UploadRow): Promise<void> {
@@ -300,8 +428,16 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec("delete from uploads where token_hash = ?", tokenHash);
     }
 
-    async deleteUploadsExpiredBy(now: number): Promise<void> {
-        this.sql.exec("delete from uploads where expires_at <= ?", now);
+    async deleteUploadsExpiredBy(now: number, keepMultipart: boolean): Promise<void> {
+        this.sql.exec(`delete from uploads where expires_at <= ? ${keepMultipart ? "and multipart_id is null" : ""}`, now);
+    }
+
+    async listExpiredMultipartUploads(now: number, limit: number): Promise<UploadRow[]> {
+        return this.all("select * from uploads where multipart_id is not null and expires_at <= ? order by expires_at limit ?", [now, limit], toUpload);
+    }
+
+    async nextMultipartExpiry(): Promise<number | null> {
+        return this.sql.exec<{ next: number | null }>("select min(expires_at) as next from uploads where multipart_id is not null").one().next;
     }
 
     async getStoreConfig(): Promise<StoreConfigRow | null> {
@@ -321,26 +457,33 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async getSettings(): Promise<SettingsRow> {
-        return this.first("select * from settings where id = 1", [], (row) => ({ clientAwaySeconds: nullableInteger(row.client_away_seconds) })) ?? { clientAwaySeconds: null };
+        const none: SettingsRow = { clientAwaySeconds: null, keepInputsSeconds: null, keepOutputsSeconds: null, keepModelFilesSeconds: null };
+        return this.first("select * from settings where id = 1", [], (row) => ({
+            clientAwaySeconds: nullableInteger(row.client_away_seconds), keepInputsSeconds: nullableInteger(row.keep_inputs_seconds), keepOutputsSeconds: nullableInteger(row.keep_outputs_seconds), keepModelFilesSeconds: nullableInteger(row.keep_model_files_seconds),
+        })) ?? none;
     }
 
     async putSettings(settings: SettingsRow): Promise<void> {
-        this.sql.exec("insert into settings (id, client_away_seconds) values (1, ?) on conflict (id) do update set client_away_seconds = excluded.client_away_seconds", settings.clientAwaySeconds);
+        this.sql.exec(
+            `insert into settings (id, client_away_seconds, keep_inputs_seconds, keep_outputs_seconds, keep_model_files_seconds) values (1, ?, ?, ?, ?)
+             on conflict (id) do update set client_away_seconds = excluded.client_away_seconds, keep_inputs_seconds = excluded.keep_inputs_seconds, keep_outputs_seconds = excluded.keep_outputs_seconds, keep_model_files_seconds = excluded.keep_model_files_seconds`,
+            settings.clientAwaySeconds, settings.keepInputsSeconds, settings.keepOutputsSeconds, settings.keepModelFilesSeconds,
+        );
     }
 
     async putModel(model: ModelRow): Promise<void> {
         this.sql.exec(
-            "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, updated_at = excluded.updated_at",
+            "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, created_at = excluded.created_at, updated_at = excluded.updated_at, removed_at = null",
             model.name, model.current, model.createdAt, model.updatedAt,
         );
     }
 
     async getModel(name: string): Promise<ModelRow | null> {
-        return this.first("select * from models where name = ?", [name], toModel);
+        return this.first("select * from models where name = ? and removed_at is null", [name], toModel);
     }
 
     async listModels(): Promise<ModelRow[]> {
-        return this.all("select * from models order by name", [], toModel);
+        return this.all("select * from models where removed_at is null order by name", [], toModel);
     }
 
     async insertModelVersion(version: ModelVersionRow): Promise<void> {
@@ -351,13 +494,68 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async getModelVersion(name: string, version: number): Promise<ModelVersionRow | null> {
-        return this.first("select * from model_versions where name = ? and version = ?", [name, version], toModelVersion);
+        return this.first("select * from model_versions where name = ? and version = ? and removed_at is null", [name, version], toModelVersion);
     }
 
     async listModelVersions(name: string | null): Promise<ModelVersionRow[]> {
-        if (name === null) return this.all("select * from model_versions order by name, version desc", [], toModelVersion);
-        return this.all("select * from model_versions where name = ? order by version desc", [name], toModelVersion);
+        if (name === null) return this.all("select * from model_versions where removed_at is null order by name, version desc", [], toModelVersion);
+        return this.all("select * from model_versions where name = ? and removed_at is null order by version desc", [name], toModelVersion);
     }
+
+    async latestModelVersion(name: string): Promise<number> {
+        return this.sql.exec<{ latest: number | null }>("select max(version) as latest from model_versions where name = ?", name).one().latest ?? 0;
+    }
+
+    async modelVersionRemovedAt(name: string, version: number): Promise<number | null> {
+        return this.sql.exec<{ removed_at: number | null }>("select removed_at from model_versions where name = ? and version = ?", name, version).toArray()[0]?.removed_at ?? null;
+    }
+
+    async removeModelVersion(name: string, version: number, at: number): Promise<void> {
+        this.sql.exec("update model_versions set removed_at = ? where name = ? and version = ? and removed_at is null", at, name, version);
+    }
+
+    async removeModel(name: string, at: number): Promise<void> {
+        this.sql.exec("update model_versions set removed_at = ? where name = ? and removed_at is null", at, name);
+        this.sql.exec("update models set removed_at = ? where name = ? and removed_at is null", at, name);
+    }
+
+    async countOpenJobsWith(name: string, version: number | null): Promise<number> {
+        return this.sql.exec<{ count: number }>(
+            "select count(*) as count from jobs where state in ('queued', 'leased', 'running') and json_extract(model_version, '$.name') = ? and (? is null or json_extract(model_version, '$.version') = ?)",
+            name, version, version,
+        ).one().count;
+    }
+}
+
+/** Turns `:name` parameters into `?`, in the order they come, since a Durable Object's SQLite binds by position alone. */
+function positionally(statement: string, named: Record<string, SqlStorageValue>): { text: string; bindings: SqlStorageValue[] } {
+    const bindings: SqlStorageValue[] = [];
+    const text = statement.replace(/:([a-z_0-9]+)/g, (_, name: string) => {
+        if (!(name in named)) throw new Error(`No value for :${name}.`);
+        bindings.push(named[name]!);
+        return "?";
+    });
+    return { text, bindings };
+}
+
+/**
+ * The files each job of a board made before files were deleted names, from its todos and its result: its input
+ * documents and files, and its output documents and files (CONTEXT.md, decision 61).
+ */
+function nameJobFiles(sql: SqlStorage): void {
+    sql.exec(`insert or ignore into job_files (job_id, sha256, role)
+        select jobs.id, json_extract(todo.value, '$.input.sha256'), 'input' from jobs, json_each(jobs.todos) as todo where json_extract(todo.value, '$.input.sha256') is not null
+        union select jobs.id, file.value, 'input' from jobs, json_each(jobs.todos) as todo, json_each(todo.value, '$.files') as file
+        union select jobs.id, json_extract(todo.value, '$.output.sha256'), 'output' from jobs, json_each(jobs.result, '$.todos') as todo where jobs.result is not null and json_extract(todo.value, '$.output.sha256') is not null
+        union select jobs.id, file.value, 'output' from jobs, json_each(jobs.result, '$.todos') as todo, json_each(todo.value, '$.files') as file where jobs.result is not null`);
+}
+
+function toFile(row: Row): FileRow {
+    return { sha256: text(row.sha256), size: integer(row.size), addedAt: integer(row.added_at) };
+}
+
+function toDeletedFile(row: Row): DeletedFileRow {
+    return { sha256: text(row.sha256), size: integer(row.size), deletedAt: integer(row.deleted_at), keptFor: text(row.kept_for) as KeptFor };
 }
 
 function toStoreConfig(row: Row): StoreConfigRow {

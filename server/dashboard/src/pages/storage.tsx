@@ -1,14 +1,17 @@
 // A tAIvern's store, for its owner: the bucket its files go to, connected here (CONTEXT.md, decision 36). Cloudflare has no
 // way to grant another site a bucket by signing in, so the owner makes an API token for it in Cloudflare and pastes it
-// here; the server checks it works before it keeps it, and never shows the secret again.
+// here; the server checks it works before it keeps it, and never shows the secret again. Below it, what the tAIvern
+// deletes from the bucket, by which times, what goes soon and what went (CONTEXT.md, decision 61).
 
-import type { Pool, PoolStore } from "@taiverns/shared";
+import type { KeptFile, KeptFor, Pool, PoolStorage, PoolStore } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { type BucketForm, type BucketKind, connectRequest, emptyBucketForm, r2Endpoint, r2TokensPage } from "../buckets";
-import { Empty, ErrorNote, Fact, Facts, Loading, Section } from "../components/ui";
-import { when } from "../format";
+import { Empty, ErrorNote, Fact, Facts, Loading, Section, Tile } from "../components/ui";
+import { bytes, shortId, when } from "../format";
 import { useAction, useLoad } from "../hooks";
+import { href } from "../router";
+import { keptAfter, keptForWords } from "../words";
 
 export function StorageTab({ pool }: { pool: Pool }) {
     const store = useLoad(() => api.store(pool.id), [pool.id]);
@@ -71,10 +74,79 @@ export function StorageTab({ pool }: { pool: Pool }) {
                             Disconnect
                         </button>
                     </div>
+                    <Cleanup pool={pool} />
                 </>
             )}
         </Section>
     );
+}
+
+/** What the tAIvern deletes from its bucket: the times, what it holds, what goes soon and what went. */
+function Cleanup({ pool }: { pool: Pool }) {
+    const storage = useLoad(() => api.storage(pool.id), [pool.id]);
+    if (storage.data === null) return storage.error === null ? <Loading /> : <ErrorNote error={storage.error} />;
+    const view: PoolStorage = storage.data;
+    const waitsFor = view.deletesFrom !== null && Date.parse(view.deletesFrom) > Date.now() ? view.deletesFrom : null;
+    return (
+        <>
+            <h2 class="cleanup-heading">What the tAIvern deletes from it</h2>
+            <p class="muted small">
+                A file goes once nothing needs it any more and its time has passed: a quest's inputs {keptAfter(view.times.inputsSeconds, "the quest ends")}, its loot {keptAfter(view.times.outputsSeconds, "the quest ends")}, a
+                removed model version's files {keptAfter(view.times.modelFilesSeconds, "it is removed")}, and a file nothing named {keptAfter(view.times.unusedSeconds, "it came")}. A file another quest or a model still needs stays. Change the times on
+                the <a href={href({ page: "pool", poolId: pool.id, tab: "settings" })}>Settings tab</a>.
+            </p>
+            {view.problem !== null && (
+                <div class="card callout callout-warning" role="status">
+                    <h2>{view.problem.code === "sharedBucket" ? "Nothing is deleted: another tAIvern uses this bucket too" : "Nothing was deleted: the bucket refused"}</h2>
+                    <p>{view.problem.message}</p>
+                    <p class="muted small">As of {when(view.problem.at)}; the tAIvern tries again within the hour.</p>
+                </div>
+            )}
+            {waitsFor !== null && <p class="muted small">The tAIvern marked the bucket as its own, and deletes nothing before {when(waitsFor)}, a day later, in case another tAIvern uses it too.</p>}
+            <div class="tiles">
+                <Tile label="Held" value={bytes(view.held.bytes)} hint={files(view.held.files)} />
+                <Tile label="Goes within a day" value={bytes(view.due.day.bytes)} hint={files(view.due.day.files)} tone={view.due.day.files > 0 ? "waiting" : undefined} />
+                <Tile label="Goes within a week" value={bytes(view.due.week.bytes)} hint={files(view.due.week.files)} />
+                <Tile label="Deleted so far" value={bytes(view.deleted.bytes)} hint={files(view.deleted.files)} />
+            </div>
+            <FileList title="Next to go" files={view.next} empty="Nothing is due: every file is still needed by an open quest or a model." />
+            <FileList title="Deleted lately" files={view.recent} empty="Nothing has been deleted yet." />
+        </>
+    );
+}
+
+function FileList({ title, files: list, empty }: { title: string; files: KeptFile[]; empty: string }) {
+    return (
+        <>
+            <h3 class="cleanup-heading">{title}</h3>
+            {list.length === 0 ? (
+                <p class="muted small">{empty}</p>
+            ) : (
+                <div class="list">
+                    {list.map((file) => (
+                        <div key={file.sha256} class="row">
+                            <div class="row-main">
+                                <div class="row-title">
+                                    <code title={file.sha256}>{shortId(file.sha256)}</code>
+                                </div>
+                                <div class="row-meta">
+                                    {bytes(file.size)} · {why(file.keptFor)} · {when(file.at)}
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </>
+    );
+}
+
+function why(keptFor: KeptFor): string {
+    return keptForWords[keptFor];
+}
+
+function files(count: number): string {
+    return count === 1 ? "1 file" : `${count} files`;
 }
 
 const kinds: { kind: BucketKind; label: string; meaning: string }[] = [

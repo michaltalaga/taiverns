@@ -130,17 +130,17 @@ describe("a pool's time for a client away", () => {
         const user = await newUser();
         const clock = await useManualClock(user.pool.id);
         const settings = `/pools/${user.pool.id}/settings`;
-        expect(await expectJson<PoolSettings>(200, "GET", settings, user.key.secret)).toEqual({ clientAwaySeconds: null } satisfies PoolSettings);
+        expect(await expectJson<PoolSettings>(200, "GET", settings, user.key.secret)).toEqual({ clientAwaySeconds: null, keepInputsSeconds: null, keepOutputsSeconds: null, keepModelFilesSeconds: null } satisfies PoolSettings);
         const poolSeconds = 300;
-        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: poolSeconds })).toEqual({ clientAwaySeconds: poolSeconds });
-        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, {})).toEqual({ clientAwaySeconds: poolSeconds });
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: poolSeconds })).toMatchObject({ clientAwaySeconds: poolSeconds });
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, {})).toMatchObject({ clientAwaySeconds: poolSeconds });
 
         const taking = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         const ownSeconds = 900;
         const keeping = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }], clientAwaySeconds: ownSeconds });
         expect([taking.waiting?.until, keeping.waiting?.until]).toEqual([at(clock, poolSeconds), at(clock, ownSeconds)]);
 
-        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: null })).toEqual({ clientAwaySeconds: null });
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, user.key.secret, { clientAwaySeconds: null })).toMatchObject({ clientAwaySeconds: null });
         const defaulted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [photo] }] });
         expect(defaulted.waiting?.until).toBe(at(clock, clientAwayDefaultSeconds));
         // A job whose client was already away keeps the time it was given.
@@ -155,7 +155,7 @@ describe("a pool's time for a client away", () => {
         for (const key of [member.key.secret, adminKey]) expect((await callJson<PoolSettings>("GET", settings, key)).status).toBe(200);
         for (const key of [owner.client.secret, owner.worker.secret]) expect((await callJson<ErrorResponse>("GET", settings, key)).status).toBe(403);
         for (const key of [member.key.secret, owner.client.secret, owner.worker.secret]) expect((await callJson<ErrorResponse>("PATCH", settings, key, { clientAwaySeconds: 600 })).status).toBe(403);
-        expect(await expectJson<PoolSettings>(200, "PATCH", settings, adminKey, { clientAwaySeconds: 600 })).toEqual({ clientAwaySeconds: 600 });
+        expect(await expectJson<PoolSettings>(200, "PATCH", settings, adminKey, { clientAwaySeconds: 600 })).toMatchObject({ clientAwaySeconds: 600 });
 
         for (const value of [clientAwayMinSeconds - 1, clientAwayMaxSeconds + 1, 90.5, "an hour"]) {
             const refused = await callJson<ErrorResponse>("PATCH", settings, owner.key.secret, { clientAwaySeconds: value });
