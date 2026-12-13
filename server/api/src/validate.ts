@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
 import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -227,7 +227,15 @@ export function parseUpdateSettings(body: unknown): UpdatePoolSettingsRequest {
     const fields = object(body, "the settings");
     const changes: UpdatePoolSettingsRequest = {};
     if (fields.clientAwaySeconds !== undefined) changes.clientAwaySeconds = nullable(fields.clientAwaySeconds, "clientAwaySeconds", clientAwaySeconds);
+    if (fields.keepInputsSeconds !== undefined) changes.keepInputsSeconds = nullable(fields.keepInputsSeconds, "keepInputsSeconds", keepSeconds(0));
+    if (fields.keepOutputsSeconds !== undefined) changes.keepOutputsSeconds = nullable(fields.keepOutputsSeconds, "keepOutputsSeconds", keepSeconds(keepOutputsMinSeconds));
+    if (fields.keepModelFilesSeconds !== undefined) changes.keepModelFilesSeconds = nullable(fields.keepModelFilesSeconds, "keepModelFilesSeconds", keepSeconds(0));
     return changes;
+}
+
+/** How long a pool's store keeps files that nothing else names: whole seconds, from `min` to ten years. */
+function keepSeconds(min: number): (value: unknown, path: string) => number {
+    return (value, path) => number(value, path, { integer: true, min, max: keepMaxSeconds });
 }
 
 /** How long a job waits for its client once it has gone: whole seconds, from a minute to a week. */

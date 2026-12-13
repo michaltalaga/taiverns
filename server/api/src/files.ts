@@ -2,7 +2,7 @@
 // holds its own files: whether a pool has a file is answered for that pool only, and reading one needs a key of a pool
 // that holds it.
 //
-//   HEAD /pools/{pool}/files/{sha256}                       any key of the pool: 200 with the size, or 404
+//   HEAD /pools/{pool}/files/{sha256}                       any key of the pool: 200 with the size, or 404; 410 for a file the pool deleted
 //   GET  /pools/{pool}/files/{sha256}                       any key of the pool: the bytes, or a Range of them; with ?redirect=1, a redirect to a presigned link
 //   POST /pools/{pool}/files                                any key of the pool: { sha256, size } → an upload plan, unless the pool holds the file
 //   POST /pools/{pool}/files/{sha256}/complete?token=…      the end of a plan: the store has the bytes, and the pool holds the file
@@ -21,11 +21,10 @@ import type { Env } from "./env";
 import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { FileStore } from "./file-store";
 import type { PoolObject } from "./pool-object";
+import { fileKey, goneMessage } from "./storage";
 import { isSha256, parseCompleteUpload, parseUpload, readJson } from "./validate";
 
-export function fileKey(sha256: Sha256): string {
-    return `files/${sha256}`;
-}
+export { fileKey };
 
 /** Sizes from the Cloudflare Worker's variables, UPLOAD_SINGLE_MAX_BYTES and UPLOAD_PART_BYTES, over the defaults; null leaves the default. */
 export interface UploadOverrides {
@@ -162,7 +161,10 @@ async function read(request: Request, poolId: string, sha256: Sha256, services: 
     const authorization = await services.directory.authorize(bearer(request), poolId);
     if (authorization.principal === null) return errorResponse(authorization.refusal.code, authorization.refusal.message);
     const missing = errorResponse("notFound", `The pool holds no file ${sha256}.`);
-    if (!(await services.pool.holdsFile(sha256))) return missing;
+    if (!(await services.pool.holdsFile(sha256))) {
+        const deleted = await services.pool.deletedFile(sha256);
+        return deleted === null ? missing : errorResponse("gone", goneMessage(deleted));
+    }
     const store = await services.store();
     if (store === null) return missing;
     const head = await store.head(fileKey(sha256));

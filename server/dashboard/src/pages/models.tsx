@@ -1,6 +1,8 @@
 // A tAIvern's models: each name, the version it points at, and the versions before it, with what runs each, its files and
 // which peons hold it. Its owner (and admins) add models and versions here, from files on this computer or on the hub,
-// and point a name back at an older version; agents add them through the API (DESIGN.md, "Adding a model").
+// point a name back at an older version, and remove older versions or a whole model, whose files the tAIvern's bucket
+// then deletes once nothing names them (CONTEXT.md, decision 60); agents add them through the API (DESIGN.md, "Adding a
+// model").
 
 import type { Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";
 import { Fragment } from "preact";
@@ -106,6 +108,15 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
         await api.setCurrentVersion(poolId, model.name, version);
         await changed();
     });
+    const removeVersion = useAction(async (version: number) => {
+        await api.removeModelVersion(poolId, model.name, version);
+        await changed();
+    });
+    const removeModel = useAction(async () => {
+        await api.removeModel(poolId, model.name);
+        await changed();
+    });
+    const filesGo = "Its record stays, and quests that ran it still name it, but it can't run again, and the tAIvern's bucket deletes its files once no other version names them, after the time on the Settings tab.";
     // One card a model, its name the heading: what it runs on, its files and its older versions all inside it.
     return (
         <section class="card model-card">
@@ -120,6 +131,16 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
                                 Add a version
                             </button>
                         )}
+                        {owns && (
+                            <button
+                                type="button"
+                                class="button button-small button-danger"
+                                disabled={removeModel.busy}
+                                onClick={() => window.confirm(`Remove ${model.name}, with all its ${model.versions === 1 ? "version" : `${model.versions} versions`}? ${filesGo} The name can be used again for a new model.`) && void removeModel.run()}
+                            >
+                                Remove the model
+                            </button>
+                        )}
                         {model.versions > 1 && (
                             <button type="button" class="button button-small" aria-expanded={open} onClick={() => setOpen(!open)}>
                                 {open ? "Hide older versions" : `All ${model.versions} versions`}
@@ -128,10 +149,12 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
                     </div>
                 )}
             </header>
+            <ErrorNote error={removeModel.error} />
             <VersionView version={model.current} workers={workers} names={names} now={now} />
             {open && (
                 <>
                     <ErrorNote error={point.error} />
+                    <ErrorNote error={removeVersion.error} />
                     {versions.data === null ? (
                         versions.error === null ? <Loading /> : <ErrorNote error={versions.error} />
                     ) : (
@@ -142,6 +165,16 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
                                     <div key={version.version} class="older-version">
                                         <header class="older-version-header">
                                             <h3>Version {version.version}</h3>
+                                            {owns && (
+                                                <button
+                                                    type="button"
+                                                    class="button button-small button-danger"
+                                                    disabled={removeVersion.busy}
+                                                    onClick={() => window.confirm(`Remove version ${version.version} of ${model.name}? ${filesGo}`) && void removeVersion.run(version.version)}
+                                                >
+                                                    Remove this version
+                                                </button>
+                                            )}
                                             {owns && (
                                                 <button type="button" class="button button-small" disabled={point.busy} onClick={() => void point.run(version.version)} title={`Point ${model.name} at version ${version.version}: new quests run with it.`}>
                                                     Use this version

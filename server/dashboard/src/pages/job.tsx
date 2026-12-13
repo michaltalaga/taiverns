@@ -1,5 +1,6 @@
 // One quest: where it is, why it waits, its progress, its todos' input and loot, and every attempt at it with its record.
-// The board keeps a todo's input and output only by hash: they are shown when the tAIvern's store holds them.
+// The board keeps a todo's input and output only by hash: they are shown when the tAIvern's store holds them, which is
+// until a while after the quest ends (CONTEXT.md, decision 60).
 
 import type { Attempt, Job, JobResult, Todo } from "@taiverns/shared";
 import { api } from "../api";
@@ -86,6 +87,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
 
             {quest.result !== null && (
                 <Section title="Loot">
+                    {quest.keptUntil !== null && <KeptUntil at={quest.keptUntil.outputs} now={now} what="loot" />}
                     <TodoResults poolId={poolId} result={quest.result} />
                 </Section>
             )}
@@ -139,6 +141,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
             </Section>
 
             <Section title="Input" count={quest.todos.length > 1 ? quest.todos.length : undefined}>
+                {quest.keptUntil !== null && <KeptUntil at={quest.keptUntil.inputs} now={now} what="input" />}
                 <TodoInputs poolId={poolId} todos={quest.todos} />
             </Section>
 
@@ -216,6 +219,15 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
 }
 
 /** Each todo's input: its JSON document and its files; many todos' side by side. */
+/** Until when the tAIvern's store keeps an ended quest's input or loot, unless another quest or a model still needs it, or since when it may be gone. */
+function KeptUntil({ at, now, what }: { at: string; now: number; what: "input" | "loot" }) {
+    return (
+        <p class="muted small">
+            {Date.parse(at) > now ? <>The store keeps its {what} until {when(at)}, unless another quest or a model still needs it.</> : <>The store's time for its {what} ended {when(at)}: what nothing else needs is deleted.</>}
+        </p>
+    );
+}
+
 function TodoInputs({ poolId, todos }: { poolId: string; todos: readonly Todo[] }) {
     const many = todos.length > 1;
     return (

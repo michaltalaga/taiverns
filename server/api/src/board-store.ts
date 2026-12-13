@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, Todo, WorkerStats } from "@taiverns/shared";
+import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
 import type { S3Credentials } from "./presign";
 
 export interface JobRow {
@@ -97,6 +97,57 @@ export interface FileRow {
     addedAt: number;
 }
 
+/** How a job names a file: as one of its inputs (an input document or file), or of its outputs (an output document or file). */
+export type JobFileRole = "input" | "output";
+
+/** A file the pool holds, with until when something names it (DESIGN.md, "Files", "Deleting files"). */
+export interface KeptFileRow {
+    sha256: Sha256;
+    size: number;
+    /** When its last name runs out; null while something names it with no end: an open job, or a model version not removed. */
+    keptUntil: number | null;
+    /** The name that runs out last. */
+    keptFor: KeptFor;
+}
+
+/** Which files to list, by `KeepTimes` counted from `since` for jobs that ended before it. */
+export interface KeptFileQuery {
+    times: KeepTimes;
+    /** When the board first deleted files: a job that ended before counts from then. */
+    since: number;
+    /** Only this file; null for every one. */
+    sha256: Sha256 | null;
+    /** Only the files whose names all ran out by then; null for every one. */
+    dueBy: number | null;
+    /** The first so many, soonest due first; null for all. */
+    limit: number | null;
+}
+
+/** A file the pool deleted from its store. */
+export interface DeletedFileRow {
+    sha256: Sha256;
+    size: number;
+    deletedAt: number;
+    keptFor: KeptFor;
+}
+
+/** What the board keeps of its deleting: one row. */
+export interface StorageStateRow {
+    /** When the board was made, or updated to delete files: a job that ended before counts from then. */
+    since: number;
+    /** The id of the board's mark in its bucket, `taiverns/claims/<id>`. */
+    claimId: string;
+    /** The store the mark was put in, as its endpoint and bucket; null while it is in none. */
+    claimedStore: string | null;
+    /** When the mark was put there; null while it is in none. */
+    claimedAt: number | null;
+    /** Every file the board deleted, and their bytes. */
+    deletedFiles: number;
+    deletedBytes: number;
+    /** Why the board deleted nothing when it last tried; null when it could. */
+    problem: StorageProblem | null;
+}
+
 /** How a worker's attempts at the pool's jobs ended, keyed by the worker's id. */
 export interface WorkerStatsRow extends WorkerStats {
     workerId: string;
@@ -141,6 +192,10 @@ export interface StoreConfigRow extends S3Credentials {
 export interface SettingsRow {
     /** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job says. */
     clientAwaySeconds: number | null;
+    /** How long the pool's store keeps a job's inputs, its outputs and a removed model version's files (`PoolSettings`). */
+    keepInputsSeconds: number | null;
+    keepOutputsSeconds: number | null;
+    keepModelFilesSeconds: number | null;
 }
 
 /** A model of the pool: its name, and the version the name points at. */
@@ -151,7 +206,7 @@ export interface ModelRow {
     updatedAt: number;
 }
 
-/** A version of a model. Never changed or removed once added. */
+/** A version of a model. Never changed once added; when removed, it stays as a record, which the store lists no more. */
 export interface ModelVersionRow {
     name: string;
     version: number;
@@ -210,11 +265,33 @@ export interface BoardStore {
     putFile(file: FileRow): Promise<void>;
     /** Of these hashes, the ones the pool doesn't hold. */
     missingFiles(hashes: readonly Sha256[]): Promise<Sha256[]>;
+    /** The number of files the pool holds, and their bytes. */
+    fileTotals(): Promise<{ files: number; bytes: number }>;
+    /** The job names these files, as its inputs or its outputs. Naming one again changes nothing. */
+    addJobFiles(jobId: string, hashes: readonly Sha256[], role: JobFileRole): Promise<void>;
+    /** The files the pool holds, with until when something names them, soonest due first, then those named with no end. */
+    listKeptFiles(query: KeptFileQuery): Promise<KeptFileRow[]>;
+    /** The pool no longer holds the file, deleted for `keptFor`: returns it as it was, or null when the pool didn't hold it. */
+    forgetFile(sha256: Sha256, deletedAt: number, keptFor: KeptFor): Promise<FileRow | null>;
+    /** Holds again a file forgotten at `deletedAt` whose bytes the store wouldn't delete, as if it never was. */
+    restoreFile(file: FileRow, deletedAt: number): Promise<void>;
+    deletedFile(sha256: Sha256): Promise<DeletedFileRow | null>;
+    /** The files deleted most recently, newest first. */
+    listDeletedFiles(limit: number): Promise<DeletedFileRow[]>;
+    /** Forgets the files deleted before `before`: a read of one then finds nothing rather than a file deleted. */
+    pruneDeletedFiles(before: number): Promise<void>;
+    getStorageState(): Promise<StorageStateRow>;
+    putStorageState(state: StorageStateRow): Promise<void>;
 
     insertUpload(upload: UploadRow): Promise<void>;
     getUpload(tokenHash: string): Promise<UploadRow | null>;
     deleteUpload(tokenHash: string): Promise<void>;
-    deleteUploadsExpiredBy(now: number): Promise<void>;
+    /** Deletes the upload links that expired by `now`, but for those in parts with `keepMultipart`, whose parts the store holds until they are aborted. */
+    deleteUploadsExpiredBy(now: number, keepMultipart: boolean): Promise<void>;
+    /** Uploads in parts whose links expired by `now`, the oldest first. */
+    listExpiredMultipartUploads(now: number, limit: number): Promise<UploadRow[]>;
+    /** When the next link of an upload in parts expires; null for none. */
+    nextMultipartExpiry(): Promise<number | null>;
 
     getStoreConfig(): Promise<StoreConfigRow | null>;
     /** Connects the bucket, in place of any connected before. */
@@ -225,12 +302,24 @@ export interface BoardStore {
     getSettings(): Promise<SettingsRow>;
     putSettings(settings: SettingsRow): Promise<void>;
 
+    /** Adds a model, or changes one; a model removed before is added again. */
     putModel(model: ModelRow): Promise<void>;
+    /** A model not removed. */
     getModel(name: string): Promise<ModelRow | null>;
-    /** By name. */
+    /** By name, those not removed. */
     listModels(): Promise<ModelRow[]>;
     insertModelVersion(version: ModelVersionRow): Promise<void>;
+    /** A version not removed. */
     getModelVersion(name: string, version: number): Promise<ModelVersionRow | null>;
-    /** A model's versions, newest first; or every model's, when `name` is null. */
+    /** A model's versions not removed, newest first; or every model's, when `name` is null. */
     listModelVersions(name: string | null): Promise<ModelVersionRow[]>;
+    /** The highest number any version of the model had, removed or not; 0 for none. */
+    latestModelVersion(name: string): Promise<number>;
+    /** When the version was removed; null when it wasn't, or there is none. */
+    modelVersionRemovedAt(name: string, version: number): Promise<number | null>;
+    removeModelVersion(name: string, version: number, at: number): Promise<void>;
+    /** Removes the model with every version of it not removed yet. */
+    removeModel(name: string, at: number): Promise<void>;
+    /** How many open jobs run with the model's version, or with any of its versions when `version` is null. */
+    countOpenJobsWith(name: string, version: number | null): Promise<number>;
 }

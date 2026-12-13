@@ -34,4 +34,8 @@ export interface FileStore {
     uploadPart(key: string, uploadId: string, partNumber: number, body: ReadableStream, size: number): Promise<string>;
     /** Puts the parts together, in ascending order of their numbers, and returns the object's size. A store that refuses them is a BoardError "invalid". */
     completeUpload(key: string, uploadId: string, parts: { partNumber: number; etag: string }[]): Promise<number>;
+    /** Abandons a multipart upload, and the parts it stored; one the store no longer has is done already. */
+    abortUpload(key: string, uploadId: string): Promise<void>;
+    /** The keys of the objects under `prefix`, at most the first thousand. */
+    list(prefix: string): Promise<string[]>;
 }

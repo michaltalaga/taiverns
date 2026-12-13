@@ -34,6 +34,7 @@ export type ErrorCode =
     | "lengthRequired" // 411: an upload without a Content-Length
     | "storeUnreachable" // 400: a bucket being connected to a pool couldn't be written to and cleaned up; the message says what it answered
     | "noStore" // 409: the call needs the pool's store, and its owner connected none: files then go directly between client and worker
+    | "gone" // 410: a file the pool's store held, which the pool deleted once nothing named it any more; the message says when and why
     | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -518,6 +519,12 @@ export interface Job {
     createdAt: Instant;
     updatedAt: Instant;
     endedAt: Instant | null;
+    /**
+     * Until when the pool's store keeps the job's files, once it has ended: its inputs (input documents and files) and its
+     * outputs (output documents and files, the loot), by the pool's times (`PoolSettings`). A file another job or a model
+     * still names stays longer; once they have gone, the job can't be replayed from the store. Null while the job is open.
+     */
+    keptUntil: { inputs: Instant; outputs: Instant } | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1071,12 +1078,98 @@ export interface UploadResponse {
 export interface PoolSettings {
     /** How long a job waits for its client once the client has gone, while only that client has its input files, unless the job says (`PostJobRequest.clientAwaySeconds`); null for `clientAwayDefaultSeconds`. */
     clientAwaySeconds: number | null;
+    /** How long the pool's store keeps a job's input documents and files after the job ends, unless something else names them; null for `keepInputsDefaultSeconds`. */
+    keepInputsSeconds: number | null;
+    /** How long the pool's store keeps a job's output documents and files, its loot, after the job ends, unless something else names them; null for `keepOutputsDefaultSeconds`. */
+    keepOutputsSeconds: number | null;
+    /** How long the pool's store keeps a removed model version's files, unless something else names them; null for `keepModelFilesDefaultSeconds`. */
+    keepModelFilesSeconds: number | null;
 }
 
 /** `PATCH /pools/{pool}/settings`: what is left out stays, and a null goes back to the server's default. Answered with the settings as they are then. */
 export interface UpdatePoolSettingsRequest {
     clientAwaySeconds?: number | null;
+    /** From 0, deleted as the job ends, to `keepMaxSeconds`. */
+    keepInputsSeconds?: number | null;
+    /** From `keepOutputsMinSeconds`, so that a client can still collect them, to `keepMaxSeconds`. */
+    keepOutputsSeconds?: number | null;
+    /** From 0 to `keepMaxSeconds`. */
+    keepModelFilesSeconds?: number | null;
 }
+
+// How long a pool's store keeps files that nothing names any more (CONTEXT.md, decision 60; DESIGN.md, "Files"): the
+// server's defaults, which a pool's owner may change for the pool (`PoolSettings`).
+
+/** A job's input documents and files, after it ends: 30 days. */
+export const keepInputsDefaultSeconds = 30 * 24 * 60 * 60;
+/** A job's output documents and files, after it ends: 30 days. */
+export const keepOutputsDefaultSeconds = 30 * 24 * 60 * 60;
+/** A removed model version's files: 7 days. */
+export const keepModelFilesDefaultSeconds = 7 * 24 * 60 * 60;
+/** The least a pool may keep a job's outputs: an hour, for its client to collect them. */
+export const keepOutputsMinSeconds = 60 * 60;
+/** The most a pool may keep anything by its times: ten years. */
+export const keepMaxSeconds = 10 * 365 * 24 * 60 * 60;
+/** A file nothing named yet, after it came: a day, for a client to post the job it uploaded it for, a worker to report done, or a model version to be added. Not a setting. */
+export const keepUnusedSeconds = 24 * 60 * 60;
+
+/** The times that apply to a pool: its owner's, or else the server's. */
+export interface KeepTimes {
+    inputsSeconds: number;
+    outputsSeconds: number;
+    modelFilesSeconds: number;
+    /** `keepUnusedSeconds`. */
+    unusedSeconds: number;
+}
+
+/**
+ * What last kept a file, and so why it goes: a job's inputs or outputs, a removed model version, or nothing but its
+ * having come lately (an upload no job or model named).
+ */
+export type KeptFor = "input" | "output" | "model" | "unused";
+
+/** A file the pool's store will delete, or deleted. */
+export interface KeptFile {
+    sha256: Sha256;
+    size: number;
+    keptFor: KeptFor;
+    /** When it goes, for a file due; when it went, for one deleted. */
+    at: Instant;
+}
+
+export interface FileCount {
+    files: number;
+    bytes: number;
+}
+
+/** Why the pool deletes nothing for now. */
+export interface StorageProblem {
+    /** "sharedBucket": another pool marked the bucket as its own too; "storeUnreachable": the store refused, and the message says what it answered. */
+    code: "sharedBucket" | "storeUnreachable";
+    message: string;
+    at: Instant;
+}
+
+/** `GET /pools/{pool}/storage`, the owner's: what the pool's store holds, what the pool will delete from it and what it deleted. */
+export interface PoolStorage {
+    times: KeepTimes;
+    /** The files the pool holds, by its own count. */
+    held: FileCount;
+    /** What goes within a day, and within a week (that day's included), as things stand. */
+    due: { day: FileCount; week: FileCount };
+    /** The next files due, soonest first: at most `storageShown`. */
+    next: KeptFile[];
+    /** Every file the pool deleted. */
+    deleted: FileCount;
+    /** The last files deleted, newest first: at most `storageShown`, of the last year. */
+    recent: KeptFile[];
+    /** When the pool may start deleting from its store: a day after it marked the bucket as its own. Null while it hasn't, as before it first wakes with a store. */
+    deletesFrom: Instant | null;
+    problem: StorageProblem | null;
+}
+
+/** How many files `PoolStorage` lists of those due and those deleted. */
+export const storageShown = 20;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A pool's file store: an S3-compatible bucket its owner connects (CONTEXT.md, decision 36), such as one of Cloudflare

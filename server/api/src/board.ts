@@ -4,7 +4,7 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, ModelVersion, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import type { Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, Model, ModelVersion, PoolStorage, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { clientAwayDefaultSeconds, queuedShown, recentShown, workerProtocol } from "@taiverns/shared";
 import type { Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
@@ -13,6 +13,7 @@ import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
 import type { S3Credentials } from "./presign";
 import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
+import { StorageCleanup, type StoreOpener } from "./storage";
 import type { Failure, NewJob } from "./validate";
 
 export interface Clock {
@@ -94,9 +95,12 @@ export function outputFiles(result: JobResult): Sha256[] {
 export class Board {
     /** The pool's models. */
     readonly models: ModelCatalog;
+    /** What the pool deletes from its store, and when. */
+    readonly storage: StorageCleanup;
 
-    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly connections: Connections, private readonly alarm: AlarmScheduler, private readonly settings: BoardSettings) {
+    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly connections: Connections, private readonly alarm: AlarmScheduler, private readonly settings: BoardSettings, openStore: StoreOpener) {
         this.models = new ModelCatalog(store, clock);
+        this.storage = new StorageCleanup(store, clock, alarm, openStore);
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -116,6 +120,7 @@ export class Board {
         // Its client is there, and comes to serve its files once it has the job's id: the time it may be away starts now, and stops when it comes.
         const clientAwayEndsAt = (await this.onlyClientHas(inputFiles(request.todos))) ? now + (await this.clientAwaySecondsOf(request)) * 1000 : null;
         const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, clientAwayEndsAt, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
+        await this.store.addJobFiles(job.id, inputFiles(job.todos), "input");
         await this.dispatch();
         if (clientAwayEndsAt !== null) await this.alarm.wakeAt(clientAwayEndsAt, false);
         return { job: await this.view(await this.mustGetJob(job.id)), created: true };
@@ -502,8 +507,8 @@ export class Board {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // Time: the alarm expires leases and attempts that ran past their timeout, and ends the queued jobs whose client was
-    // away too long with the only copy of their files.
+    // Time: the alarm expires leases and attempts that ran past their timeout, ends the queued jobs whose client was away
+    // too long with the only copy of their files, and deletes from the pool's store the files nothing names any more.
 
     async expire(): Promise<void> {
         const now = this.clock.now();
@@ -517,9 +522,14 @@ export class Board {
             if ((await this.waitingForClient([job])).has(job)) await this.finish(job, "cancelled", null, errors.clientAway());
             else await this.store.updateJob({ ...job, clientAwayEndsAt: null });
         }
-        await this.store.deleteUploadsExpiredBy(now);
         await this.dispatch();
-        await this.alarm.wakeAt(await this.store.nextDue(), true);
+        let storage: number | null = null;
+        try {
+            storage = await this.storage.sweep();
+        } finally {
+            const leases = await this.store.nextDue();
+            await this.alarm.wakeAt(leases === null ? storage : storage === null ? leases : Math.min(leases, storage), true);
+        }
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -532,10 +542,12 @@ export class Board {
 
     /** Connects the bucket as the pool's store, in place of any before, and returns it with whether the pool had none. The caller checked it works. */
     async connectStore(credentials: S3Credentials): Promise<{ store: StoreConfigRow; created: boolean }> {
-        const created = (await this.store.getStoreConfig()) === null;
+        const old = await this.store.getStoreConfig();
         const store: StoreConfigRow = { ...credentials, connectedAt: this.clock.now() };
         await this.store.putStoreConfig(store);
-        return { store, created };
+        // The board marks the new bucket as its own when it first wakes to delete, and waits a day from then.
+        if (old !== null && (old.endpoint !== store.endpoint || old.bucket !== store.bucket)) await this.storage.storeLeft(old);
+        return { store, created: old === null };
     }
 
     /** The pool's settings, a null where the owner set none. */
@@ -543,11 +555,20 @@ export class Board {
         return this.store.getSettings();
     }
 
-    /** Changes the settings given, and keeps the rest. A job whose client is already away keeps the time it was given. */
+    /**
+     * Changes the settings given, and keeps the rest. A job whose client is already away keeps the time it was given; a
+     * new time to keep files applies to the jobs already ended too, as a bucket's lifecycle rule does.
+     */
     async updatePoolSettings(change: Partial<SettingsRow>): Promise<SettingsRow> {
         const settings = { ...(await this.store.getSettings()), ...change };
         await this.store.putSettings(settings);
+        if (change.keepInputsSeconds !== undefined || change.keepOutputsSeconds !== undefined || change.keepModelFilesSeconds !== undefined) await this.storage.wakeBy(this.clock.now());
         return settings;
+    }
+
+    /** What the pool's store holds, what the pool will delete from it and what it deleted, for its owner. */
+    async storageView(): Promise<PoolStorage> {
+        return this.storage.view();
     }
 
     /** Disconnects the pool's bucket, and returns what it was; null when none was connected. */
@@ -555,27 +576,52 @@ export class Board {
         const store = await this.store.getStoreConfig();
         if (store !== null) await this.store.deleteStoreConfig();
         await this.startClientAwayFor(await this.waitingForClient(await this.store.listQueuedJobs()));
+        if (store !== null) await this.storage.storeLeft(store);
         return store;
     }
 
-    /** Whether the file was uploaded to the pool. One its store lacks, as after its owner connected another, or none, is found missing when read. */
+    /**
+     * Whether the file was uploaded to the pool. One its store lacks, as after its owner connected another, or none, is
+     * found missing when read. Asked while the file's bytes are being deleted, it answers once they are gone, so that an
+     * upload it leads to puts them back after.
+     */
     async holdsFile(sha256: Sha256): Promise<boolean> {
+        await this.storage.settled(sha256);
         return (await this.store.missingFiles([sha256])).length === 0;
     }
 
-    /** The bytes were uploaded to this pool, and the store checked them. */
+    /** The bytes were uploaded to this pool, and the store checked them. Nothing names them yet: they go in a day unless something does. */
     async addFile(sha256: Sha256, size: number): Promise<void> {
-        await this.store.putFile({ sha256, size, addedAt: this.clock.now() });
+        const now = this.clock.now();
+        await this.store.putFile({ sha256, size, addedAt: now });
+        await this.storage.wakeBy(now + (await this.storage.times()).unusedSeconds * 1000);
     }
 
-    /** A link to upload a file to the pool, for `lifetimeMs`. Its token goes in the link, and only its hash is stored. */
+    /** A link to upload a file to the pool, for `lifetimeMs`. Its token goes in the link, and only its hash is stored. An upload in parts not completed by then is aborted. */
     async createUpload(upload: NewUpload): Promise<{ token: string; expiresAt: number }> {
         const now = this.clock.now();
-        await this.store.deleteUploadsExpiredBy(now);
+        await this.store.deleteUploadsExpiredBy(now, true);
         const token = newSecret("upload_");
         const expiresAt = now + upload.lifetimeMs;
         await this.store.insertUpload({ tokenHash: await sha256Hex(token), sha256: upload.sha256, size: upload.size, accountId: upload.accountId, expiresAt, method: upload.method, objectKey: upload.objectKey, multipartId: upload.multipartId, partBytes: upload.partBytes });
+        if (upload.multipartId !== null) await this.storage.wakeBy(expiresAt);
         return { token, expiresAt };
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Removing model versions: the owner's (CONTEXT.md, decision 60). Their files go once the pool's time to keep them has
+    // passed, unless something else names them.
+
+    async removeModelVersion(name: string, version: number): Promise<ModelVersion> {
+        const removed = await this.models.removeVersion(name, version);
+        await this.storage.wakeBy(this.clock.now() + (await this.storage.times()).modelFilesSeconds * 1000);
+        return removed;
+    }
+
+    async removeModel(name: string): Promise<Model> {
+        const removed = await this.models.remove(name);
+        await this.storage.wakeBy(this.clock.now() + (await this.storage.times()).modelFilesSeconds * 1000);
+        return removed;
     }
 
     /** The upload a token allows, if it is for this file and hasn't expired. A token may be used again until then, so that a broken upload can be repeated. */
@@ -646,6 +692,9 @@ export class Board {
         const now = this.clock.now();
         const ended: JobRow = { ...job, state, workerId: null, leaseExpiresAt: null, deadlineAt: null, result, error, updatedAt: now, endedAt: now };
         await this.store.updateJob(ended);
+        if (result !== null) await this.store.addJobFiles(job.id, outputFiles(result), "output");
+        const times = await this.storage.times();
+        await this.storage.wakeBy(now + Math.min(times.inputsSeconds, times.outputsSeconds) * 1000);
         await this.notify(ended);
         return ended;
     }
@@ -687,10 +736,11 @@ export class Board {
     private async view(job: JobRow, waitingOf?: ReadonlyMap<string, Waiting>): Promise<Job> {
         const attempts = await this.store.listAttempts(job.id);
         const waiting = job.state === "queued" ? ((waitingOf ?? (await this.waitingOf())).get(job.id) ?? null) : null;
+        const keptUntil = await this.storage.keptUntil(job);
         return {
             id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, todos: job.todos, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
             maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, tags: job.tags, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
-            attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
+            attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt), keptUntil: keptUntil === null ? null : { inputs: instant(keptUntil.inputs), outputs: instant(keptUntil.outputs) },
         };
     }
 }

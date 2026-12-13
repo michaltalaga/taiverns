@@ -263,6 +263,7 @@ export class TaivernsClient {
     /**
      * Downloads a file, such as a job's output, to `destination`: from the loot folder if it came there directly, else from
      * the pool's store, going on from where a broken connection, or an earlier try, stopped. Either way it checks its sha256.
+     * A file the store deleted once its time was over (the job's `keptUntil`) is refused as `gone`.
      */
     async download(sha256: Sha256, destination: string, options: CallOptions & { onProgress?: (bytes: number) => void } = {}): Promise<void> {
         const arrived = await this.arrived(sha256);

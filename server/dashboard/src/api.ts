@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -76,6 +76,10 @@ export const api = {
     models: (poolId: string) => call<Model[]>("GET", `${pool(poolId)}/models`),
     modelVersions: (poolId: string, name: string) => call<ModelVersion[]>("GET", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`),
     setCurrentVersion: (poolId: string, name: string, version: number) => call<Model>("PUT", `${pool(poolId)}/models/${encodeURIComponent(name)}/current`, { version }),
+    /** Removes a version that isn't the current one; its record stays, and its files go once nothing else names them. */
+    removeModelVersion: (poolId: string, name: string, version: number) => call<ModelVersion>("DELETE", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions/${version}`),
+    /** Removes a model with all its versions, refused while an open quest runs one. */
+    removeModel: (poolId: string, name: string) => call<Model>("DELETE", `${pool(poolId)}/models/${encodeURIComponent(name)}`),
     /** Adds a version and points the name at it; `created` is false when it was the current version already, which then stays. */
     addModelVersion: async (poolId: string, name: string, version: AddModelVersionRequest) => {
         const response = await request("POST", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`, version);
@@ -88,7 +92,8 @@ export const api = {
             await request("HEAD", `${pool(poolId)}/files/${sha256}`);
             return true;
         } catch (error) {
-            if (error instanceof ApiError && error.status === 404) return false;
+            // A HEAD answer has no body to give its code: 404 is a file it never held, 410 one its store deleted.
+            if (error instanceof ApiError && (error.status === 404 || error.status === 410)) return false;
             throw error;
         }
     },
@@ -123,6 +128,8 @@ export const api = {
     /** The tAIvern's settings, which its owner changes. */
     settings: (id: string) => call<PoolSettings>("GET", `${pool(id)}/settings`),
     updateSettings: (id: string, change: UpdatePoolSettingsRequest) => call<PoolSettings>("PATCH", `${pool(id)}/settings`, change),
+    /** What the tAIvern deletes from its bucket, for its owner. */
+    storage: (id: string) => call<PoolStorage>("GET", `${pool(id)}/storage`),
 
     /** A file's bytes; the call carries the key, so the dashboard can't simply link to it. */
     file: async (poolId: string, sha256: string) => (await request("GET", `${pool(poolId)}/files/${sha256}`)).blob(),

@@ -1,7 +1,8 @@
 // A pool's models (DESIGN.md, "Models"; CONTEXT.md, decision 27). Each tAIvern has its own list, kept on its board, so
 // that a job is resolved to a model version in the same step that posts it. A model's name is only a label, like a
-// Docker tag: it points at one of the model's versions, and adding a version moves it. Versions are never changed or
-// removed, so that an old job can be replayed with exactly what it ran with.
+// Docker tag: it points at one of the model's versions, and adding a version moves it. Versions are never changed, so
+// that an old job can be replayed with exactly what it ran with. The pool's owner may remove one (CONTEXT.md, decision
+// 60): it stays as a record, which no list shows and no new job runs with, and its number is never given again.
 
 import type { Model, ModelFile, ModelRef, ModelVersion, OfferedModel, Plugin, Sha256 } from "@taiverns/shared";
 import { modelNamePattern } from "@taiverns/shared";
@@ -25,7 +26,7 @@ export class ModelCatalog {
         const current = model === null ? null : await this.store.getModelVersion(name, model.current);
         if (current !== null && sameContent(current, request)) return { version: versionView(current), created: false };
         const now = this.clock.now();
-        const latest = (await this.store.listModelVersions(name))[0]?.version ?? 0;
+        const latest = await this.store.latestModelVersion(name);
         const version: ModelVersionRow = { name, version: latest + 1, ...request, accountId: principal.accountId, keyId: principal.keyId, createdAt: now };
         await this.store.insertModelVersion(version);
         await this.store.putModel({ name, current: version.version, createdAt: model?.createdAt ?? now, updatedAt: now });
@@ -59,7 +60,7 @@ export class ModelCatalog {
 
     async version(name: string, number: number): Promise<ModelVersion> {
         const version = await this.store.getModelVersion(name, number);
-        if (version === null) throw new BoardError("notFound", `The pool's model ${name} has no version ${number}.`);
+        if (version === null) throw await this.noVersion("notFound", name, number);
         return versionView(version);
     }
 
@@ -67,9 +68,44 @@ export class ModelCatalog {
     async setCurrent(name: string, number: number): Promise<Model> {
         const model = await this.store.getModel(name);
         if (model === null) throw unknown(name);
-        if ((await this.store.getModelVersion(name, number)) === null) throw new BoardError("notFound", `The pool's model ${name} has no version ${number}.`);
+        if ((await this.store.getModelVersion(name, number)) === null) throw await this.noVersion("notFound", name, number);
         await this.store.putModel({ ...model, current: number, updatedAt: this.clock.now() });
         return this.get(name);
+    }
+
+    /**
+     * Removes a version, and returns it as it was. It stays as a record: no list shows it, no new job runs with it, and
+     * its number is never given again. The version the name points at goes only with the model, and none goes while an
+     * open job runs with it.
+     */
+    async removeVersion(name: string, number: number): Promise<ModelVersion> {
+        const model = await this.store.getModel(name);
+        if (model === null) throw unknown(name);
+        const version = await this.store.getModelVersion(name, number);
+        if (version === null) throw await this.noVersion("notFound", name, number);
+        if (model.current === number) throw new BoardError("conflict", `Version ${number} is the one ${name} points at: point the name at another version first, or remove the model with all its versions.`);
+        await this.refuseWhileOpen(name, number);
+        await this.store.removeModelVersion(name, number, this.clock.now());
+        return versionView(version);
+    }
+
+    /** Removes the model with all its versions, and returns it as it was. A model added again under its name starts with the next number. */
+    async remove(name: string): Promise<Model> {
+        const model = await this.get(name);
+        await this.refuseWhileOpen(name, null);
+        await this.store.removeModel(name, this.clock.now());
+        return model;
+    }
+
+    private async refuseWhileOpen(name: string, version: number | null): Promise<void> {
+        const open = await this.store.countOpenJobsWith(name, version);
+        if (open > 0) throw new BoardError("conflict", `${open === 1 ? "An open job runs" : `${open} open jobs run`} with ${version === null ? `a version of ${name}` : `version ${version} of ${name}`}: wait for ${open === 1 ? "it" : "them"} to end, or cancel ${open === 1 ? "it" : "them"}, first.`);
+    }
+
+    /** Why the model has no such version: it never had, or it was removed. */
+    private async noVersion(code: "notFound" | "invalid", name: string, number: number): Promise<BoardError> {
+        const removedAt = await this.store.modelVersionRemovedAt(name, number);
+        return new BoardError(code, removedAt === null ? `The pool's model ${name} has no version ${number}.` : `The pool's model ${name} has no version ${number} any more: it was removed at ${instant(removedAt)}.`);
     }
 
     /** The version a job's model names: "name", the version the name points at now; or "name@N", version N. */
@@ -79,8 +115,9 @@ export class ModelCatalog {
         const model = await this.store.getModel(name);
         if (model === null) throw new BoardError("invalid", `The pool has no model ${name}: add it with POST /pools/{pool}/models/${name}/versions.`);
         const number = at < 0 ? model.current : Number(reference.slice(at + 1));
-        const version = Number.isInteger(number) ? await this.store.getModelVersion(name, number) : null;
-        if (version === null) throw new BoardError("invalid", `The pool's model ${name} has no version ${reference.slice(at + 1)}.`);
+        if (!Number.isInteger(number)) throw new BoardError("invalid", `The pool's model ${name} has no version ${reference.slice(at + 1)}.`);
+        const version = await this.store.getModelVersion(name, number);
+        if (version === null) throw await this.noVersion("invalid", name, number);
         return version;
     }
 

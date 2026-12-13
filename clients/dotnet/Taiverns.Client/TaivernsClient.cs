@@ -191,7 +191,7 @@ public sealed class TaivernsClient : IDisposable
     /// <summary>Uploads a file to the pool's store, unless it holds it already, and returns its sha256. A pool with no store refuses it (<c>noStore</c>).</summary>
     public Task<string> UploadAsync(FileInfo file, CancellationToken cancellation = default) => api.UploadAsync(file, cancellation);
 
-    /// <summary>Downloads a file, such as a job's output: from the <see cref="LootFolder"/> if it arrived there directly, else from the pool's store; either way it checks its sha256.</summary>
+    /// <summary>Downloads a file, such as a job's output: from the <see cref="LootFolder"/> if it arrived there directly, else from the pool's store; either way it checks its sha256. A file the store deleted once its time was over (<see cref="Job.KeptUntil"/>) is refused as <c>gone</c>.</summary>
     public async Task DownloadAsync(string sha256, FileInfo destination, CancellationToken cancellation = default)
     {
         var arrived = new FileInfo(Path.Combine(LootFolder.FullName, sha256));
