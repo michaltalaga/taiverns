@@ -46,6 +46,7 @@ internal sealed record SignalMessage(string JobId, int Attempt, JsonNode Signal)
 [JsonDerivedType(typeof(ServerErrorMessage), "error")]
 [JsonDerivedType(typeof(ClientSignalMessage), "signal")]
 [JsonDerivedType(typeof(ClientAwayMessage), "clientAway")]
+[JsonDerivedType(typeof(PoolsMessage), "pools")]
 internal record ServerMessage;
 
 internal sealed record RegisteredMessage(string WorkerId, double LeaseSeconds) : ServerMessage;
@@ -61,6 +62,9 @@ internal sealed record OfferMessage(JobOffer Job) : ServerMessage;
 internal sealed record CancelMessage(string JobId, int Attempt, string Reason) : ServerMessage;
 
 internal sealed record ServerErrorMessage(string Code, string Message) : ServerMessage;
+
+/// <summary>The pools the worker's key has joined, which it serves, sent whenever they change (CONTEXT.md, decision 60).</summary>
+internal sealed record PoolsMessage(IReadOnlyList<string> Pools) : ServerMessage;
 
 /// <summary>A signal from the client serving the job, passed on by the server.</summary>
 internal sealed record ClientSignalMessage(string JobId, int Attempt, JsonNode Signal) : ServerMessage;

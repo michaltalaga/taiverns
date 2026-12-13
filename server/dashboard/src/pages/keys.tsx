@@ -30,7 +30,7 @@ export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise
                 <p class="lead">Each peon and each quest giver has a key of its own, so that you can revoke one without touching the others. Your account keys are your passwords.</p>
             </PageHeader>
 
-            {created !== null && <CreatedNotice created={created} poolName={created.pool === null ? null : (poolNames.get(created.pool) ?? created.pool)} onDone={() => setCreated(null)} />}
+            {created !== null && <CreatedNotice created={created} poolName={created.pool === null ? null : (poolNames.get(created.pool) ?? created.pool)} servesNames={(created.pools ?? []).map((id) => poolNames.get(id) ?? id)} onDone={() => setCreated(null)} />}
 
             <NewKey
                 accountId={account.id}
@@ -52,7 +52,7 @@ export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise
                             {ofRole.length === 0 && <p class="muted">None yet.</p>}
                             <div class="list">
                                 {ofRole.map((key) => (
-                                    <KeyRow key={key.id} keyRow={key} poolName={key.pool === null ? null : (poolNames.get(key.pool) ?? "a tAIvern you left")} own={key.id === me.key?.id} now={now} onRevoked={keys.refresh} />
+                                    <KeyRow key={key.id} keyRow={key} poolName={key.pool === null ? null : (poolNames.get(key.pool) ?? "a tAIvern you left")} servesNames={key.pools?.map((id) => poolNames.get(id) ?? id) ?? null} own={key.id === me.key?.id} now={now} onRevoked={keys.refresh} />
                                 ))}
                             </div>
                         </Section>
@@ -123,7 +123,8 @@ function DeleteAccount({ account, owned }: { account: Account; owned: Pool[] }) 
     );
 }
 
-function KeyRow({ keyRow, poolName, own, now, onRevoked }: { keyRow: Key; poolName: string | null; own: boolean; now: number; onRevoked: () => Promise<void> }) {
+/** A key of the user's. <code>servesNames</code>: the names of the tAIverns a peon key has joined, which its peon serves; null for other keys. */
+function KeyRow({ keyRow, poolName, servesNames, own, now, onRevoked }: { keyRow: Key; poolName: string | null; servesNames: string[] | null; own: boolean; now: number; onRevoked: () => Promise<void> }) {
     const revoke = useAction(async () => {
         await api.revokeKey(keyRow.accountId, keyRow.id);
         await onRevoked();
@@ -139,6 +140,7 @@ function KeyRow({ keyRow, poolName, own, now, onRevoked }: { keyRow: Key; poolNa
                 </div>
                 <div class="row-meta">
                     {poolName !== null && <>posts to {poolName} · </>}
+                    {servesNames !== null && !revoked && <>{servesNames.length === 0 ? "serves no tAIvern yet" : `serves ${servesNames.join(", ")}`} · </>}
                     made {ago(keyRow.createdAt, now)}
                     {revoked && <> · revoked {ago(keyRow.revokedAt!, now)}</>}
                 </div>
@@ -162,10 +164,13 @@ export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [
     const [role, setRole] = useState<Role>(offered[0]!);
     const [name, setName] = useState("");
     const [pool, setPool] = useState("");
-    const request = keyRequest({ role, name, pool: chosen?.id ?? pool });
+    // The tAIverns a peon key joins: none ticked, it joins them later, on each one's Peons tab.
+    const [serves, setServes] = useState<string[]>([]);
+    const request = keyRequest({ role, name, pool: chosen?.id ?? pool, pools: serves });
     const create = useAction(async () => {
         const key = await api.createKey(accountId, request!);
         setName("");
+        setServes([]);
         setOpen(false);
         await onCreated(key);
     });
@@ -220,6 +225,19 @@ export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [
                     </select>
                 </>
             )}
+            {role === "worker" && (
+                <fieldset class="choices">
+                    <legend>The tAIverns it serves</legend>
+                    {pools.length === 0 && <p class="muted small">You belong to no tAIvern yet.</p>}
+                    {pools.map((entry) => (
+                        <label key={entry.id} class="check">
+                            <input type="checkbox" checked={serves.includes(entry.id)} onChange={(event) => setServes((event.target as HTMLInputElement).checked ? [...serves, entry.id] : serves.filter((id) => id !== entry.id))} />
+                            <span>{entry.name}</span>
+                        </label>
+                    ))}
+                    <p class="muted small">Add the peon to others, or remove it, later on each tAIvern's Peons tab: it follows without being started again.</p>
+                </fieldset>
+            )}
             <ErrorNote error={create.error} />
             <div class="form-actions">
                 <button type="submit" class="button button-primary" disabled={create.busy || request === null}>
@@ -234,7 +252,7 @@ export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [
 }
 
 /** A new key's secret, shown this once: the server keeps only its hash. */
-export function CreatedNotice({ created, poolName, onDone }: { created: CreatedKey; poolName: string | null; onDone: () => void }) {
+export function CreatedNotice({ created, poolName, servesNames = [], onDone }: { created: CreatedKey; poolName: string | null; servesNames?: string[]; onDone: () => void }) {
     // It shows above the page's content, which may be scrolled far below it, as on a tAIvern's Members tab. Centred, so
     // that the sticky top bar hides none of it.
     const notice = useRef<HTMLDivElement>(null);
@@ -255,7 +273,7 @@ export function CreatedNotice({ created, poolName, onDone }: { created: CreatedK
             </div>
             {created.role === "worker" && (
                 <p class="muted small">
-                    Start the peon with it: <code>taiverns worker --server {window.location.origin} --key &lt;this key&gt; --pool &lt;a tAIvern's id&gt;</code>, once for each tAIvern it serves.
+                    Start the peon with it: <code>taiverns worker --server {window.location.origin} --key &lt;this key&gt;</code>. It serves {servesNames.length === 0 ? "no tAIvern yet" : servesNames.join(", ")}: add it to others, or remove it, on each tAIvern's Peons tab, and it follows without being started again.
                 </p>
             )}
             {connection !== null && (

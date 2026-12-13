@@ -145,7 +145,7 @@ async function models(request: Request, board: Board, principal: Principal, name
     return notFound(request);
 }
 
-/** For the pool's owner's own account key and admins alone: not a client key, even the owner's, whose agents add models but don't take them away (CONTEXT.md, decision 60). */
+/** For the pool's owner's own account key and admins alone: not a client key, even the owner's, whose agents add models but don't take them away (CONTEXT.md, decision 61). */
 function ownerOnly(principal: Principal, message: string): void {
     if (!principal.admin && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", message);
 }

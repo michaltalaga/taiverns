@@ -1,4 +1,4 @@
-// What a pool deletes from its store, and when (CONTEXT.md, decision 60; DESIGN.md, "Files", "Deleting files"): the
+// What a pool deletes from its store, and when (CONTEXT.md, decision 61; DESIGN.md, "Files", "Deleting files"): the
 // files nothing names any more, once the pool's times have passed; never one a job or a model version still names.
 
 import type { ErrorResponse, Job, JsonFile, ModelVersion, PoolSettings, PoolStorage, TodoResult, UploadResponse } from "@taiverns/shared";

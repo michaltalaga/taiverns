@@ -1,6 +1,6 @@
 // A tAIvern's settings, for its owner: how long a quest waits for a quest giver that went with the only copy of its input
 // files, before it is cancelled (CONTEXT.md, decision 51), which a quest giver may set for its own quests; and how long
-// the tAIvern's bucket keeps quests' inputs and loot and removed models' files (decision 60).
+// the tAIvern's bucket keeps quests' inputs and loot and removed models' files (decision 61).
 
 import { clientAwayDefaultSeconds, clientAwayMaxSeconds, type KeepTimes, keepInputsDefaultSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepUnusedSeconds, type Pool, type PoolSettings } from "@taiverns/shared";
 import { useState } from "preact/hooks";

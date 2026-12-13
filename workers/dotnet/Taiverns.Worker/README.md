@@ -21,6 +21,8 @@ dnx Taiverns.Worker worker join https://my-taiverns.example/#/join/<code>
 
 The join link comes from the tAIvern's Peons tab in the dashboard, and works once. The machine trades it for a key of its own and keeps it, so that from then on `taiverns worker` alone starts the peon. `taiverns worker --server <address>` pairs the machine instead: it shows a code that you approve in the dashboard.
 
+The peon serves the tAIverns its key has joined, which it learns from the server, and hears when they change: add it to another of your tAIverns, or remove it, on that tAIvern's Peons tab, and it starts or stops taking its quests with no new command.
+
 While it runs, the peon's page at http://localhost:8790 shows what it is doing. A watchdog starts the peon again if it crashes.
 
 ## In Docker

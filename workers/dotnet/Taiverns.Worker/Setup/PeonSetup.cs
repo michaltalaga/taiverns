@@ -28,17 +28,28 @@ public enum SetupProblem
 /// decision 48): the plugins turned on, kept in <c>plugins.json</c>; their engines; and its tAIverns' models and waiting
 /// quests, read from the server with the peon's own key, and its cache of model files, which it fills ahead.
 /// </summary>
-/// <param name="identity">The peon's server, key and tAIverns; null where it has none yet, and only the plugins are shown.</param>
+/// <param name="identity">The peon's server and key; null where it has none yet, and only the plugins are shown. Its tAIverns are those the key has joined, read from the server (CONTEXT.md, decision 60), not those kept with it.</param>
 /// <param name="urlAuthorization">What to send to a model file's own url, such as a model hub's token.</param>
 public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, EngineStore store, FileInfo choicesFile, SavedWorker? identity, ModelCache cache, HttpClient http, Func<Uri, AuthenticationHeaderValue?>? urlAuthorization = null)
 {
     private readonly Lock gate = new();
     private readonly SemaphoreSlim reading = new(1, 1);
     private readonly HashSet<string> busy = [];
-    private (DateTimeOffset At, IReadOnlyList<PoolRead> Pools)? lastRead;
+    private (DateTimeOffset At, IReadOnlyList<PoolRead> Pools, string? Note)? lastRead;
+    /// <summary>The tAIverns the key served when the server last said, for when it doesn't answer.</summary>
+    private IReadOnlyList<string> known = [];
+
+    /// <summary>What the setup says of a machine that has no key yet.</summary>
+    public const string NotAPeon = "This machine isn't a peon of any tAIvern yet: join one with taiverns worker join <link>.";
 
     /// <summary>How long what the server said is used again before it is asked again.</summary>
     public TimeSpan Fresh { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>A pick among the tAIverns the key has joined, as <c>--pool</c> names them on the command line; null for all of them.</summary>
+    public IReadOnlyList<string>? Only { get; init; }
+
+    /// <summary>Why no tAIvern is shown, as of the last read: no key yet, a key that has joined none, refused, or a server that didn't answer; null while some are.</summary>
+    public string? PoolsNote => identity is null ? NotAPeon : lastRead?.Note;
 
     public IReadOnlyList<IPlugin> Plugins => plugins;
 
@@ -135,7 +146,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         var choices = saved ?? PluginChoices.None;
         var pools = await ReadPoolsAsync(cancellation);
         var files = cache.Files().ToHashSet();
-        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels, CacheFolder = cache.Folder.FullName };
+        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels, CacheFolder = cache.Folder.FullName, PoolsNote = pools.Count == 0 ? PoolsNote : null };
     }
 
     /// <summary>The plugins alone, as the view has them, without asking the server.</summary>
@@ -146,7 +157,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan([], (_, _) => 0, running, saved is not null, SetupApplies.NextStart).Plugins;
     }
 
-    /// <summary>What the server says of each of the peon's tAIverns: their names, their models, and their waiting quests.</summary>
+    /// <summary>What the server says of each of the tAIverns the peon's key has joined (or the pick of them): their names, their models, and their waiting quests.</summary>
     public async Task<IReadOnlyList<PoolRead>> ReadPoolsAsync(CancellationToken cancellation)
     {
         if (identity is null) return [];
@@ -154,11 +165,38 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         try
         {
             if (lastRead is { } last && DateTimeOffset.UtcNow - last.At < Fresh) return last.Pools;
-            var pools = await Task.WhenAll(identity.Pools.Select(pool => ReadPoolAsync(new Api(identity.Server, pool, identity.Key, http), cancellation)));
-            lastRead = (DateTimeOffset.UtcNow, pools);
+            var (served, note) = await ReadServedAsync(identity, cancellation);
+            var pools = await Task.WhenAll(served.Select(pool => ReadPoolAsync(new Api(identity.Server, pool, identity.Key, http), cancellation)));
+            lastRead = (DateTimeOffset.UtcNow, pools, note);
             return pools;
         }
         finally { reading.Release(); }
+    }
+
+    /// <summary>The tAIverns shown: those the key has joined, as the server says them, or the pick of them; with why there are none, when there are none.</summary>
+    private async Task<(IReadOnlyList<string> Pools, string? Note)> ReadServedAsync(SavedWorker identity, CancellationToken cancellation)
+    {
+        List<string> Picked(IReadOnlyList<string> served) => Only is null ? served.ToList() : served.Where(Only.Contains).ToList();
+        try
+        {
+            known = await ServedPools.ReadAsync(identity.Server, identity.Key, http, cancellation);
+            var pools = Picked(known);
+            return (pools, pools.Count > 0 ? null : known.Count == 0 ? ServedPools.None : $"This peon doesn't serve {string.Join(" or ", Only!)}: it serves {string.Join(", ", known)}.");
+        }
+        catch (Exception refused) when (ServedPools.IsRefusal(refused)) { return ([], ServedPools.Refused); }
+        catch (Exception error) when (Unanswered(error, cancellation))
+        {
+            var pools = Picked(known);
+            return (pools, pools.Count > 0 ? null : $"The server didn't say which tAIverns this peon serves: {error.Message}");
+        }
+    }
+
+    /// <summary>The ids of the tAIverns shown (<see cref="ReadPoolsAsync"/>); refused, with why, when there are none.</summary>
+    public async Task<IReadOnlyList<string>> ServedPoolsAsync(CancellationToken cancellation)
+    {
+        var pools = await ReadPoolsAsync(cancellation);
+        if (pools.Count == 0) throw new SetupException(PoolsNote ?? ServedPools.None, SetupProblem.NotFound);
+        return pools.Select(pool => pool.Pool).ToList();
     }
 
     private static async Task<PoolRead> ReadPoolAsync(Api api, CancellationToken cancellation)
@@ -224,8 +262,9 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     /// <summary>A model version of one of the peon's tAIverns: the version named, or the model's current one.</summary>
     public async Task<ModelVersion> FindVersionAsync(string pool, string name, int? version, CancellationToken cancellation)
     {
-        if (identity is null) throw new SetupException("This machine isn't a peon of any tAIvern yet: join one first, with taiverns worker join <link>.", SetupProblem.NotFound);
-        if (!identity.Pools.Contains(pool)) throw new SetupException($"This peon doesn't serve {pool}: it serves {string.Join(", ", identity.Pools)}.", SetupProblem.NotFound);
+        if (identity is null) throw new SetupException(NotAPeon, SetupProblem.NotFound);
+        var served = await ServedPoolsAsync(cancellation);
+        if (!served.Contains(pool)) throw new SetupException($"This peon doesn't serve {pool}: it serves {string.Join(", ", served)}.", SetupProblem.NotFound);
         var api = new Api(identity.Server, pool, identity.Key, http);
         var path = api.PoolPath($"/models/{Uri.EscapeDataString(name)}");
         try { return version is { } number ? await api.SendAsync<ModelVersion>(HttpMethod.Get, $"{path}/versions/{number}", null, cancellation) : (await api.SendAsync<Model>(HttpMethod.Get, path, null, cancellation)).Current; }

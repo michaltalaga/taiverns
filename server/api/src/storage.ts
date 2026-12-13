@@ -1,4 +1,4 @@
-// What a pool's board deletes from its store (DESIGN.md, "Files", "Deleting files"; CONTEXT.md, decision 60): the files
+// What a pool's board deletes from its store (DESIGN.md, "Files", "Deleting files"; CONTEXT.md, decision 61): the files
 // that nothing names any more, once their time has passed. A job names its inputs and outputs for a while after it ends,
 // a model version its files until a while after it is removed, an upload link its file until it expires, and a file that
 // came while nothing else named it names itself for a day after it came. The board's alarm deletes what is due, a few

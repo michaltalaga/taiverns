@@ -55,6 +55,10 @@ export const api = {
     addMember: (id: string, accountId: string) => call<Member[]>("POST", `${pool(id)}/members`, { accountId }),
     removeMember: (id: string, accountId: string) => call<Member[]>("DELETE", `${pool(id)}/members/${encodeURIComponent(accountId)}`),
     poolKeys: (id: string) => call<Key[]>("GET", `${pool(id)}/keys`),
+    /** A peon of the user's joins the tAIvern, and its peon starts serving it: by its own user. */
+    addPeon: (id: string, keyId: string) => call<Key>("PUT", `${pool(id)}/keys/${encodeURIComponent(keyId)}`),
+    /** A peon leaves the tAIvern, and its peon stops serving it: by its own user, or the tAIvern's owner. */
+    removePeon: (id: string, keyId: string) => call<Key>("DELETE", `${pool(id)}/keys/${encodeURIComponent(keyId)}`),
 
     joinLinks: (id: string) => call<JoinLink[]>("GET", `${pool(id)}/join-links`),
     createJoinLink: (id: string) => call<CreatedJoinLink>("POST", `${pool(id)}/join-links`),

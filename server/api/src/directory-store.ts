@@ -102,6 +102,17 @@ export interface DirectoryStore {
     /** The pools an account belongs to. */
     listMemberships(accountId: string): Promise<MemberRow[]>;
 
+    /** A worker key joins a pool (CONTEXT.md, decision 60). Joining twice changes nothing. */
+    joinPool(keyId: string, poolId: string, joinedAt: number): Promise<void>;
+    /** A worker key leaves a pool; says whether it had joined it. */
+    leavePool(keyId: string, poolId: string): Promise<boolean>;
+    /** The pools a worker key has joined, open or not, in the order it joined them. */
+    listWorkerPools(keyId: string): Promise<string[]>;
+    /** The worker keys that have joined a pool. */
+    listPoolWorkers(poolId: string): Promise<string[]>;
+    /** The account's worker keys leave the pool, as when the account does; returns those that had joined it. */
+    leavePoolForAccount(poolId: string, accountId: string): Promise<string[]>;
+
     insertJoinLink(link: JoinLinkRow): Promise<void>;
     getJoinLink(id: string): Promise<JoinLinkRow | null>;
     getJoinLinkByHash(hash: string): Promise<JoinLinkRow | null>;

@@ -357,6 +357,8 @@ function headline(state) {
     }
     if (worker === null) return { label: "Starting", tone: "quiet" };
     if (worker.job !== null) return { label: "On a quest", tone: "active" };
+    // No note yet: it is still asking the server which tAIverns it serves.
+    if (worker.pools.length === 0) return worker.poolsNote === null ? { label: "Connecting", tone: "waiting" } : { label: "Serving no tAIvern", tone: "waiting" };
     if (worker.pools.some((pool) => pool.state === "connected")) {
         const here = waitingCounts().here;
         if (here > 0) return { label: here === 1 ? "A quest needs something here" : `${here} quests need something here`, tone: "waiting" };
@@ -372,7 +374,7 @@ function questCard(state) {
         const running = state.runningSince !== null && worker !== null;
         const peon = state.runningSince === null ? "The peon isn't running yet. " : worker === null ? "The peon is starting. " : "";
         if (setup === null) {
-            const waiting = running ? `Waiting for one from ${worker.pools.map((pool) => poolName(pool.pool)).join(", ")}.` : peon;
+            const waiting = !running ? peon : worker.pools.length === 0 ? (worker.poolsNote ?? "") : `Waiting for one from ${worker.pools.map((pool) => poolName(pool.pool)).join(", ")}.`;
             return card("Quest", "wide", h("p", { class: "empty" }, "No quest in hand. ", waiting));
         }
         const counts = waitingCounts();
@@ -424,6 +426,7 @@ function questCard(state) {
 
 function poolsCard(worker) {
     if (worker === null) return card("tAIverns", "", h("p", { class: "empty" }, "Not known until the peon runs."));
+    if (worker.pools.length === 0) return card("tAIverns", "", h("p", { class: "empty" }, worker.poolsNote ?? "Asking the server which tAIverns this peon serves."), h("p", { class: "muted small", style: "margin:12px 0 0" }, "Server: ", h("span", { class: "mono" }, worker.server)));
     return card("tAIverns", "", h("ul", { class: "plain" }, worker.pools.map((pool) => {
         const look = connections[pool.state] ?? { label: pool.state, tone: "quiet" };
         return h("li", {},
@@ -829,7 +832,7 @@ function fetchProgress(pool, name, version) {
 function questsCards() {
     const cards = [];
     if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("beside the quests below and on the Setup tab"));
-    if (setup.pools.length === 0) return [...cards, card("Waiting quests", "full", h("p", { class: "empty" }, "This machine serves no tAIvern yet."))];
+    if (setup.pools.length === 0) return [...cards, card("Waiting quests", "full", h("p", { class: "empty" }, setup.poolsNote ?? "This machine serves no tAIvern yet."))];
     cards.push(...setup.pools.map(poolQuestsCard));
     cards.push(h("p", { class: "muted small note full" }, setup.downloadsModels
         ? "A quest's model comes by itself when the peon takes it, as --yes says; fetching it ahead saves the wait."
@@ -988,7 +991,7 @@ function draw() {
     pillElement.className = `pill big tone-${look.tone}`;
     document.title = `Peon: ${look.label}`;
     document.getElementById("who").textContent = worker !== null
-        ? `taiverns worker ${worker.workerVersion}, serving ${worker.pools.map((pool) => poolName(pool.pool)).join(", ")}`
+        ? `taiverns worker ${worker.workerVersion}, serving ${worker.pools.length === 0 ? "no tAIvern yet" : worker.pools.map((pool) => poolName(pool.pool)).join(", ")}`
         : state.engines.some((engine) => engine.phase !== "ready") ? "The peon starts once its engine is ready."
         : "Waiting to hear from the peon…";
     drawEngines();

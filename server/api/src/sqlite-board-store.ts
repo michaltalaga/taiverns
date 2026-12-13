@@ -168,7 +168,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
         // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 55).
         if (hasColumn(sql, "jobs", "input")) moveToTodos(sql, Date.now());
-        // Tables made before files were deleted (CONTEXT.md, decision 60): their jobs name the files they named, and count from now.
+        // Tables made before files were deleted (CONTEXT.md, decision 61): their jobs name the files they named, and count from now.
         addMissingColumns(sql, "settings", { keep_inputs_seconds: "integer", keep_outputs_seconds: "integer", keep_model_files_seconds: "integer" });
         addMissingColumns(sql, "models", { removed_at: "integer" });
         addMissingColumns(sql, "model_versions", { removed_at: "integer" });
@@ -540,7 +540,7 @@ function positionally(statement: string, named: Record<string, SqlStorageValue>)
 
 /**
  * The files each job of a board made before files were deleted names, from its todos and its result: its input
- * documents and files, and its output documents and files (CONTEXT.md, decision 60).
+ * documents and files, and its output documents and files (CONTEXT.md, decision 61).
  */
 function nameJobFiles(sql: SqlStorage): void {
     sql.exec(`insert or ignore into job_files (job_id, sha256, role)

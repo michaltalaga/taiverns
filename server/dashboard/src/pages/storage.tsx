@@ -1,7 +1,7 @@
 // A tAIvern's store, for its owner: the bucket its files go to, connected here (CONTEXT.md, decision 36). Cloudflare has no
 // way to grant another site a bucket by signing in, so the owner makes an API token for it in Cloudflare and pastes it
 // here; the server checks it works before it keeps it, and never shows the secret again. Below it, what the tAIvern
-// deletes from the bucket, by which times, what goes soon and what went (CONTEXT.md, decision 60).
+// deletes from the bucket, by which times, what goes soon and what went (CONTEXT.md, decision 61).
 
 import type { KeptFile, KeptFor, Pool, PoolStorage, PoolStore } from "@taiverns/shared";
 import { useState } from "preact/hooks";

@@ -21,6 +21,11 @@ export function addMissingColumns(sql: SqlStorage, table: string, columns: Recor
     for (const [name, definition] of Object.entries(columns)) if (!present.has(name)) sql.exec(`alter table ${table} add column ${name} ${definition}`);
 }
 
+/** Whether the database has the table yet: one new to the schema does not, before the schema is run. */
+export function hasTable(sql: SqlStorage, table: string): boolean {
+    return sql.exec("select name from sqlite_master where type = 'table' and name = ?", table).toArray().length > 0;
+}
+
 export function hasColumn(sql: SqlStorage, table: string, column: string): boolean {
     return sql.exec<{ name: string }>(`select name from pragma_table_info('${table}')`).toArray().some((row) => row.name === column);
 }

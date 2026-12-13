@@ -68,7 +68,7 @@ internal sealed class PluginRun : IAsyncDisposable
         var probe = new SystemMachineProbe(run.Log);
         var loaded = plugin.LoadEngine(engine, EngineChooser.GpuFor(null, probe.Describe().Gpus), run.Log);
         run.Log($"Loaded {plugin.Release.Engine} {loaded.Version ?? loaded.Commit}, on {string.Join(", ", loaded.Devices.Select(device => device.Name))}.");
-        var options = new WorkerOptions(server.Url, await user.NewKeyAsync("worker", "a peon with a GPU"), [pool], cache) { ModelFolders = folders };
+        var options = new WorkerOptions(server.Url, await user.NewKeyAsync("worker", "a peon with a GPU", pool), cache) { ModelFolders = folders };
         run.Worker = new TaivernsWorker(options, [plugin], probe, server.Http, log: run.Log);
         run.running = Task.Run(async () =>
         {

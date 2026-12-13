@@ -34,7 +34,7 @@ describe("addresses", () => {
         role,
         admin: false,
         account: { id: "account-1", name: "my-user", email: "my-user@example.test", role: "user", createdAt: "2026-12-04T12:00:00.000Z", deletedAt: null },
-        key: { id: "key-1", accountId: "account-1", role, name: "my key", pool: null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null },
+        key: { id: "key-1", accountId: "account-1", role, name: "my key", pool: null, pools: role === "worker" ? ["pool-1"] : null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null },
         pools: ["pool-1"],
     });
     const admin: Me = { ...keyOf("account"), admin: true, account: { ...keyOf("account").account, role: "admin" } };
@@ -91,15 +91,20 @@ describe("connecting a bucket", () => {
 });
 
 describe("making a key", () => {
-    const filled: KeyForm = { role: "client", name: " My image app ", pool: "pool-1" };
+    const filled: KeyForm = { role: "client", name: " My image app ", pool: "pool-1", pools: ["pool-2", "pool-3"] };
 
     it("sends a quest giver key's tAIvern, and waits for one", () => {
         expect(keyRequest(filled)).toEqual({ role: filled.role, name: filled.name.trim(), pool: filled.pool });
         expect(keyRequest({ ...filled, pool: "" })).toBeNull();
     });
 
-    it("sends no tAIvern for any other key, even one left chosen", () => {
-        for (const role of ["worker", "account"] as const) expect(keyRequest({ ...filled, role })).toEqual({ role, name: filled.name.trim() });
+    it("sends the tAIverns a peon key joins, once each, and none for it is fine", () => {
+        expect(keyRequest({ ...filled, role: "worker", pools: [...filled.pools, ...filled.pools] })).toEqual({ role: "worker", name: filled.name.trim(), pools: filled.pools });
+        expect(keyRequest({ ...filled, role: "worker", pools: [] })).toEqual({ role: "worker", name: filled.name.trim(), pools: [] });
+    });
+
+    it("sends no tAIvern for an account key, even one left chosen", () => {
+        expect(keyRequest({ ...filled, role: "account" })).toEqual({ role: "account", name: filled.name.trim() });
     });
 
     it("waits for a name", () => {
@@ -107,7 +112,7 @@ describe("making a key", () => {
     });
 
     describe("a new quest giver key's connection string", () => {
-        const created: CreatedKey = { id: "key-1", accountId: "account-1", role: "client", name: "My image app", pool: "0b5c1f0e-1111-4222-8333-944445555666", createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, secret: "taiverns_Ab3-x_Yz09-QWERTYuiop_asdfghjklZXCVbnm1234567" };
+        const created: CreatedKey = { id: "key-1", accountId: "account-1", role: "client", name: "My image app", pool: "0b5c1f0e-1111-4222-8333-944445555666", pools: null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, secret: "taiverns_Ab3-x_Yz09-QWERTYuiop_asdfghjklZXCVbnm1234567" };
 
         it("is what the clients read as this server, the key's tAIvern and the key", () => {
             for (const origin of ["https://taiverns.example", "http://localhost:5173", "http://127.0.0.1:8787", "http://[::1]:8787", "https://my-taiverns.example:8443"]) {

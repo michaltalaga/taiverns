@@ -94,7 +94,7 @@ describe("reports and cancels", () => {
     it("refuses a report from a worker the attempt isn't leased to", async () => {
         const user = await newUser();
         await useManualClock(user.pool.id);
-        const other = await newKey(user.account.id, "worker", "another peon");
+        const other = await newKey(user.account.id, "worker", "another peon", user.pool.id);
         const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
         const worker = await TestWorker.start(user.pool.id, user.worker.secret);
         await worker.ready();

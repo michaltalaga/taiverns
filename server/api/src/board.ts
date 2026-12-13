@@ -433,10 +433,34 @@ export class Board {
 
     /**
      * Closes the connections of these keys, workers' and clients', when they were revoked or their account left the pool. A
-     * client whose connection closes this way is away from the jobs it served, as when it goes by itself.
+     * worker's job goes back on the board at once, with the attempt undone rather than counted, and the worker hears it
+     * should stop it (`left`): the job waits for no lease to run out, and counts no attempt the worker lost through no
+     * fault of the job's (CONTEXT.md, decision 60). A client whose connection closes this way is away from the jobs it
+     * served, as when it goes by itself.
      */
     async closeConnections(keyIds: readonly string[], reason: string): Promise<void> {
-        for (const keyId of keyIds) for (const jobId of this.connections.closeKey(keyId, reason)) await this.clientGone(jobId);
+        const held: JobRow[] = [];
+        for (const keyId of keyIds) {
+            const job = await this.store.getActiveJob(keyId);
+            if (job !== null) {
+                this.send(keyId, { type: "cancel", jobId: job.id, attempt: job.attempts, reason: "left" });
+                held.push(job);
+            }
+            for (const jobId of this.connections.closeKey(keyId, reason)) await this.clientGone(jobId);
+        }
+        // Once the workers' connections are closed, so that none of them is offered its job again.
+        for (const job of held) await this.undoAttempt(job);
+        if (held.length > 0) await this.dispatch();
+    }
+
+    /**
+     * The pools a worker's key has joined changed (CONTEXT.md, decision 60): its connection here hears the whole list, and
+     * it connects to the pools it doesn't yet. Where it no longer serves this pool, its connection is closed, its job here
+     * going back on the board, as for a revoked key.
+     */
+    async workerPools(workerId: string, pools: string[], serves: boolean): Promise<void> {
+        this.send(workerId, { type: "pools", pools });
+        if (!serves) await this.closeConnections([workerId], "The peon's key left the pool.");
     }
 
     private async register(worker: WorkerRow, message: Extract<WorkerMessage, { type: "register" }>): Promise<void> {
@@ -472,15 +496,18 @@ export class Board {
     private async decline(worker: WorkerRow, jobId: string, attempt: number): Promise<void> {
         await this.store.putWorker({ ...worker, readySince: null, lastSeenAt: this.clock.now() });
         const job = await this.store.getJob(jobId);
-        if (job !== null && job.workerId === worker.id && job.attempts === attempt) {
-            await this.store.deleteAttempt(job.id, attempt);
-            const queued: JobRow = { ...job, state: "queued", attempts: attempt - 1, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
-            await this.store.updateJob(queued);
-            await this.notify(queued);
-            if (queued.clientAwayEndsAt !== null) await this.alarm.wakeAt(queued.clientAwayEndsAt, false);
-        }
+        if (job !== null && job.workerId === worker.id && job.attempts === attempt) await this.undoAttempt(job);
         this.send(worker.id, { type: "declineAck" });
         await this.dispatch();
+    }
+
+    /** Puts a job back on the board as it was before its attempt in progress, which is undone rather than counted. */
+    private async undoAttempt(job: JobRow): Promise<void> {
+        await this.store.deleteAttempt(job.id, job.attempts);
+        const queued: JobRow = { ...job, state: "queued", attempts: job.attempts - 1, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
+        await this.store.updateJob(queued);
+        await this.notify(queued);
+        if (queued.clientAwayEndsAt !== null) await this.alarm.wakeAt(queued.clientAwayEndsAt, false);
     }
 
     private async heartbeat(worker: WorkerRow, message: Extract<WorkerMessage, { type: "heartbeat" }>): Promise<void> {
@@ -609,7 +636,7 @@ export class Board {
     }
 
     // -----------------------------------------------------------------------------------------------------------------
-    // Removing model versions: the owner's (CONTEXT.md, decision 60). Their files go once the pool's time to keep them has
+    // Removing model versions: the owner's (CONTEXT.md, decision 61). Their files go once the pool's time to keep them has
     // passed, unless something else names them.
 
     async removeModelVersion(name: string, version: number): Promise<ModelVersion> {

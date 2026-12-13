@@ -1,7 +1,7 @@
 // A tAIvern's models: each name, the version it points at, and the versions before it, with what runs each, its files and
 // which peons hold it. Its owner (and admins) add models and versions here, from files on this computer or on the hub,
 // point a name back at an older version, and remove older versions or a whole model, whose files the tAIvern's bucket
-// then deletes once nothing names them (CONTEXT.md, decision 60); agents add them through the API (DESIGN.md, "Adding a
+// then deletes once nothing names them (CONTEXT.md, decision 61); agents add them through the API (DESIGN.md, "Adding a
 // model").
 
 import type { Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";

@@ -1,6 +1,6 @@
 // One quest: where it is, why it waits, its progress, its todos' input and loot, and every attempt at it with its record.
 // The board keeps a todo's input and output only by hash: they are shown when the tAIvern's store holds them, which is
-// until a while after the quest ends (CONTEXT.md, decision 60).
+// until a while after the quest ends (CONTEXT.md, decision 61).
 
 import type { Attempt, Job, JobResult, Todo } from "@taiverns/shared";
 import { api } from "../api";

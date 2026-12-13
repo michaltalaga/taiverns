@@ -2,7 +2,7 @@
 // that a job is resolved to a model version in the same step that posts it. A model's name is only a label, like a
 // Docker tag: it points at one of the model's versions, and adding a version moves it. Versions are never changed, so
 // that an old job can be replayed with exactly what it ran with. The pool's owner may remove one (CONTEXT.md, decision
-// 60): it stays as a record, which no list shows and no new job runs with, and its number is never given again.
+// 61): it stays as a record, which no list shows and no new job runs with, and its number is never given again.
 
 import type { Model, ModelFile, ModelRef, ModelVersion, OfferedModel, Plugin, Sha256 } from "@taiverns/shared";
 import { modelNamePattern } from "@taiverns/shared";

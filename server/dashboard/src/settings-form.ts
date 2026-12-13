@@ -1,6 +1,6 @@
 // What the forms for a tAIvern's settings send: how long a quest waits for a quest giver that went with the only copy of
 // its input files, in minutes as its owner types them; and how long its store keeps quests' files and removed models'
-// files, in days (CONTEXT.md, decision 60). Nothing typed is the server's default.
+// files, in days (CONTEXT.md, decision 61). Nothing typed is the server's default.
 
 import { clientAwayMaxSeconds, clientAwayMinSeconds, type KeepTimes, keepMaxSeconds, keepOutputsMinSeconds, type PoolSettings, type UpdatePoolSettingsRequest } from "@taiverns/shared";
 
