@@ -34,7 +34,7 @@ taiverns.close(); // once its quests have ended
 ```
 
 - `new TaivernsClient(connectionString?, options?)` takes the connection string, or reads it from `TAIVERNS_URL` (`connectionStringVariable`) when given none. One that isn't a connection string throws an error that says what is wrong, without repeating it. The options are `lootFolder` (below), and a `fetch` and a `WebSocket` of your own. The server, the pool's id and the key can also be given apart: `new TaivernsClient("https://taiverns.example", "<pool id>", "<key>", options)`.
-- `post(kind, input, options)` hashes the input files and posts the job; the files stay here until a peon takes the job. The input is the kind's own JSON. The options say how to run it, each left to the server's default when left out: `model` (a model of the pool, by name, or `"my-image-model@2"` for one version), `requirements` (`{ gpu: ["cuda"], vramGb: 8 }`), `priority` (`{ class: "interactive", value: 0 }` goes before batch jobs), `timeoutSeconds`, `maxAttempts`, `idempotencyKey` (posting again with the same key returns the job already posted), and `tags` (`["my-project", "thumbnails"]`, words to find the job by later, where one key posts for several projects or agents: at most `maxTags`, 16).
+- `post(kind, input, options)` hashes the input files and posts the job; the files stay here until a peon takes the job. The input is the kind's own JSON: each built-in kind's contract, in [`kinds/`](https://github.com/michaltalaga/taiverns/tree/main/kinds) in the repository (`image.generate.json`, …), says what its input takes, which files it needs, and what it gives back. The options say how to run it, each left to the server's default when left out: `model` (a model of the pool, by name, or `"my-image-model@2"` for one version), `requirements` (`{ gpu: ["cuda"], vramGb: 8 }`), `priority` (`{ class: "interactive", value: 0 }` goes before batch jobs), `timeoutSeconds`, `maxAttempts`, `idempotencyKey` (posting again with the same key returns the job already posted), and `tags` (`["my-project", "thumbnails"]`, words to find the job by later, where one key posts for several projects or agents: at most `maxTags`, 16).
 - `job.progress()` yields the peon's progress until the job ends. `taiverns.events(id)` yields every event: the job's `state` at each change, `progress`, and its `end`. Both follow the job again if the connection drops.
 - `job.result<T>()` waits for the end. It gives the loot, `output` (the kind's JSON, typed as you say), `files` (by sha256), and the `seed` and `parameters` the peon ran with, or throws a `JobFailedError` whose `job` says how it ended.
 - `postTodos(kind, todos, options)` posts a job of several todos, each `{ input, files }`, which one peon runs together: one embedding for each of ten images, one image for each of ten prompts. `job.results<T>()` gives each todo's loot, in order, or its `error`: one todo that fails doesn't fail the others. A job holds at most `maxTodos` todos (256) and `maxJobFiles` input files (1,024), and each todo's input at most `maxJsonBytes` (4 MiB) of JSON; post more work as more jobs.
@@ -56,6 +56,14 @@ const job = await taiverns.postUploaded("image.edit", { prompt: "…" }, [sha256
 await taiverns.download(sha256, "./copy.webp"); // resumes an earlier try, and checks the hash
 const bytes = await taiverns.readFile(sha256); // a small file, into memory, checked too
 ```
+
+### Behind a firewall or a proxy
+
+The client reaches two hosts, both over HTTPS: the server, and, when the pool has a store, the store's own address, where files go up and come down by presigned links (for R2, `<account id>.r2.cloudflarestorage.com`). A machine whose network allows only some hosts must allow both.
+
+A direct path to a peon needs UDP. Where only HTTPS gets out, as in many CI runners and cloud sandboxes, there is never one, so the pool needs a store: without one, each attempt at a quest fails as `noDirectPath`, even a quest whose only input is JSON.
+
+Behind an HTTPS proxy, start Node with `NODE_USE_ENV_PROXY=1`, so that its `fetch` and `WebSocket`, which the client uses, go through `HTTPS_PROXY`. Without it, Node ignores the proxy.
 
 ## Models
 
