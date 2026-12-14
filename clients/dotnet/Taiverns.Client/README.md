@@ -31,9 +31,13 @@ foreach (var todo in await batch.ResultsAsync())
     else await taiverns.DownloadAsync(todo.Files[0], new FileInfo($"{todo.Seed}.png"));
 ```
 
+A job's input is its kind's own JSON: each built-in kind's contract, in [`kinds/`](https://github.com/michaltalaga/taiverns/tree/main/kinds) in the repository (`image.generate.json`, …), says what its input takes, which files it needs, and what it gives back.
+
 A job holds at most `JobLimits.MaxTodos` todos (256) and `JobLimits.MaxJobFiles` input files (1,024), and each todo's input at most `JobLimits.MaxJsonBytes` (4 MiB) of JSON: post more work as more jobs. `ResultAsync` reads a job of one todo, and `ResultsAsync` any job, each todo's output, files, seed and parameters, or its error.
 
 A quest's files go directly between the client and the peon that takes it, peer to peer, and so does its JSON: each todo's input and output travel as files, and the server keeps only their hashes. The client follows each quest it posts until it ends, hands over the input files, and takes the loot into its `LootFolder`, from which `DownloadAsync` gives it. So keep the client, and the input files, until your quests end; disposing it stops that. One client follows all its quests, those it serves and those you read the events of, over one WebSocket to the tAIvern, open while it follows any. When no direct path can be made, the files go through the tAIvern's store, if its owner connected one. Direct transfer needs .NET 10 or newer: on .NET Standard 2.0, the client uploads a quest's files and its todos' inputs to the store instead, so the tAIvern needs one. A tAIvern with a store also takes files beforehand (`UploadAsync`, then `PostUploadedAsync`), for a project that can't stay up, and keeps model files added from local disk (`AddLocalModelAsync`).
+
+The client reaches two hosts, both over HTTPS: the server, and, when the tAIvern has a store, the store's own address, where files go up and come down by presigned links (for R2, `<account id>.r2.cloudflarestorage.com`). A machine whose network allows only some hosts must allow both. A direct path to a peon needs UDP: where only HTTPS gets out, as in many CI runners and cloud sandboxes, there is never one, so the tAIvern needs a store, even for a job whose only input is JSON.
 
 A connection string that isn't one throws a `FormatException` that says what is wrong, without repeating it. The server, the tAIvern's id and the key can also be given apart: `new TaivernsClient(new Uri("https://my-taiverns.example"), "<tAIvern id>", "<key>")`. That constructor and the one given a connection string take an `HttpClient` to call the server with, last.
 

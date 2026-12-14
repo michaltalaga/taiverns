@@ -19,7 +19,9 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
    await taiverns.DownloadAsync(loot.Files[0], new FileInfo("watercolour.png"));
    ```
 
-   The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, and `new TaivernsClient()` there too, as [its README](clients/npm/README.md) shows. The connection string holds the key, so keep it where you keep secrets.
+   The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, and `new TaivernsClient()` there too, as [its README](clients/npm/README.md) shows. The connection string holds the key, so keep it where you keep secrets. What each kind of quest takes and gives back is in [`kinds/`](kinds), a file for each kind.
+
+   A project whose machine lets only HTTPS out, as many CI runners and cloud sandboxes do, has no direct path to a peon: its tAIvern needs a bucket (its **Storage** tab, below), and its network must allow the server and the bucket's address. In Node behind a proxy, set `NODE_USE_ENV_PROXY=1`. [The Node client's README](clients/npm/README.md#behind-a-firewall-or-a-proxy) has the details.
 
    Or let an agent such as Claude Code post them. Start one `taiverns mcp` for your tAIvern, with the same file the peon runs:
 
