@@ -5,7 +5,7 @@ import type { Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
-import { reaches, useMe } from "../context";
+import { useMe } from "../context";
 import { useAction, useLoad } from "../hooks";
 import { poolRequest } from "../pool-form";
 import { href } from "../router";

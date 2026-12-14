@@ -6,7 +6,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { DirectoryObject } from "../src/directory-object";
 import { SqliteDirectoryStore } from "../src/sqlite-directory-store";
-import { addMember, adminKey, call, callJson, expectJson, getJob, JobWatcher, newEmail, newKey, newUser, newPool, postJob, record, sha256Of, type User } from "./helpers";
+import { addMember, adminKey, call, callJson, expectJson, getJob, newEmail, newKey, newUser, newPool, postJob, record, sha256Of, type User } from "./helpers";
 
 describe("keys", () => {
     it("refuses a call without a key, or with a key the server doesn't know", async () => {

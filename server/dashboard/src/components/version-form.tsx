@@ -789,7 +789,7 @@ function hostOf(url: string): string {
 /** Files from this computer go straight to a connected bucket, which takes them only if its CORS rules let this site send them. */
 function CorsNote({ bucket, endpoint }: { bucket: string; endpoint: string }) {
     const rule = JSON.stringify(corsRule(window.location.origin), null, 2);
-    const r2 = /\.r2\.cloudflarestorage\.com$/.test(new URL(endpoint).hostname);
+    const r2 = new URL(endpoint).hostname.endsWith(".r2.cloudflarestorage.com");
     return (
         <details class="help cors-note">
             <summary>Files from this computer go straight to the bucket {bucket}</summary>

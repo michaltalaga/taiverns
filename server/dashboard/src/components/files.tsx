@@ -28,7 +28,7 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
     useEffect(() => {
         let url: string | null = null;
         let gone = false;
-        (async () => {
+        void (async () => {
             try {
                 const blob = await api.file(poolId, sha256);
                 const picture = pictureType(new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
@@ -85,7 +85,7 @@ export function DocumentView({ poolId, document, label }: { poolId: string; docu
 
     useEffect(() => {
         let gone = false;
-        (async () => {
+        void (async () => {
             try {
                 const json: unknown = JSON.parse(await (await api.file(poolId, document.sha256)).text());
                 if (!gone) setValue({ json });
