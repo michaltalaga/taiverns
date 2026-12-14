@@ -12,7 +12,8 @@ namespace Taiverns.ContractTests;
 /// <summary>
 /// The real server, under <c>wrangler dev</c>, with a fresh state, set up by a first admin, and a lease of 3 seconds, so
 /// that a lost job comes back quickly. Set TAIVERNS_TEST_SERVER and ADMIN_KEY, an admin's account key, to run against a server
-/// already running instead; its lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs).
+/// already running instead; its lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs);
+/// and OneDrive and Google Drive in memory (fake-accounts-server.mjs), which the server's apps sign pools' owners in to.
 /// </summary>
 public sealed class Server : IAsyncLifetime
 {
@@ -23,6 +24,7 @@ public sealed class Server : IAsyncLifetime
 
     private Process? wrangler;
     private Process? bucket;
+    private Process? accounts;
     private DirectoryInfo? state;
 
     public Uri Url { get; private set; } = null!;
@@ -40,6 +42,8 @@ public sealed class Server : IAsyncLifetime
     {
         bucket = Process.Start(new ProcessStartInfo("node", [Path.Combine(RepositoryRoot().FullName, "server", "api", "test", "fake-s3-server.mjs")]) { RedirectStandardOutput = true })!;
         Bucket = JsonDocument.Parse(await bucket.StandardOutput.ReadLineAsync() ?? throw new InvalidOperationException("The bucket in memory didn't start.")).RootElement.Clone();
+        accounts = Process.Start(new ProcessStartInfo("node", [Path.Combine(RepositoryRoot().FullName, "server", "api", "test", "fake-accounts-server.mjs")]) { RedirectStandardOutput = true })!;
+        var apps = JsonDocument.Parse(await accounts.StandardOutput.ReadLineAsync() ?? throw new InvalidOperationException("The accounts in memory didn't start.")).RootElement.EnumerateObject().Select(variable => (variable.Name, Value: variable.Value.GetString()!)).ToList();
         if (Environment.GetEnvironmentVariable("TAIVERNS_TEST_SERVER") is { } url)
         {
             Url = new Uri(url);
@@ -50,7 +54,9 @@ public sealed class Server : IAsyncLifetime
         Url = new Uri($"http://127.0.0.1:{port}");
         state = Directory.CreateTempSubdirectory("taiverns-contract-");
         var server = new DirectoryInfo(Path.Combine(RepositoryRoot().FullName, "server", "api"));
-        var start = new ProcessStartInfo("node", [WranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", $"{port}", "--var", $"LEASE_SECONDS:{LeaseSeconds}", "--var", $"UPLOAD_SINGLE_MAX_BYTES:{SingleUploadMaxBytes}", "--var", $"UPLOAD_PART_BYTES:{UploadPartBytes}", "--persist-to", state.FullName, "--log-level", "warn"])
+        var variables = new List<(string Name, string Value)> { ("LEASE_SECONDS", $"{LeaseSeconds}"), ("UPLOAD_SINGLE_MAX_BYTES", $"{SingleUploadMaxBytes}"), ("UPLOAD_PART_BYTES", $"{UploadPartBytes}") };
+        variables.AddRange(apps);
+        var start = new ProcessStartInfo("node", [WranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", $"{port}", .. variables.SelectMany(variable => new[] { "--var", $"{variable.Name}:{variable.Value}" }), "--persist-to", state.FullName, "--log-level", "warn"])
         {
             WorkingDirectory = server.FullName,
             RedirectStandardOutput = true,
@@ -89,6 +95,7 @@ public sealed class Server : IAsyncLifetime
         if (wrangler is { HasExited: false }) wrangler.Kill(entireProcessTree: true);
         wrangler?.WaitForExit(10_000);
         if (bucket is { HasExited: false }) bucket.Kill(entireProcessTree: true);
+        if (accounts is { HasExited: false }) accounts.Kill(entireProcessTree: true);
         // The kill returns before workerd is gone, and on Windows its files can't be deleted while it holds them.
         for (var tries = 0; state is not null && Directory.Exists(state.FullName) && tries < 20; tries++)
         {
@@ -192,6 +199,20 @@ public sealed class User(Server server, string accountId, string accountKey)
 
     /// <summary>Connects the server's bucket in memory as the pool's store.</summary>
     public Task ConnectStoreAsync(string pool) => server.CallAsync<JsonElement>(HttpMethod.Put, $"/pools/{pool}/store", AccountKey, server.Bucket);
+
+    /// <summary>
+    /// Connects a folder in the account in memory, "onedrive" or "googleDrive", as the pool's store, as the owner's browser
+    /// does: asks the server where to sign in, signs in there, and follows the provider back to the server, which goes on
+    /// to the dashboard's Storage tab; returns that address.
+    /// </summary>
+    public async Task<Uri> ConnectAccountStoreAsync(string pool, string kind)
+    {
+        var signIn = new Uri((await server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/store/authorize", AccountKey, new { kind })).GetProperty("url").GetString()!);
+        using var browser = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var provider = await browser.GetAsync(signIn);
+        using var back = await browser.GetAsync(provider.Headers.Location);
+        return new Uri(back.RequestMessage!.RequestUri!, back.Headers.Location!);
+    }
 
     /// <summary>A join link to the user's pool, as the dashboard shows it: the server, with the code after the #.</summary>
     public async Task<string> NewJoinLinkAsync(string pool) => new Uri(server.Url, $"/#/join/{(await server.CallAsync<JsonElement>(HttpMethod.Post, $"/pools/{pool}/join-links", AccountKey, null)).GetProperty("code").GetString()}").ToString();

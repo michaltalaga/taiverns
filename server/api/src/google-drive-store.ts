@@ -1,0 +1,218 @@
+// A pool's files in its owner's Google Drive (CONTEXT.md, decision 62), through the Drive API: in a folder of the pool's
+// own, tAIverns/{pool id}, among the files the app made, which are all it may reach (drive.file). Drive names files by
+// ids, so a key's path is folders, made as they are needed. An upload goes to a resumable session's URL, which takes
+// the bytes with no key, in one request: Drive answers each part but the last with 308, which clients take as a refusal.
+// Drive has no link to download with that takes no key: the link carries a short-lived access token, which reaches
+// every file the app made in the account for as long as it lasts (DESIGN.md, "The file store").
+
+import type { Sha256 } from "@taiverns/shared";
+import { AccountApi, contentRange, rangeHeader } from "./account-api";
+import type { Env } from "./env";
+import { BoardError } from "./errors";
+import { bytesOf, type FileLinks, type FileStore, sha256OfBytes, type StoredObject, type UploadSizes } from "./file-store";
+import type { AccountService } from "./store-providers";
+
+const defaultAuthorize = "https://accounts.google.com/o/oauth2/v2/auth";
+const defaultToken = "https://oauth2.googleapis.com/token";
+const defaultApi = "https://www.googleapis.com";
+const folderType = "application/vnd.google-apps.folder";
+
+/** The folders a pool's keys go in: its files, uploads aside, and the pools' marks (storage.ts). */
+const keyFolders = [["files"], ["uploads"], ["taiverns", "claims"]];
+
+/** Google Drive, with the server's app registered with Google, if it has one (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET). */
+export function googleDrive(env: Env): AccountService {
+    const api = env.GOOGLE_API_URL ?? defaultApi;
+    const registered = env.GOOGLE_CLIENT_ID !== undefined && env.GOOGLE_CLIENT_ID !== "" && env.GOOGLE_CLIENT_SECRET !== undefined && env.GOOGLE_CLIENT_SECRET !== "";
+    return {
+        kind: "googleDrive",
+        name: "Google Drive",
+        app: registered
+            ? {
+                  provider: "Google Drive",
+                  clientId: env.GOOGLE_CLIENT_ID!,
+                  clientSecret: env.GOOGLE_CLIENT_SECRET!,
+                  authorizeUrl: env.GOOGLE_AUTH_URL ?? defaultAuthorize,
+                  tokenUrl: env.GOOGLE_TOKEN_URL ?? defaultToken,
+                  scopes: ["openid", "email", "https://www.googleapis.com/auth/drive.file"],
+                  // A refresh token comes only with offline access, and again only when the owner is asked again.
+                  authorizeParameters: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
+              }
+            : null,
+        async folder(accessToken, poolId, fetch) {
+            const folders = new DriveFolders(new AccountApi("Google Drive", fetch, accessToken), api, "root");
+            // The pool's own, named by its id: connected again, the pool finds the files it left there.
+            const folderId = (await folders.find(["tAIverns", poolId], true))!;
+            // Drive lets two folders share a name: those the keys go in are made now, so that two first uploads at once don't make one each.
+            for (const path of keyFolders) await folders.find(["tAIverns", poolId, ...path], true);
+            return { folderId, folder: `tAIverns/${poolId}` };
+        },
+        open: (config, fetch, origin) => new GoogleDriveStore(new AccountApi("Google Drive", fetch, config.accessToken), config.accessToken, api, config.folderId, origin),
+    };
+}
+
+interface DriveFile {
+    id: string;
+    size?: string;
+    sha256Checksum?: string;
+}
+
+export class GoogleDriveStore implements FileStore {
+    readonly links: FileLinks;
+    readonly partETags = false;
+    /** A file is found by its name first, then deleted. */
+    readonly requestsPerDelete = 2;
+    private readonly folders: DriveFolders;
+
+    /** `folderId`: the pool's folder, under which keys are paths. `origin`: the server's, which a browser uploading from it sends, and which Drive must allow the session for. */
+    constructor(private readonly api: AccountApi, private readonly accessToken: string, private readonly base: string, folderId: string, private readonly origin: string | null) {
+        this.folders = new DriveFolders(api, base, folderId);
+        this.links = {
+            singlePut: async (key, sha256, size) => {
+                // A session takes no empty file: the server stores it itself.
+                if (size === 0) return this.put(key, null, sha256, 0).then(() => null);
+                return { url: await this.createUpload(key, size), headers: {} };
+            },
+            partPut: async (_key, uploadId, part, size) => ({ url: uploadId, headers: { "Content-Range": contentRange(part.offset, part.length, size) } }),
+            get: async (key) => {
+                const [file] = await this.find(key);
+                if (file === undefined) throw new BoardError("storeUnreachable", `Google Drive has no file ${key} in the tAIvern's folder.`);
+                return `${this.base}/drive/v3/files/${file.id}?alt=media&access_token=${encodeURIComponent(this.accessToken)}`;
+            },
+        };
+    }
+
+    /** One request, whatever the size. */
+    uploadSizes(): UploadSizes {
+        return { singleMaxBytes: Number.MAX_SAFE_INTEGER, partBytes: Number.MAX_SAFE_INTEGER };
+    }
+
+    async head(key: string): Promise<StoredObject | null> {
+        const [file] = await this.find(key);
+        return file === undefined ? null : { size: Number(file.size ?? 0), sha256: file.sha256Checksum ?? null };
+    }
+
+    async put(key: string, body: ReadableStream | null, sha256: Sha256, _size: number): Promise<void> {
+        const bytes = await bytesOf(body);
+        if ((await sha256OfBytes(bytes)) !== sha256) throw new BoardError("hashMismatch", `The bytes sent don't have the sha256 ${sha256}.`);
+        const [existing] = await this.find(key);
+        if (existing !== undefined) {
+            await this.api.json(`${this.base}/upload/drive/v3/files/${existing.id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/octet-stream" }, body: bytes }, `store ${key}`);
+            return;
+        }
+        const { parent, name } = await this.place(key);
+        // The file's name and folder, and its bytes, in one request.
+        const boundary = `taiverns-${crypto.randomUUID()}`;
+        const multipart = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parent] })}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`, bytes, `\r\n--${boundary}--\r\n`]);
+        await this.api.json(`${this.base}/upload/drive/v3/files?uploadType=multipart&fields=id`, { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body: multipart }, `store ${key}`);
+    }
+
+    async get(key: string, range: { offset: number; length: number } | null): Promise<{ body: ReadableStream } | null> {
+        const [file] = await this.find(key);
+        if (file === undefined) return null;
+        const response = await this.api.send(`${this.base}/drive/v3/files/${file.id}?alt=media`, { headers: rangeHeader(range) }, `send ${key}`);
+        if (response.status === 404) return null;
+        if (!response.ok || response.body === null) throw await this.api.refusal(`send ${key}`, response);
+        return { body: response.body };
+    }
+
+    /** Deletes the file for good, past the trash; and any other the key named, as two uploads of it at once leave. */
+    async delete(key: string): Promise<void> {
+        for (const file of await this.find(key)) {
+            const response = await this.api.send(`${this.base}/drive/v3/files/${file.id}`, { method: "DELETE" }, `delete ${key}`);
+            if (!response.ok && response.status !== 404) throw await this.api.refusal(`delete ${key}`, response);
+            await response.body?.cancel();
+        }
+    }
+
+    /** A resumable session, which replaces the file there already: its URL is the upload's id, and takes the bytes with no key. */
+    async createUpload(key: string, size: number): Promise<string> {
+        const [existing] = await this.find(key);
+        const headers: Record<string, string> = { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/octet-stream", "X-Upload-Content-Length": String(size) };
+        if (this.origin !== null) headers.Origin = this.origin;
+        const step = `start an upload of ${key}`;
+        const response =
+            existing === undefined
+                ? await this.place(key).then(({ parent, name }) => this.api.send(`${this.base}/upload/drive/v3/files?uploadType=resumable`, { method: "POST", headers, body: JSON.stringify({ name, parents: [parent] }) }, step))
+                : await this.api.send(`${this.base}/upload/drive/v3/files/${existing.id}?uploadType=resumable`, { method: "PATCH", headers, body: "{}" }, step);
+        const session = response.headers.get("Location");
+        if (!response.ok || session === null) throw await this.api.refusal(step, response);
+        await response.body?.cancel();
+        return session;
+    }
+
+    /** Drive made the file once the bytes came: the upload needs no naming of parts. */
+    async completeUpload(key: string): Promise<number> {
+        const object = await this.head(key);
+        if (object === null) throw new BoardError("invalid", `Google Drive has no file for the upload of ${key}: send the bytes first.`);
+        return object.size;
+    }
+
+    async abortUpload(_key: string, uploadId: string): Promise<void> {
+        const response = await this.api.send(uploadId, { method: "DELETE" }, "abandon an upload", { anonymous: true });
+        // Drive answers a session it cancelled with 499.
+        if (!response.ok && response.status !== 404 && response.status !== 499) throw await this.api.refusal("abandon an upload", response);
+        await response.body?.cancel();
+    }
+
+    async list(prefix: string): Promise<string[]> {
+        const parent = await this.folders.find(prefix.split("/").filter((segment) => segment !== ""), false);
+        if (parent === null) return [];
+        const query = new URLSearchParams({ q: `'${quoted(parent)}' in parents and trashed = false`, fields: "files(name)", pageSize: "1000" });
+        const listed = await this.api.json<{ files: { name: string }[] }>(`${this.base}/drive/v3/files?${query}`, {}, `list ${prefix}`);
+        return listed.files.map((file) => `${prefix}${file.name}`);
+    }
+
+    /** The files the key names, newest first: one, unless two uploads of it ran at once. */
+    private async find(key: string): Promise<DriveFile[]> {
+        const segments = key.split("/");
+        const parent = await this.folders.find(segments.slice(0, -1), false);
+        if (parent === null) return [];
+        const query = new URLSearchParams({ q: `name = '${quoted(segments.at(-1)!)}' and '${quoted(parent)}' in parents and trashed = false`, fields: "files(id,size,sha256Checksum)", orderBy: "createdTime desc" });
+        return (await this.api.json<{ files: DriveFile[] }>(`${this.base}/drive/v3/files?${query}`, {}, `look ${key} up`)).files;
+    }
+
+    /** Where a new file of the key goes: its folder, made if need be, and its name there. */
+    private async place(key: string): Promise<{ parent: string; name: string }> {
+        const segments = key.split("/");
+        return { parent: (await this.folders.find(segments.slice(0, -1), true))!, name: segments.at(-1)! };
+    }
+}
+
+/** The folders under one, by path, each looked up once, and made when asked to. */
+class DriveFolders {
+    private readonly known = new Map<string, Promise<string | null>>();
+
+    constructor(private readonly api: AccountApi, private readonly base: string, private readonly root: string) {}
+
+    /** The folder at the path under the root; null when there is none and `make` is false. */
+    async find(path: readonly string[], make: boolean): Promise<string | null> {
+        let parent = this.root;
+        for (let depth = 1; depth <= path.length; depth++) {
+            const at = path.slice(0, depth).join("/");
+            let id = await this.known.get(at);
+            if (id === undefined || (id === null && make)) {
+                const lookup = this.child(parent, path[depth - 1]!, make);
+                this.known.set(at, lookup);
+                id = await lookup;
+            }
+            if (id === null) return null;
+            parent = id;
+        }
+        return parent;
+    }
+
+    private async child(parent: string, name: string, make: boolean): Promise<string | null> {
+        const query = new URLSearchParams({ q: `name = '${quoted(name)}' and '${quoted(parent)}' in parents and mimeType = '${folderType}' and trashed = false`, fields: "files(id)", orderBy: "createdTime" });
+        const [found] = (await this.api.json<{ files: { id: string }[] }>(`${this.base}/drive/v3/files?${query}`, {}, `look for the folder ${name}`)).files;
+        if (found !== undefined) return found.id;
+        if (!make) return null;
+        const made = await this.api.json<{ id: string }>(`${this.base}/drive/v3/files?fields=id`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, mimeType: folderType, parents: [parent] }) }, `make the folder ${name}`);
+        return made.id;
+    }
+}
+
+/** A value inside a Drive query's quotes, with its quotes and backslashes escaped. */
+function quoted(value: string): string {
+    return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}

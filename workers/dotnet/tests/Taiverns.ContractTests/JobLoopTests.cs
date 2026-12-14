@@ -194,6 +194,28 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Job.Attempts).Record!.Transfer);
     }
 
+    [Theory]
+    [InlineData("onedrive")]
+    [InlineData("googleDrive")]
+    public async Task A_store_in_an_account_carries_a_jobs_files_and_its_models_both_ways(string kind)
+    {
+        var (user, pool, client) = await NewPoolAsync($"a store in {kind}", store: false);
+        var landed = await user.ConnectAccountStoreAsync(pool, kind);
+        Assert.Equal(("?store=connected", $"#/pools/{pool}/storage"), (landed.Query, landed.Fragment));
+        workers.Add(await user.StartWorkerWithNoDirectPathAsync(pool));
+        // Bigger than a request takes, so that OneDrive's go in parts.
+        var bytes = new byte[Server.SingleUploadMaxBytes + 1024 * 1024];
+        new Random(7).NextBytes(bytes);
+        var model = await AddTestModelAsync(client);
+
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = $"through {kind}" }, [await TempFileAsync(bytes)], new JobOptions(Model: model.Name), Cancellation);
+        var result = await job.ResultAsync(Cancellation);
+
+        Assert.Equal(bytes, await DownloadAsync(client, Assert.Single(result.Files)));
+        Assert.Equal(ModelId(model), result.Output!["model"]!.GetValue<string>());
+        Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Job.Attempts).Record!.Transfer);
+    }
+
     [Fact]
     public async Task With_no_direct_path_and_no_store_the_attempt_fails_to_be_tried_again()
     {

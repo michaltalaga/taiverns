@@ -359,7 +359,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                             </div>
                         </div>
                     )}
-                    {store.data !== null && locals.length > 0 && <CorsNote bucket={store.data.bucket} endpoint={store.data.endpoint} />}
+                    {store.data?.kind === "s3" && locals.length > 0 && <CorsNote bucket={store.data.bucket} endpoint={store.data.endpoint} />}
                     {reads.map((read) => (
                         <HubFiles
                             key={`${read.model.repo}@${read.model.commit}`}

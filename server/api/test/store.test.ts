@@ -1,7 +1,7 @@
 // A pool's store: the bucket its owner connects, checked before it is saved, never shown with its secret, and the one
 // the pool's files then go to.
 
-import type { ConnectStoreRequest, ErrorResponse, PoolStore, UploadResponse } from "@taiverns/shared";
+import type { BucketStore, ConnectStoreRequest, ErrorResponse, PoolStore, UploadResponse } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { FakeS3 } from "./fake-s3";
 import { addMember, adminKey, callJson, expectJson, joinPool, newUser, sha256Of, useStoreFetch } from "./helpers";
@@ -19,8 +19,8 @@ describe("a pool's store", () => {
         const store = `/pools/${owner.pool.id}/store`;
         const request = connection(fake);
 
-        const connected = await expectJson<PoolStore>(201, "PUT", store, owner.key.secret, request);
-        expect([connected.endpoint, connected.bucket, connected.accessKeyId, connected.region]).toEqual([request.endpoint, request.bucket, request.accessKeyId, request.region]);
+        const connected = await expectJson<BucketStore>(201, "PUT", store, owner.key.secret, request);
+        expect([connected.kind, connected.endpoint, connected.bucket, connected.accessKeyId, connected.region]).toEqual(["s3", request.endpoint, request.bucket, request.accessKeyId, request.region]);
         expect(fake.calls().map(([method]) => method)).toEqual(["PUT", "DELETE"]);
         expect(fake.objects.size).toBe(0);
 

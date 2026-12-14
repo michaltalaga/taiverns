@@ -49,8 +49,9 @@ export async function sha256Of(file: FileInput, signal?: AbortSignal): Promise<S
 
 /**
  * Uploads a file to the pool by its sha256, unless the pool holds it already, following the server's plan: each part,
- * tried again when the network or the store fails it, then the call that completes the plan, if it has one. Only that
- * call names the parts by their ETags, so only then are they needed. Returns whether the bytes went.
+ * in order, tried again when the network or the store fails it, then the call that completes the plan, if it has one.
+ * Only that call names the parts by their ETags, so only then are they needed, and only for a store that puts the
+ * parts together by them (`UploadPlan.etags`). Returns whether the bytes went.
  */
 export async function uploadFile(api: Api, file: Blob, sha256: Sha256, signal?: AbortSignal): Promise<boolean> {
     const asked = await api.send<UploadResponse>("POST", api.poolPath("/files"), { sha256, size: file.size } satisfies UploadRequest, signal);
@@ -60,8 +61,8 @@ export async function uploadFile(api: Api, file: Blob, sha256: Sha256, signal?: 
     for (const [index, part] of plan.parts.entries()) {
         const etag = await withAttempts(() => sendPart(api.fetch, part, file, signal), signal);
         if (plan.complete === null) continue;
-        if (etag === null) throw new Error(`${new URL(part.url).host} took part ${index + 1} of ${sha256} but gave no ETag, which the upload is completed with.`);
-        sent.push({ partNumber: index + 1, etag });
+        if (etag === null && plan.etags !== false) throw new Error(`${new URL(part.url).host} took part ${index + 1} of ${sha256} but gave no ETag, which the upload is completed with.`);
+        sent.push({ partNumber: index + 1, etag: etag ?? "" });
     }
     if (plan.complete !== null) {
         const response = await api.fetch(plan.complete.url, { method: plan.complete.method, headers: { "Content-Type": "application/json", ...plan.complete.headers }, body: JSON.stringify({ parts: sent } satisfies CompleteUploadRequest), signal });

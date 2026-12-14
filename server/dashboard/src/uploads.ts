@@ -16,7 +16,7 @@ export class TransferError extends Error {
 export interface UploadTransport {
     /** `POST /pools/{pool}/files`: whether the tAIvern holds the file, or how to send it. */
     ask(sha256: Sha256, size: number): Promise<UploadResponse>;
-    /** Sends one part's bytes, telling `progress` how many have gone; returns the ETag the response showed, or null when it showed none. */
+    /** Sends one part's bytes, in order, telling `progress` how many have gone; returns the ETag the response showed, or null when it showed none. */
     send(part: UploadPart, bytes: Blob, progress: (sentBytes: number) => void, signal: AbortSignal | null): Promise<string | null>;
     /** Ends a plan that has a call to complete it. */
     complete(complete: NonNullable<UploadPlan["complete"]>, body: CompleteUploadRequest): Promise<void>;
@@ -43,8 +43,9 @@ export async function uploadFile(file: Blob, sha256: Sha256, transport: UploadTr
             try {
                 const etag = await transport.send(part, bytes, (partBytes) => progress(before + Math.min(partBytes, part.length)), signal);
                 if (plan.complete !== null) {
-                    if (etag === null) throw new TransferError(`${hostOf(part.url)} took the bytes but didn't show this page their ETag: ${corsAdvice}`, false);
-                    sent.push({ partNumber: index + 1, etag });
+                    // A bucket puts the parts together by their ETags; OneDrive and Google Drive need none (UploadPlan.etags).
+                    if (etag === null && plan.etags !== false) throw new TransferError(`${hostOf(part.url)} took the bytes but didn't show this page their ETag: ${corsAdvice}`, false);
+                    sent.push({ partNumber: index + 1, etag: etag ?? "" });
                 }
                 break;
             } catch (error) {

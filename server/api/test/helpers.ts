@@ -1,7 +1,7 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AddModelVersionRequest, ClientEvent, CreatedKey, Job, JobOffer, Key, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import type { Account, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreResponse, ClientEvent, CreatedKey, Job, JobOffer, Key, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
 import { workerProtocol } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
@@ -160,25 +160,43 @@ export async function useStoreFetch(poolId: string, fetch: FetchLike): Promise<v
     });
 }
 
-/** The buckets in memory connected as stores in this test, by endpoint. The Cloudflare Worker reaches a store with its own `fetch`, which goes to them. */
-const stores = new Map<string, FakeS3>();
+/** The stores in memory used in this test, buckets and accounts' providers, by origin. The Cloudflare Worker reaches a store with its own `fetch`, which goes to them. */
+const stores = new Map<string, { fetch: FetchLike }>();
+
+/** Reaches the stores in memory, by the request's origin, in place of the network. */
+export const storesFetch: FetchLike = async (request) => {
+    const store = stores.get(new URL(request.url).origin);
+    if (store === undefined) throw new TypeError(`No store at ${new URL(request.url).origin}.`);
+    return store.fetch(request);
+};
+
+/** The Cloudflare Worker's `fetch` reaches the store in memory at `origin`. */
+export function useStore(origin: string, store: { fetch: FetchLike }): void {
+    if (stores.size === 0) vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => storesFetch(new Request(input, init)));
+    stores.set(origin, store);
+}
 
 /** Connects a bucket in memory, of its own, as the user's pool's store, and returns it. */
 export async function connectStore(user: User): Promise<FakeS3> {
     const fake = new FakeS3({ endpoint: `https://store-${stores.size + 1}.test`, bucket: "my-bucket", accessKeyId: "my-access-key-id", secretAccessKey: "my-secret-access-key", region: "auto" });
-    if (stores.size === 0) {
-        vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-            const request = new Request(input, init);
-            const store = stores.get(new URL(request.url).origin);
-            if (store === undefined) throw new TypeError(`No store at ${new URL(request.url).origin}.`);
-            return store.fetch(request);
-        });
-    }
-    stores.set(fake.credentials.endpoint, fake);
+    useStore(fake.credentials.endpoint, fake);
     await useStoreFetch(user.pool.id, fake.fetch);
     const { endpoint, bucket, accessKeyId, secretAccessKey, region } = fake.credentials;
     await expectJson(201, "PUT", `/pools/${user.pool.id}/store`, user.key.secret, { endpoint, bucket, accessKeyId, secretAccessKey, region });
     return fake;
+}
+
+/**
+ * The owner signs in to the account in memory for the pool's store, as their browser would: asks the server where to,
+ * signs in there, and follows the provider back to the server. Returns where the server sent the browser on.
+ */
+export async function signInStore(user: User, kind: AccountStoreKind, account: { origin: string; fetch: FetchLike; signIn(url: string): string }): Promise<URL> {
+    useStore(account.origin, account);
+    await useStoreFetch(user.pool.id, storesFetch);
+    const { url } = await expectJson<AuthorizeStoreResponse>(200, "POST", `/pools/${user.pool.id}/store/authorize`, user.key.secret, { kind });
+    const back = await exports.default.fetch(new Request(account.signIn(url), { redirect: "manual" }));
+    expect(back.status, await back.clone().text()).toBe(303);
+    return new URL(back.headers.get("Location")!);
 }
 
 /** Forgets the stores connected in a test, once it is over. */

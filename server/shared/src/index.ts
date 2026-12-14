@@ -32,7 +32,8 @@ export type ErrorCode =
     | "hashMismatch" // 400: an upload's bytes don't have the sha256 it was named by
     | "tooLarge" // 413: a request or a file too big
     | "lengthRequired" // 411: an upload without a Content-Length
-    | "storeUnreachable" // 400: a bucket being connected to a pool couldn't be written to and cleaned up; the message says what it answered
+    | "storeUnreachable" // 400: a store being connected to a pool couldn't be written to and cleaned up, or a provider refused to sign its owner in; the message says what it answered
+    | "storeNotOffered" // 400: the server offers no such store: no app of the server's is registered with that provider
     | "noStore" // 409: the call needs the pool's store, and its owner connected none: files then go directly between client and worker
     | "gone" // 410: a file the pool's store held, which the pool deleted once nothing named it any more; the message says when and why
     | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
@@ -1038,11 +1039,12 @@ export interface SetCurrentVersionRequest {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Files, by sha256, held per pool (DESIGN.md, "Files"), in the bucket its owner connected (PoolStore); a pool with none
+// Files, by sha256, held per pool (DESIGN.md, "Files"), in the store its owner connected (PoolStore); a pool with none
 // holds no files, and they go directly between client and worker. A pool holds a file only once it was uploaded to it, and only that
 // pool's keys can learn that it holds it or read it: `HEAD /pools/{pool}/files/{sha256}` and
 // `GET /pools/{pool}/files/{sha256}`. The GET takes a Range, to resume a download; with `?redirect=1` it may answer with
-// a redirect to a presigned link to the bucket instead of the bytes.
+// a redirect to a link to the store instead of the bytes: a presigned link to a bucket, or one OneDrive or Google Drive
+// reads with no other key.
 
 /** `POST /pools/{pool}/files`, with any key of the pool: ask to upload a file. */
 export interface UploadRequest {
@@ -1061,18 +1063,24 @@ export interface UploadPart {
 }
 
 /**
- * How to upload a file: send each part, in any order; then, if `complete` is given, send it with the ETag header
- * each part's response carried (`CompleteUploadRequest`). A small file is one part; a big one comes in many.
- * The links may point at R2 (presigned) or at the server; the client does the same either way.
+ * How to upload a file: send each part, one after another, in order; then, if `complete` is given, send it
+ * (`CompleteUploadRequest`). A small file is one part; a big one comes in many. The links may point at a bucket
+ * (presigned), at OneDrive or Google Drive, or at the server; the client does the same either way.
  */
 export interface UploadPlan {
     parts: UploadPart[];
     complete: { method: "POST"; url: string; headers: Record<string, string> } | null;
+    /**
+     * Whether the complete names each part by the ETag header its response carried, which a bucket puts the parts
+     * together by. False for a store that needs none: a part whose response carries none is then named by "". A server
+     * from before it was added leaves it out, which is true.
+     */
+    etags?: boolean;
     expiresAt: Instant;
 }
 
 export interface CompleteUploadRequest {
-    /** Each part's number (1 for the first) and the ETag its response carried. */
+    /** Each part's number (1 for the first) and the ETag its response carried ("" for none, when the plan needs none). */
     parts: { partNumber: number; etag: string }[];
 }
 
@@ -1185,13 +1193,24 @@ export interface PoolStorage {
 export const storageShown = 20;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// A pool's file store: an S3-compatible bucket its owner connects (CONTEXT.md, decision 36), such as one of Cloudflare
-// R2's, whose endpoint is https://{account id}.r2.cloudflarestorage.com. The server signs the pool's upload and download
-// links with its key, so that the bytes go straight between the bucket and the client. `GET`, `PUT` and
-// `DELETE /pools/{pool}/store`, with the owner's account key or an admin's.
+// A pool's file store (CONTEXT.md, decisions 36 and 62): an S3-compatible bucket its owner connects with a key, such as
+// one of Cloudflare R2's, whose endpoint is https://{account id}.r2.cloudflarestorage.com; or a folder of the pool's own
+// in its owner's OneDrive or Google Drive, connected by signing in there. The server keeps the key, or the account's
+// tokens, and hands out links that need neither, so that the bytes go straight between the store and the client.
+// `GET` and `DELETE /pools/{pool}/store`, `PUT /pools/{pool}/store` for a bucket and
+// `POST /pools/{pool}/store/authorize` for an account, with the owner's account key or an admin's.
 
-/** `GET /pools/{pool}/store`: the bucket connected, without its secret, which no call ever returns. 404 when none is. */
-export interface PoolStore {
+/** Where a pool's files go: an S3-compatible bucket, or a folder in its owner's OneDrive or Google Drive. */
+export type StoreKind = "s3" | "onedrive" | "googleDrive";
+
+/** A store its owner signs in to, rather than pasting a key. */
+export type AccountStoreKind = Exclude<StoreKind, "s3">;
+
+/** `GET /pools/{pool}/store`: the store connected, without its secret or the account's tokens, which no call ever returns. 404 when none is. */
+export type PoolStore = BucketStore | AccountStore;
+
+export interface BucketStore {
+    kind: "s3";
     /** The endpoint's origin: https://host[:port], or http:// for a store on a local network. */
     endpoint: string;
     bucket: string;
@@ -1200,7 +1219,32 @@ export interface PoolStore {
     connectedAt: Instant;
 }
 
-/** `PUT /pools/{pool}/store`: connects a bucket, in place of any connected before. The server first puts one object in it and deletes it again; if either fails, nothing is saved (`storeUnreachable`). */
+export interface AccountStore {
+    kind: AccountStoreKind;
+    /** The account signed in to, as its provider names it, such as its email; null when the provider named none. */
+    account: string | null;
+    /** The folder the pool's files go to, as its owner finds it there: one of the pool's own. */
+    folder: string;
+    connectedAt: Instant;
+}
+
+/**
+ * `POST /pools/{pool}/store/authorize`: where to send the owner's browser to sign in to the account, for the next ten
+ * minutes. The provider sends the browser back to the server's `/oauth/{kind}`, which connects a folder of the pool's
+ * own in the account, in place of any store connected before, once it put one file in it and deleted it again. It then
+ * goes on to the dashboard's Storage tab, with `?store=connected`, or `?storeError=` and why, before the `#`.
+ * `storeNotOffered` when the server has no app registered with that provider.
+ */
+export interface AuthorizeStoreRequest {
+    kind: AccountStoreKind;
+}
+
+export interface AuthorizeStoreResponse {
+    url: string;
+    expiresAt: Instant;
+}
+
+/** `PUT /pools/{pool}/store`: connects a bucket, in place of any store connected before. The server first puts one object in it and deletes it again; if either fails, nothing is saved (`storeUnreachable`). */
 export interface ConnectStoreRequest {
     endpoint: string;
     bucket: string;

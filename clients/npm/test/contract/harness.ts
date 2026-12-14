@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectionString, type HeartbeatMessage, type Job, type JobOffer, type Json, type OutputDocument, type RegisterMessage, type RunRecord, type ServerMessage, type Sha256, type TodoResult, type TransferPath, type WorkerMessage, workerProtocol } from "@taiverns/shared";
+import { type AccountStoreKind, type AuthorizeStoreResponse, connectionString, type HeartbeatMessage, type Job, type JobOffer, type Json, type OutputDocument, type RegisterMessage, type RunRecord, type ServerMessage, type Sha256, type TodoResult, type TransferPath, type WorkerMessage, workerProtocol } from "@taiverns/shared";
 import { inject } from "vitest";
 import { TaivernsError } from "../../src/api";
 import { TaivernsClient } from "../../src/client";
@@ -63,6 +63,18 @@ export class User {
     /** Connects the bucket in memory beside the server (fake-s3-server.mjs) as the pool's store. */
     async connectStore(pool: string): Promise<void> {
         await call("PUT", `/pools/${pool}/store`, this.accountKey, bucket);
+    }
+
+    /**
+     * Connects a folder in the account in memory beside the server (fake-accounts-server.mjs) as the pool's store, as the
+     * owner's browser does: asks the server where to sign in, signs in there, and follows the provider back to the
+     * server, which goes on to the dashboard's Storage tab. Returns that address.
+     */
+    async connectAccountStore(pool: string, kind: AccountStoreKind): Promise<URL> {
+        const { url: signIn } = await call<AuthorizeStoreResponse>("POST", `/pools/${pool}/store/authorize`, this.accountKey, { kind });
+        const provider = await fetch(signIn, { redirect: "manual" });
+        const back = await fetch(provider.headers.get("Location")!, { redirect: "manual" });
+        return new URL(back.headers.get("Location")!, url);
     }
 
     /** A new key's secret: a quest giver key posts to `pool`, and a peon key has joined it, if it is given. */
