@@ -4,16 +4,19 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, Model, ModelVersion, PoolStorage, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import type { AccountStoreKind, Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, Model, ModelVersion, PoolStorage, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { clientAwayDefaultSeconds, queuedShown, recentShown, workerProtocol } from "@taiverns/shared";
 import type { Principal } from "./auth";
-import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreAuthorizationRow, StoreConfig, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
-import type { S3Credentials } from "./presign";
 import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
 import { StorageCleanup, type StoreOpener } from "./storage";
+import { storePlace } from "./store-providers";
+
+/** How long the owner has to sign in to an account for the pool's store. */
+export const storeAuthorizationMs = 10 * 60 * 1000;
 import type { Failure, NewJob } from "./validate";
 
 export interface Clock {
@@ -562,19 +565,37 @@ export class Board {
     // -----------------------------------------------------------------------------------------------------------------
     // The pool's store, files the pool holds, and upload links, which the Cloudflare Worker checks before it takes bytes
 
-    /** The bucket the pool's owner connected; null while it has none, and holds no files. */
+    /** The store the pool's owner connected, with access good for a while yet; null while it has none, and holds no files. */
     async storeConfig(): Promise<StoreConfigRow | null> {
+        return this.storage.freshConfig();
+    }
+
+    /** The store the pool's owner connected, as it is, for them to see: even one whose provider refuses to renew the access. */
+    async connectedStore(): Promise<StoreConfigRow | null> {
         return this.store.getStoreConfig();
     }
 
-    /** Connects the bucket as the pool's store, in place of any before, and returns it with whether the pool had none. The caller checked it works. */
-    async connectStore(credentials: S3Credentials): Promise<{ store: StoreConfigRow; created: boolean }> {
+    /** Connects the store, in place of any before, and returns it with whether the pool had none. The caller checked it works. */
+    async connectStore(config: StoreConfig): Promise<{ store: StoreConfigRow; created: boolean }> {
         const old = await this.store.getStoreConfig();
-        const store: StoreConfigRow = { ...credentials, connectedAt: this.clock.now() };
+        const store: StoreConfigRow = { ...config, connectedAt: this.clock.now() };
         await this.store.putStoreConfig(store);
-        // The board marks the new bucket as its own when it first wakes to delete, and waits a day from then.
-        if (old !== null && (old.endpoint !== store.endpoint || old.bucket !== store.bucket)) await this.storage.storeLeft(old);
+        // The board marks the new store as its own when it first wakes to delete, and waits a day from then.
+        if (old !== null && storePlace(old) !== storePlace(store)) await this.storage.storeLeft(old);
         return { store, created: old === null };
+    }
+
+    /** Begins the owner's sign-in to an account of `kind`, for ten minutes: returns the state the provider sends back, which names the pool. */
+    async beginStoreAuthorization(poolId: string, kind: AccountStoreKind, redirectUri: string): Promise<{ state: string; expiresAt: number }> {
+        const state = `${poolId}.${newSecret("signin_")}`;
+        const expiresAt = this.clock.now() + storeAuthorizationMs;
+        await this.store.insertStoreAuthorization({ stateHash: await sha256Hex(state), kind, redirectUri, expiresAt });
+        return { state, expiresAt };
+    }
+
+    /** The sign-in the state the provider sent back is for, used up; null when it is unknown, used or expired. */
+    async takeStoreAuthorization(state: string): Promise<StoreAuthorizationRow | null> {
+        return this.store.takeStoreAuthorization(await sha256Hex(state), this.clock.now());
     }
 
     /** The pool's settings, a null where the owner set none. */
@@ -598,7 +619,7 @@ export class Board {
         return this.storage.view();
     }
 
-    /** Disconnects the pool's bucket, and returns what it was; null when none was connected. */
+    /** Disconnects the pool's store, and returns what it was; null when none was connected. */
     async disconnectStore(): Promise<StoreConfigRow | null> {
         const store = await this.store.getStoreConfig();
         if (store !== null) await this.store.deleteStoreConfig();

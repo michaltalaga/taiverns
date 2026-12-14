@@ -72,11 +72,11 @@ describe("S3Store", () => {
         const store = new S3Store(fake.credentials, fake.fetch, now);
         const body = bytes("the bytes of an input image");
         const sha256 = await sha256Of(body);
-        const put = await store.links.singlePut("files/a", sha256, 60);
+        const put = (await store.links.singlePut("files/a", sha256, body.length, 60))!;
         expect((await fake.fetch(new Request(put.url, { method: "PUT", headers: put.headers, body }))).ok).toBe(true);
         expect(new Uint8Array(await (await fake.fetch(new Request(await store.links.get("files/a", 60)))).arrayBuffer())).toEqual(body);
 
-        const part = new URL(await store.links.partPut("files/b", "an upload", 3, 60));
+        const part = new URL((await store.links.partPut("files/b", "an upload", { number: 3, offset: 10, length: 5 }, 20, 60)).url);
         expect([part.origin, part.searchParams.get("partNumber"), part.searchParams.get("uploadId")]).toEqual([fake.credentials.endpoint, "3", "an upload"]);
     });
 

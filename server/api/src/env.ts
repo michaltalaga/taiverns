@@ -14,4 +14,20 @@ export interface Env {
     UPLOAD_SINGLE_MAX_BYTES?: string;
     /** The size of each part of a bigger file. Default 256 MiB. */
     UPLOAD_PART_BYTES?: string;
+
+    /**
+     * The server's app registered with Microsoft, which signs a pool's owner in to OneDrive for the pool's store, as
+     * secrets (`wrangler secret put`); without them the server offers no OneDrive store (DESIGN.md, "Running a server").
+     */
+    ONEDRIVE_CLIENT_ID?: string;
+    ONEDRIVE_CLIENT_SECRET?: string;
+    /** The server's app registered with Google, for Google Drive, the same way. */
+    GOOGLE_CLIENT_ID?: string;
+    GOOGLE_CLIENT_SECRET?: string;
+    /** Where the providers are, for tests that stand in for them; each defaults to the provider's own. */
+    ONEDRIVE_LOGIN_URL?: string;
+    ONEDRIVE_GRAPH_URL?: string;
+    GOOGLE_AUTH_URL?: string;
+    GOOGLE_TOKEN_URL?: string;
+    GOOGLE_API_URL?: string;
 }

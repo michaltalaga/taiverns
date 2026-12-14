@@ -2,20 +2,24 @@
 // that nothing names any more, once their time has passed. A job names its inputs and outputs for a while after it ends,
 // a model version its files until a while after it is removed, an upload link its file until it expires, and a file that
 // came while nothing else named it names itself for a day after it came. The board's alarm deletes what is due, a few
-// files at a time, and wakes again for the rest. It knows nothing of Cloudflare: it reaches the bucket through a
-// FileStore opened for the pool's store.
+// files at a time, and wakes again for the rest. It knows nothing of Cloudflare: it reaches the store through a
+// FileStore its provider opens, whatever the kind (store-providers.ts).
 
 import type { FileCount, KeepTimes, KeptFile, PoolStorage, Sha256, StorageProblem } from "@taiverns/shared";
 import { keepInputsDefaultSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepUnusedSeconds, storageShown } from "@taiverns/shared";
 import type { AlarmScheduler, Clock } from "./board";
-import type { BoardStore, DeletedFileRow, JobRow, KeptFileRow, StorageStateRow, StoreConfigRow } from "./board-store";
+import type { BoardStore, DeletedFileRow, JobRow, KeptFileRow, StorageStateRow, StoreConfig, StoreConfigRow } from "./board-store";
 import { BoardError } from "./errors";
-import type { FileStore } from "./file-store";
+import { type FileStore, sha256OfBytes } from "./file-store";
+import { storePlace } from "./store-providers";
 
-/** Opens the pool's store, to reach its bucket. */
-export type StoreOpener = (config: StoreConfigRow) => FileStore;
+/** How the board reaches its store, whatever the kind: opens it, and renews the access of one whose tokens expire. */
+export interface StoreOpener {
+    open(config: StoreConfig): FileStore;
+    fresh<C extends StoreConfig>(config: C): Promise<C>;
+}
 
-/** At most this many files deleted in one wake, within the requests a Cloudflare Worker may make in one. */
+/** At most this many files deleted in one wake, within the requests a Cloudflare Worker may make in one; fewer in a store whose delete takes more than one request. */
 export const deleteBatch = 25;
 /** At most this many uploads in parts aborted in one wake. */
 export const abortBatch = 10;
@@ -45,8 +49,25 @@ export function claimKey(claimId: string): string {
 export class StorageCleanup {
     /** The files whose bytes are being deleted now, each with its delete: an upload of one waits for it, so that its bytes go after. */
     private readonly deleting = new Map<Sha256, Promise<void>>();
+    /** The store's access being renewed, which every call that needs it meanwhile waits for, rather than renewing it again. */
+    private renewing: Promise<StoreConfigRow | null> | null = null;
 
-    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly alarm: AlarmScheduler, private readonly openStore: StoreOpener) {}
+    constructor(private readonly store: BoardStore, private readonly clock: Clock, private readonly alarm: AlarmScheduler, private readonly stores: StoreOpener) {}
+
+    /** The store connected, with its access renewed if it would soon end, and kept so; null while none is. */
+    async freshConfig(): Promise<StoreConfigRow | null> {
+        this.renewing ??= (async () => {
+            const config = await this.store.getStoreConfig();
+            if (config === null) return null;
+            const fresh = await this.stores.fresh(config);
+            // Kept only for the store it was renewed for: one connected meanwhile has its own.
+            if (fresh !== config && (await this.store.getStoreConfig())?.connectedAt === config.connectedAt) await this.store.putStoreConfig(fresh);
+            return fresh;
+        })().finally(() => {
+            this.renewing = null;
+        });
+        return this.renewing;
+    }
 
     /** The times that apply to the pool: its owner's, or else the server's. */
     async times(): Promise<KeepTimes> {
@@ -101,7 +122,8 @@ export class StorageCleanup {
         if (config === null) return null;
         await this.store.pruneDeletedFiles(now - rememberDeletedMs);
         try {
-            return await this.sweepStore(this.openStore(config), storePlace(config), now);
+            const fresh = (await this.freshConfig()) ?? config;
+            return await this.sweepStore(this.stores.open(fresh), storePlace(fresh), now);
         } catch (error) {
             if (!(error instanceof BoardError)) throw error;
             await this.setProblem({ code: "storeUnreachable", message: error.message, at: instant(now) });
@@ -120,7 +142,9 @@ export class StorageCleanup {
         let deletesFrom = state.claimedAt! + claimSettleMs;
         let more = false;
         if (now >= deletesFrom) {
-            const due = await this.store.listKeptFiles({ times, since: state.since, sha256: null, dueBy: now, limit: deleteBatch + 1 });
+            // Within the requests one wake may make, whatever a store's delete takes.
+            const batch = Math.max(1, Math.floor(deleteBatch / bucket.requestsPerDelete));
+            const due = await this.store.listKeptFiles({ times, since: state.since, sha256: null, dueBy: now, limit: batch + 1 });
             if (due.length > 0) {
                 const marks = await bucket.list(claimPrefix);
                 const own = claimKey(state.claimId);
@@ -130,8 +154,8 @@ export class StorageCleanup {
                     return now + retryMs;
                 }
                 if (marks.includes(own)) {
-                    for (const file of due.slice(0, deleteBatch)) if (!(await this.delete(bucket, place, file.sha256, times, state.since, now))) break;
-                    more = due.length > deleteBatch;
+                    for (const file of due.slice(0, batch)) if (!(await this.delete(bucket, place, file.sha256, times, state.since, now))) break;
+                    more = due.length > batch;
                 } else {
                     // Its mark went, as when someone deleted it by hand: it goes back, and the day starts again.
                     deletesFrom = (await this.claim(bucket, place, now)).claimedAt! + claimSettleMs;
@@ -174,7 +198,7 @@ export class StorageCleanup {
     private async claim(bucket: FileStore, place: string, now: number): Promise<StorageStateRow> {
         const { claimId } = await this.store.getStorageState();
         const bytes = new TextEncoder().encode(`A tAIvern's mark, put ${instant(now)}: that tAIvern deletes the files of this bucket it no longer names, and only while no other tAIvern's mark is here.\n`);
-        await bucket.put(claimKey(claimId), new Blob([bytes]).stream(), await sha256Of(bytes), bytes.length);
+        await bucket.put(claimKey(claimId), new Blob([bytes]).stream(), await sha256OfBytes(bytes), bytes.length);
         const claimed = { ...(await this.store.getStorageState()), claimedStore: place, claimedAt: now };
         await this.store.putStorageState(claimed);
         return claimed;
@@ -189,9 +213,9 @@ export class StorageCleanup {
         await this.store.putStorageState({ ...state, claimedStore: null, claimedAt: null, problem: null });
         if (state.claimedStore !== storePlace(old)) return;
         try {
-            await this.openStore(old).delete(claimKey(state.claimId));
+            await this.stores.open(await this.stores.fresh(old)).delete(claimKey(state.claimId));
         } catch {
-            // The bucket refused, or can't be reached: its owner may delete the mark by hand.
+            // The store refused, or can't be reached: its owner may delete the mark by hand.
         }
     }
 
@@ -237,21 +261,12 @@ function sharedBucket(others: readonly string[]): string {
     return `Another pool marked this bucket as its own too (${others.join(", ")}), so nothing is deleted from it: a file this pool no longer names may be the other's. Give each pool a bucket of its own; or, if no other pool uses this one any more, delete ${others.length === 1 ? "that object" : "those objects"} from the bucket.`;
 }
 
-/** A store by where it is: its endpoint and bucket. Another key to the same bucket is the same store. */
-function storePlace(config: StoreConfigRow): string {
-    return `${config.endpoint}/${config.bucket}`;
-}
-
 function count(files: readonly KeptFileRow[]): FileCount {
     return { files: files.length, bytes: files.reduce((total, file) => total + file.size, 0) };
 }
 
 function earliest(a: number | null, b: number | null): number | null {
     return a === null ? b : b === null ? a : Math.min(a, b);
-}
-
-async function sha256Of(bytes: Uint8Array): Promise<string> {
-    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function instant(milliseconds: number): string {

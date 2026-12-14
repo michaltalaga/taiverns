@@ -19,8 +19,9 @@
 //   PUT  /pools/{pool}/models/{name}/current                 the owner's own account and client keys, admin: points the name at another version
 //   DELETE /pools/{pool}/models/{name}/versions/{n}          the owner's account key, admin: removes a version, but for the one the name points at
 //   DELETE /pools/{pool}/models/{name}                       the owner's account key, admin: removes the model with all its versions
-//   GET    /pools/{pool}/store                               the owner's account key, admin: the bucket connected as the pool's store, without its secret
+//   GET    /pools/{pool}/store                               the owner's account key, admin: the store connected, without its secret or tokens
 //   PUT    /pools/{pool}/store                               the owner's account key, admin: connects a bucket, once it took and gave back an object
+//   POST   /pools/{pool}/store/authorize                     the owner's account key, admin: where to sign in to OneDrive or Google Drive, to connect a folder there
 //   DELETE /pools/{pool}/store                               the owner's account key, admin: disconnects it
 //   GET    /pools/{pool}/settings                            account (of a member), admin: the pool's settings
 //   PATCH  /pools/{pool}/settings                            the owner's account key, admin: changes them
@@ -28,13 +29,14 @@
 //
 // "admin" is an admin's own account key.
 
-import type { PoolSettings, PoolStore } from "@taiverns/shared";
+import type { AccountStoreKind, AuthorizeStoreResponse, PoolSettings } from "@taiverns/shared";
 import { allow, type Principal, principalHeader } from "./auth";
 import type { Board } from "./board";
-import type { SettingsRow, StoreConfigRow } from "./board-store";
+import type { SettingsRow } from "./board-store";
 import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { S3Credentials } from "./presign";
-import { parseAddModelVersion, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseUpdateSettings, readJson } from "./validate";
+import { storeView } from "./store-providers";
+import { parseAddModelVersion, parseAuthorizeStore, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseUpdateSettings, readJson } from "./validate";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's, over which it follows jobs, serving the files of some. */
 export interface WebSocketAcceptor {
@@ -42,18 +44,26 @@ export interface WebSocketAcceptor {
     acceptClient(principal: Principal): Promise<Response>;
 }
 
-/** Checks that a bucket works as a store before it is connected (s3-store.ts, probeStore); a BoardError says why not. */
-export type StoreProbe = (credentials: S3Credentials) => Promise<void>;
+/** How a store is connected (store-providers.ts): a bucket checked before, an account signed in to; a BoardError says why not. */
+export interface StoreConnector {
+    probeBucket(credentials: S3Credentials): Promise<void>;
+    authorizeUrl(kind: AccountStoreKind, redirectUri: string, state: string): string;
+}
 
-export async function handlePoolRequest(request: Request, board: Board, sockets: WebSocketAcceptor, probe: StoreProbe): Promise<Response> {
+/** Where a provider sends the owner's browser back once they signed in, on the server the request came to. */
+export function storeRedirectUri(request: Request, kind: AccountStoreKind): string {
+    return `${new URL(request.url).origin}/oauth/${kind}`;
+}
+
+export async function handlePoolRequest(request: Request, board: Board, sockets: WebSocketAcceptor, stores: StoreConnector): Promise<Response> {
     try {
-        return await route(request, board, sockets, probe);
+        return await route(request, board, sockets, stores);
     } catch (error) {
         return refusal(error);
     }
 }
 
-async function route(request: Request, board: Board, sockets: WebSocketAcceptor, probe: StoreProbe): Promise<Response> {
+async function route(request: Request, board: Board, sockets: WebSocketAcceptor, stores: StoreConnector): Promise<Response> {
     const header = request.headers.get(principalHeader);
     if (header === null) return errorResponse("unauthorized", "The request didn't come through the Cloudflare Worker.");
     const principal = JSON.parse(header) as Principal;
@@ -63,7 +73,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
 
     if (collection === "models") return models(request, board, principal, id, action, number);
     if (number !== undefined) return notFound(request);
-    if (collection === "store" && id === undefined) return store(request, board, principal, probe);
+    if (collection === "store" && (id === undefined || (id === "authorize" && action === undefined))) return store(request, board, principal, stores, poolId, id);
     if (collection === "settings" && id === undefined) return settings(request, board, principal);
     if (collection === "storage" && id === undefined && method === "GET") {
         ownerOnly(principal, "A pool's storage is seen by its owner's own account key, or an admin.");
@@ -156,23 +166,30 @@ function mayChangeModels(principal: Principal): void {
 }
 
 /**
- * The pool's store: the bucket its owner connected (CONTEXT.md, decision 36). Only the owner's own account key and admins
- * see or change it: it holds the key that signs for the bucket, which no call returns, and a project's client key has
- * no business moving the pool's files elsewhere.
+ * The pool's store: the bucket its owner connected, or the folder in their account (CONTEXT.md, decisions 36 and 62).
+ * Only the owner's own account key and admins see or change it: it holds the key that signs for the bucket, or the
+ * account's tokens, which no call returns, and a project's client key has no business moving the pool's files elsewhere.
  */
-async function store(request: Request, board: Board, principal: Principal, probe: StoreProbe): Promise<Response> {
+async function store(request: Request, board: Board, principal: Principal, stores: StoreConnector, poolId: string, part: string | undefined): Promise<Response> {
     if (!principal.admin && !(principal.role === "account" && principal.ownsPool === true)) throw new BoardError("forbidden", "A pool's store is seen and changed by its owner's own account key, or an admin.");
     const none = () => new BoardError("notFound", "The pool has no store connected: its files go directly between clients and workers.");
     const method = request.method;
+    if (part === "authorize") {
+        if (method !== "POST") return notFound(request);
+        const { kind } = parseAuthorizeStore(await readJson(request));
+        const redirectUri = storeRedirectUri(request, kind);
+        const { state, expiresAt } = await board.beginStoreAuthorization(poolId, kind, redirectUri);
+        return json({ url: stores.authorizeUrl(kind, redirectUri, state), expiresAt: new Date(expiresAt).toISOString() } satisfies AuthorizeStoreResponse);
+    }
     if (method === "GET") {
-        const connected = await board.storeConfig();
+        const connected = await board.connectedStore();
         if (connected === null) throw none();
         return json(storeView(connected));
     }
     if (method === "PUT") {
         const credentials = parseConnectStore(await readJson(request));
-        await probe(credentials);
-        const connected = await board.connectStore(credentials);
+        await stores.probeBucket(credentials);
+        const connected = await board.connectStore({ kind: "s3", ...credentials });
         return json(storeView(connected.store), connected.created ? 201 : 200);
     }
     if (method === "DELETE") {
@@ -201,10 +218,6 @@ function settingsView(settings: SettingsRow): PoolSettings {
 }
 
 /** Field by field, so that the secret can't slip in. */
-function storeView(store: StoreConfigRow): PoolStore {
-    return { endpoint: store.endpoint, bucket: store.bucket, accessKeyId: store.accessKeyId, region: store.region, connectedAt: new Date(store.connectedAt).toISOString() };
-}
-
 function notFound(request: Request): Response {
     return errorResponse("notFound", `There is no ${request.method} ${new URL(request.url).pathname}.`);
 }

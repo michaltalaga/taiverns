@@ -1,8 +1,8 @@
 // A pool's board's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the BoardStore interface.
 
-import type { JobState, KeptFor, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AccountStoreKind, JobState, KeptFor, Sha256 } from "@taiverns/shared";
+import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreAuthorizationRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, hasColumn, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -91,12 +91,15 @@ create table if not exists settings (
 );
 create table if not exists file_store (
     id integer primary key check (id = 1),
-    endpoint text not null,
-    bucket text not null,
-    access_key_id text not null,
-    secret_access_key text not null,
-    region text not null,
+    kind text not null default 's3',
+    config text,
     connected_at integer not null
+);
+create table if not exists store_authorizations (
+    state_hash text primary key,
+    kind text not null,
+    redirect_uri text not null,
+    expires_at integer not null
 );
 create table if not exists models (
     name text primary key,
@@ -174,6 +177,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "model_versions", { removed_at: "integer" });
         if (!namedFiles) nameJobFiles(sql);
         sql.exec("insert into storage_state (id, since, claim_id) values (1, ?, ?) on conflict (id) do nothing", now, crypto.randomUUID());
+        // Tables made when a store could only be a bucket, kept in columns of its own (CONTEXT.md, decision 62).
+        if (hasColumn(sql, "file_store", "endpoint")) {
+            addMissingColumns(sql, "file_store", { kind: "text not null default 's3'", config: "text" });
+            sql.exec("update file_store set config = json_object('endpoint', endpoint, 'bucket', bucket, 'accessKeyId', access_key_id, 'secretAccessKey', secret_access_key, 'region', region) where config is null");
+            dropColumns(sql, "file_store", ["endpoint", "bucket", "access_key_id", "secret_access_key", "region"]);
+        }
     }
 
     async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
@@ -445,15 +454,27 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async putStoreConfig(config: StoreConfigRow): Promise<void> {
+        const { kind, connectedAt, ...rest } = config;
         this.sql.exec(
-            `insert into file_store (id, endpoint, bucket, access_key_id, secret_access_key, region, connected_at) values (1, ?, ?, ?, ?, ?, ?)
-             on conflict (id) do update set endpoint = excluded.endpoint, bucket = excluded.bucket, access_key_id = excluded.access_key_id, secret_access_key = excluded.secret_access_key, region = excluded.region, connected_at = excluded.connected_at`,
-            config.endpoint, config.bucket, config.accessKeyId, config.secretAccessKey, config.region, config.connectedAt,
+            `insert into file_store (id, kind, config, connected_at) values (1, ?, ?, ?)
+             on conflict (id) do update set kind = excluded.kind, config = excluded.config, connected_at = excluded.connected_at`,
+            kind, JSON.stringify(rest), connectedAt,
         );
     }
 
     async deleteStoreConfig(): Promise<void> {
         this.sql.exec("delete from file_store");
+    }
+
+    async insertStoreAuthorization(authorization: StoreAuthorizationRow): Promise<void> {
+        this.sql.exec("insert into store_authorizations (state_hash, kind, redirect_uri, expires_at) values (?, ?, ?, ?)", authorization.stateHash, authorization.kind, authorization.redirectUri, authorization.expiresAt);
+    }
+
+    async takeStoreAuthorization(stateHash: string, now: number): Promise<StoreAuthorizationRow | null> {
+        this.sql.exec("delete from store_authorizations where expires_at <= ?", now);
+        const authorization = this.first("select * from store_authorizations where state_hash = ?", [stateHash], (row): StoreAuthorizationRow => ({ stateHash: text(row.state_hash), kind: text(row.kind) as AccountStoreKind, redirectUri: text(row.redirect_uri), expiresAt: integer(row.expires_at) }));
+        this.sql.exec("delete from store_authorizations where state_hash = ?", stateHash);
+        return authorization;
     }
 
     async getSettings(): Promise<SettingsRow> {
@@ -559,7 +580,7 @@ function toDeletedFile(row: Row): DeletedFileRow {
 }
 
 function toStoreConfig(row: Row): StoreConfigRow {
-    return { endpoint: text(row.endpoint), bucket: text(row.bucket), accessKeyId: text(row.access_key_id), secretAccessKey: text(row.secret_access_key), region: text(row.region), connectedAt: integer(row.connected_at) };
+    return { ...fromJson<object>(row.config), kind: text(row.kind), connectedAt: integer(row.connected_at) } as StoreConfigRow;
 }
 
 function toModel(row: Row): ModelRow {

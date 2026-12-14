@@ -105,6 +105,17 @@ describe("uploads", () => {
         expect(seen.some((request) => request.url.pathname === "/complete")).toBe(false);
     });
 
+    it("completes a plan for a store that needs no ETags, such as OneDrive, with none", async () => {
+        const bytes = bytesOf(10_000);
+        const asked = planOf(bytes.length, 3000, true);
+        const { fetch, seen } = serving({ ...asked, upload: { ...asked.upload!, etags: false } }, (request) => (request.url.host === "bucket.test" ? new Response(null, { status: 202 }) : json({}, 201)));
+
+        expect(await uploadFile(apiWith(fetch), new Blob([bytes]), "x")).toBe(true);
+
+        const completed = JSON.parse(new TextDecoder().decode(seen.at(-1)!.body)) as CompleteUploadRequest;
+        expect(completed.parts.map((part) => part.etag)).toEqual(asked.upload!.parts.map(() => ""));
+    });
+
     it("tries a part again when the network or the store fails it, and gives up after its attempts", async () => {
         let failures = partAttempts - 1;
         const flaky = serving(planOf(10, 10, true), (request) => {

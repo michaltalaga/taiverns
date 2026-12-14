@@ -9,7 +9,7 @@
 
 import type { Sha256 } from "@taiverns/shared";
 import { BoardError } from "./errors";
-import type { FileLinks, FileStore, StoredObject } from "./file-store";
+import { type FileLinks, type FileStore, sha256OfBytes, type StoredObject, type UploadOverrides, type UploadSizes } from "./file-store";
 import { base64Sha256, hexSha256, type PresignRequest, type S3Credentials, s3Presign } from "./presign";
 
 export type FetchLike = (request: Request) => Promise<Response>;
@@ -17,21 +17,30 @@ export type FetchLike = (request: Request) => Promise<Response>;
 /** How long the server's own requests to a bucket are signed for. */
 const requestSeconds = 60;
 
-/** How long connecting a bucket waits for each of its two answers. */
-const probeTimeoutMs = 10_000;
+/** How long connecting a store waits for each of its answers. */
+export const probeTimeoutMs = 10_000;
+
+const mib = 1024 * 1024;
 
 export class S3Store implements FileStore {
     readonly links: FileLinks;
+    readonly partETags = true;
+    readonly requestsPerDelete = 1;
 
     constructor(private readonly credentials: S3Credentials, private readonly fetcher: FetchLike, private readonly now: () => Date) {
         this.links = {
-            singlePut: async (key, sha256, expiresSeconds) => {
+            singlePut: async (key, sha256, _size, expiresSeconds) => {
                 const headers = { "x-amz-checksum-sha256": base64Sha256(sha256) };
                 return { url: await s3Presign(credentials, "PUT", key, { headers, expiresSeconds, now: now() }), headers };
             },
-            partPut: (key, uploadId, partNumber, expiresSeconds) => s3Presign(credentials, "PUT", key, { query: { partNumber: String(partNumber), uploadId }, expiresSeconds, now: now() }),
+            partPut: async (key, uploadId, part, _size, expiresSeconds) => ({ url: await s3Presign(credentials, "PUT", key, { query: { partNumber: String(part.number), uploadId }, expiresSeconds, now: now() }), headers: {} }),
             get: (key, expiresSeconds) => s3Presign(credentials, "GET", key, { expiresSeconds, now: now() }),
         };
+    }
+
+    /** A bucket takes up to 5 GiB in one request, and at most 10,000 parts: a part grows past 256 MiB for a file that needs it. */
+    uploadSizes(size: number, overrides: UploadOverrides): UploadSizes {
+        return { singleMaxBytes: overrides.singleMaxBytes ?? 5 * 1024 * mib, partBytes: Math.max(overrides.partBytes ?? 256 * mib, Math.ceil(size / 10_000)) };
     }
 
     async head(key: string): Promise<StoredObject | null> {
@@ -65,7 +74,7 @@ export class S3Store implements FileStore {
         throw this.refusal("delete the object", response, await s3Error(response));
     }
 
-    async createUpload(key: string): Promise<string> {
+    async createUpload(key: string, _size?: number): Promise<string> {
         const response = await this.send("POST", key, { query: { uploads: "" } });
         const text = await response.text();
         const uploadId = response.ok ? xmlText("UploadId", text) : null;
@@ -73,6 +82,7 @@ export class S3Store implements FileStore {
         return uploadId;
     }
 
+    /** Stores one part, of `size` bytes, and returns its ETag, which the complete names it by. The server sends none itself: the tests check the bucket's side with it. */
     async uploadPart(key: string, uploadId: string, partNumber: number, body: ReadableStream, size: number): Promise<string> {
         const response = await this.send("PUT", key, { query: { partNumber: String(partNumber), uploadId }, body: sized(body, size) });
         if (!response.ok) throw this.refusal(`store part ${partNumber}`, response, await s3Error(response));
@@ -127,11 +137,14 @@ export class S3Store implements FileStore {
  * delete, is a BoardError "storeUnreachable" naming what the bucket answered.
  */
 export async function probeStore(credentials: S3Credentials, fetcher: FetchLike, now: () => Date): Promise<void> {
-    const store = new S3Store(credentials, (request) => fetcher(new Request(request, { signal: AbortSignal.timeout(probeTimeoutMs) })), now);
+    await probe(new S3Store(credentials, (request) => fetcher(new Request(request, { signal: AbortSignal.timeout(probeTimeoutMs) })), now));
+}
+
+/** Puts one small object in the store, with the checksum every upload in one request sends, and deletes it again: a store that refuses either is a BoardError "storeUnreachable". */
+export async function probe(store: FileStore): Promise<void> {
     const bytes = new TextEncoder().encode("tAIverns checks that it can store objects here, and deletes this one at once.\n");
-    const sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const key = `probes/${crypto.randomUUID()}`;
-    await store.put(key, new Blob([bytes]).stream(), sha256, bytes.length);
+    await store.put(key, new Blob([bytes]).stream(), await sha256OfBytes(bytes), bytes.length);
     await store.delete(key);
 }
 

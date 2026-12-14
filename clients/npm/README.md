@@ -59,7 +59,7 @@ const bytes = await taiverns.readFile(sha256); // a small file, into memory, che
 
 ### Behind a firewall or a proxy
 
-The client reaches two hosts, both over HTTPS: the server, and, when the pool has a store, the store's own address, where files go up and come down by presigned links (for R2, `<account id>.r2.cloudflarestorage.com`). A machine whose network allows only some hosts must allow both.
+The client reaches the server and, when the pool has a store, the store's own addresses, all over HTTPS: files go up and come down by the links the server hands out. For R2, that is `<account id>.r2.cloudflarestorage.com`; for Google Drive, `www.googleapis.com`; for OneDrive, the hosts its upload and download links name, which differ between personal and work accounts. A machine whose network allows only some hosts must allow them all.
 
 A direct path to a peon needs UDP. Where only HTTPS gets out, as in many CI runners and cloud sandboxes, there is never one, so the pool needs a store: without one, each attempt at a quest fails as `noDirectPath`, even a quest whose only input is JSON.
 

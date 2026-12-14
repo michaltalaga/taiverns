@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AddModelVersionRequest, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -117,7 +117,7 @@ export const api = {
         }
     },
 
-    /** The bucket connected as the tAIvern's store; null while it has none. */
+    /** The store connected, a bucket or a folder in an account; null while it has none. */
     store: async (id: string) => {
         try {
             return await call<PoolStore>("GET", `${pool(id)}/store`);
@@ -127,6 +127,8 @@ export const api = {
         }
     },
     connectStore: (id: string, store: ConnectStoreRequest) => call<PoolStore>("PUT", `${pool(id)}/store`, store),
+    /** Where to send the browser to sign in to OneDrive or Google Drive, which sends it back to the server, and on to the Storage tab. */
+    authorizeStore: (id: string, kind: AccountStoreKind) => call<AuthorizeStoreResponse>("POST", `${pool(id)}/store/authorize`, { kind } satisfies AuthorizeStoreRequest),
     disconnectStore: (id: string) => call<PoolStore>("DELETE", `${pool(id)}/store`),
 
     /** The tAIvern's settings, which its owner changes. */

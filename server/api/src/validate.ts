@@ -1,6 +1,6 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AccountRole, AddMemberRequest, ApprovePairingRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import type { AccountRole, AccountStoreKind, AddMemberRequest, ApprovePairingRequest, AuthorizeStoreRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -215,8 +215,9 @@ export function parseCompleteUpload(body: unknown): CompleteUploadRequest {
     return {
         parts: array(fields.parts, "parts", (value, path) => {
             const part = object(value, path);
-            return { partNumber: number(part.partNumber, `${path}.partNumber`, { integer: true, min: 1, max: 10_000 }), etag: string(part.etag, `${path}.etag`) };
-        }, 10_000),
+            // A store with no ETags is sent "" (UploadPlan.etags); OneDrive's parts are only limited by the file's size.
+            return { partNumber: number(part.partNumber, `${path}.partNumber`, { integer: true, min: 1, max: 100_000 }), etag: part.etag === "" ? "" : string(part.etag, `${path}.etag`) };
+        }, 100_000),
     };
 }
 
@@ -242,6 +243,15 @@ function keepSeconds(min: number): (value: unknown, path: string) => number {
 /** How long a job waits for its client once it has gone: whole seconds, from a minute to a week. */
 function clientAwaySeconds(value: unknown, path: string): number {
     return number(value, path, { integer: true, min: clientAwayMinSeconds, max: clientAwayMaxSeconds });
+}
+
+const accountStoreKinds = ["onedrive", "googleDrive"] as const satisfies readonly AccountStoreKind[];
+
+/** `POST /pools/{pool}/store/authorize`: which account to sign in to. */
+export function parseAuthorizeStore(body: unknown): AuthorizeStoreRequest {
+    const fields = object(body, "the sign-in");
+    if (!(accountStoreKinds as readonly unknown[]).includes(fields.kind)) throw new BoardError("invalid", `kind must be one of ${accountStoreKinds.join(", ")}.`);
+    return { kind: fields.kind as AccountStoreKind };
 }
 
 export function parseConnectStore(body: unknown): S3Credentials {

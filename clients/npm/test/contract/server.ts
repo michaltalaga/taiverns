@@ -2,7 +2,8 @@
 // and a lease of 3 seconds, as the .NET contract tests start it (workers/dotnet/tests/Taiverns.ContractTests/Server.cs).
 // Set TAIVERNS_TEST_SERVER and ADMIN_KEY, an admin's account key, to run against a server already running instead; its lease
 // should be as short. A bucket
-// for pools' stores runs beside it: S3's API in memory (server/api/test/fake-s3-server.mjs).
+// for pools' stores runs beside it: S3's API in memory (server/api/test/fake-s3-server.mjs); and OneDrive and Google Drive
+// in memory (fake-accounts-server.mjs), which the server's apps sign pools' owners in to.
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -30,26 +31,25 @@ declare module "vitest" {
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
     // Detached, as wrangler is below, so that it leads a process group of its own, which is what killTree stops outside Windows.
     const store = spawn(process.execPath, [join(repositoryRoot(), "server", "api", "test", "fake-s3-server.mjs")], { stdio: ["ignore", "pipe", "inherit"], detached: process.platform !== "win32" });
-    const bucket = await new Promise<Record<string, string>>((resolve, reject) => {
-        let line = "";
-        store.stdout.on("data", (chunk: Buffer) => {
-            line += chunk.toString();
-            if (line.includes("\n")) resolve(JSON.parse(line.split("\n")[0]!) as Record<string, string>);
-        });
-        store.once("exit", () => reject(new Error("The bucket in memory didn't start.")));
-    });
+    const bucket = await firstLine(store, "The bucket in memory didn't start.");
+    // OneDrive and Google Drive in memory, which the server's apps sign pools' owners in to.
+    const accounts = spawn(process.execPath, [join(repositoryRoot(), "server", "api", "test", "fake-accounts-server.mjs")], { stdio: ["ignore", "pipe", "inherit"], detached: process.platform !== "win32" });
+    const apps = await firstLine(accounts, "The accounts in memory didn't start.");
     const { TAIVERNS_TEST_SERVER, ADMIN_KEY } = process.env;
     if (TAIVERNS_TEST_SERVER !== undefined) {
         if (ADMIN_KEY === undefined) throw new Error("Set ADMIN_KEY with TAIVERNS_TEST_SERVER.");
         project.provide("taiverns", { url: TAIVERNS_TEST_SERVER, adminKey: ADMIN_KEY, bucket });
-        return async () => killTree(store);
+        return async () => {
+            killTree(store);
+            killTree(accounts);
+        };
     }
 
     const server = join(repositoryRoot(), "server", "api");
     const [port, inspectorPort] = [await freePort(), await freePort()];
     const url = `http://127.0.0.1:${port}`;
     const state = await mkdtemp(join(tmpdir(), "taiverns-npm-contract-"));
-    const vars = { LEASE_SECONDS: leaseSeconds, UPLOAD_SINGLE_MAX_BYTES: singleUploadMaxBytes, UPLOAD_PART_BYTES: uploadPartBytes };
+    const vars = { LEASE_SECONDS: leaseSeconds, UPLOAD_SINGLE_MAX_BYTES: singleUploadMaxBytes, UPLOAD_PART_BYTES: uploadPartBytes, ...apps };
     // wrangler's own script, started with node: no shell on any system, so killing the tree stops workerd too.
     const args = [wranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(inspectorPort), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`]), "--persist-to", state, "--log-level", "warn", "--show-interactive-dev-session", "false"];
     const wrangler = spawn(process.execPath, args, { cwd: server, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
@@ -59,6 +59,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
 
     const stop = async () => {
         killTree(store);
+        killTree(accounts);
         killTree(wrangler);
         // The kill returns before workerd is gone, and on Windows its files can't be deleted while it holds them.
         for (let tries = 0; tries < 20; tries++) {
@@ -85,6 +86,18 @@ export default async function setup(project: TestProject): Promise<() => Promise
     }
     await stop();
     throw new Error(`wrangler dev didn't start:\n${said}`);
+}
+
+/** The first line a process prints, as JSON: the stores in memory print what a server needs to use them. */
+function firstLine(child: ChildProcess & { stdout: NodeJS.ReadableStream }, failure: string): Promise<Record<string, string>> {
+    return new Promise((resolve, reject) => {
+        let line = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+            line += chunk.toString();
+            if (line.includes("\n")) resolve(JSON.parse(line.split("\n")[0]!) as Record<string, string>);
+        });
+        child.once("exit", () => reject(new Error(failure)));
+    });
 }
 
 /** Sets the fresh server up, as its first admin does, and gives that admin's account key. */

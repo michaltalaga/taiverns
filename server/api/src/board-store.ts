@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
+import type { AccountStoreKind, AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
 import type { S3Credentials } from "./presign";
 
 export interface JobRow {
@@ -137,7 +137,7 @@ export interface StorageStateRow {
     since: number;
     /** The id of the board's mark in its bucket, `taiverns/claims/<id>`. */
     claimId: string;
-    /** The store the mark was put in, as its endpoint and bucket; null while it is in none. */
+    /** The store the mark was put in, by where it is (store-providers.ts, storePlace); null while it is in none. */
     claimedStore: string | null;
     /** When the mark was put there; null while it is in none. */
     claimedAt: number | null;
@@ -183,9 +183,39 @@ export interface UploadRow {
     partBytes: number | null;
 }
 
-/** The bucket the pool's owner connected as its store (CONTEXT.md, decision 36); a pool has at most one. */
-export interface StoreConfigRow extends S3Credentials {
-    connectedAt: number;
+/** The store the pool's owner connected (CONTEXT.md, decisions 36 and 62), as its provider opens it; a pool has at most one. */
+export type StoreConfigRow = StoreConfig & { connectedAt: number };
+
+/** A store, as its provider opens it (store-providers.ts): a bucket and its key, or a folder in an account and its tokens. */
+export type StoreConfig = BucketConfig | AccountConfig;
+
+export interface BucketConfig extends S3Credentials {
+    kind: "s3";
+}
+
+/** A folder of the pool's own in an account its owner signed in to. */
+export interface AccountConfig {
+    kind: AccountStoreKind;
+    /** The account, as its provider named it; null when it named none. */
+    account: string | null;
+    /** The provider's id for the pool's folder. */
+    folderId: string;
+    /** The folder, as its owner finds it in the account. */
+    folder: string;
+    refreshToken: string;
+    accessToken: string;
+    /** When the access token stops working. */
+    accessExpiresAt: number;
+}
+
+/** A sign-in to an account, begun by the pool's owner, which the provider ends by sending the browser back with the state. */
+export interface StoreAuthorizationRow {
+    /** The sha256 of the state the provider sends back. */
+    stateHash: string;
+    kind: AccountStoreKind;
+    /** Where the provider sends the browser back, which the code is redeemed with. */
+    redirectUri: string;
+    expiresAt: number;
 }
 
 /** The pool's settings, which its owner changes. A null is the server's default. */
@@ -294,9 +324,12 @@ export interface BoardStore {
     nextMultipartExpiry(): Promise<number | null>;
 
     getStoreConfig(): Promise<StoreConfigRow | null>;
-    /** Connects the bucket, in place of any connected before. */
+    /** Connects the store, in place of any connected before; or keeps the same store's tokens renewed. */
     putStoreConfig(config: StoreConfigRow): Promise<void>;
     deleteStoreConfig(): Promise<void>;
+    insertStoreAuthorization(authorization: StoreAuthorizationRow): Promise<void>;
+    /** The sign-in by its state's hash, which is used up, if it hasn't expired by `now`; the expired ones go too. */
+    takeStoreAuthorization(stateHash: string, now: number): Promise<StoreAuthorizationRow | null>;
 
     /** All null while the owner set none. */
     getSettings(): Promise<SettingsRow>;

@@ -89,6 +89,21 @@ describe("a job", () => {
         expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
     });
 
+    it.each(["onedrive", "googleDrive"] as const)("with no direct path goes through a store in %s, its owner signed in there, file and loot", async (kind) => {
+        const { user, pool, client } = await newPool(`a store in ${kind}`);
+        const landed = await user.connectAccountStore(pool, kind);
+        expect([landed.search, landed.hash]).toEqual(["?store=connected", `#/pools/${pool}/storage`]);
+        started(await user.startPeon(pool, { direct: false }));
+        // Bigger than a request takes, so that OneDrive's go in parts.
+        const bytes = Uint8Array.from({ length: 7 * 1024 * 1024 }, (_, index) => (index * 13) % 251);
+
+        const job = await client.post(testKind, { text: `through ${kind}` }, { files: [bytes] });
+        const result = await job.result();
+
+        expect(await client.readFile(result.files[0]!)).toEqual(bytes);
+        expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
+    });
+
     it("with no direct path and no store fails, to be tried again", async () => {
         const { user, pool, client } = await newPool("nowhere to go");
         started(await user.startPeon(pool, { direct: false }));

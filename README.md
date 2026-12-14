@@ -21,7 +21,7 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
 
    The photo and the loot go straight between your project and the peon, so keep the client until the quest ends. Or in Node: `npm install @taiverns/client`, and `new TaivernsClient()` there too, as [its README](clients/npm/README.md) shows. The connection string holds the key, so keep it where you keep secrets. What each kind of quest takes and gives back is in [`kinds/`](kinds), a file for each kind.
 
-   A project whose machine lets only HTTPS out, as many CI runners and cloud sandboxes do, has no direct path to a peon: its tAIvern needs a bucket (its **Storage** tab, below), and its network must allow the server and the bucket's address. In Node behind a proxy, set `NODE_USE_ENV_PROXY=1`. [The Node client's README](clients/npm/README.md#behind-a-firewall-or-a-proxy) has the details.
+   A project whose machine lets only HTTPS out, as many CI runners and cloud sandboxes do, has no direct path to a peon: its tAIvern needs a store (its **Storage** tab, below), and its network must allow the server and the store's addresses. In Node behind a proxy, set `NODE_USE_ENV_PROXY=1`. [The Node client's README](clients/npm/README.md#behind-a-firewall-or-a-proxy) has the details.
 
    Or let an agent such as Claude Code post them. Start one `taiverns mcp` for your tAIvern, with the same file the peon runs:
 
@@ -31,7 +31,7 @@ One queue for the AI work of all your projects. A project posts a **quest** (mak
 
    It prints the line that adds it to Claude Code for every project, `claude mcp add -s user --transport http taiverns http://localhost:8791/mcp --header "Authorization: Bearer <token>"`, and every session then shares it, so a quest outlasts the session that posted it. An agent sees your tAIvern's models and what each kind of quest takes, adds a model when none fits, posts quests, and has their loot saved into a folder it names, such as one of your project's. For a `taiverns mcp` that each session starts and ends instead: `claude mcp add taiverns -e 'TAIVERNS_URL=<connection string>' '--' taiverns mcp` (the quotes around `--` are for PowerShell, which otherwise drops it before an npm-installed `claude`).
 
-   A tAIvern can also keep files in a bucket of yours (R2's, or any S3-compatible one), connected on its **Storage** tab: then a project can hand files over and go, and model files from your computer have somewhere to live.
+   A tAIvern can also keep files in a store of yours, connected on its **Storage** tab: a bucket (R2's, or any S3-compatible one), or a folder of its own in your OneDrive or Google Drive, which you just sign in to. Then a project can hand files over and go, and model files from your computer have somewhere to live.
 
 ## Run your own server
 

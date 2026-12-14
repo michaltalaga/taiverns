@@ -3,14 +3,15 @@
 // that holds it.
 //
 //   HEAD /pools/{pool}/files/{sha256}                       any key of the pool: 200 with the size, or 404; 410 for a file the pool deleted
-//   GET  /pools/{pool}/files/{sha256}                       any key of the pool: the bytes, or a Range of them; with ?redirect=1, a redirect to a presigned link
+//   GET  /pools/{pool}/files/{sha256}                       any key of the pool: the bytes, or a Range of them; with ?redirect=1, a redirect to the store's own link
 //   POST /pools/{pool}/files                                any key of the pool: { sha256, size } → an upload plan, unless the pool holds the file
 //   POST /pools/{pool}/files/{sha256}/complete?token=…      the end of a plan: the store has the bytes, and the pool holds the file
 //
-// The store is the bucket the pool's owner connected (s3-store.ts), whose links are presigned, so the bytes don't pass
-// through the Cloudflare Worker. A pool with none holds no files: its files go directly between client and worker, and
-// asking to upload one is refused with noStore. A file up to a size goes in one request, and the store checks its
-// sha256; a bigger one goes in parts, whose whole sha256 no store can check: a worker checks every file it downloads.
+// The store is the one the pool's owner connected (store-providers.ts), whatever its kind, whose links need no key of
+// the server's, so the bytes don't pass through the Cloudflare Worker. A pool with none holds no files: its files go
+// directly between client and worker, and asking to upload one is refused with noStore. A file up to the store's size
+// goes in one request, which a bucket checks against its sha256; a bigger one goes in parts, whose whole sha256 no
+// store can check: a worker checks every file it downloads.
 // A pool lacking a file gets an upload plan even when the store has the bytes for another pool: the upload proves the
 // caller has them.
 
@@ -19,28 +20,16 @@ import { allow, bearer } from "./auth";
 import type { DirectoryObject } from "./directory-object";
 import type { Env } from "./env";
 import { BoardError, errorResponse, json, refusal } from "./errors";
-import type { FileStore } from "./file-store";
+import type { FileStore, UploadOverrides } from "./file-store";
 import type { PoolObject } from "./pool-object";
 import { fileKey, goneMessage } from "./storage";
 import { isSha256, parseCompleteUpload, parseUpload, readJson } from "./validate";
 
 export { fileKey };
 
-/** Sizes from the Cloudflare Worker's variables, UPLOAD_SINGLE_MAX_BYTES and UPLOAD_PART_BYTES, over the defaults; null leaves the default. */
-export interface UploadOverrides {
-    singleMaxBytes: number | null;
-    partBytes: number | null;
-}
-
+/** The sizes the Cloudflare Worker's variables, UPLOAD_SINGLE_MAX_BYTES and UPLOAD_PART_BYTES, set over each store's own (FileStore.uploadSizes). */
 export function uploadOverrides(env: Env): UploadOverrides {
     return { singleMaxBytes: bytes(env.UPLOAD_SINGLE_MAX_BYTES), partBytes: bytes(env.UPLOAD_PART_BYTES) };
-}
-
-const mib = 1024 * 1024;
-
-/** A file up to `singleMaxBytes` goes in one request, which a bucket takes up to 5 GiB; a bigger one in parts of `partBytes`, but for the last. */
-export function uploadSizes(overrides: UploadOverrides): { singleMaxBytes: number; partBytes: number } {
-    return { singleMaxBytes: overrides.singleMaxBytes ?? 5 * 1024 * mib, partBytes: overrides.partBytes ?? 256 * mib };
 }
 
 export interface FileServices {
@@ -100,27 +89,28 @@ async function plan(request: Request, poolId: string, services: FileServices): P
         return { method: "POST" as const, url: link.toString(), headers };
     };
     const octets = { "Content-Type": "application/octet-stream" };
-    const sizes = uploadSizes(overrides);
+    const { singleMaxBytes, partBytes } = store.uploadSizes(size, overrides);
+    const etags = store.partETags;
 
-    if (size <= sizes.singleMaxBytes) {
+    if (size <= singleMaxBytes) {
         const { token, expiresAt } = await pool.createUpload({ accountId: principal.accountId, sha256, size, lifetimeMs, method: "presigned", objectKey: fileKey(sha256), multipartId: null, partBytes: null });
-        const link = await store.links.singlePut(fileKey(sha256), sha256, expiresSeconds);
-        const part: UploadPart = { method: "PUT", url: link.url, headers: { ...octets, ...link.headers }, offset: 0, length: size };
-        const upload: UploadPlan = { parts: [part], complete: complete(token, {}), expiresAt: new Date(expiresAt).toISOString() };
+        const link = await store.links.singlePut(fileKey(sha256), sha256, size, expiresSeconds);
+        const parts: UploadPart[] = link === null ? [] : [{ method: "PUT", url: link.url, headers: { ...octets, ...link.headers }, offset: 0, length: size }];
+        const upload: UploadPlan = { parts, complete: complete(token, {}), etags, expiresAt: new Date(expiresAt).toISOString() };
         return json({ sha256, exists: false, upload } satisfies UploadResponse);
     }
 
     // In parts. Bytes the store already holds for another pool are not overwritten by ones it can't check: these go aside, and are dropped once complete.
-    const partBytes = Math.max(sizes.partBytes, Math.ceil(size / 10_000));
     const objectKey = (await store.head(fileKey(sha256))) === null ? fileKey(sha256) : `uploads/${crypto.randomUUID()}`;
-    const multipartId = await store.createUpload(objectKey);
+    const multipartId = await store.createUpload(objectKey, size);
     const { token, expiresAt } = await pool.createUpload({ accountId: principal.accountId, sha256, size, lifetimeMs, method: "multipart", objectKey, multipartId, partBytes });
     const parts: UploadPart[] = [];
     for (let number = 1, offset = 0; offset < size; number++, offset += partBytes) {
         const length = Math.min(partBytes, size - offset);
-        parts.push({ method: "PUT", url: await store.links.partPut(objectKey, multipartId, number, expiresSeconds), headers: octets, offset, length });
+        const link = await store.links.partPut(objectKey, multipartId, { number, offset, length }, size, expiresSeconds);
+        parts.push({ method: "PUT", url: link.url, headers: { ...octets, ...link.headers }, offset, length });
     }
-    const upload: UploadPlan = { parts, complete: complete(token, { "Content-Type": "application/json" }), expiresAt: new Date(expiresAt).toISOString() };
+    const upload: UploadPlan = { parts, complete: complete(token, { "Content-Type": "application/json" }), etags, expiresAt: new Date(expiresAt).toISOString() };
     return json({ sha256, exists: false, upload } satisfies UploadResponse);
 }
 

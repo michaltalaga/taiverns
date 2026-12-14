@@ -3,7 +3,7 @@
 // SQLite storage, the hibernating WebSockets and the alarm, and answers the Cloudflare Worker's calls for the file routes
 // and the directory's to close keys' connections.
 
-import type { ClientEvent, JobEvent, ServerMessage, Sha256, Signal } from "@taiverns/shared";
+import type { AccountStoreKind, ClientEvent, ErrorCode, JobEvent, ServerMessage, Sha256, Signal } from "@taiverns/shared";
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
@@ -11,10 +11,14 @@ import type { DeletedFileRow, StoreConfigRow, UploadRow } from "./board-store";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { handlePoolRequest, type WebSocketAcceptor } from "./pool-routes";
-import { type FetchLike, probeStore, S3Store } from "./s3-store";
+import type { FetchLike } from "./s3-store";
 import { SqliteBoardStore } from "./sqlite-board-store";
 import { SqliteFollows } from "./sqlite-follows";
+import { StoreProviders } from "./store-providers";
 import { parseClientMessage, parseWorkerMessage } from "./validate";
+
+/** How a sign-in to an account for the pool's store ended: connected, or why not. */
+export type StoreSignIn = { connected: true } | { connected: false; message: string };
 
 /**
  * A worker's connection, or a client's (a quest giver's), over which it follows jobs (CONTEXT.md, decision 18). Each is
@@ -30,21 +34,22 @@ const connectionTag = (connectionId: string) => `connection:${connectionId}`;
 export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor {
     /** The board's clock. Tests swap it for one they move by hand. */
     clock: Clock = systemClock;
-    /** How the pool reaches a bucket being connected as its store. Tests swap it for a fake one. */
+    /** How the pool reaches its store, and the provider of an account being connected. Tests swap it for a fake one. */
     fetcher: FetchLike = (request) => fetch(request);
     private readonly board: Board;
+    private readonly stores: StoreProviders;
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
         const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000 };
         const clock = { now: () => this.clock.now() };
-        const openStore = (config: StoreConfigRow) => new S3Store(config, (request) => this.fetcher(request), () => new Date(this.clock.now()));
-        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), clock, new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql)), new StorageAlarm(ctx.storage), settings, openStore);
+        this.stores = new StoreProviders(env, (request) => this.fetcher(request), () => this.clock.now());
+        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), clock, new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql)), new StorageAlarm(ctx.storage), settings, this.stores);
         void ctx.blockConcurrencyWhile(() => this.board.storage.wakeIfUnmarked());
     }
 
     override async fetch(request: Request): Promise<Response> {
-        return handlePoolRequest(request, this.board, this, (credentials) => probeStore(credentials, this.fetcher, () => new Date(this.clock.now())));
+        return handlePoolRequest(request, this.board, this, this.stores);
     }
 
     override async alarm(): Promise<void> {
@@ -94,9 +99,35 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
 
     // The file routes run in the Cloudflare Worker, and call these.
 
-    /** The bucket the pool's owner connected; null while it has none. */
-    async storeConfig(): Promise<StoreConfigRow | null> {
-        return this.board.storeConfig();
+    /**
+     * The store the pool's owner connected, with access good for a while yet; null while it has none. Its refusal to
+     * renew the access comes back as such, since an error loses its kind on its way out of the Durable Object.
+     */
+    async storeConfig(): Promise<{ config: StoreConfigRow | null } | { refusal: { code: ErrorCode; message: string } }> {
+        try {
+            return { config: await this.board.storeConfig() };
+        } catch (error) {
+            if (error instanceof BoardError) return { refusal: { code: error.code, message: error.message } };
+            throw error;
+        }
+    }
+
+    /**
+     * Ends the owner's sign-in to an account for the pool's store, once the provider sent their browser back with the
+     * state and a code, or an error: redeems the code, makes the pool's folder there, checks it takes a file and gives it
+     * back, and connects it in place of any store before.
+     */
+    async finishStoreSignIn(poolId: string, kind: AccountStoreKind, state: string, answer: { code: string } | { error: string }): Promise<StoreSignIn> {
+        const authorization = await this.board.takeStoreAuthorization(state);
+        if (authorization === null || authorization.kind !== kind) return { connected: false, message: "The sign-in is unknown, used already or more than ten minutes old: start it again from the tAIvern's Storage tab." };
+        if ("error" in answer) return { connected: false, message: `The provider didn't sign the tAIvern in: ${answer.error}` };
+        try {
+            await this.board.connectStore(await this.stores.connect(kind, answer.code, authorization.redirectUri, poolId));
+            return { connected: true };
+        } catch (error) {
+            if (error instanceof BoardError) return { connected: false, message: error.message };
+            throw error;
+        }
     }
 
     async holdsFile(sha256: Sha256): Promise<boolean> {
