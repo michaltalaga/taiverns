@@ -18,6 +18,7 @@ export const PARTS = {
     client: "npm client (@taiverns/client), its package, and its contract tests against wrangler dev",
     dotnet: ".NET: worker, client and plugins",
     contract: "Contract tests (.NET against wrangler dev, and against a quest giver on the npm client)",
+    lint: "Lint (oxlint, type-aware), and the tests of the Claude Code hook that formats and lints each file Claude edits",
 };
 
 const ALL = Object.keys(PARTS);
@@ -25,13 +26,17 @@ const ALL = Object.keys(PARTS);
 /** What uses the shared types: the server, the dashboard and the npm client, and the contract tests through the server. */
 const USES_SHARED = ["shared", "server", "dashboard", "client", "contract"];
 
+/** What lint reads, type-aware: every JavaScript and TypeScript file, and the tsconfigs that type them. A change to one lints, whatever else its rule runs. */
+const LINTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$|(^|\/)tsconfig\.json$/;
+
 /**
  * What a changed file could break, the first rule that matches it deciding. A file no rule matches could break anything. `null` is read by
  * the checks themselves: a change there runs everything.
  */
 const RULES = [
     [/^(\.github\/actions\/|\.github\/workflows\/ci\.yml$|scripts\/ci\/)/, null],
-    [/^package(-lock)?\.json$/, USES_SHARED],
+    // The lock file holds oxlint's version too.
+    [/^package(-lock)?\.json$/, [...USES_SHARED, "lint"]],
     [/^server\/shared\//, USES_SHARED],
     [/^server\/api\/test\//, ["server"]],
     // Both sets of contract tests run against the server: .NET's, and the npm client's.
@@ -45,6 +50,10 @@ const RULES = [
     // The .NET client and the worker are built together, from the solution and the build's settings at the top; the worker carries the
     // kinds' contracts, which its tests hold its plugins to.
     [/^(clients|workers)\/dotnet\/|^Taiverns\.slnx$|^Directory\.Build\.props$|^kinds\/[^/]+\.json$/, ["dotnet", "contract"]],
+    // Lint's rules, and the formatter's settings, which the Claude Code hook's tests format with.
+    [/^(\.oxlintrc|dprint)\.json$/, ["lint"]],
+    // Read by Claude Code and git alone; the Claude Code hook's code is linted, and its tests run with lint (LINTED, above).
+    [/^\.claude\/(settings\.json$|hooks\/)|^\.husky\/|^\.git-blame-ignore-revs$/, []],
     // Read by people, or by the nightly check, the release and the weekly engine check alone, which CI never runs.
     [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release|engine-check)\.yml$/, []],
 ];
@@ -58,8 +67,9 @@ export function planOf(changed) {
     for (const file of changed) {
         const rule = RULES.find(([pattern]) => pattern.test(file));
         if (rule === undefined) return everything(`${file} changed, and what depends on it is not known`);
-        const [, parts] = rule;
-        if (parts === null) return everything(`${file} changed, which any check could depend on`);
+        const [, ruled] = rule;
+        if (ruled === null) return everything(`${file} changed, which any check could depend on`);
+        const parts = LINTED.test(file) ? [...ruled, "lint"] : ruled;
         for (const part of parts) plan[part] = true;
         if (parts.length > 0) counted.push(file);
     }

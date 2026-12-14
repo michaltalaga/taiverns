@@ -1,0 +1,17 @@
+// Lint catches real bugs only. Formatting is dprint's job and is never checked.
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "error" },
+  "options": { "typeAware": true },
+  "rules": {
+    // node:test's describe() and test() return promises that the test runner awaits itself.
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          { "from": "package", "package": "node:test", "name": ["describe", "suite", "it", "test", "skip", "todo", "only"] }
+        ]
+      }
+    ]
+  }
+}
