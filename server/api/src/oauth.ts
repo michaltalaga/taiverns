@@ -1,8 +1,9 @@
-// Signing a pool's owner in to an account that holds the pool's files, OneDrive or Google Drive (CONTEXT.md, decision
-// 62), with OAuth 2.0's authorization code: the server sends the owner's browser to the provider with a state, the
-// provider sends it back to the server's `/oauth/{kind}` with a code, and the server redeems the code, with the secret of
-// the app registered there for it, for an access token and a refresh token, which renews it. What differs between
-// providers is data: where to send the browser, the scopes, and the provider's own parameters.
+// Signing in to an account with a provider, with OAuth 2.0's authorization code: a pool's owner, to the account that holds
+// the pool's files, OneDrive or Google Drive (CONTEXT.md, decision 62); and a user, to the dashboard, with Google,
+// Microsoft or GitHub (decision 67). The server sends the browser to the provider with a state, the provider sends it
+// back to the server with a code, and the server redeems the code, with the secret of the app registered there for it,
+// for an access token, and a refresh token which renews it. What differs between providers is data: where to send the
+// browser, the scopes, and the provider's own parameters.
 
 import { BoardError } from "./errors";
 import type { FetchLike } from "./s3-store";
@@ -20,6 +21,14 @@ export interface OAuthApp {
     authorizeParameters: Record<string, string>;
 }
 
+/** The server's app with a provider, before what it asks for: one app may sign in for more than one thing, as Google's does for Drive and for signing users in. */
+export type OAuthClient = Pick<OAuthApp, "clientId" | "clientSecret" | "authorizeUrl" | "tokenUrl">;
+
+/** The app's id and secret from the Cloudflare Worker's secrets; null unless both are set. */
+export function registered(clientId: string | undefined, clientSecret: string | undefined): Pick<OAuthApp, "clientId" | "clientSecret"> | null {
+    return clientId === undefined || clientId === "" || clientSecret === undefined || clientSecret === "" ? null : { clientId, clientSecret };
+}
+
 /** What redeeming a code, or renewing, gives. */
 export interface Tokens {
     accessToken: string;
@@ -28,6 +37,8 @@ export interface Tokens {
     expiresAt: number;
     /** The account, as the identity token names it: its email, or its user name; null when it named none. */
     account: string | null;
+    /** The identity token's claims; null when the provider gave none, as one that isn't OpenID Connect doesn't. */
+    claims: Record<string, unknown> | null;
 }
 
 /** Where to send the owner's browser to sign in: the provider sends it back to `redirectUri` with a code and the state. */
@@ -38,9 +49,9 @@ export function authorizeUrl(app: OAuthApp, redirectUri: string, state: string):
     return url.toString();
 }
 
-/** Redeems the code the provider sent the browser back with. */
-export function redeem(app: OAuthApp, code: string, redirectUri: string, fetch: FetchLike, now: number): Promise<Tokens> {
-    return tokens(app, { grant_type: "authorization_code", code, redirect_uri: redirectUri }, fetch, now, "sign the tAIvern in");
+/** Redeems the code the provider sent the browser back with; `step` says what for, in a refusal. */
+export function redeem(app: OAuthApp, code: string, redirectUri: string, fetch: FetchLike, now: number, step = "sign the tAIvern in"): Promise<Tokens> {
+    return tokens(app, { grant_type: "authorization_code", code, redirect_uri: redirectUri }, fetch, now, step);
 }
 
 /** Renews the access token with the refresh token. A provider that refuses, as once the owner took the app's access away, is a BoardError "storeUnreachable" that says to sign in again. */
@@ -61,24 +72,26 @@ async function tokens(app: OAuthApp, grant: Record<string, string>, fetch: Fetch
         const why = [answer.error, answer.error_description].filter((part) => typeof part === "string").join(": ");
         throw new BoardError("storeUnreachable", `${app.provider} refused to ${step}: HTTP ${response.status}${why === "" ? "" : `, ${why}`}.`);
     }
+    const claims = typeof answer.id_token === "string" ? claimsOf(answer.id_token) : null;
+    const account = claims?.email ?? claims?.preferred_username;
     return {
         accessToken: answer.access_token,
         refreshToken: typeof answer.refresh_token === "string" ? answer.refresh_token : null,
         expiresAt: now + (typeof answer.expires_in === "number" ? answer.expires_in : Number(answer.expires_in ?? 3600)) * 1000,
-        account: typeof answer.id_token === "string" ? accountOf(answer.id_token) : null,
+        account: typeof account === "string" ? account : null,
+        claims,
     };
 }
 
 /**
- * The account an identity token names. The token came straight from the provider's token endpoint, over TLS, in answer
- * to the server's own secret: its signature has nothing more to prove.
+ * An identity token's claims; null when it can't be read. The token came straight from the provider's token endpoint,
+ * over TLS, in answer to the server's own secret: its signature has nothing more to prove.
  */
-function accountOf(idToken: string): string | null {
+function claimsOf(idToken: string): Record<string, unknown> | null {
     try {
         const payload = idToken.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/");
-        const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "=")), (char) => char.charCodeAt(0)))) as Record<string, unknown>;
-        const account = claims.email ?? claims.preferred_username;
-        return typeof account === "string" ? account : null;
+        const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "=")), (char) => char.charCodeAt(0))));
+        return typeof claims === "object" && claims !== null && !Array.isArray(claims) ? (claims as Record<string, unknown>) : null;
     } catch {
         return null;
     }

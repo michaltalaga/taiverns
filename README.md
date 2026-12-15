@@ -123,7 +123,7 @@ The theme's words are for what people see; code, the API, packages and commands 
 You need a server, a tAIvern on it, a peon, a model, and a key for your project.
 
 1. **Get a server.** If someone runs one, ask them to make you a user: you get its address and your password. Otherwise [run your own](#running-your-own-server).
-2. **Open a tAIvern.** Open the server's address in a browser, sign in with your email and password, and press **Open a tAIvern**.
+2. **Open a tAIvern.** Open the server's address in a browser, sign in with your email and password, or with Google, Microsoft or GitHub where the server offers them, and press **Open a tAIvern**.
 3. **Add a peon.** On the tAIvern's **Peons** tab, press **Make a join link**, and do what it says on the machine with the GPU: download one file, run one command.
    - The first time, the peon says what the quests waiting in your tAIvern need, and asks whether to install it now, with a choice of builds of the AI engine it downloads, each with its size: press Enter for the one recommended for your GPU.
    - Each start then lists the models those quests need, with their sizes, and asks whether to download them. A peon downloads a model only once you say so, there, on its page, or by starting it with `--yes`.
@@ -231,7 +231,7 @@ npm run deploy -w @taiverns/server
 
 The last command prints the server's address. Open it straight away and set the server up with your name and email: whoever does it first is its admin, so don't leave a new server waiting. The server makes your password and shows it once, for your browser or password manager to keep. You then sign in with your email and that password, and make the other users under **Users**.
 
-To offer OneDrive and Google Drive as stores, register an app with each provider for your server, as [DESIGN.md, "The server"](DESIGN.md#the-server) says. To try it all on one Windows computer instead, `.\dev.ps1` runs the server at http://localhost:8787.
+To offer OneDrive and Google Drive as stores, and signing in with Google, Microsoft or GitHub, register an app with each provider for your server, as [DESIGN.md, "The server"](DESIGN.md#the-server) says. To try it all on one Windows computer instead, `.\dev.ps1` runs the server at http://localhost:8787.
 
 ## The repository
 

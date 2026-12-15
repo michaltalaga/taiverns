@@ -6,8 +6,12 @@
 //   GET /oauth/{kind}?code=…&state=…        no key: where OneDrive or Google Drive sends the owner's browser back once
 //                                           they signed in for a pool's store (CONTEXT.md, decision 62); goes on to the
 //                                           pool's Storage tab, with ?store=connected or ?storeError=…
+//   GET /sign-in/{provider}?code=…&state=…  no key: where Google, Microsoft or GitHub sends a user's browser back once
+//                                           they signed in there (decision 67); goes on to the dashboard, with
+//                                           ?signIn={provider} or ?signInError=…
 
-import type { AccountStoreKind } from "@taiverns/shared";
+import type { AccountStoreKind, SignInProvider } from "@taiverns/shared";
+import { signInProviders } from "@taiverns/shared";
 import { bearer, principalHeader } from "./auth";
 import type { DirectoryObject } from "./directory-object";
 import type { Env } from "./env";
@@ -29,6 +33,10 @@ export default {
         if (segments === null) return errorResponse("invalid", "The path has a malformed %-escape.");
         const [pools, poolId, collection, sha256, ...rest] = segments;
         if (pools === "oauth" && poolId !== undefined && accountStoreKinds.includes(poolId) && collection === undefined && request.method === "GET") return signedIn(request, env, poolId as AccountStoreKind, directory);
+        if (pools === "sign-in" && poolId !== undefined && (signInProviders as readonly string[]).includes(poolId) && collection === undefined && request.method === "GET") {
+            const outcome = await directory.signInBack(poolId as SignInProvider, request.url);
+            return Response.redirect(`${new URL(request.url).origin}/?${new URLSearchParams(outcome)}#/`, 303);
+        }
         if (pools !== "pools" || poolId === undefined) return directory.fetch(request);
         const pool = env.POOLS.get(env.POOLS.idFromName(poolId));
 

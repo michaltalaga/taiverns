@@ -9,6 +9,7 @@ import { AccountApi, contentRange, rangeHeader } from "./account-api";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { bytesOf, type FileLinks, type FileStore, sha256OfBytes, type StoredObject, type UploadOverrides, type UploadSizes } from "./file-store";
+import { type OAuthClient, registered } from "./oauth";
 import type { AccountService } from "./store-providers";
 
 const defaultLogin = "https://login.microsoftonline.com/common/oauth2/v2.0";
@@ -21,17 +22,21 @@ const partUnit = 320 * 1024;
 const largestRequest = 60 * mib - 1;
 const defaultPartBytes = 50 * mib;
 
-/** OneDrive, with the server's app registered with Microsoft, if it has one (ONEDRIVE_CLIENT_ID and ONEDRIVE_CLIENT_SECRET). */
-export function oneDrive(env: Env): AccountService {
+/** The server's app registered with Microsoft, if it has one (ONEDRIVE_CLIENT_ID and ONEDRIVE_CLIENT_SECRET): for OneDrive, and for signing users in (sign-in-providers.ts). */
+export function microsoftClient(env: Env): OAuthClient | null {
     const login = env.ONEDRIVE_LOGIN_URL ?? defaultLogin;
+    const app = registered(env.ONEDRIVE_CLIENT_ID, env.ONEDRIVE_CLIENT_SECRET);
+    return app === null ? null : { ...app, authorizeUrl: `${login}/authorize`, tokenUrl: `${login}/token` };
+}
+
+/** OneDrive, with the server's app registered with Microsoft, if it has one. */
+export function oneDrive(env: Env): AccountService {
     const graph = env.ONEDRIVE_GRAPH_URL ?? defaultGraph;
-    const registered = env.ONEDRIVE_CLIENT_ID !== undefined && env.ONEDRIVE_CLIENT_ID !== "" && env.ONEDRIVE_CLIENT_SECRET !== undefined && env.ONEDRIVE_CLIENT_SECRET !== "";
+    const client = microsoftClient(env);
     return {
         kind: "onedrive",
         name: "OneDrive",
-        app: registered
-            ? { provider: "OneDrive", clientId: env.ONEDRIVE_CLIENT_ID!, clientSecret: env.ONEDRIVE_CLIENT_SECRET!, authorizeUrl: `${login}/authorize`, tokenUrl: `${login}/token`, scopes: ["openid", "email", "offline_access", "Files.ReadWrite.AppFolder"], authorizeParameters: { response_mode: "query", prompt: "select_account" } }
-            : null,
+        app: client === null ? null : { ...client, provider: "OneDrive", scopes: ["openid", "email", "offline_access", "Files.ReadWrite.AppFolder"], authorizeParameters: { response_mode: "query", prompt: "select_account" } },
         async folder(accessToken, poolId, fetch) {
             const api = new AccountApi("OneDrive", fetch, accessToken);
             // The app's own folder, Apps/{the app's name}, made on its first use.

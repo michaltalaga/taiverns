@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -45,6 +45,12 @@ export const api = {
     setup: (name: string, email: string) => call<SetupResponse>("POST", "/setup", { name, email }),
     /** Checks an email and password, before the dashboard keeps the password; the server answers 401 for a wrong one. */
     signIn: (email: string, password: string) => call<Me>("POST", "/sign-in", { email, password }),
+    /** The providers the server also signs users in with (CONTEXT.md, decision 67). */
+    signInOptions: () => call<SignInOptions>("GET", "/sign-in"),
+    /** Where to send the browser to sign in with the provider; `verifier` is this tab's own secret, which ends the sign-in. */
+    beginSignIn: (provider: SignInProvider, verifier: string) => call<BeginSignInResponse>("POST", `/sign-in/${provider}`, { verifier }),
+    /** Ends a sign-in with a provider, with the verifier this tab began it with: a new account key, which the dashboard keeps and revokes as it signs out. */
+    signInKey: (provider: SignInProvider, verifier: string) => call<SignedIn>("POST", `/sign-in/${provider}/key`, { verifier }),
     me: () => call<Me>("GET", "/me"),
 
     pools: () => call<Pool[]>("GET", "/pools"),

@@ -1,12 +1,13 @@
-// Signing in, with an email and a password, which is one of the user's account keys; or, on a server no admin can sign
-// in to yet, setting it up as its first admin (CONTEXT.md, decision 45).
+// Signing in, with an email and a password, which is one of the user's account keys, or with Google, Microsoft or GitHub;
+// or, on a server no admin can sign in to yet, setting it up as its first admin (CONTEXT.md, decisions 45 and 67).
 
-import type { SetupResponse } from "@taiverns/shared";
-import { useState } from "preact/hooks";
+import type { SetupResponse, SignInProvider } from "@taiverns/shared";
+import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { Copy, ErrorNote, Loading } from "../components/ui";
 import { useAction, useLoad } from "../hooks";
 import { session } from "../session";
+import { newVerifier, PendingSignIn, type SignInReturn, signInLabels, signInReturn } from "../sign-in-providers";
 
 export function SignIn({ refusal }: { refusal: string | null }) {
     const setup = useLoad(() => api.setupStatus(), []);
@@ -51,6 +52,7 @@ function SignInForm({ refusal }: { refusal: string | null }) {
                     Sign in
                 </button>
             </form>
+            <ProviderSignIn />
             <details class="help">
                 <summary>Where do I get a password?</summary>
                 <p>
@@ -58,6 +60,64 @@ function SignInForm({ refusal }: { refusal: string | null }) {
                 </p>
                 <p>This browser keeps it until you sign out.</p>
             </details>
+        </>
+    );
+}
+
+const pending = new PendingSignIn(window.sessionStorage);
+
+/** What the server said when it sent the browser back from a provider, read once, and taken out of the address. */
+function takeSignInReturn(): SignInReturn | null {
+    const back = signInReturn(window.location.search);
+    if (back !== null) window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
+    return back;
+}
+
+/**
+ * Signing in with a provider the server offers: the browser goes there with a verifier this tab keeps, and comes back
+ * here, where the verifier takes the account key the sign-in ended with. The key is this browser's own, which it
+ * revokes as it signs out.
+ */
+function ProviderSignIn() {
+    const options = useLoad(() => api.signInOptions(), []);
+    const [back] = useState<SignInReturn | null>(takeSignInReturn);
+    const begin = useAction(async (provider: SignInProvider) => {
+        const verifier = newVerifier();
+        pending.begin(provider, verifier);
+        window.location.assign((await api.beginSignIn(provider, verifier)).url);
+    });
+    const end = useAction(async (provider: SignInProvider) => {
+        const verifier = pending.take(provider);
+        if (verifier === null) throw new Error(`This tab didn't begin that sign-in with ${signInLabels[provider]}: sign in again here.`);
+        const signedIn = await api.signInKey(provider, verifier);
+        session.signInWithKey(signedIn.key.secret, { accountId: signedIn.key.accountId, keyId: signedIn.key.id });
+    });
+    useEffect(() => {
+        if (back !== null && "provider" in back) void end.run(back.provider);
+    }, []);
+    // Back from a provider, the key is taken at once: until then, or until it is refused, there is nothing to press.
+    if (back !== null && "provider" in back && end.error === null) return <Loading label={`Signing you in with ${signInLabels[back.provider]}…`} />;
+    const providers = options.data?.providers ?? [];
+    return (
+        <>
+            {back !== null && "error" in back && (
+                <p class="error-note" role="alert">
+                    {back.error}
+                </p>
+            )}
+            <ErrorNote error={end.error} />
+            {providers.length > 0 && (
+                <div class="sign-in-providers">
+                    <p class="sign-in-or">or</p>
+                    {providers.map((provider) => (
+                        <button key={provider} type="button" class="button" disabled={begin.busy} onClick={() => void begin.run(provider)}>
+                            Sign in with {signInLabels[provider]}
+                        </button>
+                    ))}
+                    <p class="muted small">With an account there whose email is your user's here.</p>
+                    <ErrorNote error={begin.error} />
+                </div>
+            )}
         </>
     );
 }

@@ -1654,6 +1654,34 @@ a.row:focus-visible,
     padding: 0.65rem;
 }
 
+/* Signing in with a provider, under the email and password. */
+.sign-in-providers {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.sign-in-providers .button {
+    padding: 0.6rem;
+}
+
+.sign-in-or {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.25rem 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.sign-in-or::before,
+.sign-in-or::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border);
+}
+
 .help {
     margin-top: 1.25rem;
     font-size: 0.88rem;

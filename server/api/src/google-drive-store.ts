@@ -10,6 +10,7 @@ import { AccountApi, contentRange, rangeHeader } from "./account-api";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { bytesOf, type FileLinks, type FileStore, sha256OfBytes, type StoredObject, type UploadSizes } from "./file-store";
+import { type OAuthClient, registered } from "./oauth";
 import type { AccountService } from "./store-providers";
 
 const defaultAuthorize = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -20,25 +21,28 @@ const folderType = "application/vnd.google-apps.folder";
 /** The folders a pool's keys go in: its files, uploads aside, and the pools' marks (storage.ts). */
 const keyFolders = [["files"], ["uploads"], ["taiverns", "claims"]];
 
-/** Google Drive, with the server's app registered with Google, if it has one (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET). */
+/** The server's app registered with Google, if it has one (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET): for Google Drive, and for signing users in (sign-in-providers.ts). */
+export function googleClient(env: Env): OAuthClient | null {
+    const app = registered(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
+    return app === null ? null : { ...app, authorizeUrl: env.GOOGLE_AUTH_URL ?? defaultAuthorize, tokenUrl: env.GOOGLE_TOKEN_URL ?? defaultToken };
+}
+
+/** Google Drive, with the server's app registered with Google, if it has one. */
 export function googleDrive(env: Env): AccountService {
     const api = env.GOOGLE_API_URL ?? defaultApi;
-    const registered = env.GOOGLE_CLIENT_ID !== undefined && env.GOOGLE_CLIENT_ID !== "" && env.GOOGLE_CLIENT_SECRET !== undefined && env.GOOGLE_CLIENT_SECRET !== "";
+    const client = googleClient(env);
     return {
         kind: "googleDrive",
         name: "Google Drive",
-        app: registered
-            ? {
+        app: client === null
+            ? null
+            : {
+                ...client,
                 provider: "Google Drive",
-                clientId: env.GOOGLE_CLIENT_ID!,
-                clientSecret: env.GOOGLE_CLIENT_SECRET!,
-                authorizeUrl: env.GOOGLE_AUTH_URL ?? defaultAuthorize,
-                tokenUrl: env.GOOGLE_TOKEN_URL ?? defaultToken,
                 scopes: ["openid", "email", "https://www.googleapis.com/auth/drive.file"],
                 // A refresh token comes only with offline access, and again only when the owner is asked again.
                 authorizeParameters: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
-            }
-            : null,
+            },
         async folder(accessToken, poolId, fetch) {
             const folders = new DriveFolders(new AccountApi("Google Drive", fetch, accessToken), api, "root");
             // The pool's own, named by its id: connected again, the pool finds the files it left there.
