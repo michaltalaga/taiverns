@@ -2224,3 +2224,12 @@ textarea:focus {
 .hub-files-list[open] > summary {
     margin-bottom: 0.4rem;
 }
+
+/* A provider's mark beside its name, the size of the text */
+
+.provider-icon {
+    width: 1.1em;
+    height: 1.1em;
+    flex-shrink: 0;
+    vertical-align: -0.15em;
+}
