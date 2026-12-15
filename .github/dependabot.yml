@@ -1,0 +1,54 @@
+# Dependabot (CONTEXT.md, decision 64; DESIGN.md, "CI"). Each update waits until its version is a week old (cooldown): a hijacked release is
+# usually found and pulled by then, before it reaches main. Security updates never wait. A pull request merges once CI passes on it, and goes
+# to Claude when CI fails (.github/workflows/dependabot.yml); merged, it is released like any other change.
+version: 2
+updates:
+  # Every workspace's packages, from the lock file at the top. Patch and minor updates come as one pull request, majors one each.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      patch-and-minor:
+        update-types: [patch, minor]
+
+  # Each project that has packages of its own, named, rather than the solution, whose .slnx Dependabot may not read. Packages that ship
+  # together move together, majors too: ONNX Runtime's managed and native halves, the WebRTC stack's three, and .NET's own. Of the rest,
+  # patch and minor updates come as one pull request, majors one each.
+  - package-ecosystem: nuget
+    directories:
+      - /clients/dotnet/Taiverns.Client
+      - /workers/dotnet/Taiverns.Worker
+      - /workers/dotnet/tests/Taiverns.Worker.Tests
+      - /workers/dotnet/tests/Taiverns.ContractTests
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      onnx-runtime:
+        patterns: ["Microsoft.ML.OnnxRuntime*"]
+      webrtc:
+        patterns: ["Proxeno.Keryx.*"]
+      dotnet:
+        patterns: ["System.*", "Microsoft.Bcl.*"]
+      patch-and-minor:
+        update-types: [patch, minor]
+
+  # The workflows, and the composite action they set up with.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
