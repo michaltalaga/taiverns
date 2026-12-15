@@ -31,6 +31,10 @@ test("the server's code runs the server and both sets of contract tests, its tes
     assert.deepEqual(running(planOf(["server/api/test/jobs.test.ts"])), ["server", "lint"]);
 });
 
+test("the Cloudflare Worker's settings, at the top, count as the server's", () => {
+    assert.deepEqual(running(planOf(["wrangler.jsonc"])), running(planOf(["server/api/package.json"])));
+});
+
 test("the dashboard runs the dashboard alone", () => {
     assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx"])), ["dashboard", "lint"]);
 });

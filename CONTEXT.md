@@ -1000,6 +1000,11 @@ Each was met in practice before tAIverns was thought of:
       - **Apps of their own for signing in,** apart from the stores': a server could offer one without the other, but each provider would need a second registration for little.
     - **Costs accepted:** each sign-in makes an account key, which stays on the Keys page, revoked once the browser signs out; a browser closed without signing out keeps a live key, as it keeps a password. Revoking an admin's last account key is refused (decision 45), so an admin who signed in only with a provider, and revoked their password, keeps that key as they sign out.
 
+68. **The Cloudflare Worker's settings, `wrangler.jsonc`, sit at the top of the repository, so that a Deploy to Cloudflare button in the README deploys a server in a few clicks** (README, "Running your own server"; DESIGN.md, "The server" and "The repository"). It replaces `server/api/wrangler.jsonc`. Someone who wants to try tAIverns needs a server first, and deploying one took a terminal, Node.js, Git and wrangler. The maintainer asked for the button.
+    - **Why at the top:** the button takes a repository, or a folder in it, reads the Wrangler config there, and makes that folder the root of the copy it makes in the user's account. The server needs `server/shared` and the dashboard beside it, and the lock file at the top, so only the top works.
+    - **What stays as it was:** wrangler looks for its settings from the folder it starts in upwards, so what starts it in `server/api/` finds them: `npm run dev`, Workers Builds' deploy command (`npm run deploy -w @taiverns/server`), the contract tests and the scripts. The dashboard's build names no `cwd` any more, since npm finds the workspace from any folder of the repository.
+    - **Weighed:** the button pointed at `server/api/`, which Cloudflare's docs rule out for a folder that needs files outside it; and a second config at the top beside the first, two copies to keep in step.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

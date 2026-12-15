@@ -1,5 +1,5 @@
-// The dashboard's build. `npm run build` writes dist/, which the Cloudflare Worker serves (server/api/wrangler.jsonc,
-// "assets"). `npm run dev` serves the dashboard with live reload and sends its API calls to `wrangler dev` on :8787.
+// The dashboard's build. `npm run build` writes dist/, which the Cloudflare Worker serves (wrangler.jsonc's "assets", at
+// the top of the repository). `npm run dev` serves the dashboard with live reload and sends its API calls to `wrangler dev` on :8787.
 
 import path from "node:path";
 import preact from "@preact/preset-vite";
