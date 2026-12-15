@@ -270,6 +270,26 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_job_of_several_todos_uploaded_beforehand_needs_nothing_of_its_quest_giver_which_collects_the_loot_from_the_store_later()
+    {
+        var (user, pool, client) = await NewPoolAsync("several todos gone", store: true);
+        byte[][] pictures = ["a first picture left in the store"u8.ToArray(), "a second picture left in the store"u8.ToArray()];
+        var files = new List<string>();
+        foreach (var picture in pictures) files.Add(await client.UploadAsync(await TempFileAsync(picture), Cancellation));
+        var posted = await client.PostUploadedTodosAsync(TestPlugin.Kind, [new UploadedTodo(new { text = "first" }, [files[0]]), new UploadedTodo(new { text = "second" }, [files[1]])], null, Cancellation);
+        client.Dispose();
+        await StartWorkerAsync(user, pool);
+
+        using var later = await user.NewClientAsync(pool);
+        var job = await later.FindAsync(posted.Id, Cancellation);
+        var results = await job.ResultsAsync(Cancellation);
+
+        Assert.Equal(["first", "second"], results.Select(todo => todo.Output?["input"]?["text"]?.GetValue<string>()));
+        for (var index = 0; index < pictures.Length; index++) Assert.Equal(pictures[index], await DownloadAsync(later, Assert.Single(results[index].Files)));
+        Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Job.Attempts).Record!.Transfer);
+    }
+
+    [Fact]
     public async Task A_worker_shows_the_job_in_hand_and_its_progress_then_how_it_ended()
     {
         var (user, pool, client) = await NewPoolAsync("status", store: true);

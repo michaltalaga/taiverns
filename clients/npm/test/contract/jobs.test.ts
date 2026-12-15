@@ -89,6 +89,23 @@ describe("a job", () => {
         expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
     });
 
+    it("of several todos uploaded beforehand needs nothing of its quest giver, which collects the loot from the store later", async () => {
+        const { user, pool, client } = await newPool("uploaded todos", { store: true });
+        const pictures = ["a first picture left in the store", "a second picture left in the store"].map((text) => new TextEncoder().encode(text));
+        const files = await Promise.all(pictures.map((bytes) => client.upload(bytes)));
+
+        const posted = await client.postUploadedTodos(testKind, [{ input: { text: "first" }, files: [files[0]!] }, { input: { text: "second" }, files: [files[1]!] }]);
+        client.close();
+        started(await user.startPeon(pool));
+        const later = await user.newClient(pool);
+        const job = await later.find(posted.id);
+        const results = await job.results<{ input: { text: string } }>();
+
+        expect(results.map((todo) => (todo.error === null ? todo.output.input.text : todo.error))).toEqual(["first", "second"]);
+        expect(await Promise.all(results.map((todo) => later.readFile(todo.files[0]!)))).toEqual(pictures);
+        expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
+    });
+
     it.each(["onedrive", "googleDrive"] as const)("with no direct path goes through a store in %s, its owner signed in there, file and loot", async (kind) => {
         const { user, pool, client } = await newPool(`a store in ${kind}`);
         const landed = await user.connectAccountStore(pool, kind);

@@ -23,6 +23,9 @@ public sealed record JobOptions(string? Model = null, Requirements? Requirements
 /// <summary>One todo of a job to post: the kind's own input, any value that serializes to its JSON, or null for none; and its input files.</summary>
 public sealed record NewTodo(object? Input = null, IEnumerable<FileInfo>? Files = null);
 
+/// <summary>One todo of a job to post whose input files the pool's store already holds: the kind's own input, or null for none; and its files, by sha256 (<see cref="TaivernsClient.UploadAsync"/>).</summary>
+public sealed record UploadedTodo(object? Input = null, IReadOnlyList<string>? Files = null);
+
 /// <summary>
 /// A quest giver: posts jobs to one pool (a tAIvern) with a client key of that pool, follows them, and collects their results.
 /// The core is untyped, a kind and its JSON; a kind's package of contracts puts typed jobs on top.
@@ -117,12 +120,19 @@ public sealed class TaivernsClient : IDisposable
     /// Posts a job of one todo whose input files the pool's store already holds, by sha256 (<see cref="UploadAsync"/>). Its
     /// input goes to the store too, as a JSON document: the job then needs nothing of this client.
     /// </summary>
-    public async Task<PostedJob> PostUploadedAsync(string kind, object? input, IReadOnlyList<string> files, JobOptions? options = null, CancellationToken cancellation = default)
+    public Task<PostedJob> PostUploadedAsync(string kind, object? input, IReadOnlyList<string> files, JobOptions? options = null, CancellationToken cancellation = default) => PostUploadedTodosAsync(kind, [new UploadedTodo(input, files)], options, cancellation);
+
+    /// <summary>
+    /// Posts a job of several todos whose input files the pool's store already holds, as <see cref="PostTodosAsync"/> posts
+    /// a job of several todos and <see cref="PostUploadedAsync"/> one of a todo: each todo's input goes to the store too,
+    /// and the job then needs nothing of this client.
+    /// </summary>
+    public async Task<PostedJob> PostUploadedTodosAsync(string kind, IEnumerable<UploadedTodo> todos, JobOptions? options = null, CancellationToken cancellation = default)
     {
         var inputs = new Dictionary<string, FileSource>();
-        var document = DocumentOf(input, inputs);
+        var posted = todos.Select(todo => new Todo(DocumentOf(todo.Input, inputs), todo.Files ?? [])).ToList();
         foreach (var uploaded in inputs) await api.UploadAsync(uploaded.Value, uploaded.Key, cancellation);
-        return await PostAsync(kind, [new Todo(document, files)], inputs, options, cancellation);
+        return await PostAsync(kind, posted, inputs, options, cancellation);
     }
 
     /// <summary>A todo's input as a JSON document, which <paramref name="inputs"/> then holds to hand over; null for none.</summary>

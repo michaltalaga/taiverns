@@ -61,6 +61,12 @@ export interface NewTodo {
     files?: FileInput[];
 }
 
+/** One todo of a job to post whose input files the pool's store already holds: the kind's own input, and its files, by sha256 (`upload`). */
+export interface UploadedTodo {
+    input?: unknown;
+    files?: Sha256[];
+}
+
 /** A version to add to a model: what runs it, for which kinds, and the rest. A file with no url must be in the pool's store. */
 export type NewModelVersion = AddModelVersionRequest;
 
@@ -168,11 +174,21 @@ export class TaivernsClient {
      * Posts a job of one todo whose input files the pool's store already holds, by sha256 (`upload`). Its input goes to
      * the store too, as a JSON document: the job then needs nothing of this client.
      */
-    async postUploaded(kind: string, input: unknown, files: Sha256[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
+    postUploaded(kind: string, input: unknown, files: Sha256[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
+        return this.postUploadedTodos(kind, [{ input, files }], options);
+    }
+
+    /**
+     * Posts a job of several todos whose input files the pool's store already holds, as `postTodos` posts a job of several
+     * todos and `postUploaded` one of a todo: each todo's input goes to the store too, and the job then needs nothing of
+     * this client.
+     */
+    async postUploadedTodos(kind: string, todos: readonly UploadedTodo[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
         const inputs = new Map<Sha256, Blob>();
-        const document = await documentOf(input, inputs, options.signal);
+        const posted: Todo[] = [];
+        for (const todo of todos) posted.push({ input: await documentOf(todo.input, inputs, options.signal), files: todo.files ?? [] });
         for (const [sha256, blob] of inputs) await uploadFile(this.api, blob, sha256, options.signal);
-        return this.postServed(kind, [{ input: document, files }], inputs, options);
+        return this.postServed(kind, posted, inputs, options);
     }
 
     /** Stops serving the jobs this client posted: a worker can no longer get their input files from it, nor hand it their loot. */

@@ -51,7 +51,7 @@ A pool with a store also takes files beforehand, for a project that can't stay u
 
 ```ts
 const sha256 = await taiverns.upload("./photo.webp"); // unless the pool has it already
-const job = await taiverns.postUploaded("image.edit", { prompt: "…" }, [sha256]);
+const job = await taiverns.postUploaded("image.edit", { prompt: "…" }, [sha256]); // postUploadedTodos for several todos
 
 await taiverns.download(sha256, "./copy.webp"); // resumes an earlier try, and checks the hash
 const bytes = await taiverns.readFile(sha256); // a small file, into memory, checked too
