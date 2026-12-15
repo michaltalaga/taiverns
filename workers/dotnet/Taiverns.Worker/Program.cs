@@ -401,11 +401,8 @@ async Task<int> WorkerAsync(string? joinLink)
             board?.PeonStarted();
             // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets
             // the plugins whose engines are ready, and each engine's build, as planned when it starts.
-            // The peon writes to the same console: while it runs, a download of the watchdog's is written in lines, now and then.
-            terminal.Shared = true;
-            int exitCode;
-            try { exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain); }
-            finally { terminal.Shared = false; }
+            // What the peon writes comes through the watchdog, so that a download of the watchdog's stays drawn in place under it.
+            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain, terminal.Relay);
             board?.PeonExited(exitCode);
             return exitCode;
         }, Log, wait: (delay, token) =>
@@ -745,6 +742,8 @@ async Task<int> WorkerAsync(string? joinLink)
                 var pace = paces.GetOrAdd(state.Plugin, _ => new Pace());
                 lock (pace) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size, of: state.Plugin);
             }
+            // A download that failed, or was turned down, leaves no progress behind.
+            else terminal.Drop(state.Plugin);
         })
         {
             Ask = terminal.CanAsk ? terminal.AskAsync : null,
@@ -954,6 +953,7 @@ async Task<int> PluginOnAsync(string name)
     var engineSetup = new EngineSetup(EngineStore.Default, http, Console.WriteLine, state =>
     {
         if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size, of: state.Plugin);
+        else terminal.Drop(state.Plugin);
     })
     {
         Ask = terminal.CanAsk ? terminal.AskAsync : null,

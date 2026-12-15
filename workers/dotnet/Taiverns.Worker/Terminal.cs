@@ -4,9 +4,9 @@ using System.Threading.Channels;
 namespace Taiverns.Worker;
 
 /// <summary>
-/// The console the person reads: lines with the time, how far each download is, redrawn in place on a terminal (several at
-/// once side by side, on one line) and written every few seconds where the output goes elsewhere, and questions, asked only
-/// where someone can answer them.
+/// The console the person reads: lines with the time, how far each download is, redrawn in place on a terminal under the
+/// lines (several at once side by side, on one line) and written every few seconds where the output goes elsewhere, and
+/// questions, asked only where someone can answer them.
 /// </summary>
 /// <param name="inPlace">Whether the output is a terminal, where a line can be drawn again.</param>
 /// <param name="canAsk">Whether someone can answer: the input and output are both a terminal.</param>
@@ -38,36 +38,25 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
     /// <summary>How often progress is written where it can't be drawn in place.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// Whether another process writes to the console too, as the watched peon does: a progress is then written in lines now and
-    /// then, as where the output isn't a terminal, since the other's lines would land in a line drawn in place.
-    /// </summary>
-    public bool Shared
-    {
-        get { lock (gate) return shared; }
-        set
-        {
-            lock (gate)
-            {
-                if (value && drawn > 0) output.WriteLine();
-                if (value) drawn = 0;
-                shared = value;
-            }
-        }
-    }
-
-    private bool shared;
-
     /// <summary>How many characters a line holds, where it is drawn in place: a longer progress is cut, since a line that wraps can't be drawn again. 0 where unknown.</summary>
     public Func<int> Width { get; init; } = () => 0;
 
-    /// <summary>Writes a line, after the time; a line break in it starts a line under the text.</summary>
-    public void Line(string text)
+    /// <summary>Writes a line, after the time; a line break in it starts a line under the text. A progress under way is drawn again under it.</summary>
+    public void Line(string text) => Write($"{DateTimeOffset.Now:HH:mm:ss} {text.Replace("\n", "\n" + Indent, StringComparison.Ordinal)}");
+
+    /// <summary>
+    /// Writes a line another process wrote, as it is: the watched peon's, which the watchdog hands on, so that the two never
+    /// write over each other. A progress under way is drawn again under it.
+    /// </summary>
+    public void Relay(string text) => Write(text);
+
+    private void Write(string line)
     {
         lock (gate)
         {
             Clear();
-            output.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {text.Replace("\n", "\n" + Indent, StringComparison.Ordinal)}");
+            output.WriteLine(line);
+            if (inPlace && shown.Count > 0) DrawShown();
         }
     }
 
@@ -81,9 +70,9 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
         fraction = Math.Clamp(fraction, 0, 1);
         lock (gate)
         {
-            var at = shown.FindIndex(progress => progress.Of == of);
-            if (inPlace && !shared)
+            if (inPlace)
             {
+                var at = shown.FindIndex(progress => progress.Of == of);
                 // While a question waits for its answer, a progress is kept but not drawn, so that the answer is typed where it was asked.
                 if (asking && !done)
                 {
@@ -114,8 +103,6 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
                     output.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}");
                 }
                 if (done) written.Remove(key);
-                if (at >= 0 && done) shown.RemoveAt(at);
-                else if (at >= 0) shown[at] = (of, fraction, text);
             }
         }
     }

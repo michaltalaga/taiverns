@@ -1020,6 +1020,8 @@ Each was met in practice before tAIverns was thought of:
     - **Part of the dashboard, on every server:** the dashboard shows it, at any address, to whoever isn't signed in, so the sign-in card stays where it was, and a returning user signs in without a step more. It says nothing of the server it is on, and nothing private, so a server someone runs for themselves shows the same page.
     - **Drawn inline,** as the providers' marks are, with CSS and SVG's own animation: the page loads nothing more, and a reader who asks for less motion gets still pictures.
     - **Weighed:** a page of its own, apart from the dashboard (a static page, or a site elsewhere): the sign-in would be a click further, and it would be one more thing to deploy.
+70. **What the watched peon writes goes through its watchdog, which writes it to the console line by line, so that a download of the watchdog's stays drawn in place under the peon's lines** (DESIGN.md, "The peon"). It replaces the peon writing to the console it shares with the watchdog, where the watchdog's downloads were written in lines every few seconds while the peon ran, since the peon's lines would have landed in a line drawn in place. A model fetched ahead downloads while the peon runs, for minutes, and the maintainer asked why its progress came line under line where an engine's was one bar.
+    - **Weighed:** a console library, such as Spectre.Console, as the maintainer suggested. Its live display, too, must be the console's only writer, so it would not help while two processes share one.
 
 ## Research: what exists (December 2026)
 

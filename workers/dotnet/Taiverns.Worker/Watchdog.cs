@@ -76,17 +76,20 @@ public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int
     /// <c>--watched</c>, which makes it stop when its input closes), so it also stops if the watchdog itself is killed; a
     /// child that hasn't stopped after <paramref name="grace"/> is killed. <paramref name="drain"/> writes <see cref="DrainLine"/>
     /// to its input, which asks it to end once its job is done. Given a <paramref name="status"/> sink, the watchdog opens a
-    /// <see cref="StatusPipe"/>, names it to the child, and hands the sink what the child says on it.
+    /// <see cref="StatusPipe"/>, names it to the child, and hands the sink what the child says on it. Given an
+    /// <paramref name="output"/>, the child's output and errors go to it line by line, rather than to the console the two
+    /// share, so that the watchdog can write them around a progress it draws in place.
     /// </summary>
-    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null, CancellationToken drain = default)
+    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null, CancellationToken drain = default, Action<string>? output = null)
     {
-        var start = new ProcessStartInfo(fileName) { RedirectStandardInput = true, UseShellExecute = false };
+        var start = new ProcessStartInfo(fileName) { RedirectStandardInput = true, RedirectStandardOutput = output is not null, RedirectStandardError = output is not null, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var pipe = status is null ? null : new StatusPipeListener();
         if (pipe is not null) foreach (var argument in new[] { StatusPipe.Option, pipe.Name }) start.ArgumentList.Add(argument);
         using var listening = new CancellationTokenSource();
         var reading = pipe?.ReadAsync(status!, listening.Token) ?? Task.CompletedTask;
         using var child = Process.Start(start) ?? throw new InvalidOperationException($"{fileName} didn't start.");
+        var relaying = output is null ? Task.CompletedTask : Task.WhenAll(RelayAsync(child.StandardOutput, output), RelayAsync(child.StandardError, output));
         var input = new object();
         using var draining = drain.Register(() =>
         {
@@ -115,7 +118,39 @@ public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int
         listening.CancelAfter(TimeSpan.FromSeconds(1));
         try { await reading; }
         catch (Exception error) when (error is OperationCanceledException or IOException) { }
+        // So is what it wrote, unless a program it started holds its output open still.
+        await Task.WhenAny(relaying, Task.Delay(TimeSpan.FromSeconds(1), CancellationToken.None));
         return child.ExitCode;
+    }
+
+    /// <summary>
+    /// Hands on what a child writes, a line at a time: a line ends at a line feed, without the carriage return before it, and
+    /// what is left when the output ends is a line too.
+    /// </summary>
+    internal static async Task RelayAsync(TextReader reader, Action<string> line)
+    {
+        var buffer = new char[4096];
+        var pending = new System.Text.StringBuilder();
+        try
+        {
+            int read;
+            while ((read = await reader.ReadAsync(buffer)) > 0)
+            {
+                var from = 0;
+                for (var at = 0; at < read; at++)
+                {
+                    if (buffer[at] != '\n') continue;
+                    pending.Append(buffer, from, at - from);
+                    if (pending.Length > 0 && pending[^1] == '\r') pending.Length--;
+                    line(pending.ToString());
+                    pending.Clear();
+                    from = at + 1;
+                }
+                pending.Append(buffer, from, read - from);
+            }
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException) { }
+        if (pending.Length > 0) line(pending.ToString());
     }
 
     /// <summary>

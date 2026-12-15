@@ -465,6 +465,43 @@ public sealed class WatchedPeonTests
     }
 
     [Fact]
+    public async Task What_a_watched_peon_writes_comes_through_its_watchdog_line_by_line()
+    {
+        using var stop = new CancellationTokenSource();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var cache = Directory.CreateTempSubdirectory("taiverns-watched-");
+        var board = new StatusBoard(watched: true);
+        var arguments = new[] { typeof(TaivernsWorker).Assembly.Location, "worker", "--server", "http://127.0.0.1:9", "--key", "a worker key", "--cache", cache.FullName, "--watched" };
+        var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var relayed = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        board.PeonStarted();
+        var running = Watchdog.RunProcessAsync(host, arguments, TimeSpan.FromSeconds(10), stop.Token, board, output: relayed.Enqueue);
+        while (board.LogAfter(0).Count == 0)
+        {
+            Assert.False(running.IsCompleted, "The peon ended before it said anything.");
+            await board.WaitForChangeAsync(board.Version, timeout.Token);
+        }
+        await stop.CancelAsync();
+        await running.WaitAsync(timeout.Token);
+
+        // Each line the peon logged came through as it wrote it, after its time.
+        foreach (var said in board.LogAfter(0).Select(logged => logged.Text.Split('\n')[0]))
+            Assert.Contains(relayed, line => line.EndsWith(said, StringComparison.Ordinal));
+        try { cache.Delete(recursive: true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public async Task What_a_child_writes_is_handed_on_a_line_at_a_time()
+    {
+        var lines = new List<string>();
+
+        await Watchdog.RelayAsync(new StringReader("first\r\nsecond\n\nlast, with no end"), lines.Add);
+
+        Assert.Equal(["first", "second", "", "last, with no end"], lines);
+    }
+
+    [Fact]
     public async Task A_watched_peon_asked_to_drain_with_no_job_in_hand_ends_on_its_own()
     {
         using var stop = new CancellationTokenSource();

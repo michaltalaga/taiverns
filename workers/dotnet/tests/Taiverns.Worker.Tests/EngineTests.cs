@@ -861,43 +861,40 @@ public sealed class TerminalTests
         Assert.Contains("second", lines[1], StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void While_another_process_shares_the_console_progress_comes_in_lines_and_is_never_drawn_in_place()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
-
-        terminal.Progress(0.1, "a tenth", of: "first");
-        terminal.Shared = true;
-        var from = output.ToString().Length;
-        terminal.Progress(0.2, "a fifth", of: "first");
-        terminal.Progress(0.3, "more", of: "first");
-
-        // The line drawn before is ended, and what follows is whole lines: one now, the next only after a while.
-        Assert.EndsWith(Environment.NewLine, output.ToString()[..from], StringComparison.Ordinal);
-        var after = output.ToString()[from..].Replace(Environment.NewLine, "\n", StringComparison.Ordinal);
-        Assert.DoesNotContain('\r', after);
-        Assert.Single(after.Split('\n', StringSplitOptions.RemoveEmptyEntries));
-    }
-
     // What a line drawn in place shows last: what follows its last carriage return.
     private static string LastDrawn(string text) => text[(text.LastIndexOf('\r') + 1)..];
 
-    [Fact]
-    public void A_line_written_during_progress_clears_it_first()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_line_written_during_progress_clears_it_first_and_the_progress_is_drawn_again_under_it(bool relayed)
     {
         var output = new StringWriter();
         var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
 
         terminal.Progress(0.5, "half");
-        terminal.Line("a line");
+        if (relayed) terminal.Relay("a line");
+        else terminal.Line("a line");
 
-        // The line starts where the progress was wiped out: nothing of it is left before it.
+        // The line starts where the progress was wiped out: nothing of it is left before it, and the progress is drawn after it.
         var text = output.ToString();
         var line = text.IndexOf("a line", StringComparison.Ordinal);
-        Assert.Equal(1, text.Count(letter => letter == '\n'));
-        Assert.EndsWith("a line" + Environment.NewLine, text, StringComparison.Ordinal);
+        var lines = text.Split(Environment.NewLine);
+        Assert.Equal(2, lines.Length);
+        Assert.EndsWith("a line", lines[0], StringComparison.Ordinal);
         Assert.DoesNotContain("half", text[(text.LastIndexOf('\r', line) + 1)..line], StringComparison.Ordinal);
+        Assert.Contains("half", LastDrawn(lines[1]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_line_relayed_is_written_as_it_came()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: false, canAsk: false);
+
+        terminal.Relay("a line of the peon's");
+
+        Assert.Equal("a line of the peon's" + Environment.NewLine, output.ToString());
     }
 
     [Fact]
