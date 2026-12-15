@@ -1,0 +1,11 @@
+# Written by Copier; don't edit by hand. Pull in template changes with: uvx copier update
+_commit: acb4674
+_src_path: gh:michaltalaga/project-template
+app_dir: .
+node_version: '26'
+own_ci: true
+owner_name: Michal
+project_description: One queue for every AI job of every project, run by thin workers
+    on any machine with a GPU.
+project_name: tAIverns
+project_slug: taiverns

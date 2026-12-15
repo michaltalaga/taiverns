@@ -14,6 +14,10 @@ test("the nightly check, the release, the engine check, Dependabot and the docs 
     assert.deepEqual(running(planOf([".github/workflows/full.yml", ".github/workflows/release.yml", ".github/workflows/engine-check.yml", ".github/workflows/dependabot.yml", ".github/dependabot.yml", ".github/workflows/docs-cleanup.yml"])), []);
 });
 
+test("what Copier, a cloud session's setup and people's Node version read, which CI doesn't, runs nothing", () => {
+    assert.deepEqual(running(planOf([".copier-answers.yml", ".nvmrc", "scripts/cloud-environment-setup.sh", "scripts/cloud-environment-setup.d/10-app-dependencies.sh"])), []);
+});
+
 test("nothing changed runs nothing", () => {
     assert.deepEqual(running(planOf([])), []);
 });

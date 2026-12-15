@@ -15,3 +15,9 @@ taiverns-loot/
 bin/
 obj/
 TestResults/
+# From the project template: test results and local environment files.
+coverage/
+test-results/
+playwright-report/
+.screenshots/
+.env*

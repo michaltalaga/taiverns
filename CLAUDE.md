@@ -1,85 +1,82 @@
-# tAIverns
+# tAIverns: engineering rules
 
-One queue for every AI job of every project, run by thin workers on any machine with a GPU: a project posts a quest, and any free peon takes it and hands back the loot.
+An LLM writes all the code in this repository. These rules apply to every change, however small, and to every session: cloud or local, a project thread or a plain session, a GitHub Action, and any sub-session or agent a session starts.
 
-- **Many tAIverns:** the server hosts many tAIverns, each with its own queue. A user opens one and owns it; peons and quest givers join it, with both sides' consent.
-- **Private first:** the maintainer's own machines and projects, in a private tAIvern.
-- **Built so it can one day be public and open source:** an AI Horde for any AI task, with reputation and badges.
-- **No use case is assumed:** each kind of job is a plugin and a client call.
+## Where these rules come from
 
-## Read first
+This file, the Claude Code hooks, the lint and format settings and the GitHub workflows come from the Copier template `michaltalaga/project-template` (answers in `.copier-answers.yml`). A generic improvement belongs there, so every project gets it: change it in the template, then pull it in here with `uvx copier update`. The workflows here only call the template's shared workflows, so a change to those reaches this project at once.
 
-1. [CONTEXT.md](CONTEXT.md): the goals, the problems it solves, every decision with what was weighed and turned down, and what already exists (with sources). Read it whole before proposing anything.
-2. [DESIGN.md](DESIGN.md): how it is built. It covers:
-   - the parts;
-   - a quest's life;
-   - how a worker is chosen;
-   - models and files by hash;
-   - the worker and its plugins;
-   - the API and the clients;
-   - the repository's layout;
-   - the plan and the open questions.
-3. `CLAUDE.local.md`, if it exists. It is never committed and holds private notes for the maintainer's machine: where the code to reuse is, the machine, how the maintainer likes to work.
+Rules that only this project needs go in `.claude/rules/`, one file per topic. Claude Code loads them like this file, and templates layered on top of this one add theirs there too.
 
-## Settled: don't reopen without the maintainer
+## Shared memory
 
-- **No ComfyUI**, in any role.
-- **Every scenario runs in the worker's process, through plugins built into the worker** (`IPlugin`): one approach for all, not a separate program per runtime. Crashes are handled by a watchdog, leases and the rule of two crashes.
-- **The worker is thin:** it pulls quests, pulls model files by hash, runs, and reports.
-- **Everyone connects out;** the server never calls a worker or a client.
-- **The server knows nothing about AI,** and runs on Cloudflare: a Cloudflare Worker in TypeScript, a Durable Object for each tAIvern's board and one for the directory, and each tAIvern's files in a store its owner connects: a bucket, R2's or another S3-compatible store's, or a folder in their OneDrive or Google Drive (decisions 36 and 62).
-- **A tAIvern's work stays in it:** only the peons that have joined a tAIvern take its quests, and only those in it see its quests, files and loot.
-- **Private first.** From the first version, every quest is recorded well enough to replay it, and every quest giver and worker has a key.
-- **The licence is MIT** (`LICENSE`), with the copyright held by "the tAIverns contributors".
-- **The name and its casing:**
-  - tAIverns, the brand; a tAIvern, one group;
-  - `Taiverns` in .NET;
-  - `taiverns` for npm, the command, the repository, the Cloudflare Worker and the Docker image `taiverns/worker`.
-- **The theme's words:** tAIvern (a user's queue, which peons and quest givers join), quest, quest giver, peon (the worker), loot, innkeeper, gold, XP. A person is a user, and the user who opens a tAIvern its owner: plain words, on the surface too. A model has no theme word, and neither has the server.
-- **Plain words underneath, the theme on the surface.** The theme is for what people see: the dashboard, the README, the logo, levels and badges. Code, the API, packages, commands and configuration use plain words (`Job`, `Worker`, `Account`, `Pool`, `/jobs`, `Taiverns.Worker`). DESIGN.md, "Words", gives each pair.
-- **"Cloudflare Worker" in full,** never a bare "Worker": in tAIverns, a worker is a peon.
+When you learn something lasting (a decision, a preference of Michal's, a fact that cost effort to find), add it to `docs/memory.md` in one line, in the same commit as the work. Save memory nowhere else: not in Claude Code's auto memory (`~/.claude/projects/*/memory`) and not in a project's own memory, because only the repository is seen by every session. Don't record what the code, this file or the git history already says.
 
-What is still open is listed at the end of DESIGN.md. Settle those questions with the maintainer before building on them.
+@docs/memory.md
 
-## This repository is public
+## Clean code
 
-Nothing private goes into a committed file:
+Keep modules and functions small, each doing one job. Use names that say what a thing is and what it does. Don't duplicate logic or hide side effects. Give every tuning number a named constant.
 
-- no paths on anyone's machine;
-- no names of the maintainer's other projects;
-- no keys, tokens or addresses of servers;
-- no personal details;
-- no statement of which models anyone runs.
+Formatting is automatic: a Claude Code hook formats (dprint) and lint-fixes (oxlint) each file you edit in `./`, and a pre-commit hook does the same on commit. Don't fix spacing or indentation by hand; fix any lint error it reports, because CI fails on lint errors but never on formatting.
 
-Such things go in `CLAUDE.local.md`, which `.gitignore` keeps out. Examples in docs and code are generic (`my-image-model`). When you write about other projects, say how they fit tAIverns' needs, not how good they are.
+Lines have no length limit. The formatter keeps the line breaks you write and never adds one, so where a line breaks is your choice: break only where it shows structure (one item per line of a list, one step per line of a chain, one branch per line of a condition), never just to keep a line short.
 
-## Conventions
+Follow SOLID, especially dependency inversion (depend on interfaces, not concrete classes) and open/closed (add behaviour with new code, such as a new provider or hook, rather than by editing working code). Keep it simple (KISS): pick the plainest design that does the job. Don't build features nobody needs yet (YAGNI); this doesn't cover the provider model below, which is a deliberate choice.
 
-The code conventions are in CONTEXT.md, "Conventions": long lines, identity by object reference, nullable rather than sentinel values, providers and typed extension points, and tests that test logic, not data: they check that what should happen happens, and never hard-code a string the code produces.
+## TypeScript only
 
-## Keep the docs honest
+Write all code in TypeScript: the app, its tests and configs, Claude Code hooks and CI scripts. No JavaScript files (`.js`, `.mjs`, `.cjs`). Node runs `.ts` files directly by stripping the types, so what Node runs as it is (hooks, scripts, configs, and an app with no build step) uses only erasable syntax (no enums, namespaces or parameter properties) and imports other files by their `.ts` name. Code that a build tool compiles (a bundler, a test runner that transforms it) may use all of TypeScript. `tsconfig.json` type-checks every `.ts` file in the project as part of `npm run check`; where part of the app is compiled by a build tool, a tsconfig of its own type-checks that part without `erasableSyntaxOnly`.
 
-The docs hold the why and the design, not progress. What is built is what the code holds: check the code, and `git log`, before starting work.
+## Provider model: depend on abstractions
 
-- When a decision or the design changes, update DESIGN.md and CONTEXT.md in the same change. A changed decision gets its reason in CONTEXT.md's decision list, beside what it replaced.
-- Don't record in the docs that something was built, or when (CONTEXT.md, decision 24).
+The project will grow in many directions, so the provider model is the default. Define every concept and every subsystem first as an interface. Each concrete implementation is a *provider* of that interface. All other code talks only to the interface.
 
-## Git
+Build every system open for extension and closed for modification, even when only one variant exists today. Content, configuration and business rules (including the engines that run them) are never hardcoded in core code: they come from providers, and engines expose hooks at the steps that others may want to change. A new variant or a new modifier is then added as new code plugged in, without editing the core.
 
-By default, work goes on a new branch in a worktree of its own, and is merged into `main` locally when it is done, with no pull request. A small fix may still go straight on `main`.
+Be pragmatic: don't wrap trivial helpers or pure utility functions in an interface unless there is a reason, such as a second implementation or a test that needs to replace it.
 
-- **When the work is done and its checks pass,** commit it on its branch and merge it into `main`, without asking first.
-- **Stop and ask the maintainer only when something really needs them:**
-  - a check that fails, or can't be run;
-  - a conflict with `main` that takes judgement;
-  - a question the docs leave open, or a settled decision to reopen;
-  - anything hard to undo.
-- **The merge stays local.** Push, or open a pull request, only when the maintainer asks.
-- **Once merged,** remove the worktree and its branch.
+- Code that uses a provider never imports the concrete class. It receives the provider through its constructor or a factory parameter.
+- Choose and wire providers in one place: the composition root at startup. Don't use global singletons, and don't scatter `new SomeConcreteProvider()` calls through the code.
+- Swapping a provider (a new view, a new ruleset, a test double) must need changes only in the composition root.
+- Dependencies point inward. The domain (models and rules) depends on nothing. Presentation and infrastructure depend on the domain's interfaces, never the other way round.
 
-## Releasing
+### What this means for each area
 
-Every change that reaches `live` is released by CI, npm and .NET apart, with nothing done by hand (DESIGN.md, "CI").
+**Domain and rules.** Every model and every rule sits behind an interface. A ruleset is a provider, so rules can be changed, versioned or replaced without touching the code that calls them.
 
-- **A change that breaks the users** of `@taiverns/client`, or of the .NET packages and the worker, raises the two numbers in that side's `version.txt` in the same commit: `clients/npm/version.txt` or `clients/dotnet/version.txt`, `0.1` to `0.2` before 1.0, `1.4` to `2.0` after.
-- **No tag `npm-v…` or `dotnet-v…` by hand:** the release makes them, and counts the next version from them.
+**Presentation.** Domain and rules code never touches the DOM, a rendering engine or any UI library. It talks to presentation interfaces, and each view is a provider of them. It must be possible to write a headless provider, so rules can run in tests and on the server without a screen.
+
+**Infrastructure.** Storage, networking, time and randomness also sit behind interfaces, so tests and the server can replace them.
+
+## Hooks: change a step without touching the rest
+
+Providers keep parts swappable; hooks keep them independent. Where several parts may change one value or one step (a price, a list, a multi-step sequence), the shared code asks an ordered list of hooks or steps instead of knowing who takes part. Adding or removing a hook needs no change to the code that runs them.
+
+## Tests
+
+Nothing is done until it is tested. Every change is covered by tests in the same commit.
+
+- **Unit tests** for rules, view models and providers. They run headless, with test doubles for randomness, storage and time.
+- **End-to-end tests** (Playwright) for every user-facing flow, run against a production build, with any randomness fixed by a seed. Unit tests alone are never enough for anything the user sees.
+- **Click through the interface.** E2E tests drive the UI the way a user does: click every button, fill every form, walk every screen of the flow, and check that each step works and shows the right result.
+- **Check that it looks right.** For every screen you add or change, take screenshots and look at them yourself. Layout must be tidy: nothing overlapping, cut off, misaligned or unreadable. Keep screenshot comparisons in the E2E suite so visual breakage is caught later.
+- **Test behaviour, not data.** Assert what happened, what didn't happen, and in what order: the state that changed, the action refused. Don't assert exact message strings or exception messages; asserting the error's type or the refusal's kind is fine. The exception is user-facing text that is itself the feature, checked in E2E tests. Fewer tests that each check real logic beat many that pin wording.
+- When the code gets its first layers, add an architecture test that checks that dependencies point inward, and keep it passing.
+- When you add the unit test config, set coverage thresholds in it, and never lower them.
+- Run the full check (`npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
+
+## Documentation
+
+Write as little as needed. The code is the source of truth for how things work, so documentation says only what the code can't: the intent, the high-level design and why a choice was made. Never restate the code (file lists, function signatures, step-by-step logic), so that a code change that keeps the intent needs no doc change.
+
+## How we work
+
+- **Answers.** Short and to the point. Elaborate only when asked. No speculation. Avoid AI jargon; Michal is technical but not an AI expert.
+- **Cloud sessions** (each has its own copy of the repository): work directly on `main` and push to `main` when done, whatever the size of the task.
+- **Cloud environment setup** lives in the repository: `scripts/cloud-environment-setup.sh` runs each piece in `scripts/cloud-environment-setup.d/`, and a new setup step is a new piece there. The environment's "Setup script" field holds only the line that runs every repository's: `for setup in */scripts/cloud-environment-setup.sh; do [ ! -f "$setup" ] || bash "$setup"; done`.
+- **Local sessions, small change** (a few lines, docs, a single focused fix): commit directly on `main`.
+- **Local sessions, larger change** (a feature, a refactor, several files): work on a branch in a new git worktree (`git worktree add ../taiverns-<topic> -b <topic>`), then merge it into `main`.
+- **Merging.** When the work is done and agreed as ready, merge it straight into `main` and push. Don't open a pull request and don't ask what to merge.
+- **Before merging.** Many sessions run in parallel. Pull and rebase on the latest `main`, then make sure the build and all tests (unit and E2E) pass.
+- **Commits.** Keep them small, one step each, with a clear message saying what changed and why.
