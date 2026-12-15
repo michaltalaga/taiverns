@@ -122,7 +122,7 @@ The theme's words are for what people see; code, the API, packages and commands 
 
 You need a server, a tAIvern on it, a peon, a model, and a key for your project.
 
-1. **Get a server.** If someone runs one, ask them to make you a user: you get its address and your password. Otherwise [run your own](#running-your-own-server).
+1. **Get a server.** If someone runs one, ask them to make you a user: you get its address and your password. Otherwise [run your own](#running-your-own-server): one button deploys it to your Cloudflare account.
 2. **Open a tAIvern.** Open the server's address in a browser, sign in with your email and password, and press **Open a tAIvern**.
 3. **Add a peon.** On the tAIvern's **Peons** tab, press **Make a join link**, and do what it says on the machine with the GPU: download one file, run one command.
    - The first time, the peon says what the quests waiting in your tAIvern need, and asks whether to install it now, with a choice of builds of the AI engine it downloads, each with its size: press Enter for the one recommended for your GPU.
@@ -219,7 +219,13 @@ A tAIvern's owner connects its store on its **Storage** tab: a bucket (R2's, or 
 
 ## Running your own server
 
-It runs on Cloudflare. You need a Cloudflare account, [Node.js](https://nodejs.org) and [Git](https://git-scm.com). In a terminal:
+It runs on Cloudflare, so you need a Cloudflare account. The quickest way is the button:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/michaltalaga/taiverns)
+
+It copies this repository into your GitHub or GitLab account and deploys the server from that copy to your Cloudflare account, with nothing to install. Keep the settings it suggests. Cloudflare then deploys the server again each time you push to your copy.
+
+Or deploy it from a terminal, with [Node.js](https://nodejs.org) and [Git](https://git-scm.com):
 
 ```sh
 git clone https://github.com/michaltalaga/taiverns
@@ -229,7 +235,7 @@ npx wrangler login
 npm run deploy -w @taiverns/server
 ```
 
-The last command prints the server's address. Open it straight away and set the server up with your name and email: whoever does it first is its admin, so don't leave a new server waiting. The server makes your password and shows it once, for your browser or password manager to keep. You then sign in with your email and that password, and make the other users under **Users**.
+Either way, Cloudflare gives you the server's address: the button's page shows it once the deploy ends, and the last command prints it. Open it straight away and set the server up with your name and email: whoever does it first is its admin, so don't leave a new server waiting. The server makes your password and shows it once, for your browser or password manager to keep. You then sign in with your email and that password, and make the other users under **Users**.
 
 To offer OneDrive and Google Drive as stores, register an app with each provider for your server, as [DESIGN.md, "The server"](DESIGN.md#the-server) says. To try it all on one Windows computer instead, `.\dev.ps1` runs the server at http://localhost:8787.
 

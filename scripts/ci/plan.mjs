@@ -39,8 +39,8 @@ const RULES = [
     [/^package(-lock)?\.json$/, [...USES_SHARED, "lint"]],
     [/^server\/shared\//, USES_SHARED],
     [/^server\/api\/test\//, ["server"]],
-    // Both sets of contract tests run against the server: .NET's, and the npm client's.
-    [/^server\/api\//, ["server", "client", "contract"]],
+    // Both sets of contract tests run against the server: .NET's, and the npm client's. The Cloudflare Worker's settings, at the top, are the server's.
+    [/^server\/api\/|^wrangler\.jsonc$/, ["server", "client", "contract"]],
     [/^server\/dashboard\//, ["dashboard"]],
     [/^clients\/npm\/test\//, ["client"]],
     // The .NET contract tests run a quest giver on the npm client, against the .NET worker.

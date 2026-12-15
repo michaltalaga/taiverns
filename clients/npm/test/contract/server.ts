@@ -125,8 +125,8 @@ function freePort(): Promise<number> {
 }
 
 function repositoryRoot(): string {
-    for (let folder = dirname(fileURLToPath(import.meta.url)); folder !== dirname(folder); folder = dirname(folder)) if (existsSync(join(folder, "server", "api", "wrangler.jsonc"))) return folder;
-    throw new Error("The repository's root, with server/api/wrangler.jsonc, is not above the tests.");
+    for (let folder = dirname(fileURLToPath(import.meta.url)); folder !== dirname(folder); folder = dirname(folder)) if (existsSync(join(folder, "wrangler.jsonc"))) return folder;
+    throw new Error("The repository's root, with wrangler.jsonc, is not above the tests.");
 }
 
 function wranglerScript(from: string): string {

@@ -136,8 +136,8 @@ public sealed class Server : IAsyncLifetime
     internal static DirectoryInfo RepositoryRoot()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
-            if (File.Exists(Path.Combine(folder.FullName, "server", "api", "wrangler.jsonc"))) return folder;
-        throw new InvalidOperationException("The repository's root, with server/api/wrangler.jsonc, is not above the tests.");
+            if (File.Exists(Path.Combine(folder.FullName, "wrangler.jsonc"))) return folder;
+        throw new InvalidOperationException("The repository's root, with wrangler.jsonc, is not above the tests.");
     }
 
     /// <summary>

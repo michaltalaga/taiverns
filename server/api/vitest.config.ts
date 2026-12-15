@@ -5,7 +5,7 @@ import { FakeGoogleDrive, FakeOneDrive } from "./test/fake-accounts.ts";
 export default defineConfig({
     plugins: [
         cloudflareTest({
-            wrangler: { configPath: "./wrangler.jsonc" },
+            wrangler: { configPath: "../../wrangler.jsonc" },
             // Uploads go in parts above 6 MiB, of 5 MiB (R2's smallest part), so that small files test them. The server's
             // apps with Microsoft and Google sign in to the accounts in memory of test/fake-accounts.ts.
             miniflare: {

@@ -1,0 +1,29 @@
+// The Cloudflare Worker named taiverns: the API (server/api), a Durable Object for each pool's board and one for the
+// directory, and the dashboard's static files (server/dashboard). A pool's files go to the bucket its owner connects, or
+// directly between its clients and workers; the server has no bucket of its own. `wrangler dev` runs all of it on one
+// machine. Whoever sets a fresh server up, from its dashboard, is its first admin: it needs no secret.
+//
+// It sits at the top of the repository, where Cloudflare's Deploy to Cloudflare button and Workers Builds look for it,
+// and where the lock file of every npm workspace is. wrangler looks for it from the folder it starts in upwards, so it
+// finds it from server/api too. `wrangler dev` and `wrangler deploy` build the dashboard first; npm finds the workspace
+// from any folder of the repository, and Cloudflare serves the dashboard's files ahead of the API, whose paths none of
+// them take.
+{
+    "$schema": "node_modules/wrangler/config-schema.json",
+    "name": "taiverns",
+    "main": "server/api/src/index.ts",
+    "compatibility_date": "2026-12-01",
+    "durable_objects": {
+        "bindings": [
+            { "name": "POOLS", "class_name": "PoolObject" },
+            { "name": "DIRECTORY", "class_name": "DirectoryObject" }
+        ]
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PoolObject", "DirectoryObject"] }],
+
+    "assets": { "directory": "server/dashboard/dist" },
+    "build": { "command": "npm run build -w @taiverns/dashboard", "watch_dir": "server/dashboard/src" },
+    "vars": {
+        "LEASE_SECONDS": "60"
+    }
+}
