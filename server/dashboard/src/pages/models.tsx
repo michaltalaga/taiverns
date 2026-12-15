@@ -1,13 +1,14 @@
 // A tAIvern's models: each name, the version it points at, and the versions before it, with what runs each, its files and
 // which peons hold it. Its owner (and admins) add models and versions here, from files on this computer or on the hub,
-// point a name back at an older version, and remove older versions or a whole model, whose files the tAIvern's bucket
-// then deletes once nothing names them (CONTEXT.md, decision 61); agents add them through the API (DESIGN.md, "Adding a
-// model").
+// or the models its peons already hold from the owner's other tAIverns (CONTEXT.md, decision 66); point a name back at an
+// older version, and remove older versions or a whole model, whose files the tAIvern's bucket then deletes once nothing
+// names them (decision 61); agents add them through the API (DESIGN.md, "Adding a model").
 
 import type { Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";
 import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 import { api } from "../api";
+import { PeonModels } from "../components/peon-models";
 import { Chip, Empty, ErrorNote, Fact, Facts, JsonView, Loading, Time } from "../components/ui";
 import { VersionForm } from "../components/version-form";
 import type { PoolNames } from "../context";
@@ -24,9 +25,11 @@ export function ModelsTab({ poolId, owns, workers, names, now }: { poolId: strin
     const models = useLoad(() => api.models(poolId), [poolId], 30_000);
     const [adding, setAdding] = useState<Adding | null>(null);
     const [added, setAdded] = useState<{ version: ModelVersion; created: boolean } | null>(null);
+    const [copied, setCopied] = useState<ModelVersion[] | null>(null);
     if (models.data === null) return models.error === null ? <Loading /> : <ErrorNote error={models.error} />;
     const open = (base: ModelVersion | null) => {
         setAdded(null);
+        setCopied(null);
         setAdding({ base });
         window.scrollTo({ top: 0, behavior: "smooth" });
     };
@@ -60,6 +63,21 @@ export function ModelsTab({ poolId, owns, workers, names, now }: { poolId: strin
                     </button>
                 </div>
             )}
+            {copied !== null && (
+                <div class="card callout callout-good" role="status">
+                    <p>
+                        {copied.map((version, index) => (
+                            <Fragment key={versionLabel(version)}>
+                                {index > 0 && ", "}
+                                <strong>{versionLabel(version)}</strong>
+                            </Fragment>
+                        ))} {copied.length === 1 ? "is" : "are"} added, from what your peons hold: new quests for {copied.length === 1 ? "it" : "them"} run on those peons with nothing to download.
+                    </p>
+                    <button type="button" class="button button-small" onClick={() => setCopied(null)}>
+                        Done
+                    </button>
+                </div>
+            )}
             {adding !== null && (
                 <VersionForm
                     key={adding.base === null ? "new" : versionLabel(adding.base)}
@@ -71,6 +89,19 @@ export function ModelsTab({ poolId, owns, workers, names, now }: { poolId: strin
                     onAdded={async (result) => {
                         setAdding(null);
                         setAdded(result);
+                        await models.refresh();
+                    }}
+                />
+            )}
+            {owns && adding === null && workers !== null && (
+                <PeonModels
+                    poolId={poolId}
+                    models={models.data}
+                    workers={workers}
+                    names={names}
+                    onAdded={async (versions) => {
+                        setAdded(null);
+                        setCopied(versions);
                         await models.refresh();
                     }}
                 />
