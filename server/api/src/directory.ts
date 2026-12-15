@@ -1,11 +1,11 @@
 // The directory: accounts and their keys, the pools (tAIverns) and who belongs to which (CONTEXT.md, decision 22).
 // Every call that reaches a pool is first authorized here. Like the board, it knows nothing of Cloudflare.
 
-import type { Account, ApprovePairingRequest, CreateAccountRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, Role, SetAccountRoleRequest, SetupRequest, SetupResponse, SetupStatus, SignInRequest, UpdateAccountRequest, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
-import { joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
+import type { Account, ApprovePairingRequest, CreateAccountRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, Role, SetAccountRoleRequest, SetupRequest, SetupResponse, SetupStatus, SignedIn, SignInProvider, SignInRequest, UpdateAccountRequest, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
+import { joinLinkSeconds, pairingSeconds, signInKeyName } from "@taiverns/shared";
 import { allow, allowAdmin, type Principal } from "./auth";
 import type { Clock } from "./board";
-import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolRow } from "./directory-store";
+import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolRow, SignInRow } from "./directory-store";
 import { BoardError } from "./errors";
 import { newSecret, sha256Hex } from "./secrets";
 
@@ -94,6 +94,65 @@ export class Directory {
         const principal = await this.authenticate(request.password);
         if (account === null || principal === null || principal.role !== "account" || principal.accountId !== account.id) throw new BoardError("unauthorized", "The email or the password is wrong.");
         return this.me(principal);
+    }
+
+    /**
+     * Begins a user's sign-in with a provider, for ten minutes (CONTEXT.md, decision 67): the state the provider sends the
+     * browser back with. `verifier` is the browser's own secret, which only it holds, and which it ends the sign-in with.
+     */
+    async beginSignIn(provider: SignInProvider, verifier: string, redirectUri: string): Promise<{ state: string; expiresAt: number }> {
+        const now = this.clock.now();
+        await this.store.deleteExpiredSignIns(now);
+        const state = newSecret("signin_");
+        const expiresAt = now + signInMs;
+        await this.store.insertSignIn({ stateHash: await sha256Hex(state), verifierHash: await sha256Hex(verifier), provider, redirectUri, expiresAt, accountId: null, error: null });
+        return { state, expiresAt };
+    }
+
+    /** The sign-in the state the provider sent the browser back with is for; null when it is unknown or expired. */
+    async signInFor(state: string): Promise<SignInRow | null> {
+        const signIn = await this.store.getSignIn(await sha256Hex(state));
+        return signIn === null || signIn.expiresAt <= this.clock.now() ? null : signIn;
+    }
+
+    /**
+     * The provider vouched for the emails of the account signed in to, its main one first, or it failed: the sign-in is
+     * for the user who has one of those emails, and isn't deleted. Only an email the provider verified counts, so that
+     * nobody signs in as a user by giving an account of theirs that user's email. A sign-in that ended stays as it ended.
+     */
+    async endSignIn(signIn: SignInRow, outcome: { emails: string[] } | { error: string }): Promise<void> {
+        if ("error" in outcome) {
+            await this.store.endSignIn(signIn.stateHash, null, outcome.error);
+            return;
+        }
+        const accounts: AccountRow[] = [];
+        for (const email of outcome.emails) {
+            const account = await this.store.getAccountByEmail(email);
+            if (account !== null) accounts.push(account);
+        }
+        const account = accounts.find((each) => each.deletedAt === null) ?? null;
+        let error: string | null = null;
+        if (outcome.emails.length === 0) error = "That account has no email its provider verified: verify one there, or sign in another way.";
+        else if (account === null && accounts.length > 0) error = "Your user was deleted: an admin restores them.";
+        else if (account === null) error = `No user here has the email ${outcome.emails.join(" or ")}: an admin makes you one, with your email.`;
+        await this.store.endSignIn(signIn.stateHash, account?.id ?? null, error);
+    }
+
+    /**
+     * Ends a sign-in, once, for the browser that began it, with its verifier: a new account key of the user's, named for
+     * the provider and marked as its, which the browser calls with until it signs out and revokes it.
+     */
+    async signInKey(provider: SignInProvider, verifier: string): Promise<SignedIn> {
+        const signIn = await this.store.getSignInByVerifier(await sha256Hex(verifier));
+        const unknown = new BoardError("unauthorized", "This browser began no such sign-in, or it is more than ten minutes old: sign in again.");
+        if (signIn === null || signIn.provider !== provider || signIn.expiresAt <= this.clock.now()) throw unknown;
+        if (signIn.accountId === null && signIn.error === null) throw new BoardError("conflict", "The provider hasn't sent the browser back yet.");
+        if (!(await this.store.deleteSignIn(signIn.stateHash))) throw unknown;
+        if (signIn.error !== null) throw new BoardError("unauthorized", signIn.error);
+        const account = await this.store.getAccount(signIn.accountId!);
+        if (account === null || account.deletedAt !== null) throw new BoardError("unauthorized", "Your user was deleted: an admin restores them.");
+        const key = await this.newKey(account.id, "account", signInKeyName(provider), null, [], provider);
+        return { key, me: await this.me({ role: "account", accountId: account.id, keyId: key.id, admin: account.role === "admin" }) };
     }
 
     async createAccount(principal: Principal, request: CreateAccountRequest): Promise<Account> {
@@ -529,9 +588,9 @@ export class Directory {
     }
 
     /** A new key for the account, with its secret, which is shown this once; a worker key joins `pools`. */
-    private async newKey(accountId: string, role: Role, name: string, poolId: string | null, pools: readonly string[]): Promise<CreatedKey> {
+    private async newKey(accountId: string, role: Role, name: string, poolId: string | null, pools: readonly string[], signInProvider: SignInProvider | null = null): Promise<CreatedKey> {
         const secret = newSecret("taiverns_");
-        const key: KeyRow = { id: crypto.randomUUID(), accountId, role, name, poolId, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null };
+        const key: KeyRow = { id: crypto.randomUUID(), accountId, role, name, poolId, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null, signInProvider };
         await this.store.insertKey(key);
         for (const pool of new Set(pools)) await this.store.joinPool(key.id, pool, key.createdAt);
         return { ...(await this.keyView(key)), secret };
@@ -563,7 +622,7 @@ export class Directory {
     /** A worker key, and its secret, for the account: a machine's own, named after it. */
     private async newWorkerKey(accountId: string, machine: string): Promise<{ row: KeyRow; secret: string }> {
         const secret = newSecret("taiverns_");
-        return { row: { id: crypto.randomUUID(), accountId, role: "worker", name: machine, poolId: null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null }, secret };
+        return { row: { id: crypto.randomUUID(), accountId, role: "worker", name: machine, poolId: null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null, signInProvider: null }, secret };
     }
 
     /** A pairing that waits, by the code a user entered; an expired one is no pairing. */
@@ -587,7 +646,7 @@ function accountView(account: AccountRow): Account {
 }
 
 function keyView(key: KeyRow, pools: string[] | null): Key {
-    return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, pools, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt) };
+    return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, pools, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt), signedInWith: key.signInProvider };
 }
 
 /** A key as a pool's list of keys has it: a worker key with whether it has joined that pool, and nothing of others. */
@@ -602,6 +661,9 @@ function joinLinkView(link: JoinLinkRow): JoinLink {
 function pairingView(pairing: PairingRow): Pairing {
     return { machine: pairing.machine, from: pairing.from, createdAt: instant(pairing.createdAt), expiresAt: instant(pairing.expiresAt), pools: pairing.poolIds };
 }
+
+/** How long a user has to sign in with a provider, from the dashboard's button to the key. */
+const signInMs = 10 * 60 * 1000;
 
 /** How long a used join link stays on its pool's list, to say which machine used it. */
 const usedJoinLinksKeptMs = 24 * 60 * 60 * 1000;

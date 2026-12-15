@@ -129,10 +129,17 @@ pre {
 }
 
 .site-footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45em 1.25em;
     margin-top: auto;
     padding: 0.5rem max(1rem, env(safe-area-inset-left)) max(0.5rem, env(safe-area-inset-bottom));
     color: var(--muted);
     font-size: 0.75rem;
+}
+
+.privacy-link {
+    color: inherit;
 }
 
 .build-mark {
@@ -229,6 +236,16 @@ pre {
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 12rem;
+}
+
+a.top-name {
+    color: inherit;
+    text-decoration: none;
+}
+
+a.top-name:hover,
+a.top-name[aria-current="page"] {
+    text-decoration: underline;
 }
 
 @media (min-width: 720px) {
@@ -1652,6 +1669,34 @@ a.row:focus-visible,
 .sign-in .button-primary {
     margin-top: 0.4rem;
     padding: 0.65rem;
+}
+
+/* Signing in with a provider, under the email and password. */
+.sign-in-providers {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.sign-in-providers .button {
+    padding: 0.6rem;
+}
+
+.sign-in-or {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.25rem 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.sign-in-or::before,
+.sign-in-or::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--border);
 }
 
 .help {

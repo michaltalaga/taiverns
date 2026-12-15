@@ -2,7 +2,7 @@
 // keeps it in SQLite (sqlite-directory-store.ts), and a build on Node and PostgreSQL would implement the same interface.
 // Instants are milliseconds since the epoch.
 
-import type { AccountRole, Role } from "@taiverns/shared";
+import type { AccountRole, Role, SignInProvider } from "@taiverns/shared";
 
 export interface AccountRow {
     id: string;
@@ -26,6 +26,8 @@ export interface KeyRow {
     hash: string;
     createdAt: number;
     revokedAt: number | null;
+    /** The provider whose sign-in made this account key; null for any other key. */
+    signInProvider: SignInProvider | null;
 }
 
 export interface PoolRow {
@@ -75,6 +77,21 @@ export interface PairingRow {
     approvedAt: number | null;
     accountId: string | null;
     poolIds: string[] | null;
+}
+
+/** A user signing in with a provider (CONTEXT.md, decision 67): from the browser's way there to the key it ends with. */
+export interface SignInRow {
+    /** The sha256 of the state the provider sends the browser back with, in hex. */
+    stateHash: string;
+    /** The sha256 of the verifier, the browser's own secret, in hex: only the browser that began the sign-in ends it. */
+    verifierHash: string;
+    provider: SignInProvider;
+    redirectUri: string;
+    expiresAt: number;
+    /** Set once the provider vouched for an email of this user's. */
+    accountId: string | null;
+    /** Set once the sign-in failed: why. */
+    error: string | null;
 }
 
 export interface DirectoryStore {
@@ -133,4 +150,13 @@ export interface DirectoryStore {
     deleteExpiredPairings(before: number): Promise<void>;
     /** How many pairings wait: from one address (null: from no known address), and in all. */
     countPairings(address: string | null): Promise<{ fromAddress: number; all: number }>;
+    /** Adds a sign-in, in place of any begun before with the same verifier. */
+    insertSignIn(signIn: SignInRow): Promise<void>;
+    getSignIn(stateHash: string): Promise<SignInRow | null>;
+    getSignInByVerifier(verifierHash: string): Promise<SignInRow | null>;
+    /** Records how the sign-in went, unless it already has; says whether it recorded it. */
+    endSignIn(stateHash: string, accountId: string | null, error: string | null): Promise<boolean>;
+    /** Deletes a sign-in; says whether there was one to delete. */
+    deleteSignIn(stateHash: string): Promise<boolean>;
+    deleteExpiredSignIns(before: number): Promise<void>;
 }

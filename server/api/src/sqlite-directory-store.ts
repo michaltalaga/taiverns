@@ -1,8 +1,9 @@
 // The directory's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the DirectoryStore interface.
 
-import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow } from "./directory-store";
-import { addMissingColumns, fromNullableJson, hasTable, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
+import { type SignInProvider, signInKeyName, signInProviders } from "@taiverns/shared";
+import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow, SignInRow } from "./directory-store";
+import { addMissingColumns, fromNullableJson, hasColumn, hasTable, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
 create table if not exists accounts (
@@ -21,7 +22,8 @@ create table if not exists keys (
     pool_id text references pools(id),
     hash text not null unique,
     created_at integer not null,
-    revoked_at integer
+    revoked_at integer,
+    sign_in_provider text
 );
 create index if not exists keys_by_account on keys(account_id);
 create table if not exists pools (
@@ -71,12 +73,22 @@ create table if not exists worker_pools (
     primary key (key_id, pool_id)
 );
 create index if not exists worker_pools_by_pool on worker_pools(pool_id);
+create table if not exists sign_ins (
+    state_hash text primary key,
+    verifier_hash text not null unique,
+    provider text not null,
+    redirect_uri text not null,
+    expires_at integer not null,
+    account_id text references accounts(id),
+    error text
+);
 `;
 
 export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore {
     constructor(sql: SqlStorage) {
         super(sql);
         const workerPoolsAreNew = !hasTable(sql, "worker_pools");
+        const signInProvidersAreNew = hasTable(sql, "keys") && !hasColumn(sql, "keys", "sign_in_provider");
         sql.exec(schema);
         // Before each worker key had pools of its own (CONTEXT.md, decision 60), one reached every pool its account belonged
         // to: each keeps those, so that nothing it reached is lost, and nothing is added.
@@ -86,6 +98,9 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
         // Admin was once a key's role, not a user's: a user who held an admin key is an admin, and the key their account key.
         sql.exec("update accounts set role = 'admin' where id in (select account_id from keys where role = 'admin')");
         sql.exec("update keys set role = 'account' where role = 'admin'");
+        addMissingColumns(sql, "keys", { sign_in_provider: "text" });
+        // The account keys made by signing in with a provider before keys said which: named for it by the server then.
+        if (signInProvidersAreNew) { for (const provider of signInProviders) sql.exec("update keys set sign_in_provider = ? where role = 'account' and name = ?", provider, signInKeyName(provider)); }
     }
 
     async insertAccount(account: AccountRow): Promise<void> {
@@ -109,7 +124,7 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
     }
 
     async insertKey(key: KeyRow): Promise<void> {
-        this.sql.exec("insert into keys (id, account_id, role, name, pool_id, hash, created_at, revoked_at) values (?, ?, ?, ?, ?, ?, ?, ?)", key.id, key.accountId, key.role, key.name, key.poolId, key.hash, key.createdAt, key.revokedAt);
+        this.sql.exec("insert into keys (id, account_id, role, name, pool_id, hash, created_at, revoked_at, sign_in_provider) values (?, ?, ?, ?, ?, ?, ?, ?, ?)", key.id, key.accountId, key.role, key.name, key.poolId, key.hash, key.createdAt, key.revokedAt, key.signInProvider);
     }
 
     async updateKey(key: KeyRow): Promise<void> {
@@ -253,6 +268,35 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
         const all = this.first("select count(*) as count from pairings", [], (row) => integer(row.count)) ?? 0;
         return { fromAddress, all };
     }
+
+    async insertSignIn(signIn: SignInRow): Promise<void> {
+        // A verifier is the browser's, for one sign-in at a time: one it began before with it is replaced.
+        this.sql.exec("insert or replace into sign_ins (state_hash, verifier_hash, provider, redirect_uri, expires_at, account_id, error) values (?, ?, ?, ?, ?, ?, ?)", signIn.stateHash, signIn.verifierHash, signIn.provider, signIn.redirectUri, signIn.expiresAt, signIn.accountId, signIn.error);
+    }
+
+    async getSignIn(stateHash: string): Promise<SignInRow | null> {
+        return this.first("select * from sign_ins where state_hash = ?", [stateHash], toSignIn);
+    }
+
+    async getSignInByVerifier(verifierHash: string): Promise<SignInRow | null> {
+        return this.first("select * from sign_ins where verifier_hash = ?", [verifierHash], toSignIn);
+    }
+
+    async endSignIn(stateHash: string, accountId: string | null, error: string | null): Promise<boolean> {
+        return this.sql.exec("update sign_ins set account_id = ?, error = ? where state_hash = ? and account_id is null and error is null", accountId, error, stateHash).rowsWritten > 0;
+    }
+
+    async deleteSignIn(stateHash: string): Promise<boolean> {
+        return this.sql.exec("delete from sign_ins where state_hash = ?", stateHash).rowsWritten > 0;
+    }
+
+    async deleteExpiredSignIns(before: number): Promise<void> {
+        this.sql.exec("delete from sign_ins where expires_at <= ?", before);
+    }
+}
+
+function toSignIn(row: Row): SignInRow {
+    return { stateHash: text(row.state_hash), verifierHash: text(row.verifier_hash), provider: text(row.provider) as SignInProvider, redirectUri: text(row.redirect_uri), expiresAt: integer(row.expires_at), accountId: nullableText(row.account_id), error: nullableText(row.error) };
 }
 
 function toJoinLink(row: Row): JoinLinkRow {
@@ -280,7 +324,7 @@ function toAccount(row: Row): AccountRow {
 }
 
 function toKey(row: Row): KeyRow {
-    return { id: text(row.id), accountId: text(row.account_id), role: text(row.role) as KeyRow["role"], name: text(row.name), poolId: nullableText(row.pool_id), hash: text(row.hash), createdAt: integer(row.created_at), revokedAt: nullableInteger(row.revoked_at) };
+    return { id: text(row.id), accountId: text(row.account_id), role: text(row.role) as KeyRow["role"], name: text(row.name), poolId: nullableText(row.pool_id), hash: text(row.hash), createdAt: integer(row.created_at), revokedAt: nullableInteger(row.revoked_at), signInProvider: nullableText(row.sign_in_provider) as SignInProvider | null };
 }
 
 function toPool(row: Row): PoolRow {

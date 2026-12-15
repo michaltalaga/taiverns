@@ -5,6 +5,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "./api";
 import { Chip, Empty, Loading, NotFound } from "./components/ui";
 import { MeContext } from "./context";
+import { AccountPage } from "./pages/account";
 import { AccountsPage } from "./pages/accounts";
 import { Home } from "./pages/home";
 import { JobPage } from "./pages/job";
@@ -32,7 +33,7 @@ export function App() {
         } catch (error) {
             if (error instanceof ApiError && error.status === 401) {
                 session.signOut();
-                setWho({ state: "signedOut", refusal: "Your password no longer works: it was revoked, or your user was deleted. Sign in again." });
+                setWho({ state: "signedOut", refusal: "You were signed out: your password or sign-in was revoked, or your user was deleted. Sign in again." });
             } else {
                 setWho({ state: "unreachable", message: error instanceof Error ? error.message : String(error) });
             }
@@ -96,16 +97,24 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                 )}
             </nav>
             <div class="top-who">
-                <span class="top-name" title={`${me.account.email ?? me.account.name}: ${accountRoles[me.account.role].label.toLowerCase()}, with an ${roles[me.role].label.toLowerCase()}`}>
+                <a class="top-name" href={href({ page: "account" })} aria-current={current("account")} title={`${me.account.email ?? me.account.name}: ${accountRoles[me.account.role].label.toLowerCase()}, with an ${roles[me.role].label.toLowerCase()}. Your account`}>
                     {me.account.name}
-                </span>
+                </a>
                 {me.admin && <Chip tone="good">Admin</Chip>}
-                <button type="button" class="button button-small" onClick={() => session.signOut()}>
+                <button type="button" class="button button-small" onClick={() => void signOut()}>
                     Sign out
                 </button>
             </div>
         </header>
     );
+}
+
+/** Signs out, revoking the key a sign-in with a provider gave this browser; a password is the user's, and stays. */
+async function signOut(): Promise<void> {
+    const own = session.ownKey();
+    // Revoking it is refused while it is the last admin's last account key, which then stays on their Keys page.
+    if (own !== null) await api.revokeKey(own.accountId, own.keyId).catch(() => undefined);
+    session.signOut();
 }
 
 /** `onMeChanged` reads who is signed in again, once their tAIverns or their account changed. */
@@ -118,7 +127,9 @@ function Page({ route, onMeChanged }: { route: Route; onMeChanged: () => Promise
         case "job":
             return <JobPage poolId={route.poolId} jobId={route.jobId} />;
         case "keys":
-            return <KeysPage onAccountChanged={onMeChanged} />;
+            return <KeysPage />;
+        case "account":
+            return <AccountPage onAccountChanged={onMeChanged} />;
         case "accounts":
             return <AccountsPage />;
         case "pair":

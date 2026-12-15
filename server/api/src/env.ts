@@ -21,13 +21,18 @@ export interface Env {
      */
     ONEDRIVE_CLIENT_ID?: string;
     ONEDRIVE_CLIENT_SECRET?: string;
-    /** The server's app registered with Google, for Google Drive, the same way. */
+    /** The server's app registered with Google, for Google Drive, the same way. Both apps also sign users in, with Microsoft and Google (CONTEXT.md, decision 67). */
     GOOGLE_CLIENT_ID?: string;
     GOOGLE_CLIENT_SECRET?: string;
+    /** The server's app registered with GitHub, which signs users in with GitHub; without it, nobody signs in there. */
+    GITHUB_CLIENT_ID?: string;
+    GITHUB_CLIENT_SECRET?: string;
     /** Where the providers are, for tests that stand in for them; each defaults to the provider's own. */
     ONEDRIVE_LOGIN_URL?: string;
     ONEDRIVE_GRAPH_URL?: string;
     GOOGLE_AUTH_URL?: string;
     GOOGLE_TOKEN_URL?: string;
     GOOGLE_API_URL?: string;
+    GITHUB_LOGIN_URL?: string;
+    GITHUB_API_URL?: string;
 }

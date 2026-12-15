@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
 import type { AccountRole, AccountStoreKind, AddMemberRequest, ApprovePairingRequest, AuthorizeStoreRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems, verifierMinLength } from "@taiverns/shared";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -150,6 +150,13 @@ export function parseSetup(body: unknown): SetupRequest {
 export function parseSignIn(body: unknown): SignInRequest {
     const fields = object(body, "the sign-in");
     return { email: email(fields.email, "email"), password: string(fields.password, "password", 1000) };
+}
+
+/** `POST /sign-in/{provider}` and `POST /sign-in/{provider}/key`: the browser's verifier, a random secret of its own (CONTEXT.md, decision 67). */
+export function parseSignInVerifier(body: unknown): string {
+    const verifier = string(object(body, "the sign-in").verifier, "verifier", 200);
+    if (verifier.length < verifierMinLength) throw new BoardError("invalid", `verifier must be a random secret of ${verifierMinLength} characters or more, which the browser keeps.`);
+    return verifier;
 }
 
 /** An email, trimmed and in lower case, so that one user's can be found however it is typed. Only its shape is checked. */
