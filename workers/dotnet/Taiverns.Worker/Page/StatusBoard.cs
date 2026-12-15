@@ -12,6 +12,7 @@ namespace Taiverns.Worker.Page;
 /// It also holds how getting each plugin's engine goes, and passes on the page's requests to download one, and how the
 /// fetches of models ahead of their quests go. And it holds the todos of the newest jobs, each one's input, how it ended,
 /// and the pictures of its images, in memory alone: the page asks for them apart, since they change seldom and weigh more.
+/// A person deletes an ended job from it, which its tAIvern keeps (CONTEXT.md, decision 71).
 /// </summary>
 public sealed class StatusBoard : IStatusSink, IEngineRequests
 {
@@ -142,6 +143,31 @@ public sealed class StatusBoard : IStatusSink, IEngineRequests
             oldest.Job.Version = ++todoChanges;
         }
     });
+
+    /// <summary>
+    /// Deletes an ended job from the page, as a person asks there: every attempt of it the board keeps, with their todos and
+    /// pictures. Its tAIvern keeps it, and the crashes it was on stay. The job in hand stays, since the peon is on it.
+    /// </summary>
+    public JobDeletion DeleteJob(string id)
+    {
+        var deleted = JobDeletion.NotFound;
+        Change(() =>
+        {
+            if (status?.Job?.Id == id)
+            {
+                deleted = JobDeletion.InHand;
+                return;
+            }
+            if (jobs.RemoveAll(job => job.Id == id) > 0) deleted = JobDeletion.Deleted;
+            for (var index = todos.Count - 1; index >= 0; index--)
+            {
+                if (todos[index].Job.Id != id) continue;
+                Forget(index);
+                deleted = JobDeletion.Deleted;
+            }
+        });
+        return deleted;
+    }
 
     /// <summary>The todos of a job it keeps, by its id and attempt; null for one it doesn't.</summary>
     public TodosView? TodosOf(string id, int attempt)
@@ -323,6 +349,9 @@ public sealed record PictureView(string Id, string? File, int Width, int Height)
 public sealed record FetchState(string Pool, string Model, int Version, long Size, long Bytes, FetchPhase Phase, DateTimeOffset Since, string? Error = null);
 
 public enum FetchPhase { Fetching, Done, Failed }
+
+/// <summary>What became of a request to delete a job from the page: deleted, or refused since the board keeps none of it, or since the peon is on it.</summary>
+public enum JobDeletion { Deleted, NotFound, InHand }
 
 /// <summary>What became of a request to download an engine: taken, or refused since no plugin has that engine, or since that build isn't offered now.</summary>
 public enum EngineRequest { Taken, NoSuchEngine, NotOffered }

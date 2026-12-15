@@ -151,6 +151,7 @@ describe("assign", () => {
         createdAt: 0,
         updatedAt: 0,
         endedAt: null,
+        deletedAt: null,
         ...changes,
     });
     const pairs = (offers: ReturnType<typeof assign>) => offers.map((offer) => [offer.worker.id, offer.job.id]);

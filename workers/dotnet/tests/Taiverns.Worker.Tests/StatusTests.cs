@@ -261,6 +261,48 @@ public sealed class StatusBoardTests
     }
 
     [Fact]
+    public void Deleting_a_quest_takes_every_attempt_of_it_with_their_todos_and_pictures_and_leaves_the_others()
+    {
+        var board = NewBoard();
+        var (first, again, other) = (Made.Todos("job-1"), Made.Todos("job-1", attempt: 2), Made.Todos("job-2"));
+        foreach (var job in new[] { first, again, other })
+        {
+            board.Todos(job);
+            board.Picture(Made.Picture(job, 1, Made.Png(1, 1)));
+            board.JobEnded(Made.Ended(Made.Job(job.Id, job.Attempt), JobOutcome.Done));
+        }
+        var pictures = new[] { first, again }.Select(job => Assert.Single(board.TodosOf(job.Id, job.Attempt)!.Todos[0].Loot).Id).ToList();
+        var version = board.Version;
+
+        Assert.Equal(JobDeletion.Deleted, board.DeleteJob(first.Id));
+
+        var state = board.Snapshot();
+        Assert.True(board.Version > version);
+        Assert.Equal([other.Id], state.Jobs.Select(job => job.Id));
+        Assert.Equal([other.Id], state.Todos.Select(mark => mark.Id));
+        Assert.All(new[] { first, again }, job => Assert.Null(board.TodosOf(job.Id, job.Attempt)));
+        Assert.All(pictures, id => Assert.Null(board.PictureOf(id)));
+        Assert.NotNull(board.TodosOf(other.Id, other.Attempt));
+        Assert.Equal(JobDeletion.NotFound, board.DeleteJob(first.Id));
+    }
+
+    [Fact]
+    public void The_quest_in_hand_is_not_deleted()
+    {
+        var board = NewBoard();
+        var job = Made.Todos("job-1", attempt: 2);
+        board.PeonStarted();
+        board.JobEnded(Made.Ended(Made.Job(job.Id), JobOutcome.Lost));
+        board.Status(Made.Status(Made.Job(job.Id, job.Attempt)));
+        board.Todos(job);
+
+        Assert.Equal(JobDeletion.InHand, board.DeleteJob(job.Id));
+
+        Assert.Equal([job.Id], board.Snapshot().Jobs.Select(ended => ended.Id));
+        Assert.NotNull(board.TodosOf(job.Id, job.Attempt));
+    }
+
+    [Fact]
     public async Task Waiting_for_a_change_ends_when_something_changes()
     {
         var board = NewBoard();
@@ -373,6 +415,29 @@ public sealed class StatusPageTests : IAsyncLifetime
         Assert.Equal("image/png", picture.Content.Headers.ContentType!.MediaType);
         Assert.Equal(png, await picture.Content.ReadAsByteArrayAsync());
         Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.NotFound), (otherJob.StatusCode, otherPicture.StatusCode));
+    }
+
+    [Fact]
+    public async Task A_quest_is_deleted_only_at_the_page_s_own_request_and_never_the_one_in_hand()
+    {
+        board.PeonStarted();
+        foreach (var id in new[] { "job-1", "job-2" }) board.JobEnded(Made.Ended(Made.Job(id), JobOutcome.Done));
+        board.Status(Made.Status(Made.Job("job-2", attempt: 2)));
+        var origin = page.Url.GetLeftPart(UriPartial.Authority);
+        async Task<HttpStatusCode> DeleteAsync(string id, string? token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, new Uri(page.Url, $"jobs/{id}"));
+            request.Headers.Add("Origin", origin);
+            if (token is not null) request.Headers.Add(StatusPage.TokenHeader, token);
+            using var response = await http.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, await DeleteAsync("job-1", token: null));
+        Assert.Equal(HttpStatusCode.NoContent, await DeleteAsync("job-1", page.Token));
+        Assert.Equal(HttpStatusCode.NotFound, await DeleteAsync("job-1", page.Token));
+        Assert.Equal(HttpStatusCode.Conflict, await DeleteAsync("job-2", page.Token));
+        Assert.Equal(["job-2"], board.Snapshot().Jobs.Select(job => job.Id));
     }
 
     [Fact]

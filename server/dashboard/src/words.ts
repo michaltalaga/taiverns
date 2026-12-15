@@ -104,6 +104,7 @@ export function ordinal(position: number): string {
 export const keptForWords: Record<KeptFor, string> = {
     input: "a quest's input",
     output: "a quest's loot",
+    deleted: "a deleted quest's file",
     model: "a removed model version's file",
     unused: "nothing needed it",
 };

@@ -536,7 +536,7 @@ export interface Attempt {
     record: RunRecord | null;
 }
 
-/** `GET /pools/{pool}/jobs/{id}`: for a client key, its own account's jobs; for an account key, any job of a pool its account belongs to; for an admin, any. `POST /pools/{pool}/jobs/{id}/cancel`: the same, but an account key cancels only its own account's jobs. */
+/** `GET /pools/{pool}/jobs/{id}`: for a client key, its own account's jobs; for an account key, any job of a pool its account belongs to; for an admin, any. `POST /pools/{pool}/jobs/{id}/cancel`: the same, but an account key cancels only its own account's jobs. `DELETE /pools/{pool}/jobs/{id}`: an account key's own account's ended job, or any for the pool's owner, or an admin's: it is `gone` from then, with its input and loot. */
 export interface Job {
     id: string;
     /** The pool it was posted to: the tAIvern. */
@@ -800,7 +800,7 @@ export type ClientMessage = FollowMessage | UnfollowMessage | Signal;
 /** The most jobs one `follow` or `unfollow` names: a client that follows more sends several. */
 export const maxFollowedAtOnce = 500;
 
-/** A refusal over the socket: of a job it can't follow, which it names (no such job, or another account's), or of a message that doesn't fit, with no job. */
+/** A refusal over the socket: of a job it can't follow, which it names (no such job, another account's, or one deleted: `gone`), or of a message that doesn't fit, with no job. */
 export interface ClientError {
     type: "error";
     jobId: string | null;
@@ -1199,10 +1199,10 @@ export interface KeepTimes {
 }
 
 /**
- * What last kept a file, and so why it goes: a job's inputs or outputs, a removed model version, or nothing but its
- * having come lately (an upload no job or model named).
+ * What last kept a file, and so why it goes: a job's inputs or outputs, a deleted job, a removed model version, or
+ * nothing but its having come lately (an upload no job or model named).
  */
-export type KeptFor = "input" | "output" | "model" | "unused";
+export type KeptFor = "input" | "output" | "deleted" | "model" | "unused";
 
 /** A file the pool's store will delete, or deleted. */
 export interface KeptFile {

@@ -147,6 +147,23 @@ export class Board {
         return this.view(await this.finish(job, "cancelled", null, null));
     }
 
+    /**
+     * Deletes an ended job, with its input and loot (CONTEXT.md, decision 71): its own account's account key deletes it,
+     * and so does the pool's owner's, and an admin. From then it is gone from every list, count and view, and its files go
+     * from the store at the board's next wake, each once no other job or model version names it. Its row and attempts stay
+     * on the board as its record, which no call shows. Returns the job as it was.
+     */
+    async deleteJob(principal: Principal, jobId: string): Promise<Job> {
+        const job = await this.visibleJob(principal, jobId);
+        if (!principal.admin && job.accountId !== principal.accountId && principal.ownsPool !== true) throw new BoardError("forbidden", "An account key deletes only its own account's jobs, unless its account owns the pool.");
+        if (!isEnded(job.state)) throw new BoardError("conflict", `The job is ${job.state}: cancel it first.`);
+        const view = await this.view(job);
+        const now = this.clock.now();
+        await this.store.deleteJob(job.id, now);
+        await this.storage.wakeBy(now);
+        return view;
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     // The board at a glance, for the pool's members and admins (the dashboard)
 
@@ -407,6 +424,10 @@ export class Board {
             const job = await this.store.getJob(jobId);
             if (job === null || !sees(principal, job)) {
                 this.connections.sendToConnection(connectionId, { type: "error", jobId, code: "notFound", message: `There is no job ${jobId}.` });
+                continue;
+            }
+            if (job.deletedAt !== null) {
+                this.connections.sendToConnection(connectionId, { type: "error", jobId, code: "gone", message: gone(job).message });
                 continue;
             }
             if (isEnded(job.state)) {
@@ -784,10 +805,11 @@ export class Board {
         return { job, current };
     }
 
-    /** A job the caller may see (`sees`). */
+    /** A job the caller may see (`sees`); one deleted is gone. */
     private async visibleJob(principal: Principal, jobId: string): Promise<JobRow> {
         const job = await this.store.getJob(jobId);
         if (job === null || !sees(principal, job)) throw new BoardError("notFound", `There is no job ${jobId}.`);
+        if (job.deletedAt !== null) throw gone(job);
         return job;
     }
 
@@ -847,6 +869,10 @@ function sees(principal: Principal, job: JobRow): boolean {
 function waitingFor(connected: readonly WorkerRow[], away: ReadonlySet<JobRow>, job: JobRow, position: number): Waiting {
     if (away.has(job)) return { reason: "clientAway", position, until: nullableInstant(job.clientAwayEndsAt) };
     return { reason: waitingReason(connected, job), position };
+}
+
+function gone(job: JobRow): BoardError {
+    return new BoardError("gone", `The job ${job.id} was deleted at ${instant(job.deletedAt!)}, with its input and loot.`);
 }
 
 function notLeased(job: JobRow, attempt: number, outcome: AttemptOutcome): BoardError {

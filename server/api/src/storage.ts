@@ -251,6 +251,7 @@ export function goneMessage(file: DeletedFileRow): string {
     const why = {
         input: "the jobs that had it as an input had ended longer ago than the pool keeps inputs",
         output: "the jobs that handed it back had ended longer ago than the pool keeps outputs",
+        deleted: "the jobs that named it were deleted, with their input and loot",
         model: "the model versions that named it had been removed longer ago than the pool keeps their files",
         unused: "no job or model version named it in the day after it came",
     }[file.keptFor];

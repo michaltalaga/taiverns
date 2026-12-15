@@ -4,8 +4,9 @@
     One file, no build: the worker embeds it. It listens to /events and draws the board; the theme's words are for here.
     Its Quests and Setup tabs read /setup: the quests waiting in its tAIverns and what each needs, the plugins, their engines,
     and the tAIverns' models. The Quests tab also shows the quest in hand and the newest quests ended, each todo with its
-    input and the pictures of its images, which it reads from /jobs/{id}/{attempt} and /pictures/{id} as they change. What it changes is the peon's setup alone: a plugin on or off, an engine's download, a model
-    fetched ahead, each sent with the token it is served with, and each download's size on the button that starts it.
+    input and the pictures of its images, which it reads from /jobs/{id}/{attempt} and /pictures/{id} as they change. What it changes is the peon's setup: a plugin on or off, an engine's download, a model
+    fetched ahead, each download's size on the button that starts it; and what it shows, a quest ended deleted from it
+    (DELETE /jobs/{id}), which its tAIvern keeps. Each is sent with the token it is served with.
 -->
 <html lang="en">
 <head>
@@ -209,6 +210,7 @@ details.ended > summary { cursor: pointer; display: flex; align-items: baseline;
         <span id="state" class="pill big tone-quiet" role="status">Starting</span>
     </header>
     <div id="lost" class="banner" role="alert">Lost touch with the peon's watchdog. Trying again…</div>
+    <div id="refused" class="banner" role="alert"></div>
     <nav class="tabs" role="tablist" aria-label="What the page shows">
         <button type="button" role="tab" data-tab="now" aria-selected="true" aria-controls="board">Now</button>
         <button type="button" role="tab" data-tab="quests" aria-selected="false" aria-controls="quests">Quests<span id="quests-count" class="count" hidden></span></button>
@@ -611,9 +613,37 @@ function drawEnded(state) {
                     h("span", {}, h("code", {}, view.kind), ` ${view.todos.length === 1 ? "1 todo" : `${view.todos.length} todos`}${done < view.todos.length ? `, ${done} done` : ""}, in `, h("span", { title: view.pool }, poolName(view.pool)),
                         ended === null ? "" : [", ", h("span", { "data-ago": ended.endedAt, title: clock(ended.endedAt) }, ago(ended.endedAt))]),
                     pill(look.label, look.tone)),
-                h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, endedLook(ended, todo), false))));
+                h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, endedLook(ended, todo), false))),
+                ended === null ? null : h("div", { class: "actions" }, deleteButton(view.id, "Delete from this page")));
         })));
 }
+
+// A quest ended, deleted from this page with its todos and pictures, every attempt of it (CONTEXT.md, decision 71). Its
+// tAIvern keeps it: the dashboard deletes it there. Why the peon refused shows on top, until the next delete.
+function deleteButton(id, label) {
+    return h("button", { type: "button", "data-delete-job": id, title: "Deletes it from this page, with its todos and pictures. Its tAIvern keeps it." }, label);
+}
+
+async function deleteJob(id) {
+    if (!window.confirm("Delete this quest from this peon's page, with its todos and pictures? Its tAIvern keeps it: delete it there on the dashboard.")) return;
+    const refused = document.getElementById("refused");
+    refused.classList.remove("shown");
+    let error = null;
+    try {
+        const response = await ask("DELETE", `jobs/${encodeURIComponent(id)}`);
+        if (!response.ok && response.status !== 404) error = (await response.text()) || `The peon said no (${response.status}).`;
+    } catch {
+        error = "The peon didn't answer: is it still running?";
+    }
+    if (error === null) return;
+    refused.textContent = error;
+    refused.classList.add("shown");
+}
+
+document.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-delete-job]");
+    if (button !== null) deleteJob(button.dataset.deleteJob);
+});
 
 document.getElementById("quests-ended").addEventListener("toggle", (event) => {
     const key = event.target.dataset?.job;
@@ -676,8 +706,14 @@ let pageToken = document.querySelector('meta[name="taiverns-page"]').content;
 
 // A request that changes something, with the page's token. A peon started again since the page was loaded has a new
 // token, and refuses the old one: the page then takes the token of the page the peon serves now, and asks once more.
-async function post(path, body) {
-    const send = () => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken }, body: JSON.stringify(body) });
+function post(path, body) {
+    return ask("POST", path, body);
+}
+
+async function ask(method, path, body) {
+    const send = () => fetch(path, body === undefined
+        ? { method, headers: { "X-Taiverns-Page": pageToken } }
+        : { method, headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken }, body: JSON.stringify(body) });
     const response = await send();
     if (response.status !== 403) return response;
     const served = await fetch("./", { cache: "no-store" }).then((page) => page.text());
@@ -1162,7 +1198,7 @@ function watchdogCard(state) {
 function questsCard(state) {
     if (state.jobs.length === 0) return card("Recent quests", "full", h("p", { class: "empty" }, "None yet."));
     return card("Recent quests", "full", h("div", { class: "table-wrap" }, h("table", {},
-        h("thead", {}, h("tr", {}, ["Ended", "Quest", "tAIvern", "Model", "Outcome", "Took", ""].map((title) => h("th", {}, title)))),
+        h("thead", {}, h("tr", {}, ["Ended", "Quest", "tAIvern", "Model", "Outcome", "Took", "", ""].map((title) => h("th", {}, title)))),
         h("tbody", {}, state.jobs.map((job) => {
             const look = outcomes[job.outcome] ?? { label: job.outcome, tone: "quiet" };
             const why = job.outcome === "stopped" ? (stopReasons[job.reason] ?? job.reason) : job.reason;
@@ -1173,7 +1209,8 @@ function questsCard(state) {
                 h("td", {}, job.model ?? h("span", { class: "muted" }, "none")),
                 h("td", {}, pill(look.label, look.tone)),
                 h("td", { class: "nowrap" }, duration(ms(job.endedAt) - ms(job.startedAt))),
-                h("td", { class: "why" }, why ?? ""));
+                h("td", { class: "why" }, why ?? ""),
+                h("td", { class: "actions-cell" }, state.worker?.job?.id === job.id ? null : deleteButton(job.id, "Delete")));
         })))));
 }
 

@@ -7,6 +7,7 @@
 //   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state
 //   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), account (any of the pool's), admin
 //   POST /pools/{pool}/jobs/{id}/cancel     client and account (their own account's jobs), admin
+//   DELETE /pools/{pool}/jobs/{id}          account (its own account's ended jobs, or any of the pool's for its owner), admin: the job goes, with its input and loot
 //   POST /pools/{pool}/jobs/{id}/done       worker
 //   POST /pools/{pool}/jobs/{id}/failed     worker
 //   GET  /pools/{pool}/events               client: a WebSocket, one for each quest giver, over which it follows its own account's jobs, serving the files of some
@@ -102,6 +103,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
         if (id !== undefined) {
             if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account"), id));
             if (action === "cancel" && method === "POST") return json(await board.cancelJob(allow(principal, "client", "account"), id));
+            if (action === undefined && method === "DELETE") return json(await board.deleteJob(allow(principal, "account"), id));
             if (action === "done" && method === "POST") {
                 const report = parseDone(await readJson(request));
                 return json(await board.done(allow(principal, "worker").keyId, id, report.attempt, report.result, report.record));

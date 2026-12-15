@@ -82,6 +82,8 @@ export const api = {
     },
     job: (poolId: string, id: string) => call<Job>("GET", `${pool(poolId)}/jobs/${encodeURIComponent(id)}`),
     cancel: (poolId: string, id: string) => call<Job>("POST", `${pool(poolId)}/jobs/${encodeURIComponent(id)}/cancel`),
+    /** Deletes an ended quest, with its input and loot: by its own account, the tAIvern's owner or an admin. */
+    deleteJob: (poolId: string, id: string) => call<Job>("DELETE", `${pool(poolId)}/jobs/${encodeURIComponent(id)}`),
 
     models: (poolId: string) => call<Model[]>("GET", `${pool(poolId)}/models`),
     modelVersions: (poolId: string, name: string) => call<ModelVersion[]>("GET", `${pool(poolId)}/models/${encodeURIComponent(name)}/versions`),

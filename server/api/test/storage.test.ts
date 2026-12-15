@@ -153,6 +153,26 @@ describe("deleting files", () => {
         expect((await storage(user)).recent.find((deleted) => deleted.sha256 === weights.sha256)?.keptFor).toBe("model");
     });
 
+    it("deletes a deleted job's inputs and loot at its next wake, but for a file another job still names, and says why", async () => {
+        const { user, fake } = await poolWithStore();
+        const input = await upload(user, JSON.stringify({ prompt: "a fox to forget" }));
+        const shared = await upload(user, "a picture another job needs too");
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input, files: [shared.sha256] }] });
+        const other = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", todos: [{ input: null, files: [shared.sha256] }] });
+        const loot = await upload(user, "the fox, drawn");
+        await runToEnd(user, job, [{ output: null, files: [loot.sha256], error: null }]);
+        await runAlarm(user.pool.id);
+        expect([input, shared, loot].map((file) => holds(fake, file.sha256))).toEqual([true, true, true]);
+
+        await expectJson<Job>(200, "DELETE", `/pools/${user.pool.id}/jobs/${job.id}`, user.key.secret);
+        expect(await runAlarm(user.pool.id)).toBe(true);
+        expect([input, shared, loot].map((file) => holds(fake, file.sha256))).toEqual([false, true, false]);
+        const read = await callJson<ErrorResponse>("GET", `/pools/${user.pool.id}/files/${loot.sha256}`, user.client.secret);
+        expect([read.status, read.body.error.code]).toEqual([410, "gone"]);
+        expect((await storage(user)).recent.filter((file) => file.sha256 === input.sha256 || file.sha256 === loot.sha256).map((file) => file.keptFor)).toEqual(["deleted", "deleted"]);
+        expect((await getJob(user.pool.id, user.client.secret, other.id)).state).toBe("queued");
+    });
+
     it("deletes a file nothing named a day after it came, and one an upload link names once the link expires", async () => {
         const { user, clock, fake } = await poolWithStore();
         const unused = await upload(user, "a file no job came for");

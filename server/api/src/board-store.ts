@@ -54,6 +54,11 @@ export interface JobRow {
     createdAt: number;
     updatedAt: number;
     endedAt: number | null;
+    /**
+     * When a person deleted the ended job (CONTEXT.md, decision 71): it is gone from every list and view, and its files
+     * from the store once nothing else names them, but its row and attempts stay as its record. Set by `deleteJob` alone.
+     */
+    deletedAt: number | null;
 }
 
 export interface AttemptRow {
@@ -260,9 +265,16 @@ export interface ModelVersionRow {
 
 export interface BoardStore {
     /** Stores a new job and returns it with its `seq`. */
-    insertJob(job: Omit<JobRow, "seq">): Promise<JobRow>;
+    insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow>;
     updateJob(job: JobRow): Promise<void>;
+    /** A job, a deleted one too. */
     getJob(id: string): Promise<JobRow | null>;
+    /**
+     * Deletes the ended job at `at`: it no longer counts or lists, its idempotency key is free for a new job, and the files
+     * it named are kept for it until `at` alone. Its row stays, as its record.
+     */
+    deleteJob(id: string, at: number): Promise<void>;
+    /** A job that isn't deleted, by the idempotency key its account posted it with. */
     getJobByIdempotencyKey(accountId: string, idempotencyKey: string): Promise<JobRow | null>;
     /** Queued jobs, in the order they were posted. */
     listQueuedJobs(): Promise<JobRow[]>;
@@ -276,10 +288,11 @@ export interface BoardStore {
     nextDue(): Promise<number | null>;
     /** Leased and running jobs, in the order they were posted. */
     listActiveJobs(): Promise<JobRow[]>;
+    /** Jobs that aren't deleted, newest first. */
     listJobs(query: JobQuery): Promise<JobRow[]>;
-    /** How many jobs are in each state; a state with none may be missing. */
+    /** How many jobs that aren't deleted are in each state; a state with none may be missing. */
     countJobs(): Promise<Partial<Record<JobState, number>>>;
-    /** How many jobs ended at or after `since`, by their state; a state with none may be missing. */
+    /** How many jobs that aren't deleted ended at or after `since`, by their state; a state with none may be missing. */
     countEndedSince(since: number): Promise<Partial<Record<JobState, number>>>;
 
     insertAttempt(attempt: AttemptRow): Promise<void>;

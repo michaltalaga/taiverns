@@ -1,9 +1,10 @@
-// Posting jobs: defaults, the idempotency key, tags, and refusals that name the field; and a quest giver finding the jobs it posted.
+// Posting jobs: defaults, the idempotency key, tags, and refusals that name the field; a quest giver finding the jobs it
+// posted; and deleting ended jobs.
 
-import type { CreatedKey, ErrorResponse, Job, JobPage } from "@taiverns/shared";
+import type { BoardView, CreatedKey, ErrorResponse, Job, JobPage } from "@taiverns/shared";
 import { clientAwayMaxSeconds, clientAwayMinSeconds, maxTagLength, maxTags } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { addMember, callJson, expectJson, getJob, newKey, newUser, postJob } from "./helpers";
+import { addMember, adminKey, callJson, expectJson, getJob, newKey, newUser, postJob } from "./helpers";
 
 describe("posting jobs", () => {
     it("fills in the defaults", async () => {
@@ -109,5 +110,56 @@ describe("a quest giver's own jobs", () => {
 
         const refused = await callJson<ErrorResponse>("GET", `${jobs}?tag=`, user.client.secret);
         expect([refused.status, refused.body.error.code]).toEqual([400, "invalid"]);
+    });
+});
+
+describe("deleting jobs", () => {
+    it("is for the job's own account key, the pool's owner's and an admin's, once the job ended", async () => {
+        const owner = await newUser();
+        const jobs = `/pools/${owner.pool.id}/jobs`;
+        const fellow = await newUser("a fellow user");
+        await addMember(owner, owner.pool.id, fellow);
+        const fellowClient = await expectJson<CreatedKey>(201, "POST", `/accounts/${fellow.account.id}/keys`, fellow.key.secret, { role: "client", name: "the fellow's quest giver", pool: owner.pool.id });
+        const mine = await postJob(owner.pool.id, owner.client.secret, { kind: "test.echo" });
+        const theirs = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo" });
+        const another = await postJob(owner.pool.id, fellowClient.secret, { kind: "test.echo" });
+        const code = async (key: string, job: Job) => (await callJson<ErrorResponse>("DELETE", `${jobs}/${job.id}`, key)).body.error.code;
+
+        expect(await code(owner.key.secret, mine)).toBe("conflict");
+        for (const job of [mine, theirs, another]) await expectJson<Job>(200, "POST", `${jobs}/${job.id}/cancel`, adminKey);
+        expect(await code(owner.client.secret, mine)).toBe("forbidden");
+        expect(await code(owner.worker.secret, mine)).toBe("forbidden");
+        expect(await code(fellow.key.secret, mine)).toBe("forbidden");
+
+        expect((await expectJson<Job>(200, "DELETE", `${jobs}/${mine.id}`, owner.key.secret)).id).toBe(mine.id);
+        expect((await expectJson<Job>(200, "DELETE", `${jobs}/${theirs.id}`, fellow.key.secret)).id).toBe(theirs.id);
+        expect(await code(fellow.key.secret, mine)).toBe("gone");
+        expect((await expectJson<Job>(200, "DELETE", `${jobs}/${another.id}`, owner.key.secret)).id).toBe(another.id);
+    });
+
+    it("takes it from every list, count and view, and frees its idempotency key", async () => {
+        const user = await newUser();
+        const jobs = `/pools/${user.pool.id}/jobs`;
+        const idempotencyKey = "turn-7";
+        const kept = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const deleted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", idempotencyKey });
+        await expectJson<Job>(200, "POST", `${jobs}/${deleted.id}/cancel`, user.client.secret);
+        const before = await expectJson<BoardView>(200, "GET", `/pools/${user.pool.id}/board`, user.key.secret);
+        expect(before.recent.map((job) => job.id)).toContain(deleted.id);
+
+        await expectJson<Job>(200, "DELETE", `${jobs}/${deleted.id}`, adminKey);
+        for (const key of [user.client.secret, user.key.secret]) {
+            expect((await expectJson<JobPage>(200, "GET", jobs, key)).jobs.map((job) => job.id)).toEqual([kept.id]);
+            const read = await callJson<ErrorResponse>("GET", `${jobs}/${deleted.id}`, key);
+            expect([read.status, read.body.error.code]).toEqual([410, "gone"]);
+        }
+        expect((await callJson<ErrorResponse>("POST", `${jobs}/${deleted.id}/cancel`, user.client.secret)).body.error.code).toBe("gone");
+        const after = await expectJson<BoardView>(200, "GET", `/pools/${user.pool.id}/board`, user.key.secret);
+        expect(after.recent.map((job) => job.id)).not.toContain(deleted.id);
+        expect([after.counts.cancelled, after.lastDay.cancelled]).toEqual([before.counts.cancelled - 1, before.lastDay.cancelled - 1]);
+
+        const again = await expectJson<Job>(201, "POST", jobs, user.client.secret, { kind: "test.echo", idempotencyKey });
+        expect(again.id).not.toBe(deleted.id);
+        expect((await expectJson<Job>(200, "POST", jobs, user.client.secret, { kind: "test.echo", idempotencyKey })).id).toBe(again.id);
     });
 });

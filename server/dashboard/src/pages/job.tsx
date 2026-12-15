@@ -1,6 +1,7 @@
 // One quest: where it is, why it waits, its progress, its todos' input and loot, and every attempt at it with its record.
 // The board keeps a todo's input and output only by hash: they are shown when the tAIvern's store holds them, which is
-// until a while after the quest ends (CONTEXT.md, decision 61).
+// until a while after the quest ends (CONTEXT.md, decision 61). An ended quest is deleted here, with its input and loot
+// (decision 71).
 
 import type { Attempt, Job, JobResult, Todo } from "@taiverns/shared";
 import { api } from "../api";
@@ -25,6 +26,10 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
     });
     // The way back names the tAIvern, once it is known: with two open, "Board" says neither which nor where.
     const back = { href: href({ page: "pool", poolId, tab: "board" }), label: pool.data?.name ?? "Board" };
+    const remove = useAction(async () => {
+        await api.deleteJob(poolId, jobId);
+        window.location.hash = back.href;
+    });
 
     if (job.data === null) {
         return (
@@ -39,6 +44,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
     const ended = quest.endedAt !== null;
     const active = quest.state === "leased" || quest.state === "running";
     const mayCancel = !ended && (me.admin || quest.accountId === me.account.id);
+    const mayDelete = ended && (me.admin || quest.accountId === me.account.id || pool.data?.ownerAccountId === me.account.id);
     const needs = requirements(quest.requirements);
     return (
         <main class="page">
@@ -142,7 +148,14 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                         </button>
                     </div>
                 )}
-                <ErrorNote error={cancel.error} />
+                {mayDelete && (
+                    <div class="toolbar">
+                        <button type="button" class="button button-danger" disabled={remove.busy} onClick={() => window.confirm("Delete this quest, with its input and loot? It goes from the tAIvern for good.") && remove.run()}>
+                            Delete the quest
+                        </button>
+                    </div>
+                )}
+                <ErrorNote error={cancel.error ?? remove.error} />
             </Section>
 
             <Section title="Input" count={quest.todos.length > 1 ? quest.todos.length : undefined}>

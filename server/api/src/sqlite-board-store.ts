@@ -34,9 +34,9 @@ create table if not exists jobs (
     error text,
     created_at integer not null,
     updated_at integer not null,
-    ended_at integer
+    ended_at integer,
+    deleted_at integer
 );
-create unique index if not exists jobs_by_idempotency_key on jobs(account_id, idempotency_key) where idempotency_key is not null;
 create index if not exists jobs_by_state on jobs(state, seq);
 create index if not exists jobs_by_worker on jobs(worker_id) where state in ('leased', 'running');
 create index if not exists jobs_by_end on jobs(ended_at) where ended_at is not null;
@@ -169,6 +169,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
         // Tables made before jobs had tags: theirs have none.
         addMissingColumns(sql, "jobs", { tags: "text not null default '[]'" });
+        // Tables made before jobs were deleted (CONTEXT.md, decision 71): a deleted job's idempotency key is free for a new job, and its row stays.
+        addMissingColumns(sql, "jobs", { deleted_at: "integer" });
+        sql.exec("drop index if exists jobs_by_idempotency_key");
+        sql.exec("create unique index if not exists jobs_by_live_idempotency_key on jobs(account_id, idempotency_key) where idempotency_key is not null and deleted_at is null");
         addMissingColumns(sql, "uploads", { method: "text not null default 'single'", object_key: "text not null default ''", multipart_id: "text", part_bytes: "integer" });
         // Tables made before jobs had todos, when the board kept a job's input and result (CONTEXT.md, decision 55).
         if (hasColumn(sql, "jobs", "input")) moveToTodos(sql, Date.now());
@@ -188,7 +192,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         }
     }
 
-    async insertJob(job: Omit<JobRow, "seq">): Promise<JobRow> {
+    async insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow> {
         this.sql.exec(
             `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
              values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -247,8 +251,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         return this.first("select * from jobs where id = ?", [id], toJob);
     }
 
+    async deleteJob(id: string, at: number): Promise<void> {
+        this.sql.exec("update jobs set deleted_at = ? where id = ? and deleted_at is null", at, id);
+    }
+
     async getJobByIdempotencyKey(accountId: string, idempotencyKey: string): Promise<JobRow | null> {
-        return this.first("select * from jobs where account_id = ? and idempotency_key = ?", [accountId, idempotencyKey], toJob);
+        return this.first("select * from jobs where account_id = ? and idempotency_key = ? and deleted_at is null", [accountId, idempotencyKey], toJob);
     }
 
     async listQueuedJobs(): Promise<JobRow[]> {
@@ -278,7 +286,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async listJobs(query: JobQuery): Promise<JobRow[]> {
-        const conditions: string[] = [];
+        const conditions: string[] = ["deleted_at is null"];
         const bindings: SqlStorageValue[] = [];
         if (query.states !== null) {
             conditions.push(`state in (${query.states.map(() => "?").join(", ") || "null"})`);
@@ -296,16 +304,15 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             conditions.push("seq < ?");
             bindings.push(query.beforeSeq);
         }
-        const where = conditions.length === 0 ? "" : `where ${conditions.join(" and ")}`;
-        return this.all(`select * from jobs ${where} order by seq desc limit ?`, [...bindings, query.limit], toJob);
+        return this.all(`select * from jobs where ${conditions.join(" and ")} order by seq desc limit ?`, [...bindings, query.limit], toJob);
     }
 
     async countJobs(): Promise<Partial<Record<JobState, number>>> {
-        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs group by state").toArray());
+        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs where deleted_at is null group by state").toArray());
     }
 
     async countEndedSince(since: number): Promise<Partial<Record<JobState, number>>> {
-        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs where ended_at >= ? group by state", since).toArray());
+        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs where ended_at >= ? and deleted_at is null group by state", since).toArray());
     }
 
     async insertAttempt(attempt: AttemptRow): Promise<void> {
@@ -400,16 +407,20 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     /**
      * Each file's names (DESIGN.md, "Files", "Deleting files"), each with when it runs out, or none while it is open, and
      * the file kept until the last runs out. A name: a job's, for its inputs or outputs, counted from its end, or from
-     * `since` if it ended before; a model version's, counted from its removal; and an upload link's, until it expires. Of
-     * several that run out last at once, any says why. A file that came while none of those was left, nothing having named
-     * it yet or all having run out, as one uploaded again to replay an old job, is kept for a while after it came instead.
+     * `since` if it ended before, and a deleted job's, until it was deleted; a model version's, counted from its removal;
+     * and an upload link's, until it expires. Of several that run out last at once, any says why. A file that came while
+     * none of those was left, nothing having named it yet or all having run out, as one uploaded again to replay an old
+     * job, is kept for a while after it came instead.
      */
     async listKeptFiles(query: KeptFileQuery): Promise<KeptFileRow[]> {
         const { times, since, sha256 } = query;
         const one = (column: string) => (sha256 === null ? "" : `where ${column} = :sha256`);
         const statement = `
             with names (sha256, until, kept_for, open) as (
-                select job_files.sha256, max(jobs.ended_at, :since) + (case job_files.role when 'input' then :inputs else :outputs end), job_files.role, jobs.ended_at is null
+                select job_files.sha256,
+                    case when jobs.deleted_at is null then max(jobs.ended_at, :since) + (case job_files.role when 'input' then :inputs else :outputs end) else jobs.deleted_at end,
+                    case when jobs.deleted_at is null then job_files.role else 'deleted' end,
+                    jobs.ended_at is null
                 from job_files join jobs on jobs.id = job_files.job_id ${one("job_files.sha256")}
                 union all
                 select json_extract(file.value, '$.sha256'), model_versions.removed_at + :models, 'model', model_versions.removed_at is null
@@ -761,6 +772,7 @@ function toJob(row: Row): JobRow {
         createdAt: integer(row.created_at),
         updatedAt: integer(row.updated_at),
         endedAt: nullableInteger(row.ended_at),
+        deletedAt: nullableInteger(row.deleted_at),
     };
 }
 

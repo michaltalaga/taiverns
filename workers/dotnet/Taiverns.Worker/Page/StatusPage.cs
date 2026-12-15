@@ -20,7 +20,8 @@ namespace Taiverns.Worker.Page;
 /// on every address, for the port the host forwards to it) and answers only requests addressed to localhost, so that a web
 /// page elsewhere can't read it through a name that points here. It shows what the peon does, and its setup: which plugins
 /// are on, their engines, its tAIverns' models and what their waiting quests need (CONTEXT.md, decision 48). It can change
-/// the setup: turn a plugin on or off, start the download of a plugin's engine, and fetch a model ahead.
+/// the setup: turn a plugin on or off, start the download of a plugin's engine, and fetch a model ahead; and it deletes an
+/// ended quest from what it shows (decision 71).
 /// <list type="bullet">
 /// <item><c>GET /</c>: the page, one file with its script and styles;</item>
 /// <item><c>GET /state</c>: the board at a glance, as JSON;</item>
@@ -28,6 +29,8 @@ namespace Taiverns.Worker.Page;
 /// <item><c>GET /events</c>: server-sent events, a <c>state</c> and the new <c>log</c> lines at once, then again at each change;</item>
 /// <item><c>GET /jobs/{id}/{attempt}</c>: the todos of one of the newest jobs, as JSON: each one's input, how it ended, and its pictures;</item>
 /// <item><c>GET /pictures/{id}</c>: one of those pictures, a PNG, which never changes under its id;</item>
+/// <item><c>DELETE /jobs/{id}</c>: deletes an ended job from the page, every attempt of it, with its todos and pictures; its
+/// tAIvern keeps it. Taken only from the page itself, as below;</item>
 /// <item><c>POST /engines/{plugin}/download</c>, with <c>{"build": name}</c>: starts the download of one of the builds offered
 /// for the plugin's engine. Any web page can send a request to localhost, so it is taken only from the page itself: with an
 /// <c>Origin</c> that is the page's own, no <c>Sec-Fetch-Site</c> but <c>same-origin</c>, and the token the page was served
@@ -116,6 +119,16 @@ public sealed class StatusPage : IAsyncDisposable
             // A picture's id is never another's, so the page drawn again doesn't fetch it again.
             context.Response.Headers.CacheControl = "private, max-age=86400, immutable";
             return Results.Bytes(png, "image/png");
+        });
+        app.MapDelete("/jobs/{id}", (string id, HttpContext context) =>
+        {
+            if (Refusal(context.Request, token) is { } refusal) return Results.Text(refusal, statusCode: StatusCodes.Status403Forbidden);
+            return board.DeleteJob(id) switch
+            {
+                JobDeletion.Deleted => Results.NoContent(),
+                JobDeletion.InHand => Results.Text("The peon is on this quest: it can be deleted once it ends.", statusCode: StatusCodes.Status409Conflict),
+                _ => Results.Text($"The page keeps nothing of the quest {id}.", statusCode: StatusCodes.Status404NotFound),
+            };
         });
         app.MapPost("/engines/{plugin}/download", async (string plugin, HttpContext context) =>
         {
