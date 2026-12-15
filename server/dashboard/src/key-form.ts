@@ -1,7 +1,20 @@
 // What the form for a new key sends: the key's role, its name and, for a quest giver's, the tAIvern it posts to, or for a
-// peon's, the tAIverns it joins. And what a new quest giver key is given to its project as: its connection string.
+// peon's, the tAIverns it joins. And what a new quest giver key is given to its project as: its connection string, which
+// the clients read.
 
 import { type CreatedKey, type CreateKeyRequest, connectionString, type Role } from "@taiverns/shared";
+
+/** A client a project posts quests with: where it runs, its package, and what adds the package to a project. */
+export interface Client {
+    readonly platform: string;
+    readonly name: string;
+    readonly install: string;
+}
+
+export const CLIENTS: readonly Client[] = [
+    { platform: ".NET", name: "Taiverns.Client", install: "dotnet add package Taiverns.Client" },
+    { platform: "Node", name: "@taiverns/client", install: "npm install @taiverns/client" },
+];
 
 export interface KeyForm {
     role: Role;

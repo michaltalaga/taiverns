@@ -1505,8 +1505,14 @@ a.row:focus-visible,
 }
 
 .invite-way .command,
-.invite-way .callout {
+.invite-way .callout,
+.invite-way .get-peon {
     align-self: stretch;
+}
+
+/* A new quest giver key's ways to use it, inside the notice that shows the key. */
+.quest-giver-setup {
+    margin: 0.75rem 0;
 }
 
 .invite-way .callout {
