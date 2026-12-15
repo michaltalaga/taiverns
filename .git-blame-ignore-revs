@@ -1,0 +1,5 @@
+# Commits that only reformatted code, which git blame skips once `git config blame.ignoreRevsFile .git-blame-ignore-revs` is set.
+# GitHub reads this file by itself.
+
+# Format every JavaScript and TypeScript file with dprint
+571047dd4b553eaefafbc2b051feb614e3462a01
