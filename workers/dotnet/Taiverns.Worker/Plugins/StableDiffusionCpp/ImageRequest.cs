@@ -26,7 +26,7 @@ internal sealed record ModelSettings(string? Rng, bool? FlashAttention, bool Alp
 /// left to the engine, which picks them for the model, but the size: given, or the input image's shape at about
 /// <see cref="Megapixels"/>, or a square of it. The LoRAs are the input's alone: each is one of the todo's files.
 /// </summary>
-internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long? Seed, int? Width, int? Height, double Megapixels, int? Steps, double? Cfg, string? Sampler, string? Scheduler, double? Strength, bool? VaeTiling, IReadOnlyList<Lora> Loras)
+internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long? Seed, int? Width, int? Height, double Megapixels, int? Steps, double? Cfg, string? Sampler, string? Scheduler, double? FlowShift, double? Strength, bool? VaeTiling, IReadOnlyList<Lora> Loras)
 {
     /// <summary>The area of an image whose size isn't given: 1024 by 1024.</summary>
     public const double DefaultMegapixels = 1024 * 1024 / 1e6;
@@ -37,7 +37,7 @@ internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long?
     public const string InputWhat = "the todo's input", DefaultsWhat = "the model's defaults";
 
     /// <summary>The keys of a todo's input.</summary>
-    public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "prompt", "negativePrompt", "seed", "width", "height", "megapixels", "steps", "cfg", "sampler", "scheduler", "strength", "vaeTiling", "loras" };
+    public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "prompt", "negativePrompt", "seed", "width", "height", "megapixels", "steps", "cfg", "sampler", "scheduler", "flowShift", "strength", "vaeTiling", "loras" };
 
     /// <summary>The keys of a model version's defaults for its images: an input's, but the prompt, the seed and the LoRAs, and with a prefix for every prompt.</summary>
     public static IReadOnlySet<string> DefaultKeys { get; } = new HashSet<string>(InputKeys.Except(["prompt", "seed", "loras"])) { "promptPrefix" };
@@ -56,7 +56,7 @@ internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long?
         var strength = Either("strength", (fields, key, what) => Fields.Number(fields, key, what, 0, 1));
         if (strength is 0) throw Fields.Invalid("A strength of 0 changes nothing: give one above 0, up to 1.");
         return new(Fields.Text(model, "promptPrefix", DefaultsWhat) + prompt, Either("negativePrompt", Fields.Text), Fields.Long(given, "seed", InputWhat), width, height, Either("megapixels", (fields, key, what) => Fields.Number(fields, key, what, 0.01, 16)) ?? DefaultMegapixels,
-            Either("steps", (fields, key, what) => Fields.Whole(fields, key, what, 1, 1000)), Either("cfg", (fields, key, what) => Fields.Number(fields, key, what, 0, 100)), Either("sampler", Fields.Text), Either("scheduler", Fields.Text), strength, Either("vaeTiling", Fields.Flag), Lora.Parse(given));
+            Either("steps", (fields, key, what) => Fields.Whole(fields, key, what, 1, 1000)), Either("cfg", (fields, key, what) => Fields.Number(fields, key, what, 0, 100)), Either("sampler", Fields.Text), Either("scheduler", Fields.Text), Either("flowShift", (fields, key, what) => Fields.Number(fields, key, what, 0, 100)), strength, Either("vaeTiling", Fields.Flag), Lora.Parse(given));
     }
 
     /// <summary>The size of the image to make: as given; else the first input image's shape, or a square, at about <see cref="Megapixels"/>, each side a multiple of 32.</summary>
@@ -72,7 +72,7 @@ internal sealed record ImageRequest(string Prompt, string? NegativePrompt, long?
     public Pass Pass(IReadOnlyList<Picture> images, IReadOnlyList<LoraFile> loras, long seed)
     {
         var (width, height) = Size(images.Count > 0 ? images[0] : null);
-        return new Pass(Prompt, NegativePrompt, width, height, seed, Steps, Cfg, Sampler, Scheduler, Strength, VaeTiling ?? (long)width * height > TiledAbovePixels, images, loras);
+        return new Pass(Prompt, NegativePrompt, width, height, seed, Steps, Cfg, Sampler, Scheduler, FlowShift, Strength, VaeTiling ?? (long)width * height > TiledAbovePixels, images, loras);
     }
 
     private static int Align(double side) => Math.Max(64, (int)Math.Round(side / 32) * 32);
@@ -118,7 +118,7 @@ internal sealed record LoraFile(Lora Lora, FileInfo File);
 /// to image); without, the images are references the model reads, as edit models do. The <see cref="Loras"/> apply to this
 /// image alone.
 /// </summary>
-internal sealed record Pass(string Prompt, string? NegativePrompt, int Width, int Height, long Seed, int? Steps, double? Cfg, string? Sampler, string? Scheduler, double? Strength, bool VaeTiling, IReadOnlyList<Picture> Images, IReadOnlyList<LoraFile> Loras)
+internal sealed record Pass(string Prompt, string? NegativePrompt, int Width, int Height, long Seed, int? Steps, double? Cfg, string? Sampler, string? Scheduler, double? FlowShift, double? Strength, bool VaeTiling, IReadOnlyList<Picture> Images, IReadOnlyList<LoraFile> Loras)
 {
     /// <summary>What the todo's output document keeps of the pass, to make it again: every setting, each LoRA by its sha256 with its strength, but the images, which the todo's files are.</summary>
     public JsonObject Parameters() => new()
@@ -132,6 +132,7 @@ internal sealed record Pass(string Prompt, string? NegativePrompt, int Width, in
         ["cfg"] = Cfg,
         ["sampler"] = Sampler,
         ["scheduler"] = Scheduler,
+        ["flowShift"] = FlowShift,
         ["strength"] = Strength,
         ["vaeTiling"] = VaeTiling,
         ["loras"] = new JsonArray([.. Loras.Select(applied => (JsonNode?)new JsonObject { ["file"] = applied.Lora.Sha256, ["strength"] = applied.Lora.Strength })]),

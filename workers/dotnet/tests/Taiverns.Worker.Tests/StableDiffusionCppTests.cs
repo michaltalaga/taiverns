@@ -48,6 +48,9 @@ public sealed class ImageRequestTests
     [InlineData("""{"prompt":"a cat","steps":0}""", null)]
     [InlineData("""{"prompt":"a cat","strength":0}""", null)]
     [InlineData("""{"prompt":"a cat","strength":1.5}""", null)]
+    [InlineData("""{"prompt":"a cat","flowShift":-1}""", null)]
+    [InlineData("""{"prompt":"a cat","flowShift":"six"}""", null)]
+    [InlineData("""{"prompt":"a cat"}""", """{"flowShift":101}""")]
     [InlineData("""{"prompt":"a cat"}""", """{"prompt":"a dog"}""")]
     [InlineData("""{"prompt":"a cat"}""", """{"height":512}""")]
     [InlineData("""["a cat"]""", null)]
@@ -118,6 +121,21 @@ public sealed class ImageRequestTests
         Assert.Equal(pass.Steps, parameters["steps"]!.GetValue<int>());
         Assert.Equal(pass.Strength, parameters["strength"]!.GetValue<double>());
         Assert.Equal((pass.Width, pass.Height), (parameters["width"]!.GetValue<int>(), parameters["height"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public void A_flow_shift_comes_from_the_input_or_else_the_models_defaults_and_is_recorded_with_the_pass()
+    {
+        var defaults = new JsonObject { ["flowShift"] = 6 };
+
+        var fromDefaults = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat" }, defaults).Pass([], [], 1);
+        var fromInput = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat", ["flowShift"] = 3.5 }, defaults).Pass([], [], 1);
+        var fromNeither = ImageRequest.Parse(new JsonObject { ["prompt"] = "a cat" }, null).Pass([], [], 1);
+
+        Assert.Equal(6, fromDefaults.FlowShift);
+        Assert.Equal(3.5, fromInput.FlowShift);
+        Assert.Null(fromNeither.FlowShift);
+        Assert.Equal(fromInput.FlowShift, fromInput.Parameters()["flowShift"]!.GetValue<double>());
     }
 
     [Fact]
@@ -616,6 +634,32 @@ public sealed class StableDiffusionCppPluginTests : IDisposable
         Assert.Equal(model.Files.Select(file => file.Path.FullName), files.Select(file => file.Path));
         Assert.Equal(model.Files.Select(file => StableDiffusionCppPlugin.ModelRoles.Single(known => known.Role.Role == file.Role).Key), files.Select(file => file.Key));
     }
+
+    [Fact]
+    public void A_tokenizer_goes_to_the_engine_as_the_main_text_encoders_even_from_a_path_with_an_equals_sign()
+    {
+        Assert.Equal("tokenizer.json", StableDiffusionCppPlugin.MainTokenizer("tokenizer.json"));
+        Assert.Equal("main=/models/a=b/tokenizer.json", StableDiffusionCppPlugin.MainTokenizer("/models/a=b/tokenizer.json"));
+    }
+
+    [Theory]
+    [InlineData("Ming-Image-0.2-Design-Q8_0.gguf", "diffusion")]
+    [InlineData("Ming-Image-0.2-Design-TE-Q4_K_M.gguf", "text-encoder")]
+    [InlineData("tokenizer.json", "tokenizer")]
+    [InlineData("mllm/tokenizer.json", "tokenizer")]
+    [InlineData("vae/ming_image_vae_bf16.safetensors", "vae")]
+    [InlineData("split_files/diffusion_models/ming_image_0.1_design_bf16.safetensors", "diffusion")]
+    [InlineData("split_files/text_encoders/ming_image_0.1_ling_mini_2.0_bf16.safetensors", "text-encoder")]
+    [InlineData("tokenizer_config.json", null)]
+    public void Ming_images_files_are_guessed_to_play_their_roles(string path, string? role)
+    {
+        var guessed = new StableDiffusionCppPlugin().Roles.FirstOrDefault(known => known.Patterns.Any(pattern => Matches(pattern, path)));
+
+        Assert.Equal(role, guessed?.Role);
+    }
+
+    /// <summary>Whether a role's pattern recognises a file, as the dashboard matches them: * for any run of characters, case ignored; a pattern without a / against the file's name, one with a / against its path.</summary>
+    private static bool Matches(string pattern, string path) => System.Text.RegularExpressions.Regex.IsMatch(pattern.Contains('/') ? path : Path.GetFileName(path), "^" + string.Join(".*", pattern.Split('*').Select(System.Text.RegularExpressions.Regex.Escape)) + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     [Fact]
     public void A_model_with_nothing_to_make_images_with_or_a_role_unknown_doesnt_load()

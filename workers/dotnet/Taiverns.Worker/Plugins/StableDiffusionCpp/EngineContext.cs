@@ -96,6 +96,7 @@ internal sealed unsafe class EngineContext : IEngineContext
             if (pass.Cfg is { } cfg) Check(SetFloat(options, "sample.guidance.txt_cfg", cfg));
             if (pass.Sampler is { } sampler) Set(options, "sample.method", sampler);
             if (pass.Scheduler is { } scheduler) Set(options, "sample.scheduler", scheduler);
+            if (pass.FlowShift is { } shift) Check(SetFloat(options, "sample.flow_shift", shift));
             if (pass.VaeTiling) Check(SetBool(options, "vae_tiling.enabled", true));
             if (pass.Loras.Count > 0) SetLoras(options, pass.Loras);
             foreach (var image in pass.Images) images.Add(Tensor(image));

@@ -15,6 +15,7 @@
       "cfg": { "type": "number", "minimum": 0, "maximum": 100, "description": "How closely the image follows the prompt (classifier-free guidance). The model version's defaults, then the engine's, when not given." },
       "sampler": { "type": "string", "description": "The sampler, by stable-diffusion.cpp's name for it, such as euler, euler_a or dpm++2m." },
       "scheduler": { "type": "string", "description": "The scheduler, by stable-diffusion.cpp's name for it, such as discrete or karras." },
+      "flowShift": { "type": "number", "minimum": 0, "maximum": 100, "description": "How the sampling steps are spread over the noise, for flow models (flow shift), such as 6 for Ming-Image. The model version's defaults, then the engine's choice for the model, when not given." },
       "strength": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "How much to change the first image, image to image, for a model that doesn't edit. Without it, the images are references the model reads, as edit models take them." },
       "vaeTiling": { "type": "boolean", "description": "Whether the VAE works in tiles, which saves GPU memory: by default, above about 1.2 megapixels." },
       "loras": {

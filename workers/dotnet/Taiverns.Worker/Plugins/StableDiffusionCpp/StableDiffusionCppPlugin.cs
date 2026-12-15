@@ -25,7 +25,9 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
 {
     public const string Generate = "image.generate", Edit = "image.edit";
 
-    private const string Download = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1127-79dc7ca/";
+    private const string TokenizerKey = "tokenizer";
+
+    private const string Download = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1142-908965d/";
 
     private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64), Mac = new(EngineOs.MacOS, Architecture.Arm64);
 
@@ -33,20 +35,20 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
     /// The release, as published on GitHub, with the sha256 GitHub gives each file. On Windows, CUDA's build needs NVIDIA's
     /// runtime, published apart. The Linux builds but ROCm's were made on Ubuntu 26.04, and need its C library or a newer one.
     /// </summary>
-    public static EngineRelease PinnedRelease { get; } = new("stable-diffusion.cpp", "master-1127-79dc7ca", "79dc7ca",
+    public static EngineRelease PinnedRelease { get; } = new("stable-diffusion.cpp", "master-1142-908965d", "908965d",
     [
         new("cuda12", "CUDA 12", Windows, EngineBackend.Cuda,
         [
-            Archive("sd-master-79dc7ca-bin-win-cuda12-x64.zip", "984b6e22803df7cf8ddff968c6e7abbb026b06f326e1d00471b484e59f891f2b", 413_084_402),
+            Archive("sd-master-908965d-bin-win-cuda12-x64.zip", "32f8bc88ce28f144e347d98367890784f60cbe3488788d60ba84e10a0576a1b9", 412_903_603),
             Archive("cudart-sd-bin-win-cu12-x64.zip", "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d", 563_452_046),
         ]),
-        new("vulkan", "Vulkan", Windows, EngineBackend.Vulkan, [Archive("sd-master-79dc7ca-bin-win-vulkan-x64.zip", "cc504eabda2001367ab21d752b27da60a884e7c5c61f84d79e006b5ea4e5dc9f", 30_956_796)]),
-        new("rocm", "ROCm 10.1", Windows, EngineBackend.Rocm, [Archive("sd-master-79dc7ca-bin-win-rocm-10.1.0-x64.zip", "f70fae2504e749aa7bb66425a3e0be6ed2be441d23577563d448ef37555ef239", 284_844_471)]),
-        new("cpu", "CPU", Windows, EngineBackend.Cpu, [Archive("sd-master-79dc7ca-bin-win-cpu-x64.zip", "345d3ab72eec70c23f29cd3414a4403f8ee4d706811cd04b92e3b3ac9c75edbb", 19_004_333)]),
-        new("vulkan", "Vulkan", Linux, EngineBackend.Vulkan, [Archive("sd-master-79dc7ca-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", "b00638b1ce9b5ec6e96169260a4cb40d67ac1d9284c95e71200b0cea9b2dcb86", 43_890_285)]),
-        new("rocm", "ROCm 10.1", Linux, EngineBackend.Rocm, [Archive("sd-master-79dc7ca-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip", "45247fac0f4588a1e61b12e13a0150bb31c9a8760129055c35f49ba38a8fdc0f", 323_484_121)]),
-        new("cpu", "CPU", Linux, EngineBackend.Cpu, [Archive("sd-master-79dc7ca-bin-Linux-Ubuntu-26.04-x86_64.zip", "b1afb65b7c9712cad5b59c1020ea90b6c482fc42c4498db7f9a2fbb2e5e0ab94", 30_800_118)]),
-        new("metal", "Metal", Mac, EngineBackend.Metal, [Archive("sd-master-79dc7ca-bin-Darwin-macOS-26.7.2-arm64.zip", "3813e319158289a23e512992cf2a8429664c9af808305d2d9e5cdd150f803447", 39_649_910)]),
+        new("vulkan", "Vulkan", Windows, EngineBackend.Vulkan, [Archive("sd-master-908965d-bin-win-vulkan-x64.zip", "fc8eb570e1bd7b71eb7010b89f148f20bd349b471a96f40aeabb6e8ae5b394a9", 31_076_374)]),
+        new("rocm", "ROCm 10.1", Windows, EngineBackend.Rocm, [Archive("sd-master-908965d-bin-win-rocm-10.1.0-x64.zip", "906a487ca5daa3fd291c9802d51eee08343d1b9492062808c6f0e518ce939398", 284_976_202)]),
+        new("cpu", "CPU", Windows, EngineBackend.Cpu, [Archive("sd-master-908965d-bin-win-cpu-x64.zip", "1453e68a06a96b4ea12dc09be7454001edc406279c7baf97d9d139440e8fb3e3", 19_122_296)]),
+        new("vulkan", "Vulkan", Linux, EngineBackend.Vulkan, [Archive("sd-master-908965d-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", "c336963d1a9d16ceff2188608815ad4b238717f71619be9fc44e07bc191ea20e", 44_035_717)]),
+        new("rocm", "ROCm 10.1", Linux, EngineBackend.Rocm, [Archive("sd-master-908965d-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip", "43ccb554c8ffb81516d57fba6c60354b1ed7b351b6ef3074075083370c3dfd7f", 323_614_913)]),
+        new("cpu", "CPU", Linux, EngineBackend.Cpu, [Archive("sd-master-908965d-bin-Linux-Ubuntu-26.04-x86_64.zip", "8ab88d778034597a13f1e363fec359ee6371895a53d68fa4883b0c03b679a70f", 30_952_009)]),
+        new("metal", "Metal", Mac, EngineBackend.Metal, [Archive("sd-master-908965d-bin-Darwin-macOS-26.7.2-arm64.zip", "98d3cdb624b2c89fb085c82dffd928d5066a0cb7bbc2b25f9d6c962d5e7ba686", 39_904_880)]),
     ]);
 
     /// <summary>
@@ -60,8 +62,9 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
         (new("clip-l", "Reads the description: CLIP-L, a text encoder of SD 3 and FLUX.1.", false, ["*clip_l*", "*clip-l*"]), "clip_l_path"),
         (new("clip-g", "Reads the description: CLIP-G, a text encoder of SD 3.", false, ["*clip_g*", "*clip-g*"]), "clip_g_path"),
         (new("t5xxl", "Reads the description: T5-XXL, a text encoder of SD 3 and FLUX.1 (UMT5 for Wan).", false, ["*t5xxl*", "*t5*xxl*", "*umt5*"]), "t5xxl_path"),
-        (new("text-encoder", "Reads the description: a language model, such as Qwen's, for models that use one.", false, ["*text_encoders/*", "*text_encoder*", "*text-encoder*", "*instruct*", "*qwen*vl*", "*mistral*", "*gemma*", "*llama*"]), "llm_path"),
-        (new("diffusion", "The model itself, without its text encoders and VAE.", false, ["*diffusion_models/*", "*unet*", "*transformer*", "*flux*", "*qwen*image*", "*chroma*", "*wan2*", "*z_image*", "*z-image*"]), "diffusion_model_path"),
+        (new("tokenizer", "Splits the description into the text encoder's tokens (a tokenizer.json), for models whose text encoder doesn't carry its own, such as Ming-Image.", false, ["tokenizer.json", "*tokenizers/*.json"]), TokenizerKey),
+        (new("text-encoder", "Reads the description: a language model, such as Qwen's, for models that use one.", false, ["*text_encoders/*", "*text_encoder*", "*text-encoder*", "*instruct*", "*qwen*vl*", "*mistral*", "*gemma*", "*llama*", "*ling*mini*", "*ming*-te-*"]), "llm_path"),
+        (new("diffusion", "The model itself, without its text encoders and VAE.", false, ["*diffusion_models/*", "*unet*", "*transformer*", "*flux*", "*qwen*image*", "*chroma*", "*wan2*", "*z_image*", "*z-image*", "*ming*image*"]), "diffusion_model_path"),
         (new("model", "The whole model in one file, text encoders and VAE inside, as Stable Diffusion 1.x and SDXL come.", false, ["*.safetensors", "*.ckpt", "*.gguf", "*.sft"]), "model_path"),
     ];
 
@@ -79,8 +82,11 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
         engineless = true;
     }
 
-    /// <summary>0.3.0 takes LoRAs; a peon with an older plugin refuses <c>loras</c> as a setting it doesn't know.</summary>
-    public string Version => "0.3.0";
+    /// <summary>
+    /// 0.3.0 takes LoRAs; a peon with an older plugin refuses <c>loras</c> as a setting it doesn't know. 0.4.0 takes
+    /// <c>flowShift</c>, and a model with a <c>tokenizer</c> file, which an older plugin refuses as a role it doesn't know.
+    /// </summary>
+    public string Version => "0.4.0";
 
     public IReadOnlyList<string> Kinds => [Generate, Edit];
 
@@ -163,11 +169,17 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
         foreach (var file in model.Files)
         {
             if (ModelRoles.FirstOrDefault(known => known.Role.Role == file.Role) is not { Role: not null } role) throw new PluginException($"{model.Id} has a file of the role {file.Role}, which the plugin doesn't know: {string.Join(", ", ModelRoles.Select(known => known.Role.Role))}.", "unknownRole");
-            files.Add((role.Key, file.Path.FullName));
+            files.Add((role.Key, role.Key == TokenizerKey ? MainTokenizer(file.Path.FullName) : file.Path.FullName));
         }
         if (!model.Files.Any(file => file.Role is "model" or "diffusion")) throw new PluginException($"{model.Id} has neither a whole model (model) nor a diffusion model (diffusion): the plugin has nothing to make images with.", "noModel");
         return files;
     }
+
+    /// <summary>
+    /// A tokenizer's file as the engine's <c>tokenizer</c> key takes it, for the main text encoder: the path as it is, but
+    /// one holding a "=", which the engine would read as a list of slots, named as the main one's.
+    /// </summary>
+    internal static string MainTokenizer(string path) => path.Contains('=') ? "main=" + path : path;
 
     /// <summary>The engine's progress as the job reports it: its stage, its steps when it counts them, and why it is slow when the model is read from disk at every step.</summary>
     internal static Progress Reported(EngineProgress progress, bool alwaysFromDisk) => new(
