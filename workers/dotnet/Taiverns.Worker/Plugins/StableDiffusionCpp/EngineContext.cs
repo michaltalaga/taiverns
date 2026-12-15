@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using static Taiverns.Worker.Plugins.StableDiffusionCpp.Native;
 
 namespace Taiverns.Worker.Plugins.StableDiffusionCpp;
@@ -68,7 +70,11 @@ internal sealed unsafe class EngineContext : IEngineContext
             sd_opt_free(settings);
         }
         self = GCHandle.Alloc(this);
-        sd_set_generation_progress_callback(context, &OnProgress, (void*)GCHandle.ToIntPtr(self));
+        var status = sd_ctx_set_progress_callback(context, &OnProgress, (void*)GCHandle.ToIntPtr(self), null);
+        if (status == Status.Ok) return;
+        var failure = Failure(status);
+        Dispose();
+        throw failure;
     }
 
     public bool MakesImages() => sd_ctx_supports_image_generation(context) != 0;
@@ -137,7 +143,7 @@ internal sealed unsafe class EngineContext : IEngineContext
     public void Dispose()
     {
         if (context == 0) return;
-        sd_set_generation_progress_callback(context, null, null);
+        sd_ctx_set_progress_callback(context, null, null, null);
         sd_ctx_free(context);
         context = 0;
         self.Free();
@@ -154,14 +160,25 @@ internal sealed unsafe class EngineContext : IEngineContext
         }
     }
 
-    /// <summary>The PNG chunks that record the program the engine ran; none when it gave none.</summary>
+    /// <summary>
+    /// The PNG chunks that record how the image was made, as the engine's own programs write them: the program it ran
+    /// (<c>dgl</c>), then the settings as WebUI text (<c>parameters</c>), when the engine can tell them from the program. None
+    /// when it gave no program.
+    /// </summary>
     private static byte[] PngMetadata(byte* program)
     {
-        if (program is null || *program == 0) return [];
-        void* data;
-        nuint size;
-        if (sd_get_metadata_chunk(program, MetadataFormat.Png, &data, &size) != Status.Ok || data is null) return [];
-        return new ReadOnlySpan<byte>(data, (int)size).ToArray();
+        if (Text(program) is not { Length: > 0 } source) return [];
+        return Infotext(Text(sd_get_generation_metadata(program))) is { Length: > 0 } parameters
+            ? [.. ImageFiles.TextChunk("dgl", source), .. ImageFiles.TextChunk("parameters", parameters)]
+            : ImageFiles.TextChunk("dgl", source);
+    }
+
+    /// <summary>The <c>infotext</c> of the engine's JSON of what a program sets; null when it gave none.</summary>
+    internal static string? Infotext(string? metadata)
+    {
+        if (metadata is null) return null;
+        try { return JsonNode.Parse(metadata) is JsonObject fields && fields["infotext"] is JsonValue text && text.TryGetValue<string>(out var infotext) ? infotext : null; }
+        catch (JsonException) { return null; }
     }
 
     private static void Set(nint options, string key, string value)

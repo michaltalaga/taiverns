@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Text;
 using StbImageSharp;
 
 namespace Taiverns.Worker.Plugins;
@@ -102,6 +103,17 @@ internal static class ImageFiles
         Chunk(png, "IDAT", compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
         Chunk(png, "IEND", []);
         return png.ToArray();
+    }
+
+    /// <summary>
+    /// A PNG chunk of text, written whole, to go in <see cref="Png"/>'s metadata: an iTXt, so the text is UTF-8, uncompressed,
+    /// with no language. <paramref name="keyword"/> names it, as "parameters" does the settings an image was made with.
+    /// </summary>
+    public static byte[] TextChunk(string keyword, string text)
+    {
+        using var chunk = new MemoryStream();
+        Chunk(chunk, "iTXt", [.. Encoding.Latin1.GetBytes(keyword), 0, 0, 0, 0, 0, .. Encoding.UTF8.GetBytes(text)]);
+        return chunk.ToArray();
     }
 
     private static int Paeth(int left, int up, int upLeft)

@@ -15,10 +15,10 @@ namespace Taiverns.Worker.Plugins.StableDiffusionCpp;
 /// executable, in the system's folders or on the PATH, not beside the backend: those in the folder are loaded first, by
 /// path, so that the backend finds them loaded. On Linux the libraries find each other by themselves ($ORIGIN).</item>
 /// <item>ggml's and the engine's messages go to the peon's log, warnings and errors only: the rest would fill its console.
-/// The engine's errors during a pass are kept for its failure (<see cref="FirstError"/>), and its reads of a model's file
-/// are counted (<see cref="DiskReads"/>).</item>
-/// <item>The engine draws its own text progress bars on the console unless it has a step callback: it gets one that does
-/// nothing, and progress comes from each context's generation events instead.</item>
+/// They come on the thread that logs them, as they happen. The engine's errors during a pass are kept for its failure
+/// (<see cref="FirstError"/>), and its reads of a model's file are counted (<see cref="DiskReads"/>), at whatever level it
+/// logs them: it logs them as debug while it runs a model in parts.</item>
+/// <item>Progress comes from each context's own callback, which also keeps the engine's text progress bars off the console.</item>
 /// </list>
 /// </summary>
 internal static unsafe class StableDiffusionCppEngine
@@ -93,9 +93,8 @@ internal static unsafe class StableDiffusionCppEngine
 
             var missing = Functions.Where(name => !NativeLibrary.TryGetExport(engine, name, out _)).ToList();
             if (missing.Count > 0) throw new EngineException($"{library} lacks {string.Join(", ", missing)}, which the plugin calls: it isn't a build of the release the plugin was written for, {StableDiffusionCppPlugin.PinnedRelease.Tag}, nor one like it.");
-            ((delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<int, byte*, void*, void>, void*, void>)NativeLibrary.GetExport(engine, "sd_set_log_callback"))(&OnEngineLog, null);
+            ((delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<int, byte*, void*, void>, void*, byte, void>)NativeLibrary.GetExport(engine, "sd_set_log_callback"))(&OnEngineLog, null, 0);
             Native.Bind(engine);
-            Native.sd_set_progress_callback(&OnStep, null);
             var commit = Native.Text(((delegate* unmanaged[Cdecl]<byte*>)NativeLibrary.GetExport(engine, "sd_commit"))());
             var version = Native.Text(((delegate* unmanaged[Cdecl]<byte*>)NativeLibrary.GetExport(engine, "sd_version"))());
             var result = new LoadedEngine(Known(commit), Known(version), Devices(engine));
@@ -152,7 +151,7 @@ internal static unsafe class StableDiffusionCppEngine
     {
         try
         {
-            if (level < 2 || Native.Text(text)?.Trim() is not { Length: > 0 } line) return;
+            if (Native.Text(text)?.Trim() is not { Length: > 0 } line) return;
             line = line.Split(" --- ")[0];
             lock (passGate)
             {
@@ -163,7 +162,4 @@ internal static unsafe class StableDiffusionCppEngine
         }
         catch { /* the engine calls this from native code: nothing may escape */ }
     }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnStep(int step, int steps, float seconds, void* data) { }
 }

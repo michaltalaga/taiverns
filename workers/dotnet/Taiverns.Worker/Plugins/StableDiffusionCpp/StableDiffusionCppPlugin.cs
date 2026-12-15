@@ -27,28 +27,28 @@ public sealed class StableDiffusionCppPlugin : IEnginePlugin
 
     private const string TokenizerKey = "tokenizer";
 
-    private const string Download = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1142-908965d/";
+    private const string Download = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1247-bb5af6a/";
 
     private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64), Mac = new(EngineOs.MacOS, Architecture.Arm64);
 
     /// <summary>
     /// The release, as published on GitHub, with the sha256 GitHub gives each file. On Windows, CUDA's build needs NVIDIA's
-    /// runtime, published apart. The Linux builds but ROCm's were made on Ubuntu 26.04, and need its C library or a newer one.
+    /// runtime, published apart. The Linux builds were made on Ubuntu 24.04, and need its C library or a newer one.
     /// </summary>
-    public static EngineRelease PinnedRelease { get; } = new("stable-diffusion.cpp", "master-1142-908965d", "908965d",
+    public static EngineRelease PinnedRelease { get; } = new("stable-diffusion.cpp", "master-1247-bb5af6a", "bb5af6a",
     [
         new("cuda12", "CUDA 12", Windows, EngineBackend.Cuda,
         [
-            Archive("sd-master-908965d-bin-win-cuda12-x64.zip", "32f8bc88ce28f144e347d98367890784f60cbe3488788d60ba84e10a0576a1b9", 412_903_603),
+            Archive("sd-master-bb5af6a-bin-win-cuda12-x64.zip", "e230487167ff7accbfdbe93dd905f5ffe2dda1b5d20151802b16c18d75fd8a32", 443_914_093),
             Archive("cudart-sd-bin-win-cu12-x64.zip", "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d", 563_452_046),
         ]),
-        new("vulkan", "Vulkan", Windows, EngineBackend.Vulkan, [Archive("sd-master-908965d-bin-win-vulkan-x64.zip", "fc8eb570e1bd7b71eb7010b89f148f20bd349b471a96f40aeabb6e8ae5b394a9", 31_076_374)]),
-        new("rocm", "ROCm 10.1", Windows, EngineBackend.Rocm, [Archive("sd-master-908965d-bin-win-rocm-10.1.0-x64.zip", "906a487ca5daa3fd291c9802d51eee08343d1b9492062808c6f0e518ce939398", 284_976_202)]),
-        new("cpu", "CPU", Windows, EngineBackend.Cpu, [Archive("sd-master-908965d-bin-win-cpu-x64.zip", "1453e68a06a96b4ea12dc09be7454001edc406279c7baf97d9d139440e8fb3e3", 19_122_296)]),
-        new("vulkan", "Vulkan", Linux, EngineBackend.Vulkan, [Archive("sd-master-908965d-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", "c336963d1a9d16ceff2188608815ad4b238717f71619be9fc44e07bc191ea20e", 44_035_717)]),
-        new("rocm", "ROCm 10.1", Linux, EngineBackend.Rocm, [Archive("sd-master-908965d-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip", "43ccb554c8ffb81516d57fba6c60354b1ed7b351b6ef3074075083370c3dfd7f", 323_614_913)]),
-        new("cpu", "CPU", Linux, EngineBackend.Cpu, [Archive("sd-master-908965d-bin-Linux-Ubuntu-26.04-x86_64.zip", "8ab88d778034597a13f1e363fec359ee6371895a53d68fa4883b0c03b679a70f", 30_952_009)]),
-        new("metal", "Metal", Mac, EngineBackend.Metal, [Archive("sd-master-908965d-bin-Darwin-macOS-26.7.2-arm64.zip", "98d3cdb624b2c89fb085c82dffd928d5066a0cb7bbc2b25f9d6c962d5e7ba686", 39_904_880)]),
+        new("vulkan", "Vulkan", Windows, EngineBackend.Vulkan, [Archive("sd-master-bb5af6a-bin-win-vulkan-x64.zip", "e7eb629d08ba95cb8352e4262e6c11f9151db61631c83619287dc916ca7cb59e", 32_690_540)]),
+        new("rocm", "ROCm 10.1", Windows, EngineBackend.Rocm, [Archive("sd-master-bb5af6a-bin-win-rocm-10.1.0-x64.zip", "57d1d87c673c21765a2ef26f76d908e62dc983aec4b4f19ff1f2b045efb932ae", 295_655_583)]),
+        new("cpu", "CPU", Windows, EngineBackend.Cpu, [Archive("sd-master-bb5af6a-bin-win-cpu-x64.zip", "01bb986dbeeadded7592326d5444922abb2e757066c0cd34a191175021441a58", 20_659_824)]),
+        new("vulkan", "Vulkan", Linux, EngineBackend.Vulkan, [Archive("sd-master-bb5af6a-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip", "9ef7ac5041f41d8d18a0b850105db188912d06b6b95c58d70c22b5e6e2d28750", 45_991_965)]),
+        new("rocm", "ROCm 10.1", Linux, EngineBackend.Rocm, [Archive("sd-master-bb5af6a-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip", "6c3483600a4b85a0e59b15819039d26c9266a8af76e8c3c967b27554bc419ef9", 339_829_377)]),
+        new("cpu", "CPU", Linux, EngineBackend.Cpu, [Archive("sd-master-bb5af6a-bin-Linux-Ubuntu-24.04-x86_64.zip", "4324c505189a32cffefe0317af798e6f03a172d2ae577b7bf573b9c1bde2d690", 35_377_312)]),
+        new("metal", "Metal", Mac, EngineBackend.Metal, [Archive("sd-master-bb5af6a-bin-Darwin-macOS-26.7.3-arm64.zip", "7e4271f0fad6053888d6e8714048944717870102e97c0dda3239456509505e56", 48_617_939)]),
     ]);
 
     /// <summary>

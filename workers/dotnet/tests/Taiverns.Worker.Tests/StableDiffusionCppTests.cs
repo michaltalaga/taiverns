@@ -253,6 +253,25 @@ public sealed class ImageFilesTests : IDisposable
     }
 
     [Fact]
+    public void A_text_chunk_is_an_itxt_of_its_keyword_and_utf8_text_and_its_crc_checks()
+    {
+        const string keyword = "parameters", text = "a cat on a mat, zażółć\nSteps: 20";
+
+        var chunk = ImageFiles.TextChunk(keyword, text);
+
+        Assert.Equal(Chunk("iTXt", [.. Encoding.Latin1.GetBytes(keyword), 0, 0, 0, 0, 0, .. Encoding.UTF8.GetBytes(text)]), chunk);
+        Assert.All(Chunks(ImageFiles.Png(Noise(8, 8, 3, seed: 1), chunk)), each => Assert.True(each.Valid, $"{each.Type}'s CRC doesn't match"));
+    }
+
+    [Theory]
+    [InlineData("""{"prompt":"a cat","infotext":"a cat\nSteps: 20, Seed: 42"}""", "a cat\nSteps: 20, Seed: 42")]
+    [InlineData("{}", null)]
+    [InlineData("""{"infotext":7}""", null)]
+    [InlineData("not json", null)]
+    [InlineData(null, null)]
+    public void The_settings_text_is_the_engines_infotext_or_none(string? metadata, string? infotext) => Assert.Equal(infotext, EngineContext.Infotext(metadata));
+
+    [Fact]
     public void Transparent_parts_go_on_white_unless_the_model_takes_transparency()
     {
         // Opaque red, then fully transparent black.
