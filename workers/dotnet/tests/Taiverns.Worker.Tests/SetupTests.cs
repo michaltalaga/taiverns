@@ -277,17 +277,18 @@ public sealed class PeonSetupTests : IDisposable
     private PeonSetup Setup(HttpClient http, EngineStore store, params IPlugin[] plugins) =>
         new(plugins, Machine, store, ChoicesFile, null, new ModelCache(new DirectoryInfo(Path.Combine(folder.FullName, "cache")), 1L << 30), http);
 
-    private EngineSetup EngineSetup(HttpClient http, params string[] answers) => EngineSetup(http, Store, answers);
+    private EngineSetup EngineSetup(HttpClient http, params Index[] answers) => EngineSetup(http, Store, answers);
 
-    private EngineSetup EngineSetup(HttpClient http, EngineStore store, params string[] answers)
+    // Answers the terminal's questions in turn, each with the option at an index (^1, the last, is the no), then waits.
+    private EngineSetup EngineSetup(HttpClient http, EngineStore store, params Index[] answers)
     {
-        var next = new Queue<string>(answers);
+        var next = new Queue<Index>(answers);
         return new EngineSetup(store, http, _ => { }, _ => { })
         {
-            Ask = (question, cancellation) =>
+            Ask = (question, options, cancellation) =>
             {
                 questions.Add(question);
-                return next.Count > 0 ? Task.FromResult(next.Dequeue()) : new TaskCompletionSource<string>().Task.WaitAsync(cancellation);
+                return next.Count > 0 ? Task.FromResult(next.Dequeue().GetOffset(options.Count)) : new TaskCompletionSource<int>().Task.WaitAsync(cancellation);
             },
         };
     }
@@ -344,7 +345,7 @@ public sealed class PeonSetupTests : IDisposable
 
         var plan = another.PlanStart(another.Saved()!, new Dictionary<string, string>(), new Dictionary<string, string>(), stayOff.Add);
         // Asked for a download, the other copy hears no, and its peon would start without the plugin.
-        var started = await EngineSetup(http, anotherStore, "n").ReadyAsync(name, served.Release, another.ChoiceFor(plugin, null), CancellationToken.None);
+        var started = await EngineSetup(http, anotherStore, ^1).ReadyAsync(name, served.Release, another.ChoiceFor(plugin, null), CancellationToken.None);
 
         var planned = Assert.Single(plan);
         Assert.Same(plugin, planned.Plugin);
@@ -409,7 +410,7 @@ public sealed class PeonSetupTests : IDisposable
         using var http = new HttpClient(server);
         var setup = Setup(http, new MyEnginePlugin(served.Release));
 
-        Assert.False(await setup.TurnOnAsync("my-engine", null, null, EngineSetup(http, "n"), approved: false, CancellationToken.None));
+        Assert.False(await setup.TurnOnAsync("my-engine", null, null, EngineSetup(http, ^1), approved: false, CancellationToken.None));
 
         Assert.Null(setup.Saved());
         Assert.Single(questions);

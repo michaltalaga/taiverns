@@ -1,218 +1,294 @@
 using System.Globalization;
-using System.Threading.Channels;
+using Spectre.Console;
+using Spectre.Console.Rendering;
 
 namespace Taiverns.Worker;
 
 /// <summary>
-/// The console the person reads: lines with the time, how far each download is, redrawn in place on a terminal under the
-/// lines (several at once side by side, on one line) and written every few seconds where the output goes elsewhere, and
-/// questions, asked only where someone can answer them.
+/// The console the person reads, through Spectre.Console (CONTEXT.md, decision 70): lines with the time; how far each
+/// download is, as bars drawn in place under the lines on a terminal, a row each, and written every few seconds where the
+/// output goes elsewhere; and questions, whose answer is picked with the arrow keys, asked only where someone can answer them.
 /// </summary>
-/// <param name="inPlace">Whether the output is a terminal, where a line can be drawn again.</param>
-/// <param name="canAsk">Whether someone can answer: the input and output are both a terminal.</param>
-public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, bool canAsk)
+public sealed class Terminal
 {
     /// <summary>How far in continuation lines start, under the text after the time.</summary>
     private const string Indent = "         ";
 
+    private readonly IAnsiConsole console;
+    private readonly bool inPlace;
     private readonly Lock gate = new();
-    private Channel<string>? typed;
-    private int drawn;
-    private bool asking;
-    // The progresses under way, in the order they began, by what each is of (null for one that says not).
-    private readonly List<(string? Of, double Fraction, string Text)> shown = [];
+    // The progresses drawn, in the order they began: those under way, and those ended while others go on.
+    private readonly List<Shown> shown = [];
     private readonly Dictionary<string, DateTimeOffset> written = [];
+    private bool asking;
+    private bool closed;
+    private Live? live;
 
-    /// <summary>The process's console.</summary>
-    public static Terminal Console { get; } = new(System.Console.Out, System.Console.In, !System.Console.IsOutputRedirected, !System.Console.IsInputRedirected && !System.Console.IsOutputRedirected)
+    /// <param name="console">Where it writes, and reads the keys a question is answered with.</param>
+    /// <param name="canAsk">Whether someone can answer: the input and output are both a terminal.</param>
+    public Terminal(IAnsiConsole console, bool canAsk)
     {
-        Width = () =>
-        {
-            try { return System.Console.WindowWidth; }
-            catch (Exception error) when (error is IOException or PlatformNotSupportedException) { return 0; }
-        },
-    };
+        this.console = console;
+        inPlace = console.Profile.Capabilities is { Interactive: true, Ansi: true };
+        CanAsk = canAsk && inPlace;
+    }
 
-    public bool CanAsk { get; } = canAsk;
+    /// <summary>The process's console: drawn in place where its output is a terminal that understands ANSI codes.</summary>
+    public static Terminal Console { get; } = new(AnsiConsole.Create(new AnsiConsoleSettings
+    {
+        Ansi = System.Console.IsOutputRedirected ? AnsiSupport.No : AnsiSupport.Detect,
+        Interactive = System.Console.IsOutputRedirected ? InteractionSupport.No : InteractionSupport.Yes,
+        Out = new AnsiConsoleOutput(System.Console.Out),
+    }), !System.Console.IsInputRedirected && !System.Console.IsOutputRedirected);
+
+    public bool CanAsk { get; }
 
     /// <summary>How often progress is written where it can't be drawn in place.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>How many characters a line holds, where it is drawn in place: a longer progress is cut, since a line that wraps can't be drawn again. 0 where unknown.</summary>
-    public Func<int> Width { get; init; } = () => 0;
-
-    /// <summary>Writes a line, after the time; a line break in it starts a line under the text. A progress under way is drawn again under it.</summary>
+    /// <summary>Writes a line, after the time; a line break in it starts a line under the text. A progress drawn stays under it.</summary>
     public void Line(string text) => Write($"{DateTimeOffset.Now:HH:mm:ss} {text.Replace("\n", "\n" + Indent, StringComparison.Ordinal)}");
 
     /// <summary>
-    /// Writes a line another process wrote, as it is: the watched peon's, which the watchdog hands on, so that the two never
-    /// write over each other. A progress under way is drawn again under it.
+    /// Writes a line as it is, with no time before it: one another process wrote, as the watched peon's, which the watchdog
+    /// hands on so that the two never write over each other, or a command's own. A progress drawn stays under it.
     /// </summary>
-    public void Relay(string text) => Write(text);
+    public void Plain(string text) => Write(text);
 
-    private void Write(string line)
+    private void Write(string text)
     {
-        lock (gate)
-        {
-            Clear();
-            output.WriteLine(line);
-            if (inPlace && shown.Count > 0) DrawShown();
-        }
+        lock (gate) console.Write(new Lines(text, erase: inPlace));
     }
 
     /// <summary>
-    /// Shows how far something is, <paramref name="fraction"/> of the way, with a few words; at the end, a line of its own stays.
-    /// <paramref name="of"/> names what it is, where several can go on at once, as two plugins' engines: each is shown by its
-    /// name, side by side on one line, and each one's end on a line of its own.
+    /// Shows how far something is, <paramref name="fraction"/> of the way, with a few words; at the end, a line of it stays.
+    /// <paramref name="of"/> names what it is, where several can go on at once, as two plugins' engines: each is a row of its
+    /// own, by its name, and those ended stay drawn until the last ends.
     /// </summary>
     public void Progress(double fraction, string text, bool done = false, string? of = null)
     {
         fraction = Math.Clamp(fraction, 0, 1);
+        var key = of ?? "";
         lock (gate)
         {
-            if (inPlace)
+            if (!inPlace || closed)
             {
-                var at = shown.FindIndex(progress => progress.Of == of);
-                // While a question waits for its answer, a progress is kept but not drawn, so that the answer is typed where it was asked.
-                if (asking && !done)
-                {
-                    if (at >= 0) shown[at] = (of, fraction, text);
-                    else shown.Add((of, fraction, text));
-                    return;
-                }
-                if (asking) output.WriteLine();
-                asking = false;
-                if (done)
-                {
-                    if (at >= 0) shown.RemoveAt(at);
-                    Draw(Fit($"{Indent}{Entry(of, fraction, text, 24)}"));
-                    output.WriteLine();
-                    drawn = 0;
-                    if (shown.Count == 0) return;
-                }
-                else if (at >= 0) shown[at] = (of, fraction, text);
-                else shown.Add((of, fraction, text));
-                DrawShown();
-            }
-            else
-            {
-                var key = of ?? "";
                 if (done || !written.TryGetValue(key, out var last) || DateTimeOffset.UtcNow - last >= ProgressEvery)
                 {
                     written[key] = DateTimeOffset.UtcNow;
-                    output.WriteLine($"{DateTimeOffset.Now:HH:mm:ss} {(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}");
+                    console.Write(new Lines($"{DateTimeOffset.Now:HH:mm:ss} {(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}", erase: false));
                 }
                 if (done) written.Remove(key);
+                return;
             }
+            if (shown.Find(progress => progress.Key == key) is not { } progress) shown.Add(progress = new Shown(key, of));
+            progress.Fraction = fraction;
+            progress.Text = text;
+            progress.Done = done;
+            // While a question waits for its answer, a progress is kept, and drawn again once it is answered.
+            if (!asking) Show();
         }
     }
 
     /// <summary>
-    /// Takes away a progress that stops short of its end, as a download that failed, leaving no line of it: a line drawn in
-    /// place goes, and the others under way are drawn again.
+    /// Takes away a progress that stops short of its end, as a download that failed, leaving no line of it; the others go on
+    /// being drawn.
     /// </summary>
     public void Drop(string? of = null)
     {
+        var key = of ?? "";
         lock (gate)
         {
-            written.Remove(of ?? "");
-            var at = shown.FindIndex(progress => progress.Of == of);
-            if (at < 0) return;
-            shown.RemoveAt(at);
-            if (drawn == 0) return;
-            if (shown.Count > 0) DrawShown();
-            else
+            written.Remove(key);
+            if (shown.Find(progress => progress.Key == key) is not { } progress) return;
+            shown.Remove(progress);
+            live?.Remove(progress);
+            if (!asking) Show();
+        }
+    }
+
+    // Draws the progresses in place, in a live display started for them, and ends it once each has ended, leaving them drawn,
+    // or with nothing left of it where none is left.
+    private void Show()
+    {
+        if (shown.Count == 0)
+        {
+            EndLive(clear: true);
+            return;
+        }
+        live ??= new Live(console);
+        foreach (var progress in shown) live.Update(progress);
+        if (!shown.TrueForAll(progress => progress.Done)) return;
+        EndLive(clear: false);
+        shown.Clear();
+    }
+
+    private void EndLive(bool clear)
+    {
+        live?.End(clear);
+        live = null;
+    }
+
+    private static string Percent(double fraction) => $"{(int)Math.Floor(fraction * 100)}%";
+
+    /// <summary>
+    /// Asks, and gives the index of the option picked, with the arrow keys and Enter, from the first one on. The question and
+    /// the answer stay, a line each. A progress drawn waits for the answer, and is drawn again under it. Cancelled, as when
+    /// answered elsewhere, the question stays as it was drawn.
+    /// </summary>
+    public async Task<int> ChooseAsync(string question, IReadOnlyList<MenuOption> options, CancellationToken cancellation)
+    {
+        if (!CanAsk) throw new InvalidOperationException("Nobody can answer at this console.");
+        lock (gate)
+        {
+            EndLive(clear: true);
+            asking = true;
+        }
+        try
+        {
+            var prompt = new SelectionPrompt<int>()
+                .Title(Markup.Escape(question))
+                .AddChoices(Enumerable.Range(0, options.Count))
+                .UseConverter(index => Markup.Escape(options[index].Text));
+            var picked = await prompt.ShowAsync(console, cancellation);
+            lock (gate) console.Write(new Lines($"{question}\n  {options[picked].Text}", erase: true));
+            return picked;
+        }
+        catch (OperationCanceledException)
+        {
+            // The prompt leaves its last row open and the cursor hidden.
+            lock (gate)
             {
-                output.Write("\r" + new string(' ', drawn) + "\r");
-                drawn = 0;
+                console.WriteLine();
+                console.Cursor.Show(true);
+            }
+            throw;
+        }
+        finally
+        {
+            lock (gate)
+            {
+                asking = false;
+                Show();
             }
         }
     }
 
-    // Draws the progresses under way: one with a long bar, several side by side with short ones.
-    private void DrawShown() => Draw(Fit(Indent + (shown.Count == 1 ? Entry(shown[0].Of, shown[0].Fraction, shown[0].Text, 24) : string.Join("  |  ", shown.Select(progress => Entry(progress.Of, progress.Fraction, progress.Text, 10))))));
+    /// <summary>Asks a yes or no, yes first: true for yes.</summary>
+    public async Task<bool> YesAsync(string question, string yes, string no, CancellationToken cancellation) => await ChooseAsync(question, [new(yes), new(no)], cancellation) == 0;
 
-    private static string Percent(double fraction) => $"{(int)Math.Floor(fraction * 100)}%";
-
-    // One progress: its name, if it has one, a bar of so many characters, how far, and its words.
-    private static string Entry(string? of, double fraction, string text, int bar) =>
-        $"{(of is null ? "" : $"{of} ")}[{new string('#', (int)Math.Round(fraction * bar)).PadRight(bar, '-')}] {Percent(fraction),4}  {text}";
-
-    // Cuts a line to what the terminal holds, short of its last column, where a line wraps.
-    private string Fit(string line) => Width() is var width and > 4 && line.Length >= width ? line[..(width - 4)] + "..." : line;
-
-    // Draws the progress line again over the one drawn, wiping what is left of a longer one.
-    private void Draw(string line)
-    {
-        output.Write("\r" + line.PadRight(drawn));
-        drawn = line.Length;
-    }
-
-    /// <summary>
-    /// Asks, and gives the line typed in answer. Lines typed before the question are dropped. Where nothing more can be typed,
-    /// it waits until cancelled, as for an answer from elsewhere.
-    /// </summary>
-    public async Task<string> AskAsync(string question, CancellationToken cancellation)
-    {
-        if (!CanAsk) throw new InvalidOperationException("Nobody can answer at this console.");
-        var lines = Typed();
-        while (lines.Reader.TryRead(out _)) { }
-        lock (gate)
-        {
-            Clear();
-            output.Write(question);
-            asking = true;
-        }
-        string answer;
-        try { answer = await lines.Reader.ReadAsync(cancellation); }
-        catch (ChannelClosedException)
-        {
-            await Task.Delay(Timeout.Infinite, cancellation);
-            throw;
-        }
-        lock (gate) asking = false;
-        return answer;
-    }
-
-    /// <summary>Ends the line a question or a progress is on, as the worker stops, leaving what it shows.</summary>
+    /// <summary>Ends the progresses drawn, as the worker stops, leaving what they show.</summary>
     public void EndLine()
     {
         lock (gate)
         {
-            if (asking || drawn > 0) output.WriteLine();
-            asking = false;
-            drawn = 0;
+            EndLive(clear: false);
             shown.Clear();
         }
     }
 
-    /// <summary>Clears a progress line drawn, and ends a question's line that is still waiting, before a line is written.</summary>
-    private void Clear()
-    {
-        if (asking) output.WriteLine();
-        asking = false;
-        if (drawn == 0) return;
-        output.Write("\r" + new string(' ', drawn) + "\r");
-        drawn = 0;
-    }
-
-    /// <summary>The lines typed, read on a thread of their own from the first question on.</summary>
-    private Channel<string> Typed()
+    /// <summary>
+    /// Ends the progresses drawn for good, as the command ends, so that the console's cursor is shown again: a progress that
+    /// comes after, from a download still under way, is written as a line.
+    /// </summary>
+    public void Close()
     {
         lock (gate)
         {
-            if (typed is not null) return typed;
-            var lines = typed = Channel.CreateUnbounded<string>();
-            new Thread(() =>
+            closed = true;
+            EndLive(clear: false);
+            shown.Clear();
+        }
+    }
+
+    // A progress drawn: what it is of, how far it is, its words, and whether it has ended. It is known by itself.
+    private sealed class Shown(string key, string? of)
+    {
+        public string Key { get; } = key;
+        public string? Of { get; } = of;
+        public double Fraction { get; set; }
+        public string Text { get; set; } = "";
+        public bool Done { get; set; }
+    }
+
+    // Spectre.Console's live display of progresses, from the first drawn to its end: a row for each, with its name, its bar,
+    // how far it is, and its words. It runs in a task of its own, as long as it is not ended.
+    private sealed class Live
+    {
+        private readonly Progress progress;
+        private readonly TaskCompletionSource ending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task running;
+        private readonly ProgressContext context;
+        private readonly Dictionary<Shown, ProgressTask> tasks = [];
+        private readonly WordsColumn words = new();
+
+        public Live(IAnsiConsole console)
+        {
+            progress = new Progress(console) { AutoClear = false, ExcludeVerticalPadding = true }
+                .Columns(new TaskDescriptionColumn { Alignment = Justify.Left }, new ProgressBarColumn { Width = 30 }, new PercentageColumn(), words);
+            var started = new TaskCompletionSource<ProgressContext>(TaskCreationOptions.RunContinuationsAsynchronously);
+            running = Task.Run(() => progress.StartAsync(async context =>
             {
-                try
-                {
-                    while (input.ReadLine() is { } line) lines.Writer.TryWrite(line);
-                }
-                catch (Exception error) when (error is IOException or ObjectDisposedException) { }
-                lines.Writer.TryComplete();
-            }) { IsBackground = true, Name = "taiverns: what is typed" }.Start();
-            return lines;
+                started.SetResult(context);
+                await ending.Task;
+            }));
+            // A display that couldn't start says why.
+            if (Task.WaitAny(started.Task, running) == 1) running.GetAwaiter().GetResult();
+            context = started.Task.Result;
+        }
+
+        public void Update(Shown shown)
+        {
+            if (!tasks.TryGetValue(shown, out var task)) tasks[shown] = task = context.AddTask(Markup.Escape(shown.Of ?? ""), new ProgressTaskSettings { MaxValue = 1 });
+            words.Set(task, shown.Text);
+            task.Value = shown.Fraction;
+            if (shown.Done && task.StopTime is null)
+            {
+                task.Value = 1;
+                task.StopTask();
+            }
+        }
+
+        public void Remove(Shown shown)
+        {
+            if (tasks.Remove(shown, out var task)) context.RemoveTask(task);
+        }
+
+        /// <summary>Ends the display, leaving its last drawing, or wiping it where <paramref name="clear"/> says so.</summary>
+        public void End(bool clear)
+        {
+            progress.AutoClear = clear;
+            ending.TrySetResult();
+            running.GetAwaiter().GetResult();
+        }
+    }
+
+    // A progress's words, as its row's last column.
+    private sealed class WordsColumn : ProgressColumn
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<ProgressTask, string> words = new();
+
+        protected override bool NoWrap => true;
+
+        public void Set(ProgressTask task, string text) => words[task] = text;
+
+        public override IRenderable Render(RenderOptions options, ProgressTask task, TimeSpan deltaTime) => new Text(words.GetValueOrDefault(task, "")) { Overflow = Overflow.Ellipsis };
+    }
+
+    // Lines written as they are, never wrapped to the console's width; where it draws in place, each wipes what is left of the
+    // row it is written on, as of a progress drawn there before.
+    private sealed class Lines(string text, bool erase) : IRenderable
+    {
+        public Measurement Measure(RenderOptions options, int maxWidth) => new(0, maxWidth);
+
+        public IEnumerable<Segment> Render(RenderOptions options, int maxWidth)
+        {
+            foreach (var line in text.Split('\n'))
+            {
+                yield return new Segment(line);
+                if (erase) yield return Segment.Control("\u001b[K");
+                yield return Segment.LineBreak;
+            }
         }
     }
 }

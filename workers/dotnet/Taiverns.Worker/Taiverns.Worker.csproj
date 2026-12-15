@@ -36,6 +36,8 @@
     <ProjectReference Include="../../../clients/dotnet/Taiverns.Client/Taiverns.Client.csproj" />
     <!-- Reads the images a job hands in (PNG, JPEG, BMP, TGA, GIF…), in managed code: stb_image, ported (CONTEXT.md, decision 42). -->
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <!-- The console the person reads: downloads as bars drawn in place, and questions picked from with the arrow keys (CONTEXT.md, decision 70). -->
+    <PackageReference Include="Spectre.Console" Version="0.57.2" />
     <!--
       ONNX Runtime's managed API alone, for the onnx plugin: its native libraries are the plugin's engine, downloaded for the
       machine's GPU and loaded from their folder (CONTEXT.md, decision 52), so the worker carries none. The version is the

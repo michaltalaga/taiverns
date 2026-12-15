@@ -38,7 +38,7 @@ public sealed record ReadyEngine(DirectoryInfo Folder, EngineBuild? Build);
 public sealed class EngineSetup(EngineStore store, HttpClient http, Action<string> log, Action<EngineState> show)
 {
     /// <summary>Asks a question at the terminal and gives the line typed; null where there is no terminal.</summary>
-    public Func<string, CancellationToken, Task<string>>? Ask { get; init; }
+    public Choose? Ask { get; init; }
 
     /// <summary>The peon's page, which can say yes too; null without one.</summary>
     public IEngineRequests? Page { get; init; }
@@ -166,10 +166,10 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
     }
 
     // A yes for each build offered, each with its size, the one for this machine first; and a no.
-    private static async Task<EngineBuild?> FromTerminalAsync(Func<string, CancellationToken, Task<string>> ask, string plugin, IReadOnlyList<EngineBuild> offered, bool again, CancellationToken cancellation)
+    private static async Task<EngineBuild?> FromTerminalAsync(Choose ask, string plugin, IReadOnlyList<EngineBuild> offered, bool again, CancellationToken cancellation)
     {
-        var options = offered.Select(build => new MenuOption($"Yes, the {build.Label} build: {Words.Bytes(build.Size)}", build.Name)).Append(new MenuOption($"No: leave {plugin} off")).ToList();
-        var picked = await Menu.AskAsync(ask, again ? "Try again?" : "Download it now?", options, cancellation, no: offered.Count);
+        var options = offered.Select(build => new MenuOption($"Yes, the {build.Label} build: {Words.Bytes(build.Size)}")).Append(new MenuOption($"No: leave {plugin} off")).ToList();
+        var picked = await ask(again ? "Try again?" : "Download it now?", options, cancellation);
         return picked == offered.Count ? null : offered[picked];
     }
 

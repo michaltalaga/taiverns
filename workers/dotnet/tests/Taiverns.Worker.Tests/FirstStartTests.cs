@@ -5,58 +5,6 @@ using Taiverns.Worker.Setup;
 
 namespace Taiverns.Worker.Tests;
 
-public sealed class MenuTests
-{
-    private static readonly IReadOnlyList<MenuOption> Options = [new("first"), new("second", "my-build"), new("leave it")];
-
-    [Fact]
-    public void Enter_or_yes_picks_the_first()
-    {
-        Assert.Equal(0, Menu.Pick("", Options));
-        Assert.Equal(0, Menu.Pick(" Y ", Options));
-        Assert.Equal(0, Menu.Pick("yes", Options));
-    }
-
-    [Fact]
-    public void A_number_picks_its_option_and_one_out_of_range_picks_none()
-    {
-        Assert.Equal(1, Menu.Pick("2", Options));
-        Assert.Equal(2, Menu.Pick("3", Options));
-        Assert.Null(Menu.Pick("0", Options));
-        Assert.Null(Menu.Pick("4", Options));
-        Assert.Null(Menu.Pick("-1", Options));
-    }
-
-    [Fact]
-    public void No_picks_the_option_that_says_no_and_none_where_none_does()
-    {
-        Assert.Equal(2, Menu.Pick("n", Options, no: 2));
-        Assert.Null(Menu.Pick("no", Options));
-    }
-
-    [Fact]
-    public void An_options_name_picks_it_whatever_its_case()
-    {
-        Assert.Equal(1, Menu.Pick("My-Build", Options));
-        Assert.Null(Menu.Pick("another", Options));
-    }
-
-    [Fact]
-    public async Task It_shows_every_option_in_order_and_asks_again_until_an_answer_picks_one()
-    {
-        var asked = new List<string>();
-        var answers = new Queue<string>(["maybe", "2"]);
-
-        var picked = await Menu.AskAsync((question, _) => { asked.Add(question); return Task.FromResult(answers.Dequeue()); }, "Which one?", Options, CancellationToken.None);
-
-        Assert.Equal(1, picked);
-        Assert.Equal(2, asked.Count);
-        var positions = Options.Select(option => asked[0].IndexOf(option.Text, StringComparison.Ordinal)).ToList();
-        Assert.DoesNotContain(-1, positions);
-        Assert.Equal(positions.Order(), positions);
-    }
-}
-
 public sealed class FirstStartTests
 {
     private static readonly EngineOffer ForTheGpu = new("my-gpu-build", "My GPU", 900_000_000);
@@ -73,7 +21,6 @@ public sealed class FirstStartTests
         var installs = SetupText.Installs(Plugin(Engine(others: Smaller)));
 
         Assert.Equal([ForTheGpu.Name, Smaller.Name], installs.Select(install => install.Build));
-        Assert.Equal([ForTheGpu.Name, Smaller.Name], installs.Select(install => install.Option.Name));
         Assert.Contains(Words.Bytes(ForTheGpu.Size), installs[0].Option.Text);
         Assert.Contains(Words.Bytes(Smaller.Size), installs[1].Option.Text);
     }

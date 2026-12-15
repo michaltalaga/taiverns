@@ -225,8 +225,8 @@ public static class SetupText
     public static IReadOnlyList<Install> Builds(EngineOffer build, string why, IReadOnlyList<EngineOffer> others, long downloaded)
     {
         var left = downloaded > 0 ? $"{Words.Bytes(build.Size - downloaded)} of {Words.Bytes(build.Size)} left to download" : $"{Words.Bytes(build.Size)} to download";
-        var first = new MenuOption($"Yes, with the {build.Label} build of its engine, {(others.Count > 0 ? "recommended " : "")}{why}: {left}", build.Name);
-        return [new Install(build.Name, first), .. others.Select(other => new Install(other.Name, new MenuOption($"Yes, with the {other.Label} build of its engine: {Words.Bytes(other.Size)} to download", other.Name)))];
+        var first = new MenuOption($"Yes, with the {build.Label} build of its engine, {(others.Count > 0 ? "recommended " : "")}{why}: {left}");
+        return [new Install(build.Name, first), .. others.Select(other => new Install(other.Name, new MenuOption($"Yes, with the {other.Label} build of its engine: {Words.Bytes(other.Size)} to download")))];
     }
 
     /// <summary>A quest's requirements in words, after a comma; nothing where it has none.</summary>

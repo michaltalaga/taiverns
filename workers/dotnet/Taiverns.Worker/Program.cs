@@ -177,22 +177,30 @@ var terminal = Terminal.Console;
 var choicesFile = PluginChoices.DefaultFile;
 Func<Uri, AuthenticationHeaderValue?> urlAuthorization = target => hubToken is not null && target.Host == HuggingFace.PublicHub.Host ? new AuthenticationHeaderValue("Bearer", hubToken) : null;
 
-switch (command)
+// A download still drawn as the command ends, as when the worker stops, ends with the console's cursor shown again.
+try
 {
-    case "worker": return await WorkerAsync(joinLink: null);
-    case "worker join": return await WorkerAsync(joinLink: line[2]);
-    case "worker plugins": return await ShowPluginsAsync();
-    case "worker plugin on": return await PluginOnAsync(line[3]);
-    case "worker plugin off": return PluginOff(line[3]);
-    case "worker models": return await ShowModelsAsync();
-    case "worker model fetch": return await FetchModelAsync(line[3]);
-    case "model add-hf": return await AddModelAsync(local: false);
-    case "model add-local": return await AddModelAsync(local: true);
-    case "engine check": return CheckEngine(new DirectoryInfo(line[2]));
-    case "mcp": return await McpAsync();
-    case "mcp tools": return await McpToolsAsync(tool: null);
-    case "mcp call": return await McpToolsAsync(line[2]);
-    default: return Fail();
+    switch (command)
+    {
+        case "worker": return await WorkerAsync(joinLink: null);
+        case "worker join": return await WorkerAsync(joinLink: line[2]);
+        case "worker plugins": return await ShowPluginsAsync();
+        case "worker plugin on": return await PluginOnAsync(line[3]);
+        case "worker plugin off": return PluginOff(line[3]);
+        case "worker models": return await ShowModelsAsync();
+        case "worker model fetch": return await FetchModelAsync(line[3]);
+        case "model add-hf": return await AddModelAsync(local: false);
+        case "model add-local": return await AddModelAsync(local: true);
+        case "engine check": return CheckEngine(new DirectoryInfo(line[2]));
+        case "mcp": return await McpAsync();
+        case "mcp tools": return await McpToolsAsync(tool: null);
+        case "mcp call": return await McpToolsAsync(line[2]);
+        default: return Fail();
+    }
+}
+finally
+{
+    terminal.Close();
 }
 
 async Task<int> WorkerAsync(string? joinLink)
@@ -402,7 +410,7 @@ async Task<int> WorkerAsync(string? joinLink)
             // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets
             // the plugins whose engines are ready, and each engine's build, as planned when it starts.
             // What the peon writes comes through the watchdog, so that a download of the watchdog's stays drawn in place under it.
-            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain, terminal.Relay);
+            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain, terminal.Plain);
             board?.PeonExited(exitCode);
             return exitCode;
         }, Log, wait: (delay, token) =>
@@ -549,7 +557,7 @@ async Task<int> WorkerAsync(string? joinLink)
             var all = false;
             if (candidates.Count > 1)
             {
-                var how = await Menu.AskAsync(terminal.AskAsync, "Install plugins now?", [new("All of them"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token, no: 2);
+                var how = await terminal.ChooseAsync("Install plugins now?", [new("All of them"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token);
                 if (how == 2)
                 {
                     Log($"Skipped: {later}.");
@@ -565,7 +573,7 @@ async Task<int> WorkerAsync(string? joinLink)
                 if (!all || installs.Count > 1)
                 {
                     MenuOption skip = new(candidates.Count == 1 ? $"Skip: {later}" : $"Skip {plugin.Name}");
-                    picked = await Menu.AskAsync(terminal.AskAsync, SetupText.InstallQuestion(plugin, view), [.. installs.Select(install => install.Option), skip], elsewhere.Token, no: installs.Count);
+                    picked = await terminal.ChooseAsync(SetupText.InstallQuestion(plugin, view), [.. installs.Select(install => install.Option), skip], elsewhere.Token);
                     if (picked == installs.Count)
                     {
                         if (candidates.Count == 1) Log($"Skipped: {later}.");
@@ -587,7 +595,6 @@ async Task<int> WorkerAsync(string? joinLink)
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
-            terminal.EndLine();
             Log("The plugins were chosen elsewhere: on the peon's page, or with taiverns worker plugin.");
         }
         finally
@@ -657,7 +664,7 @@ async Task<int> WorkerAsync(string? joinLink)
             var all = false;
             if (models.Count > 1)
             {
-                var how = await Menu.AskAsync(terminal.AskAsync, "Fetch them now? They download while the peon runs, and how it goes shows here and on its page.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token, no: 2);
+                var how = await terminal.ChooseAsync("Fetch them now? They download while the peon runs, and how it goes shows here and on its page.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token);
                 if (how == 2)
                 {
                     Log($"Skipped: {later}.");
@@ -667,7 +674,7 @@ async Task<int> WorkerAsync(string? joinLink)
             }
             foreach (var model in models)
             {
-                var yes = all || await Menu.AskAsync(terminal.AskAsync, SetupText.FetchQuestion(model), [new($"Yes: {Words.Bytes(model.Left)} to download"), new(models.Count == 1 ? $"Skip: {later}" : $"Skip {model.Model}")], elsewhere.Token, no: 1) == 0;
+                var yes = all || await terminal.ChooseAsync(SetupText.FetchQuestion(model), [new($"Yes: {Words.Bytes(model.Left)} to download"), new(models.Count == 1 ? $"Skip: {later}" : $"Skip {model.Model}")], elsewhere.Token) == 0;
                 unanswered.TryRemove((model.Pool, model.Model), out _);
                 if (!yes)
                 {
@@ -681,7 +688,6 @@ async Task<int> WorkerAsync(string? joinLink)
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
-            terminal.EndLine();
             Log("A model was fetched elsewhere: on the peon's page, or with taiverns worker model fetch. The peon starts now; the page has the rest.");
         }
         finally
@@ -746,7 +752,7 @@ async Task<int> WorkerAsync(string? joinLink)
             else terminal.Drop(state.Plugin);
         })
         {
-            Ask = terminal.CanAsk ? terminal.AskAsync : null,
+            Ask = terminal.CanAsk ? terminal.ChooseAsync : null,
             Page = board,
             PageUrl = pageUrl,
             Yes = yes,
@@ -850,18 +856,6 @@ int Stopped()
     return 1;
 }
 
-// Asks a yes or no at the terminal: yes unless the answer is no.
-async Task<bool> YesAsync(string question, CancellationToken cancellation)
-{
-    while (true)
-    {
-        var answer = (await terminal.AskAsync(question, cancellation)).Trim().ToLowerInvariant();
-        if (answer is "" or "y" or "yes") return true;
-        if (answer is "n" or "no") return false;
-        question = "Answer y or n: ";
-    }
-}
-
 // Where the peon keeps its model cache, and its budget where --cache-gb gives one.
 (DirectoryInfo Folder, long? BudgetBytes) CacheFolder() => (
     One("--cache") is { } folder ? new DirectoryInfo(folder) : new DirectoryInfo(Path.Combine(WorkerHome.Folder.FullName, "worker")),
@@ -942,7 +936,7 @@ async Task<int> PluginOnAsync(string name)
             // A yes for each build that runs here, unless --engine-build named one.
             var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, engine.Release, chosen));
             int picked;
-            try { picked = await Menu.AskAsync(terminal.AskAsync, $"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token, no: installs.Count); }
+            try { picked = await terminal.ChooseAsync($"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
             if (picked == installs.Count) return 1;
             if (picked > 0) engineBuild = installs[picked].Build;
@@ -950,13 +944,13 @@ async Task<int> PluginOnAsync(string name)
         approved = true;
     }
     var pace = new Pace();
-    var engineSetup = new EngineSetup(EngineStore.Default, http, Console.WriteLine, state =>
+    var engineSetup = new EngineSetup(EngineStore.Default, http, terminal.Plain, state =>
     {
         if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size, of: state.Plugin);
         else terminal.Drop(state.Plugin);
     })
     {
-        Ask = terminal.CanAsk ? terminal.AskAsync : null,
+        Ask = terminal.CanAsk ? terminal.ChooseAsync : null,
         Yes = yes,
     };
     try
@@ -1015,7 +1009,7 @@ async Task<int> FetchModelAsync(string named)
         if (!yes)
         {
             if (!terminal.CanAsk) return Refuse($"{found.Name}@{found.Version} is {Words.Bytes(size - here)} to download: add --yes to fetch it.");
-            if (!await YesAsync($"Fetch {found.Name}@{found.Version} of {setup.Label(pool)}, for {found.Plugin}: {Words.Bytes(size - here)} to download{(here > 0 ? $", {Words.Bytes(here)} of it here already" : "")}? [Y]es, [n]o: ", stop.Token)) return 1;
+            if (!await terminal.YesAsync($"Fetch {found.Name}@{found.Version} of {setup.Label(pool)}, for {found.Plugin}?", $"Yes: {Words.Bytes(size - here)} to download{(here > 0 ? $", {Words.Bytes(here)} of it here already" : "")}", "No", stop.Token)) return 1;
         }
         var pace = new Pace();
         // The fetch reports its last file's end and its own: the line is drawn once whole.

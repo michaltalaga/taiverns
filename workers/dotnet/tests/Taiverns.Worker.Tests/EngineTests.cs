@@ -500,13 +500,13 @@ public sealed class EngineSetupTests : IDisposable
 
     private EngineStore Store() => new([folder]);
 
-    private EngineSetup Setup(FakeServer server, Func<string, CancellationToken, Task<string>>? ask = null, IEngineRequests? page = null, bool yes = false) =>
+    private EngineSetup Setup(FakeServer server, Choose? ask = null, IEngineRequests? page = null, bool yes = false) =>
         new(Store(), new HttpClient(server), _ => { }, state => { lock (shown) shown.Add(state); })
         {
-            Ask = ask is null ? null : (question, cancellation) =>
+            Ask = ask is null ? null : (question, options, cancellation) =>
             {
                 lock (questions) questions.Add(question);
-                return ask(question, cancellation);
+                return ask(question, options, cancellation);
             },
             Page = page,
             Yes = yes,
@@ -515,11 +515,11 @@ public sealed class EngineSetupTests : IDisposable
 
     private EngineChoice ForNvidia() => EngineChooser.Choose(served.Release, Engines.Windows, [Engines.Nvidia]);
 
-    /// <summary>Answers the terminal's questions in turn.</summary>
-    private static Func<string, CancellationToken, Task<string>> Answers(params string[] answers)
+    /// <summary>Answers the terminal's questions in turn, each with the option at an index: <c>^1</c> is the last, the no.</summary>
+    private static Choose Answers(params Index[] answers)
     {
-        var next = new Queue<string>(answers);
-        return (_, _) => Task.FromResult(next.Dequeue());
+        var next = new Queue<Index>(answers);
+        return (_, options, _) => Task.FromResult(next.Dequeue().GetOffset(options.Count));
     }
 
     [Fact]
@@ -527,7 +527,7 @@ public sealed class EngineSetupTests : IDisposable
     {
         var choice = ForNvidia();
 
-        var ready = await Setup(FakeServer.Files(served.Files), Answers("y")).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+        var ready = await Setup(FakeServer.Files(served.Files), Answers(0)).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
 
         Assert.Same(choice.Build, ready?.Build);
         Assert.Equal(ready!.Folder.FullName, Store().Find("my-plugin", served.Release, choice.Build!)?.FullName);
@@ -540,7 +540,7 @@ public sealed class EngineSetupTests : IDisposable
         var choice = ForNvidia();
         var other = Assert.Single(choice.Others);
 
-        var ready = await Setup(FakeServer.Files(served.Files), Answers(other.Name)).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
+        var ready = await Setup(FakeServer.Files(served.Files), Answers(1)).ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
 
         Assert.Same(other, ready?.Build);
     }
@@ -550,7 +550,7 @@ public sealed class EngineSetupTests : IDisposable
     {
         var server = FakeServer.Files(served.Files);
 
-        var ready = await Setup(server, Answers("n")).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
+        var ready = await Setup(server, Answers(^1)).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
 
         Assert.Null(ready);
         Assert.Empty(server.Requests);
@@ -578,12 +578,12 @@ public sealed class EngineSetupTests : IDisposable
         var choice = ForNvidia();
         var asked = new TaskCompletionSource();
         var terminalCancelled = false;
-        async Task<string> Wait(string question, CancellationToken cancellation)
+        async Task<int> Wait(string question, IReadOnlyList<MenuOption> options, CancellationToken cancellation)
         {
             asked.TrySetResult();
             try { await Task.Delay(Timeout.Infinite, cancellation); }
             catch (OperationCanceledException) { terminalCancelled = true; throw; }
-            return "";
+            return 0;
         }
         var setup = new EngineSetup(Store(), new HttpClient(FakeServer.Files(served.Files)), _ => { }, board.Engine) { Ask = Wait, Page = board };
 
@@ -603,10 +603,10 @@ public sealed class EngineSetupTests : IDisposable
         var failures = 0;
         var files = FakeServer.Files(served.Files);
         var server = new FakeServer(request => failures++ < 1 ? new HttpResponseMessage(HttpStatusCode.NotFound) : files.Answer(request));
-        static async Task<string> Never(string question, CancellationToken cancellation)
+        static async Task<int> Never(string question, IReadOnlyList<MenuOption> options, CancellationToken cancellation)
         {
             await Task.Delay(Timeout.Infinite, cancellation);
-            return "";
+            return 0;
         }
 
         var ready = await Setup(server, Never, yes: true).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
@@ -624,7 +624,7 @@ public sealed class EngineSetupTests : IDisposable
         var files = FakeServer.Files(served.Files);
         var server = new FakeServer(request => failures++ < 1 ? new HttpResponseMessage(HttpStatusCode.NotFound) : files.Answer(request));
 
-        var ready = await Setup(server, Answers("y", "y")).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
+        var ready = await Setup(server, Answers(0, 0)).ReadyAsync("my-plugin", served.Release, ForNvidia(), CancellationToken.None);
 
         Assert.NotNull(ready);
         Assert.Equal(2, questions.Count);
@@ -759,190 +759,6 @@ public sealed class EnginePageTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, await PostAsync(Origin, page.Token, plugin: "another-plugin"));
         board.Engine(Engines.Waiting("my-plugin", chosen) with { Phase = EnginePhase.Ready });
         Assert.Equal(HttpStatusCode.Conflict, await PostAsync(Origin, page.Token));
-    }
-}
-
-public sealed class TerminalTests
-{
-    /// <summary>What is typed, line by line, as the test types it.</summary>
-    private sealed class Keyboard : TextReader
-    {
-        public System.Collections.Concurrent.BlockingCollection<string> Lines { get; } = [];
-
-        public override string? ReadLine() => Lines.Take();
-    }
-
-    [Fact]
-    public async Task A_question_gets_the_line_typed_after_it()
-    {
-        var keyboard = new Keyboard();
-        var terminal = new Terminal(new StringWriter(), keyboard, inPlace: true, canAsk: true);
-
-        var answer = terminal.AskAsync("Download it now? ", CancellationToken.None);
-        keyboard.Lines.Add("v");
-
-        Assert.Equal("v", await answer.WaitAsync(TimeSpan.FromSeconds(10)));
-    }
-
-    [Fact]
-    public async Task A_question_can_be_answered_elsewhere()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new Keyboard(), inPlace: true, canAsk: true);
-        using var elsewhere = new CancellationTokenSource();
-
-        var answer = terminal.AskAsync("Download it now? ", elsewhere.Token);
-        await elsewhere.CancelAsync();
-        terminal.Line("started on the page");
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => answer);
-        Assert.Equal(2, output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Length);
-    }
-
-    [Fact]
-    public void Where_the_output_isnt_a_terminal_progress_comes_now_and_then_and_at_the_end()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: false, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
-
-        terminal.Progress(0.1, "a tenth");
-        terminal.Progress(0.2, "a fifth");
-        terminal.Progress(1, "all", done: true);
-
-        Assert.Equal(2, output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
-    }
-
-    [Fact]
-    public void Two_progresses_at_once_are_drawn_side_by_side_and_each_end_stays_on_a_line_of_its_own()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
-
-        terminal.Progress(0.2, "a fifth", of: "first");
-        terminal.Progress(0.5, "half", of: "second");
-        var both = LastDrawn(output.ToString());
-        terminal.Progress(1, "all", done: true, of: "first");
-        terminal.Progress(0.6, "more", of: "second");
-
-        Assert.Contains("first", both, StringComparison.Ordinal);
-        Assert.Contains("second", both, StringComparison.Ordinal);
-        var lines = output.ToString().Split(Environment.NewLine);
-        Assert.Equal(2, lines.Length);
-        Assert.Contains("first", LastDrawn(lines[0]), StringComparison.Ordinal);
-        Assert.DoesNotContain("second", LastDrawn(lines[0]), StringComparison.Ordinal);
-        Assert.Contains("second", LastDrawn(lines[1]), StringComparison.Ordinal);
-        Assert.DoesNotContain("first", LastDrawn(lines[1]), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_progress_longer_than_the_terminal_is_cut_so_that_it_never_wraps()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false) { Width = () => 40 };
-
-        terminal.Progress(0.5, new string('x', 100), of: "one");
-
-        Assert.True(LastDrawn(output.ToString()).Length < 40);
-    }
-
-    [Fact]
-    public void Where_the_output_isnt_a_terminal_each_progress_comes_by_its_name_on_its_own_time()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: false, canAsk: false) { ProgressEvery = TimeSpan.FromHours(1) };
-
-        terminal.Progress(0.1, "a tenth", of: "first");
-        terminal.Progress(0.1, "a tenth", of: "second");
-        terminal.Progress(0.2, "a fifth", of: "first");
-
-        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(2, lines.Length);
-        Assert.Contains("first", lines[0], StringComparison.Ordinal);
-        Assert.Contains("second", lines[1], StringComparison.Ordinal);
-    }
-
-    // What a line drawn in place shows last: what follows its last carriage return.
-    private static string LastDrawn(string text) => text[(text.LastIndexOf('\r') + 1)..];
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_line_written_during_progress_clears_it_first_and_the_progress_is_drawn_again_under_it(bool relayed)
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
-
-        terminal.Progress(0.5, "half");
-        if (relayed) terminal.Relay("a line");
-        else terminal.Line("a line");
-
-        // The line starts where the progress was wiped out: nothing of it is left before it, and the progress is drawn after it.
-        var text = output.ToString();
-        var line = text.IndexOf("a line", StringComparison.Ordinal);
-        var lines = text.Split(Environment.NewLine);
-        Assert.Equal(2, lines.Length);
-        Assert.EndsWith("a line", lines[0], StringComparison.Ordinal);
-        Assert.DoesNotContain("half", text[(text.LastIndexOf('\r', line) + 1)..line], StringComparison.Ordinal);
-        Assert.Contains("half", LastDrawn(lines[1]), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_line_relayed_is_written_as_it_came()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: false, canAsk: false);
-
-        terminal.Relay("a line of the peon's");
-
-        Assert.Equal("a line of the peon's" + Environment.NewLine, output.ToString());
-    }
-
-    [Fact]
-    public void A_progress_dropped_leaves_no_line_of_it_and_the_others_are_drawn_again()
-    {
-        var output = new StringWriter();
-        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
-
-        terminal.Progress(0.2, "a fifth", of: "first");
-        terminal.Progress(0.5, "half", of: "second");
-        terminal.Drop("first");
-        var left = LastDrawn(output.ToString());
-        terminal.Drop("second");
-
-        Assert.DoesNotContain('\n', output.ToString());
-        Assert.Contains("second", left, StringComparison.Ordinal);
-        Assert.DoesNotContain("first", left, StringComparison.Ordinal);
-        Assert.Empty(LastDrawn(output.ToString()));
-    }
-
-    [Fact]
-    public async Task A_progress_waits_while_a_question_is_asked_and_is_drawn_once_it_is_answered()
-    {
-        var keyboard = new Keyboard();
-        var output = new StringWriter();
-        var terminal = new Terminal(output, keyboard, inPlace: true, canAsk: true);
-
-        var answer = terminal.AskAsync("Fetch the next one? ", CancellationToken.None);
-        var asked = output.ToString();
-        terminal.Progress(0.5, "half", of: "first");
-        var whileAsked = output.ToString();
-        keyboard.Lines.Add("1");
-        await answer.WaitAsync(TimeSpan.FromSeconds(10));
-        terminal.Progress(0.6, "more", of: "first");
-
-        Assert.Equal(asked, whileAsked);
-        Assert.Contains("first", LastDrawn(output.ToString()), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void The_pace_is_the_bytes_a_second_over_the_last_moments()
-    {
-        var pace = new Pace(TimeSpan.FromSeconds(5));
-        var at = DateTimeOffset.UnixEpoch;
-
-        Assert.Null(pace.Add(at, 0));
-        Assert.Equal(1000, pace.Add(at.AddSeconds(2), 2000));
-        Assert.Null(pace.Add(at.AddSeconds(3), 10));
     }
 }
 
