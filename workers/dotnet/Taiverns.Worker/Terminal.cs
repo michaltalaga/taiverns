@@ -84,6 +84,13 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
             var at = shown.FindIndex(progress => progress.Of == of);
             if (inPlace && !shared)
             {
+                // While a question waits for its answer, a progress is kept but not drawn, so that the answer is typed where it was asked.
+                if (asking && !done)
+                {
+                    if (at >= 0) shown[at] = (of, fraction, text);
+                    else shown.Add((of, fraction, text));
+                    return;
+                }
                 if (asking) output.WriteLine();
                 asking = false;
                 if (done)
@@ -96,7 +103,7 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
                 }
                 else if (at >= 0) shown[at] = (of, fraction, text);
                 else shown.Add((of, fraction, text));
-                Draw(Fit(Indent + (shown.Count == 1 ? Entry(shown[0].Of, shown[0].Fraction, shown[0].Text, 24) : string.Join("  |  ", shown.Select(progress => Entry(progress.Of, progress.Fraction, progress.Text, 10))))));
+                DrawShown();
             }
             else
             {
@@ -112,6 +119,31 @@ public sealed class Terminal(TextWriter output, TextReader input, bool inPlace, 
             }
         }
     }
+
+    /// <summary>
+    /// Takes away a progress that stops short of its end, as a download that failed, leaving no line of it: a line drawn in
+    /// place goes, and the others under way are drawn again.
+    /// </summary>
+    public void Drop(string? of = null)
+    {
+        lock (gate)
+        {
+            written.Remove(of ?? "");
+            var at = shown.FindIndex(progress => progress.Of == of);
+            if (at < 0) return;
+            shown.RemoveAt(at);
+            if (drawn == 0) return;
+            if (shown.Count > 0) DrawShown();
+            else
+            {
+                output.Write("\r" + new string(' ', drawn) + "\r");
+                drawn = 0;
+            }
+        }
+    }
+
+    // Draws the progresses under way: one with a long bar, several side by side with short ones.
+    private void DrawShown() => Draw(Fit(Indent + (shown.Count == 1 ? Entry(shown[0].Of, shown[0].Fraction, shown[0].Text, 24) : string.Join("  |  ", shown.Select(progress => Entry(progress.Of, progress.Fraction, progress.Text, 10))))));
 
     private static string Percent(double fraction) => $"{(int)Math.Floor(fraction * 100)}%";
 

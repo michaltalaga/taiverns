@@ -901,6 +901,43 @@ public sealed class TerminalTests
     }
 
     [Fact]
+    public void A_progress_dropped_leaves_no_line_of_it_and_the_others_are_drawn_again()
+    {
+        var output = new StringWriter();
+        var terminal = new Terminal(output, new StringReader(""), inPlace: true, canAsk: false);
+
+        terminal.Progress(0.2, "a fifth", of: "first");
+        terminal.Progress(0.5, "half", of: "second");
+        terminal.Drop("first");
+        var left = LastDrawn(output.ToString());
+        terminal.Drop("second");
+
+        Assert.DoesNotContain('\n', output.ToString());
+        Assert.Contains("second", left, StringComparison.Ordinal);
+        Assert.DoesNotContain("first", left, StringComparison.Ordinal);
+        Assert.Empty(LastDrawn(output.ToString()));
+    }
+
+    [Fact]
+    public async Task A_progress_waits_while_a_question_is_asked_and_is_drawn_once_it_is_answered()
+    {
+        var keyboard = new Keyboard();
+        var output = new StringWriter();
+        var terminal = new Terminal(output, keyboard, inPlace: true, canAsk: true);
+
+        var answer = terminal.AskAsync("Fetch the next one? ", CancellationToken.None);
+        var asked = output.ToString();
+        terminal.Progress(0.5, "half", of: "first");
+        var whileAsked = output.ToString();
+        keyboard.Lines.Add("1");
+        await answer.WaitAsync(TimeSpan.FromSeconds(10));
+        terminal.Progress(0.6, "more", of: "first");
+
+        Assert.Equal(asked, whileAsked);
+        Assert.Contains("first", LastDrawn(output.ToString()), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_pace_is_the_bytes_a_second_over_the_last_moments()
     {
         var pace = new Pace(TimeSpan.FromSeconds(5));

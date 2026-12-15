@@ -34,6 +34,9 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
     /// <summary>How often a fetch's progress goes to the board at most.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>Shows how each fetch goes elsewhere too, as at the terminal, as often as on the board.</summary>
+    public Action<FetchState>? Progress { get; init; }
+
     public Task<SetupView> ViewAsync(CancellationToken cancellation) => setup.ViewAsync(running(), applies, cancellation);
 
     public async Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation)
@@ -80,7 +83,12 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         var size = SetupPlanner.SizeOf(found);
         var since = DateTimeOffset.UtcNow;
         var shown = DateTimeOffset.MinValue;
-        void Show(long bytes, FetchPhase phase, string? error = null) => board.Fetch(new FetchState(pool, found.Name, found.Version, size, bytes, phase, since, error));
+        void Show(long bytes, FetchPhase phase, string? error = null)
+        {
+            var state = new FetchState(pool, found.Name, found.Version, size, bytes, phase, since, error);
+            board.Fetch(state);
+            Progress?.Invoke(state);
+        }
         var got = 0L;
         var fetching = setup.FetchAsync(pool, found, bytes =>
         {

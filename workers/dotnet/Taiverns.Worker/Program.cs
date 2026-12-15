@@ -344,7 +344,28 @@ async Task<int> WorkerAsync(string? joinLink)
     }
     // The page's setup view and its changes, in the process that serves the page.
     PeonSetup SetupOf(Machine machine, HttpClient http) => new(builtIn, machine, EngineStore.Default, choicesFile, identity, TaivernsWorker.CacheIn(workerOptions.Cache, workerOptions.CacheBudgetBytes, workerOptions.ModelFolders, Log), http, urlAuthorization) { DownloadsModels = yes };
-    PageSetup PageSetupOf(PeonSetup setup, StatusBoard board, SetupApplies applies, HttpClient http) => new(setup, board, () => RunningOf(board), applies, EngineSetupOf(board, null, http), Log, stop.Token);
+    PageSetup PageSetupOf(PeonSetup setup, StatusBoard board, SetupApplies applies, HttpClient http) => new(setup, board, () => RunningOf(board), applies, EngineSetupOf(board, null, http), Log, stop.Token) { Progress = FetchProgress() };
+
+    // Shows on the terminal how each model fetched ahead comes, by its name and version, as the page does; one that fails
+    // leaves no progress behind, and the log says why.
+    Action<FetchState> FetchProgress()
+    {
+        var paces = new ConcurrentDictionary<string, Pace>();
+        return state =>
+        {
+            var of = $"{state.Model}@{state.Version}";
+            if (state.Phase == FetchPhase.Failed)
+            {
+                paces.TryRemove(of, out _);
+                terminal.Drop(of);
+                return;
+            }
+            var done = state.Phase == FetchPhase.Done;
+            var pace = paces.GetOrAdd(of, _ => new Pace());
+            lock (pace) terminal.Progress(state.Size > 0 ? (double)state.Bytes / state.Size : 1, Pace.Words(state.Bytes, state.Size, pace.Add(DateTimeOffset.UtcNow, state.Bytes)), done, of);
+            if (done) paces.TryRemove(of, out _);
+        };
+    }
 
     if (watchdog)
     {
@@ -639,7 +660,7 @@ async Task<int> WorkerAsync(string? joinLink)
             var all = false;
             if (models.Count > 1)
             {
-                var how = await Menu.AskAsync(terminal.AskAsync, "Fetch them now? They download while the peon runs, and its page shows how it goes.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token, no: 2);
+                var how = await Menu.AskAsync(terminal.AskAsync, "Fetch them now? They download while the peon runs, and how it goes shows here and on its page.", [new($"All of them: {Words.Bytes(models.Sum(model => model.Left))} to download"), new("Let me choose which"), new($"Skip: {later}")], elsewhere.Token, no: 2);
                 if (how == 2)
                 {
                     Log($"Skipped: {later}.");
