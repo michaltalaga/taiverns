@@ -110,6 +110,43 @@ export interface SignInRequest {
     password: string;
 }
 
+/** The providers a user may also sign in with: an account there whose email is the user's (CONTEXT.md, decision 67). */
+export const signInProviders = ["google", "microsoft", "github"] as const;
+export type SignInProvider = (typeof signInProviders)[number];
+
+/** `GET /sign-in`, with no key: the providers this server signs users in with, those its admin registered an app with. */
+export interface SignInOptions {
+    providers: SignInProvider[];
+}
+
+/**
+ * `POST /sign-in/{provider}`, with no key: begins signing in there. `verifier` is a secret of the browser's own, which it
+ * keeps and never puts in an address: only the browser that holds it gets the key the sign-in ends with.
+ */
+export interface BeginSignInRequest {
+    verifier: string;
+}
+
+/** The fewest characters a sign-in's verifier has: a random secret, which no one guesses. */
+export const verifierMinLength = 32;
+
+/** Where to send the browser to sign in, for ten minutes; the provider sends it back to the server, which sends it on to the dashboard with `?signIn={provider}`. */
+export interface BeginSignInResponse {
+    url: string;
+    expiresAt: Instant;
+}
+
+/** `POST /sign-in/{provider}/key`, with no key, once the browser is back: the sign-in's verifier, which it is ended with, once. */
+export interface EndSignInRequest {
+    verifier: string;
+}
+
+/** What `POST /sign-in/{provider}/key` gives: a new account key of the user's, the browser's to call with and to revoke as it signs out, and who it is. */
+export interface SignedIn {
+    key: CreatedKey;
+    me: Me;
+}
+
 /** `PUT /accounts/{id}/role`, by an admin: makes a user an admin, or an admin a user again. */
 export interface SetAccountRoleRequest {
     role: AccountRole;

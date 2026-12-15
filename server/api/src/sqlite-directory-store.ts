@@ -1,7 +1,8 @@
 // The directory's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the DirectoryStore interface.
 
-import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow } from "./directory-store";
+import type { SignInProvider } from "@taiverns/shared";
+import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, MemberRow, PairingRow, PoolRow, SignInRow } from "./directory-store";
 import { addMissingColumns, fromNullableJson, hasTable, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -71,6 +72,15 @@ create table if not exists worker_pools (
     primary key (key_id, pool_id)
 );
 create index if not exists worker_pools_by_pool on worker_pools(pool_id);
+create table if not exists sign_ins (
+    state_hash text primary key,
+    verifier_hash text not null unique,
+    provider text not null,
+    redirect_uri text not null,
+    expires_at integer not null,
+    account_id text references accounts(id),
+    error text
+);
 `;
 
 export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore {
@@ -253,6 +263,35 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
         const all = this.first("select count(*) as count from pairings", [], (row) => integer(row.count)) ?? 0;
         return { fromAddress, all };
     }
+
+    async insertSignIn(signIn: SignInRow): Promise<void> {
+        // A verifier is the browser's, for one sign-in at a time: one it began before with it is replaced.
+        this.sql.exec("insert or replace into sign_ins (state_hash, verifier_hash, provider, redirect_uri, expires_at, account_id, error) values (?, ?, ?, ?, ?, ?, ?)", signIn.stateHash, signIn.verifierHash, signIn.provider, signIn.redirectUri, signIn.expiresAt, signIn.accountId, signIn.error);
+    }
+
+    async getSignIn(stateHash: string): Promise<SignInRow | null> {
+        return this.first("select * from sign_ins where state_hash = ?", [stateHash], toSignIn);
+    }
+
+    async getSignInByVerifier(verifierHash: string): Promise<SignInRow | null> {
+        return this.first("select * from sign_ins where verifier_hash = ?", [verifierHash], toSignIn);
+    }
+
+    async endSignIn(stateHash: string, accountId: string | null, error: string | null): Promise<boolean> {
+        return this.sql.exec("update sign_ins set account_id = ?, error = ? where state_hash = ? and account_id is null and error is null", accountId, error, stateHash).rowsWritten > 0;
+    }
+
+    async deleteSignIn(stateHash: string): Promise<boolean> {
+        return this.sql.exec("delete from sign_ins where state_hash = ?", stateHash).rowsWritten > 0;
+    }
+
+    async deleteExpiredSignIns(before: number): Promise<void> {
+        this.sql.exec("delete from sign_ins where expires_at <= ?", before);
+    }
+}
+
+function toSignIn(row: Row): SignInRow {
+    return { stateHash: text(row.state_hash), verifierHash: text(row.verifier_hash), provider: text(row.provider) as SignInProvider, redirectUri: text(row.redirect_uri), expiresAt: integer(row.expires_at), accountId: nullableText(row.account_id), error: nullableText(row.error) };
 }
 
 function toJoinLink(row: Row): JoinLinkRow {

@@ -1,12 +1,13 @@
-// The OneDrive and Google Drive in memory of fake-accounts.ts over HTTP, each on a free port of 127.0.0.1, for the
+// The OneDrive, Google Drive and GitHub in memory of fake-accounts.ts over HTTP, each on a free port of 127.0.0.1, for the
 // contract tests and for trying the dashboard: a server under `wrangler dev` started with the variables this prints signs
-// its pools' owners in to them, and its peons and quest givers follow the links they make. `node fake-accounts-server.mjs`
-// prints those variables, as one line of JSON, once both listen; it runs until it is stopped. A sign-in needs no
-// password: the fake signs the owner in at once, and sends the browser back.
+// its pools' owners in to them, and its users in with Microsoft, Google and GitHub, and its peons and quest givers follow
+// the links they make. `node fake-accounts-server.mjs` prints those variables, as one line of JSON, once all listen; it
+// runs until it is stopped. A sign-in needs no password: the fake signs the account in at once, and sends the browser
+// back.
 
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
-import { FakeGoogleDrive, FakeOneDrive } from "./fake-accounts.ts";
+import { FakeGitHub, FakeGoogleDrive, FakeOneDrive } from "./fake-accounts.ts";
 
 /** What a browser needs to call it from the dashboard, as the providers allow their upload and download links. */
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE", "Access-Control-Allow-Headers": "content-type, content-range", "Access-Control-Expose-Headers": "ETag, Location" };
@@ -36,5 +37,5 @@ function serve(make) {
     );
 }
 
-const [oneDrive, googleDrive] = await Promise.all([serve((origin) => new FakeOneDrive(origin)), serve((origin) => new FakeGoogleDrive(origin))]);
-process.stdout.write(`${JSON.stringify({ ...oneDrive.env(), ...googleDrive.env() })}\n`);
+const [oneDrive, googleDrive, gitHub] = await Promise.all([serve((origin) => new FakeOneDrive(origin)), serve((origin) => new FakeGoogleDrive(origin)), serve((origin) => new FakeGitHub(origin))]);
+process.stdout.write(`${JSON.stringify({ ...oneDrive.env(), ...googleDrive.env(), ...gitHub.env() })}\n`);

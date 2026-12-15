@@ -4,6 +4,9 @@
 //   GET    /setup                                 no key: whether the server waits for its first admin
 //   POST   /setup                                 no key, while it waits: whoever sends it first is the first admin
 //   POST   /sign-in                               no key: a user's email, and one of their account keys as the password
+//   GET    /sign-in                               no key: the providers users also sign in with (CONTEXT.md, decision 67)
+//   POST   /sign-in/{provider}                    no key: where to send the browser to sign in there, with its verifier
+//   POST   /sign-in/{provider}/key                no key: the browser's verifier, for a new account key of the user's, once
 //   GET    /me                                    any key: who it is
 //
 // "admin" is the account key of a user whose role is admin.
@@ -36,20 +39,29 @@
 //   POST   /pairings/find                         account key: the machine that shows a code
 //   POST   /pairings/approve                      account key: its worker key goes into the account, for pools it belongs to
 
+import type { BeginSignInResponse, SignInOptions, SignInProvider } from "@taiverns/shared";
+import { signInProviders } from "@taiverns/shared";
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { bearer } from "./auth";
 import { type Clock, systemClock } from "./board";
 import { type Authorization, Directory, type PoolBoards } from "./directory";
 import type { Env } from "./env";
-import { errorResponse, json, refusal } from "./errors";
+import { BoardError, errorResponse, json, refusal } from "./errors";
+import type { FetchLike } from "./s3-store";
+import { SignInProviders } from "./sign-in-providers";
 import { SqliteDirectoryStore } from "./sqlite-directory-store";
-import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseSetAccountRole, parseSetup, parseSignIn, parseUpdateAccount, parseUseJoinLink, readJson } from "./validate";
+import { parseAddMember, parseApprovePairing, parseCreateAccount, parseCreateKey, parseCreatePool, parseFindPairing, parsePairingRequest, parseSetAccountRole, parseSetup, parseSignIn, parseSignInVerifier, parseUpdateAccount, parseUseJoinLink, readJson } from "./validate";
 
 export class DirectoryObject extends DurableObject<Env> {
     /** The directory's clock. Tests swap it for one they move by hand. */
     clock: Clock = systemClock;
+    /** How the directory reaches the providers users sign in with. Tests swap it for fake ones. */
+    fetcher: FetchLike = (request) => fetch(request);
     private readonly directory: Directory;
+    private readonly signIns: SignInProviders;
+    /** The sign-ins whose browsers are back and being ended, by their state. */
+    private readonly signInsBack = new Map<string, Promise<boolean>>();
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
@@ -58,6 +70,7 @@ export class DirectoryObject extends DurableObject<Env> {
             workerPools: (poolId, keyId, pools) => env.POOLS.get(env.POOLS.idFromName(poolId)).workerPools(keyId, pools, pools.includes(poolId)),
         };
         this.directory = new Directory(new SqliteDirectoryStore(ctx.storage.sql), { now: () => this.clock.now() }, boards);
+        this.signIns = new SignInProviders(env, (request) => this.fetcher(request), () => this.clock.now());
     }
 
     override async fetch(request: Request): Promise<Response> {
@@ -86,15 +99,73 @@ export class DirectoryObject extends DurableObject<Env> {
     private async routeWithoutKey(request: Request): Promise<Response | null> {
         const method = request.method;
         const [collection, id, ...rest] = new URL(request.url).pathname.split("/").filter((segment) => segment !== "").map(decodeURIComponent);
+        if (collection === "sign-in") return this.routeSignIn(request, id ?? null, rest);
         if (rest.length > 0) return null;
         if (collection === "setup" && id === undefined && method === "GET") return json(await this.directory.setupStatus());
         if (collection === "setup" && id === undefined && method === "POST") return json(await this.directory.setup(parseSetup(await readJson(request))), 201);
-        if (collection === "sign-in" && id === undefined && method === "POST") return json(await this.directory.signIn(parseSignIn(await readJson(request))));
         if (collection === "join-links" && id === "use" && method === "POST") return json(await this.directory.useJoinLink(parseUseJoinLink(await readJson(request))), 201);
         if (collection !== "pairings") return null;
         if (id === undefined && method === "POST") return json(await this.directory.startPairing(parsePairingRequest(await readJson(request)), seenFrom(request)), 201);
         if (id !== undefined && method === "GET") return json(await this.directory.pairingStatus(id, bearer(request)));
         return null;
+    }
+
+    /** Signing in: with an email and a password, or with a provider (CONTEXT.md, decision 67). Every call under `/sign-in` is one made with no key. */
+    private async routeSignIn(request: Request, provider: string | null, rest: string[]): Promise<Response> {
+        const method = request.method;
+        if (provider === null) {
+            if (method === "GET") return json({ providers: this.signIns.offered() } satisfies SignInOptions);
+            if (method === "POST") return json(await this.directory.signIn(parseSignIn(await readJson(request))));
+            return notFound(request);
+        }
+        if (!(signInProviders as readonly string[]).includes(provider)) return errorResponse("notFound", `There is no provider ${provider} to sign in with: there are ${signInProviders.join(", ")}.`);
+        const known = provider as SignInProvider;
+        if (rest.length === 0 && method === "POST") {
+            const verifier = parseSignInVerifier(await readJson(request));
+            this.signIns.ensureOffered(known);
+            const redirectUri = `${new URL(request.url).origin}/sign-in/${known}`;
+            const { state, expiresAt } = await this.directory.beginSignIn(known, verifier, redirectUri);
+            return json({ url: this.signIns.authorizeUrl(known, redirectUri, state), expiresAt: new Date(expiresAt).toISOString() } satisfies BeginSignInResponse);
+        }
+        if (rest.length === 1 && rest[0] === "key" && method === "POST") return json(await this.directory.signInKey(known, parseSignInVerifier(await readJson(request)), `Signed in with ${this.signIns.name(known)}`));
+        return notFound(request);
+    }
+
+    /**
+     * The provider sent the browser back to `GET /sign-in/{provider}`, at `url`: the sign-in is ended with the emails it
+     * vouches for, and the Cloudflare Worker sends the browser on to the dashboard with what this returns in its query,
+     * for the dashboard to take the key with its verifier. A browser back twice with one state, as when Accept is clicked
+     * twice, waits for the first, and goes on the same way.
+     */
+    async signInBack(provider: SignInProvider, url: string): Promise<Record<string, string>> {
+        const back = new URL(url);
+        const state = back.searchParams.get("state") ?? "";
+        let ending = this.signInsBack.get(state);
+        if (ending === undefined) {
+            ending = this.endSignIn(provider, state, back).finally(() => this.signInsBack.delete(state));
+            this.signInsBack.set(state, ending);
+        }
+        return (await ending) ? { signIn: provider } : { signInError: "The sign-in is unknown, or more than ten minutes old: sign in again." };
+    }
+
+    /** Ends the sign-in the state is for, unless it ended; false when the state is unknown, expired, or another provider's. */
+    private async endSignIn(provider: SignInProvider, state: string, url: URL): Promise<boolean> {
+        const signIn = await this.directory.signInFor(state);
+        if (signIn === null || signIn.provider !== provider) return false;
+        if (signIn.accountId !== null || signIn.error !== null) return true;
+        const code = url.searchParams.get("code");
+        const error = url.searchParams.get("error_description") ?? url.searchParams.get("error");
+        if (code === null || error !== null) {
+            await this.directory.endSignIn(signIn, { error: `${this.signIns.name(provider)} didn't sign you in: ${error ?? "it sent no code back."}` });
+            return true;
+        }
+        try {
+            await this.directory.endSignIn(signIn, { emails: await this.signIns.verifiedEmails(provider, code, signIn.redirectUri) });
+        } catch (failure) {
+            if (!(failure instanceof BoardError)) throw failure;
+            await this.directory.endSignIn(signIn, { error: failure.message });
+        }
+        return true;
     }
 
     private async route(request: Request, principal: Principal): Promise<Response> {

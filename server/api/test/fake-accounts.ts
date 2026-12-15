@@ -27,6 +27,8 @@ class FakeTokens {
     readonly rotates: boolean;
     /** What the provider was asked for, by the last sign-in. */
     lastAuthorize: URL | null = null;
+    /** The claims of the account the fake signs in to, as its identity token gives them, for the app's id. */
+    identity: Record<string, unknown> = { email: fakeAccount, email_verified: true };
     private count = 0;
 
     constructor(clientId: string, clientSecret: string, rotates: boolean) {
@@ -81,7 +83,7 @@ class FakeTokens {
             answer.refresh_token = `refresh-${++this.count}`;
             this.refreshTokens.add(answer.refresh_token as string);
         }
-        if (identity) answer.id_token = `${base64url({ alg: "none" })}.${base64url({ email: fakeAccount })}.`;
+        if (identity) answer.id_token = `${base64url({ alg: "none" })}.${base64url({ aud: this.clientId, ...this.identity })}.`;
         return Response.json(answer);
     }
 }
@@ -423,6 +425,42 @@ function concat(chunks: Uint8Array[]): Uint8Array {
         offset += chunk.length;
     }
     return all;
+}
+
+/** GitHub, for signing users in: an OAuth app, which isn't OpenID Connect, and the account's emails through GitHub's API, each with whether GitHub verified it. */
+export class FakeGitHub {
+    readonly origin: string;
+    readonly tokens = new FakeTokens("my-github-app", "my-github-secret", false);
+    /** The account's emails, as GitHub lists them. */
+    emails: { email: string; primary: boolean; verified: boolean }[] = [{ email: fakeAccount, primary: true, verified: true }];
+    now: () => number = () => Date.now();
+
+    constructor(origin = "https://github.test") {
+        this.origin = origin;
+    }
+
+    env(): Record<string, string> {
+        return { GITHUB_CLIENT_ID: this.tokens.clientId, GITHUB_CLIENT_SECRET: this.tokens.clientSecret, GITHUB_LOGIN_URL: `${this.origin}/login/oauth`, GITHUB_API_URL: `${this.origin}/api` };
+    }
+
+    signIn(authorizeUrl: string): string {
+        return this.tokens.signIn(authorizeUrl, () => false);
+    }
+
+    readonly fetch: FetchLike = async (request) => {
+        const url = new URL(request.url);
+        if (url.origin !== this.origin) throw new TypeError(`No GitHub at ${url.origin}.`);
+        const path = url.pathname;
+        if (path === "/login/oauth/authorize") return Response.redirect(this.signIn(url.toString()), 302);
+        if (path === "/login/oauth/access_token" && request.method === "POST") return this.tokens.token(request, this.now());
+        if (path === "/api/user/emails" && request.method === "GET") {
+            // GitHub refuses a call with no User-Agent.
+            if (!request.headers.has("User-Agent")) return Response.json({ message: "Request forbidden by administrative rules. Please make sure your request has a User-Agent header." }, { status: 403 });
+            if (!this.tokens.authorized(request, this.now(), false)) return Response.json({ message: "Bad credentials" }, { status: 401 });
+            return Response.json(this.emails);
+        }
+        return Response.json({ message: "Not Found" }, { status: 404 });
+    };
 }
 
 function base64url(value: unknown): string {

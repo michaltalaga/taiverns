@@ -1,12 +1,13 @@
 // What the tests share: calls to the server, a user with an account, a pool and keys, a worker and a quest giver
 // over WebSockets, and a clock moved by hand.
 
-import type { Account, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreResponse, ClientEvent, CreatedKey, Job, JobOffer, Key, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
+import type { Account, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreResponse, BeginSignInResponse, ClientEvent, CreatedKey, Job, JobOffer, Key, Json, JsonFile, Machine, Member, ModelVersion, Pool, PostJobRequest, Progress, Role, RunRecord, ServerMessage, SetupResponse, SignInProvider, TodoResult, TransferRecord, UploadResponse, WorkerMessage } from "@taiverns/shared";
 import { workerProtocol } from "@taiverns/shared";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { expect, vi } from "vitest";
 import type { Clock } from "../src/board";
+import type { DirectoryObject } from "../src/directory-object";
 import type { PoolObject } from "../src/pool-object";
 import type { FetchLike } from "../src/s3-store";
 import { FakeS3 } from "./fake-s3";
@@ -194,6 +195,43 @@ export async function signInStore(user: User, kind: AccountStoreKind, account: {
     useStore(account.origin, account);
     await useStoreFetch(user.pool.id, storesFetch);
     const { url } = await expectJson<AuthorizeStoreResponse>(200, "POST", `/pools/${user.pool.id}/store/authorize`, user.key.secret, { kind });
+    const back = await exports.default.fetch(new Request(account.signIn(url), { redirect: "manual" }));
+    expect(back.status, await back.clone().text()).toBe(303);
+    return new URL(back.headers.get("Location")!);
+}
+
+export function directoryObject(): DurableObjectStub<DirectoryObject> {
+    return env.DIRECTORY.get(env.DIRECTORY.idFromName("directory"));
+}
+
+/** The directory's clock, moved by hand, from 2100-01-01. */
+export async function useDirectoryClock(): Promise<ManualClock> {
+    const clock = new ManualClock(Date.UTC(2100, 0, 1));
+    await runInDurableObject(directoryObject(), (instance: DirectoryObject) => {
+        instance.clock = clock;
+    });
+    return clock;
+}
+
+/** The directory reaches the providers users sign in with through `fetch`, in place of the network. */
+export async function useSignInFetch(fetch: FetchLike): Promise<void> {
+    await runInDurableObject(directoryObject(), (instance: DirectoryObject) => {
+        instance.fetcher = fetch;
+    });
+}
+
+/** A random verifier, as a browser makes one to sign in with. */
+export function newVerifier(): string {
+    return `verifier-${crypto.randomUUID()}-${crypto.randomUUID()}`;
+}
+
+/**
+ * A user signs in with a provider in memory, as their browser would: asks the server where to, with the browser's
+ * verifier, signs in there, and follows the provider back to the server. Returns where the server sent the browser on.
+ */
+export async function signInWith(provider: SignInProvider, account: { fetch: FetchLike; signIn(url: string): string }, verifier: string): Promise<URL> {
+    await useSignInFetch(account.fetch);
+    const { url } = await expectJson<BeginSignInResponse>(200, "POST", `/sign-in/${provider}`, null, { verifier });
     const back = await exports.default.fetch(new Request(account.signIn(url), { redirect: "manual" }));
     expect(back.status, await back.clone().text()).toBe(303);
     return new URL(back.headers.get("Location")!);
