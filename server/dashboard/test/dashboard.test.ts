@@ -1,12 +1,12 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import { clientAwayMaxSeconds, clientAwayMinSeconds, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
-import { type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
-import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
+import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
+import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
@@ -124,6 +124,11 @@ describe("making a key", () => {
         it("is none for any other key", () => {
             for (const role of ["worker", "account"] as const) expect([role, questGiverConnection("https://taiverns.example", { ...created, role, pool: null })]).toEqual([role, null]);
         });
+    });
+
+    it("goes to a project with a client, each added by its own package", () => {
+        for (const client of CLIENTS) expect([client.platform, client.install.split(" ")]).toEqual([client.platform, expect.arrayContaining([client.name])]);
+        expect(new Set(CLIENTS.map((client) => client.platform)).size).toBe(CLIENTS.length);
     });
 });
 
@@ -341,6 +346,30 @@ describe("the peon as the Docker image", () => {
             expect(pairCommand(elsewhere, DOCKER_GPUS.nvidia)).toBe(pairCommand(origin, DOCKER_GPUS.nvidia).replace(origin, elsewhere));
             expect(pairCommand(elsewhere, DOCKER_GPUS.nvidia)).not.toContain(HOST_FROM_CONTAINER);
         }
+    });
+});
+
+describe("taiverns mcp", () => {
+    const origin = "https://taiverns.example";
+    const connection = connectionString(origin, "0b5c1f0e-1111-4222-8333-944445555666", "taiverns_Ab3-x_Yz09-QWERTYuiop_asdfghjklZXCVbnm1234567");
+    const ways = [...ALL_DOWNLOADS, ...Object.values(DOTNET_TOOLS)];
+    /** The words of a command after an option, unquoted. */
+    const after = (command: string, option: string) => {
+        const words = command.split(" ");
+        return words[words.indexOf(option) + 1]!.replace(/^'(.*)'$/, "$1");
+    };
+    const before = (command: string, words: string) => command.slice(0, command.indexOf(words));
+
+    it("starts with the connection string whole, as a server on its port, every way tAIverns comes but the Docker image", () => {
+        for (const way of ways) {
+            const command = mcpCommand(connection, way);
+            expect([way, after(command, "--url"), Number(after(command, "--port"))]).toEqual([way, connection, MCP_PORT]);
+        }
+    });
+
+    it("runs the program the peon's commands run, got the same way", () => {
+        const link = joinLink(origin, "a code");
+        for (const way of [null, ...ways]) expect([way, before(mcpCommand(connection, way), " mcp ")]).toEqual([way, before(joinCommand(link, way), " worker ")]);
     });
 });
 

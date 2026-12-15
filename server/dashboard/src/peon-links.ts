@@ -1,6 +1,7 @@
 // Join links and pairing, as the dashboard shows them: how a machine gets a peon key of its own, with no key copied to
 // it (CONTEXT.md, decision 38). And the peon itself, downloaded for the machine's system, as the .NET tool (CONTEXT.md,
-// decision 40), or as the Docker image (CONTEXT.md, decision 46).
+// decision 40), or as the Docker image (CONTEXT.md, decision 46); and taiverns mcp, the quest giver an agent posts with,
+// which comes in the same program (CONTEXT.md, decision 58).
 
 import type { JoinLink } from "@taiverns/shared";
 
@@ -112,13 +113,13 @@ export function downloadFor(platform: string | undefined, userAgent: string): Wo
 }
 
 /**
- * What to run on the machine: the worker with these arguments. With a download, from the file in the Downloads folder,
+ * What to run on the machine: taiverns with these arguments. With a download, from the file in the Downloads folder,
  * allowed to run first where the system asks for that; with the .NET tool installed, or no way given, as `taiverns`, its
  * command; with the tool run by `dnx`, after `--`, without which dnx takes the worker's options as its own. With the Docker
  * image, in a container handed the GPU, named after the machine as the peon's key is, keeping what the peon keeps in a
  * volume, and with its page published to this machine alone; a server on this machine's localhost is reached from inside it.
  */
-export function peonCommand(args: string, way?: PeonWay | null): string {
+export function taivernsCommand(args: string, way?: PeonWay | null): string {
     if (way == null) return `taiverns ${args}`;
     if (isDotnetTool(way)) return way.installed ? `taiverns ${args}` : `dnx ${TOOL_PACKAGE} -- ${args}`;
     if (isDocker(way)) {
@@ -144,12 +145,29 @@ export function joinLink(origin: string, code: string): string {
 
 /** What to run on the machine that joins with a link. */
 export function joinCommand(link: string, way?: PeonWay | null): string {
-    return peonCommand(`worker join ${link}`, way);
+    return taivernsCommand(`worker join ${link}`, way);
 }
 
 /** What to run on a machine to pair it: with no key, the peon asks the server for a pairing and shows its code. */
 export function pairCommand(origin: string, way?: PeonWay | null): string {
-    return peonCommand(`worker --server ${origin}`, way);
+    return taivernsCommand(`worker --server ${origin}`, way);
+}
+
+/**
+ * How a machine gets taiverns mcp: the program downloaded, or the .NET tool. Not the Docker image, which would keep the
+ * loot inside the container, where no agent's folder is.
+ */
+export type McpWay = WorkerDownload | DotnetTool;
+
+/** The port taiverns mcp serves on, as the README has it: any port free on the machine does as well. */
+export const MCP_PORT = 8791;
+
+/**
+ * What starts taiverns mcp for a tAIvern: a server of its own on the agent's machine, which every agent's session there
+ * shares, posting with a quest giver key's connection string. As it starts, it prints the line that adds it to Claude Code.
+ */
+export function mcpCommand(connection: string, way?: McpWay | null): string {
+    return taivernsCommand(`mcp --port ${MCP_PORT} --url '${connection}'`, way);
 }
 
 export type JoinLinkState = "unused" | "used" | "expired";

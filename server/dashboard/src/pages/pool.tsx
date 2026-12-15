@@ -136,14 +136,14 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
             {total === 0 && (
                 <Empty title="No quests yet.">
                     <p>
-                        Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>. {newQuestGiver === null
+                        Quests come from quest givers: apps, projects and agents such as Claude Code, which post AI work to this tAIvern with a <strong>quest giver key</strong>. {newQuestGiver === null
                             ? (
                                 <>
-                                    Make one on <a href={href({ page: "keys" })}>your keys</a>, and give the project its connection string.
+                                    Make one on <a href={href({ page: "keys" })}>your keys</a>: it comes with how a project or an agent posts with it.
                                 </>
                             )
                             : (
-                                "Make one here, and give the project its connection string."
+                                "Make one here: it comes with how a project or an agent posts with it."
                             )}
                     </p>
                     {newQuestGiver}
@@ -436,7 +436,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
         <>
             <Section title="Members" count={names.members.length}>
                 <p class="muted small section-note">
-                    Members are the users who share this tAIvern: each sees all its quests, and each one's peons take them. {names.members.length <= 1 ? "So far it is only its owner. " : ""}Quest givers, below, are not members: they are keys, which apps and projects post quests with.
+                    Members are the users who share this tAIvern: each sees all its quests, and each one's peons take them. {names.members.length <= 1 ? "So far it is only its owner. " : ""}Quest givers, below, are not members: they are keys, which apps, projects and agents post quests with.
                 </p>
                 <div class="list">
                     {names.members.map((member) => (
@@ -489,7 +489,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
             </Section>
 
             <Section title="Quest givers" count={questGivers.length}>
-                <p class="muted small section-note">The apps and projects that post quests here, each with a key of its own.</p>
+                <p class="muted small section-note">The apps, projects and agents that post quests here, each with a key of its own.</p>
                 {questGivers.length === 0 && <Empty title="No quest giver posts here yet." />}
                 <div class="list">
                     {questGivers.map((key) => (

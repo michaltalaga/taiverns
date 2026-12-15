@@ -1,14 +1,18 @@
 // The user's own keys: their peons', their quest givers' and their own, made and revoked here, and the user's account,
-// deleted here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way.
+// deleted here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way,
+// with how a project or an agent posts quests with it.
 
 import { type Account, type CreatedKey, connectionStringVariable, type Key, type Pool, type Role } from "@taiverns/shared";
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import { GetTaiverns, MCP_TABS, useWayChoice, wayOf } from "../components/get-taiverns";
 import { Chip, Copy, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
-import { keyRequest, questGiverConnection } from "../key-form";
+import { CLIENTS, keyRequest, questGiverConnection } from "../key-form";
+import { MCP_PORT, mcpCommand, terminalOf } from "../peon-links";
 import { session } from "../session";
 import { roles } from "../words";
 
@@ -275,15 +279,55 @@ export function CreatedNotice({ created, poolName, servesNames = [], onDone }: {
                     Start the peon with it: <code>taiverns worker --server {window.location.origin} --key &lt;this key&gt;</code>. It serves {servesNames.length === 0 ? "no tAIvern yet" : servesNames.join(", ")}: add it to others, or remove it, on each tAIvern's Peons tab, and it follows without being started again.
                 </p>
             )}
-            {connection !== null && (
-                <p class="muted small">
-                    Set it as the project's <code>{connectionStringVariable}</code> environment variable, and the project posts quests to {poolName} with it: <code>Taiverns.Client</code> and <code>@taiverns/client</code> read it there, made with <code>new TaivernsClient()</code>. Over HTTP, the key is the part before the <code>@</code>, sent as <code>Authorization: Bearer &lt;the key&gt;</code>.
-                </p>
-            )}
+            {connection !== null && <QuestGiverSetup connection={connection} poolName={poolName} />}
             {created.role === "account" && <p class="muted small">It is a password: with its user's email, it signs in to this dashboard. It also manages their keys and tAIverns.</p>}
             <button type="button" class="button" onClick={onDone}>
                 I have copied it
             </button>
+        </div>
+    );
+}
+
+/**
+ * How a new quest giver key's connection string is used, while it is still shown: in a project's code, with a client; or
+ * by an agent, such as Claude Code, through taiverns mcp, which comes in the same program as the peon, and needs no GPU
+ * (CONTEXT.md, decision 58). Its command carries the connection string, so it too is shown this once.
+ */
+function QuestGiverSetup({ connection, poolName }: { connection: string; poolName: string | null }) {
+    const [choice, choose] = useWayChoice(MCP_TABS);
+    const way = wayOf(choice);
+    const start = mcpCommand(connection, way);
+    return (
+        <div class="invite-ways quest-giver-setup">
+            <div class="card invite-way">
+                <h3>In a project's code</h3>
+                <p class="small">
+                    Set it as the project's <code>{connectionStringVariable}</code> environment variable, and add a client to the project:
+                </p>
+                {CLIENTS.map((client) => (
+                    <Fragment key={client.name}>
+                        <p class="small muted">In {client.platform}, {client.name}:</p>
+                        <pre class="command">{client.install}</pre>
+                        <Copy text={client.install} label="Copy the command" />
+                    </Fragment>
+                ))}
+                <p class="small muted">
+                    <code>new TaivernsClient()</code> reads it there, and posts quests to {poolName}. Over HTTP, the key is the part before the <code>@</code>, sent as <code>Authorization: Bearer &lt;the key&gt;</code>.
+                </p>
+            </div>
+            <div class="card invite-way">
+                <h3>For an agent, such as Claude Code</h3>
+                <p class="small">
+                    <code>taiverns mcp</code> posts its quests: one for {poolName} on the agent's machine, which every session there shares, and which needs no GPU. First get tAIverns, on that machine:
+                </p>
+                <GetTaiverns tabs={MCP_TABS} what="tAIverns" choice={choice} onChoose={choose} />
+                <p class="small">Then start it, in {terminalOf(way)}, and leave it running:</p>
+                <pre class="command">{start}</pre>
+                <Copy text={start} label="Copy the command" />
+                <p class="small muted">
+                    As it starts, it prints the line that adds it to Claude Code, once for every project, with its token: <code>claude mcp add -s user --transport http taiverns http://localhost:{MCP_PORT}/mcp --header "Authorization: Bearer &lt;token&gt;"</code>. An agent then posts quests, and has their loot saved into a folder it names.
+                </p>
+            </div>
         </div>
     );
 }
