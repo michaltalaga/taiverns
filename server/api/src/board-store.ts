@@ -216,7 +216,12 @@ export interface StoreAuthorizationRow {
     /** Where the provider sends the browser back, which the code is redeemed with. */
     redirectUri: string;
     expiresAt: number;
+    /** How it ended, once the browser came back; null until then. A browser that comes back again is told the same. */
+    outcome: StoreSignIn | null;
 }
+
+/** How a sign-in to an account for the pool's store ended: connected, or why not. */
+export type StoreSignIn = { connected: true } | { connected: false; message: string };
 
 /** The pool's settings, which its owner changes. A null is the server's default. */
 export interface SettingsRow {
@@ -328,8 +333,10 @@ export interface BoardStore {
     putStoreConfig(config: StoreConfigRow): Promise<void>;
     deleteStoreConfig(): Promise<void>;
     insertStoreAuthorization(authorization: StoreAuthorizationRow): Promise<void>;
-    /** The sign-in by its state's hash, which is used up, if it hasn't expired by `now`; the expired ones go too. */
-    takeStoreAuthorization(stateHash: string, now: number): Promise<StoreAuthorizationRow | null>;
+    /** The sign-in by its state's hash, if it hasn't expired by `now`; the expired ones go. */
+    getStoreAuthorization(stateHash: string, now: number): Promise<StoreAuthorizationRow | null>;
+    /** The sign-in ended so. */
+    endStoreAuthorization(stateHash: string, outcome: StoreSignIn): Promise<void>;
 
     /** All null while the owner set none. */
     getSettings(): Promise<SettingsRow>;

@@ -2,7 +2,7 @@
 // only to fit the BoardStore interface.
 
 import type { AccountStoreKind, JobState, KeptFor, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreAuthorizationRow, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreAuthorizationRow, StoreConfigRow, StoreSignIn, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, hasColumn, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -99,7 +99,8 @@ create table if not exists store_authorizations (
     state_hash text primary key,
     kind text not null,
     redirect_uri text not null,
-    expires_at integer not null
+    expires_at integer not null,
+    outcome text
 );
 create table if not exists models (
     name text primary key,
@@ -177,6 +178,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "model_versions", { removed_at: "integer" });
         if (!namedFiles) nameJobFiles(sql);
         sql.exec("insert into storage_state (id, since, claim_id) values (1, ?, ?) on conflict (id) do nothing", now, crypto.randomUUID());
+        // Tables made before a sign-in kept how it ended.
+        addMissingColumns(sql, "store_authorizations", { outcome: "text" });
         // Tables made when a store could only be a bucket, kept in columns of its own (CONTEXT.md, decision 62).
         if (hasColumn(sql, "file_store", "endpoint")) {
             addMissingColumns(sql, "file_store", { kind: "text not null default 's3'", config: "text" });
@@ -546,11 +549,13 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec("insert into store_authorizations (state_hash, kind, redirect_uri, expires_at) values (?, ?, ?, ?)", authorization.stateHash, authorization.kind, authorization.redirectUri, authorization.expiresAt);
     }
 
-    async takeStoreAuthorization(stateHash: string, now: number): Promise<StoreAuthorizationRow | null> {
+    async getStoreAuthorization(stateHash: string, now: number): Promise<StoreAuthorizationRow | null> {
         this.sql.exec("delete from store_authorizations where expires_at <= ?", now);
-        const authorization = this.first("select * from store_authorizations where state_hash = ?", [stateHash], (row): StoreAuthorizationRow => ({ stateHash: text(row.state_hash), kind: text(row.kind) as AccountStoreKind, redirectUri: text(row.redirect_uri), expiresAt: integer(row.expires_at) }));
-        this.sql.exec("delete from store_authorizations where state_hash = ?", stateHash);
-        return authorization;
+        return this.first("select * from store_authorizations where state_hash = ?", [stateHash], (row): StoreAuthorizationRow => ({ stateHash: text(row.state_hash), kind: text(row.kind) as AccountStoreKind, redirectUri: text(row.redirect_uri), expiresAt: integer(row.expires_at), outcome: fromNullableJson<StoreSignIn>(row.outcome) }));
+    }
+
+    async endStoreAuthorization(stateHash: string, outcome: StoreSignIn): Promise<void> {
+        this.sql.exec("update store_authorizations set outcome = ? where state_hash = ?", JSON.stringify(outcome), stateHash);
     }
 
     async getSettings(): Promise<SettingsRow> {

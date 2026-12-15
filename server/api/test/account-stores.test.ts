@@ -166,15 +166,38 @@ describe("a pool's store in Google Drive", () => {
 });
 
 describe("signing in to an account for a pool's store", () => {
-    it("is refused for a state that is unknown, used or expired, and when the owner said no", async () => {
+    it("tells a browser that comes back twice with one state how the first time went, and redeems its code once", async () => {
         const user = await newUser();
         const account = new FakeOneDrive();
         await signInStore(user, "onedrive", account);
         const callback = new URL(account.signIn((await expectJson<{ url: string }>(200, "POST", `/pools/${user.pool.id}/store/authorize`, user.key.secret, { kind: "onedrive" })).url));
         const follow = async (url: URL) => new URL((await exports.default.fetch(new Request(url, { redirect: "manual" }))).headers.get("Location")!);
+        const redeemed = () => account.requests.filter((request) => request.method === "POST" && request.url.pathname.endsWith("/token")).length;
+        const before = redeemed();
 
-        expect((await follow(callback)).searchParams.get("store")).toBe("connected");
-        expect((await follow(callback)).searchParams.get("storeError")).toContain("used already");
+        // Twice at once, as a double click on Accept sends it, and once more later.
+        const outcomes = [...(await Promise.all([follow(callback), follow(callback)])), await follow(callback)];
+        expect(outcomes.map((landed) => landed.searchParams.get("store"))).toEqual(["connected", "connected", "connected"]);
+        expect(redeemed()).toBe(before + 1);
+
+        const declined = new URL(callback);
+        declined.searchParams.delete("code");
+        declined.searchParams.set("error", "access_denied");
+        declined.searchParams.set("state", new URL((await expectJson<{ url: string }>(200, "POST", `/pools/${user.pool.id}/store/authorize`, user.key.secret, { kind: "onedrive" })).url).searchParams.get("state")!);
+        expect([(await follow(declined)).searchParams.get("storeError"), (await follow(declined)).searchParams.get("storeError")]).toEqual([expect.stringContaining("access_denied"), expect.stringContaining("access_denied")]);
+    });
+
+    it("is refused for a state that is unknown or expired, and when the owner said no", async () => {
+        const user = await newUser();
+        const clock = await useManualClock(user.pool.id);
+        const account = new FakeOneDrive();
+        account.now = () => clock.now();
+        await signInStore(user, "onedrive", account);
+        const callback = new URL(account.signIn((await expectJson<{ url: string }>(200, "POST", `/pools/${user.pool.id}/store/authorize`, user.key.secret, { kind: "onedrive" })).url));
+        const follow = async (url: URL) => new URL((await exports.default.fetch(new Request(url, { redirect: "manual" }))).headers.get("Location")!);
+
+        clock.advance(11 * 60);
+        expect((await follow(callback)).searchParams.get("storeError")).toContain("more than ten minutes old");
         const madeUp = new URL(callback);
         madeUp.searchParams.set("state", `${user.pool.id}.signin_madeup`);
         expect((await follow(madeUp)).searchParams.get("storeError")).toContain("unknown");

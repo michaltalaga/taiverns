@@ -7,7 +7,7 @@
 import type { AccountStoreKind, Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobPage, JobResult, JobState, JobSummary, Model, ModelVersion, PoolStorage, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { clientAwayDefaultSeconds, queuedShown, recentShown, workerProtocol } from "@taiverns/shared";
 import type { Principal } from "./auth";
-import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreAuthorizationRow, StoreConfig, StoreConfigRow, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreAuthorizationRow, StoreConfig, StoreConfigRow, StoreSignIn, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
 import { assign, lineOrder, waitingReason } from "./scheduler";
@@ -605,13 +605,18 @@ export class Board {
     async beginStoreAuthorization(poolId: string, kind: AccountStoreKind, redirectUri: string): Promise<{ state: string; expiresAt: number }> {
         const state = `${poolId}.${newSecret("signin_")}`;
         const expiresAt = this.clock.now() + storeAuthorizationMs;
-        await this.store.insertStoreAuthorization({ stateHash: await sha256Hex(state), kind, redirectUri, expiresAt });
+        await this.store.insertStoreAuthorization({ stateHash: await sha256Hex(state), kind, redirectUri, expiresAt, outcome: null });
         return { state, expiresAt };
     }
 
-    /** The sign-in the state the provider sent back is for, used up; null when it is unknown, used or expired. */
-    async takeStoreAuthorization(state: string): Promise<StoreAuthorizationRow | null> {
-        return this.store.takeStoreAuthorization(await sha256Hex(state), this.clock.now());
+    /** The sign-in the state the provider sent back is for, with how it ended if it did; null when it is unknown or expired. */
+    async storeAuthorization(state: string): Promise<StoreAuthorizationRow | null> {
+        return this.store.getStoreAuthorization(await sha256Hex(state), this.clock.now());
+    }
+
+    /** The sign-in ended so: a browser that comes back with its state again is told the same. */
+    async endStoreAuthorization(state: string, outcome: StoreSignIn): Promise<void> {
+        await this.store.endStoreAuthorization(await sha256Hex(state), outcome);
     }
 
     /** The pool's settings, a null where the owner set none. */

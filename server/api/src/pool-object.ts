@@ -7,7 +7,7 @@ import type { AccountStoreKind, ClientEvent, ErrorCode, JobEvent, ServerMessage,
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
-import type { DeletedFileRow, StoreConfigRow, UploadRow } from "./board-store";
+import type { DeletedFileRow, StoreConfigRow, StoreSignIn, UploadRow } from "./board-store";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { handlePoolRequest, type WebSocketAcceptor } from "./pool-routes";
@@ -16,9 +16,6 @@ import { SqliteBoardStore } from "./sqlite-board-store";
 import { SqliteFollows } from "./sqlite-follows";
 import { StoreProviders } from "./store-providers";
 import { parseClientMessage, parseWorkerMessage } from "./validate";
-
-/** How a sign-in to an account for the pool's store ended: connected, or why not. */
-export type StoreSignIn = { connected: true } | { connected: false; message: string };
 
 /**
  * A worker's connection, or a client's (a quest giver's), over which it follows jobs (CONTEXT.md, decision 18). Each is
@@ -38,6 +35,8 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     fetcher: FetchLike = (request) => fetch(request);
     private readonly board: Board;
     private readonly stores: StoreProviders;
+    /** The sign-ins whose browsers are back and being ended, by their state. */
+    private readonly signIns = new Map<string, Promise<StoreSignIn>>();
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
@@ -118,16 +117,32 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
      * back, and connects it in place of any store before.
      */
     async finishStoreSignIn(poolId: string, kind: AccountStoreKind, state: string, answer: { code: string } | { error: string }): Promise<StoreSignIn> {
-        const authorization = await this.board.takeStoreAuthorization(state);
-        if (authorization === null || authorization.kind !== kind) return { connected: false, message: "The sign-in is unknown, used already or more than ten minutes old: start it again from the tAIvern's Storage tab." };
-        if ("error" in answer) return { connected: false, message: `The provider didn't sign the tAIvern in: ${answer.error}` };
-        try {
-            await this.board.connectStore(await this.stores.connect(kind, answer.code, authorization.redirectUri, poolId));
-            return { connected: true };
-        } catch (error) {
-            if (error instanceof BoardError) return { connected: false, message: error.message };
-            throw error;
+        // A browser may come back twice with one state, as when Accept is clicked twice: the second waits for the first, and is told how it went.
+        let signIn = this.signIns.get(state);
+        if (signIn === undefined) {
+            signIn = this.signIn(poolId, kind, state, answer).finally(() => this.signIns.delete(state));
+            this.signIns.set(state, signIn);
         }
+        return signIn;
+    }
+
+    private async signIn(poolId: string, kind: AccountStoreKind, state: string, answer: { code: string } | { error: string }): Promise<StoreSignIn> {
+        const authorization = await this.board.storeAuthorization(state);
+        if (authorization === null || authorization.kind !== kind) return { connected: false, message: "The sign-in is unknown, or more than ten minutes old: start it again from the tAIvern's Storage tab." };
+        if (authorization.outcome !== null) return authorization.outcome;
+        let outcome: StoreSignIn;
+        if ("error" in answer) outcome = { connected: false, message: `The provider didn't sign the tAIvern in: ${answer.error}` };
+        else {
+            try {
+                await this.board.connectStore(await this.stores.connect(kind, answer.code, authorization.redirectUri, poolId));
+                outcome = { connected: true };
+            } catch (error) {
+                if (!(error instanceof BoardError)) throw error;
+                outcome = { connected: false, message: error.message };
+            }
+        }
+        await this.board.endStoreAuthorization(state, outcome);
+        return outcome;
     }
 
     async holdsFile(sha256: Sha256): Promise<boolean> {
