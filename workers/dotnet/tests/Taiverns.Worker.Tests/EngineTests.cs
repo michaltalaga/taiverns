@@ -125,6 +125,26 @@ public sealed class EngineChooserTests
         Assert.Same(twoCudas.Build(Engines.Windows, chosen), EngineChooser.Choose(twoCudas, Engines.Windows, [NvidiaWith(cuda, capability)]).Build);
     }
 
+    /// <summary>A build compiled as machine code alone, for 7.5, 8.0, 8.6, 8.9 and 12.0, whose libraries run from 7.5 on.</summary>
+    [Theory]
+    [InlineData("7.5", true)]
+    [InlineData("8.0", true)]
+    [InlineData("8.7", true)]
+    [InlineData("8.9", true)]
+    [InlineData("12.1", true)]
+    [InlineData("7.0", false)]
+    [InlineData("9.0", false)]
+    [InlineData("10.3", false)]
+    public void A_build_with_machine_code_alone_runs_on_the_cards_of_each_major_version_it_has_code_for_from_its_capability_on(string capability, bool runs)
+    {
+        var needs = new CudaNeeds(13, new Version(7, 5), [new(7, 5), new(8, 0), new(8, 6), new(8, 9), new(12, 0)]);
+        var build = release.Build(Engines.Windows, "cuda") with { Cuda = needs };
+        var gpu = NvidiaWith("13.1", capability);
+
+        Assert.Equal(runs, build.RunsOn(gpu));
+        if (!runs) Assert.Contains(capability, needs.WhyNot(gpu), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Only_the_newest_CUDA_build_that_runs_is_offered_and_smaller_builds_of_other_kinds_beside_it()
     {
