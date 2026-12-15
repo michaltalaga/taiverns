@@ -23,6 +23,9 @@ public sealed partial class TerminalTests
                 Interactive = inPlace ? InteractionSupport.Yes : InteractionSupport.No,
                 ColorSystem = ColorSystemSupport.NoColors,
                 Out = new AnsiConsoleOutput(Output),
+                // Spectre.Console takes a console in a CI, as GitHub's, for one that can't draw in place or be answered at;
+                // this one is what the test says it is, wherever the tests run.
+                Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false },
             });
             console.Profile.Width = width;
             console.Profile.Height = 30;
