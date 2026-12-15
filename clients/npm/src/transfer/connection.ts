@@ -247,7 +247,7 @@ export class DirectConnection {
     private async receiveBytes(size: number, file: FileHandle | null): Promise<Received> {
         const hash = createHash("sha256");
         let failure: Error | null = null;
-        for (let received = 0; received < size; ) {
+        for (let received = 0; received < size;) {
             const message = await this.link.receive();
             if (message === null) throw new DirectPathError("The direct connection closed in the middle of a file.");
             if (typeof message === "string") throw this.broken(`sent text in the middle of a file: ${message}`);

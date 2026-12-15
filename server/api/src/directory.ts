@@ -204,7 +204,7 @@ export class Directory {
         if (key.role === "account") await this.keepAnAdmin(accountId, key.id);
         const revoked = { ...key, revokedAt: this.clock.now() };
         await this.store.updateKey(revoked);
-        if (key.role === "worker") for (const poolId of await this.store.listWorkerPools(key.id)) await this.boards.closeConnections(poolId, [key.id], "The key was revoked.");
+        if (key.role === "worker") { for (const poolId of await this.store.listWorkerPools(key.id)) await this.boards.closeConnections(poolId, [key.id], "The key was revoked."); }
         if (key.role === "client" && key.poolId !== null) await this.boards.closeConnections(key.poolId, [key.id], "The key was revoked.");
         return this.keyView(revoked);
     }

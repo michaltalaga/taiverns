@@ -449,6 +449,6 @@ describe("pictures", () => {
         expect(pictureType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.type).toBe("image/jpeg");
         expect(pictureType(new Uint8Array([...ascii("RIFF"), 0, 0, 0, 0, ...ascii("WEBP")]))?.extension).toBe("webp");
         expect(pictureType(new Uint8Array(ascii("GIF89a")))?.type).toBe("image/gif");
-        expect(pictureType(new Uint8Array(ascii("{\"a\": 1}")))).toBeNull();
+        expect(pictureType(new Uint8Array(ascii('{"a": 1}')))).toBeNull();
     });
 });

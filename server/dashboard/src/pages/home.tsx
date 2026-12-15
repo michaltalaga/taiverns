@@ -55,29 +55,25 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
                 </Empty>
             )}
             <div class="pool-grid">
-                {mine.map((pool) => (
-                    <PoolCard key={pool.id} pool={pool} />
-                ))}
+                {mine.map((pool) => <PoolCard key={pool.id} pool={pool} />)}
             </div>
 
             {others.length > 0 &&
-                (me.admin ? (
-                    <Section title="Every other tAIvern" count={others.length}>
-                        <div class="pool-grid">
-                            {others.map((pool) => (
-                                <PoolCard key={pool.id} pool={pool} />
-                            ))}
-                        </div>
-                    </Section>
-                ) : (
-                    <Section title="Public tAIverns you can join" count={others.length}>
-                        <div class="list">
-                            {others.map((pool) => (
-                                <JoinRow key={pool.id} pool={pool} onJoined={changed} />
-                            ))}
-                        </div>
-                    </Section>
-                ))}
+                (me.admin
+                    ? (
+                        <Section title="Every other tAIvern" count={others.length}>
+                            <div class="pool-grid">
+                                {others.map((pool) => <PoolCard key={pool.id} pool={pool} />)}
+                            </div>
+                        </Section>
+                    )
+                    : (
+                        <Section title="Public tAIverns you can join" count={others.length}>
+                            <div class="list">
+                                {others.map((pool) => <JoinRow key={pool.id} pool={pool} onJoined={changed} />)}
+                            </div>
+                        </Section>
+                    ))}
         </main>
     );
 }
@@ -97,9 +93,7 @@ function PoolCard({ pool }: { pool: Pool }) {
                     {pool.ownerAccountId === me.account.id && <Chip tone="good">Yours</Chip>}
                 </div>
             </header>
-            {view === null ? (
-                <p class="muted small">{board.error?.message ?? "Loading…"}</p>
-            ) : (
+            {view === null ? <p class="muted small">{board.error?.message ?? "Loading…"}</p> : (
                 <dl class="pool-stats">
                     <div>
                         <dt>Waiting</dt>

@@ -50,9 +50,7 @@ export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise
                             <p class="muted small section-note">{roles[role].meaning}</p>
                             {ofRole.length === 0 && <p class="muted">None yet.</p>}
                             <div class="list">
-                                {ofRole.map((key) => (
-                                    <KeyRow key={key.id} keyRow={key} poolName={key.pool === null ? null : (poolNames.get(key.pool) ?? "a tAIvern you left")} servesNames={key.pools?.map((id) => poolNames.get(id) ?? id) ?? null} own={key.id === me.key?.id} now={now} onRevoked={keys.refresh} />
-                                ))}
+                                {ofRole.map((key) => <KeyRow key={key.id} keyRow={key} poolName={key.pool === null ? null : (poolNames.get(key.pool) ?? "a tAIvern you left")} servesNames={key.pools?.map((id) => poolNames.get(id) ?? id) ?? null} own={key.id === me.key?.id} now={now} onRevoked={keys.refresh} />)}
                             </div>
                         </Section>
                     );
@@ -192,23 +190,25 @@ export function NewKey({ accountId, onCreated, kinds: offered = kinds, pools = [
             }}
         >
             <h2>{title}</h2>
-            {offered.length > 1 ? (
-                <fieldset class="choices">
-                    <legend>For</legend>
-                    {offered.map((kind) => (
-                        <label key={kind} class={kind === role ? "choice choice-current" : "choice"}>
-                            <input type="radio" name="role" value={kind} checked={kind === role} onChange={() => setRole(kind)} />
-                            <span class="choice-label">{roles[kind].label}</span>
-                            <span class="muted small">{roles[kind].meaning}</span>
-                        </label>
-                    ))}
-                </fieldset>
-            ) : (
-                <p class="muted small">
-                    {roles[role].meaning}
-                    {chosen !== undefined && role === "client" && <> It posts to {chosen.name}.</>}
-                </p>
-            )}
+            {offered.length > 1
+                ? (
+                    <fieldset class="choices">
+                        <legend>For</legend>
+                        {offered.map((kind) => (
+                            <label key={kind} class={kind === role ? "choice choice-current" : "choice"}>
+                                <input type="radio" name="role" value={kind} checked={kind === role} onChange={() => setRole(kind)} />
+                                <span class="choice-label">{roles[kind].label}</span>
+                                <span class="muted small">{roles[kind].meaning}</span>
+                            </label>
+                        ))}
+                    </fieldset>
+                )
+                : (
+                    <p class="muted small">
+                        {roles[role].meaning}
+                        {chosen !== undefined && role === "client" && <> It posts to {chosen.name}.</>}
+                    </p>
+                )}
             <label for="key-name">Name</label>
             <input id="key-name" value={name} maxLength={200} placeholder={role === "worker" ? "The desktop's GPU" : role === "client" ? "My image app" : "My laptop's browser"} onInput={(event) => setName((event.target as HTMLInputElement).value)} />
             {role === "client" && chosen === undefined && (

@@ -185,8 +185,13 @@ export class Board {
         return {
             count: queued.length,
             jobs: shown.map((job, index) => ({
-                id: job.id, kind: job.kind, model: job.modelVersion === null ? null : { name: job.modelVersion.name, version: job.modelVersion.version }, requirements: job.requirements, priority: job.priority,
-                waiting: waitingFor(connected, away, job, index + 1), createdAt: instant(job.createdAt),
+                id: job.id,
+                kind: job.kind,
+                model: job.modelVersion === null ? null : { name: job.modelVersion.name, version: job.modelVersion.version },
+                requirements: job.requirements,
+                priority: job.priority,
+                waiting: waitingFor(connected, away, job, index + 1),
+                createdAt: instant(job.createdAt),
             })),
             models: [...models.values()],
         };
@@ -265,8 +270,19 @@ export class Board {
     private workerStatus(worker: WorkerRow, job: JobRow | null, stats: WorkerStatsRow | null, versions: readonly ModelVersionRow[]): WorkerStatus {
         const models = modelsOf(versions, worker.loadedFiles, worker.filesOnDisk);
         return {
-            id: worker.id, accountId: worker.accountId, activity: this.activity(worker, job), version: worker.version, plugins: worker.plugins, machine: worker.machine, loadedModel: models.loaded, modelsOnDisk: models.onDisk,
-            filesOnDisk: worker.filesOnDisk.length, cache: worker.cache, job: job === null ? null : summary(job, null), readySince: nullableInstant(worker.readySince), lastSeenAt: instant(worker.lastSeenAt),
+            id: worker.id,
+            accountId: worker.accountId,
+            activity: this.activity(worker, job),
+            version: worker.version,
+            plugins: worker.plugins,
+            machine: worker.machine,
+            loadedModel: models.loaded,
+            modelsOnDisk: models.onDisk,
+            filesOnDisk: worker.filesOnDisk.length,
+            cache: worker.cache,
+            job: job === null ? null : summary(job, null),
+            readySince: nullableInstant(worker.readySince),
+            lastSeenAt: instant(worker.lastSeenAt),
             stats: { succeeded: stats?.succeeded ?? 0, failed: stats?.failed ?? 0, lost: stats?.lost ?? 0, averageMs: stats?.averageMs ?? null },
         };
     }
@@ -786,9 +802,33 @@ export class Board {
         const waiting = job.state === "queued" ? ((waitingOf ?? (await this.waitingOf())).get(job.id) ?? null) : null;
         const keptUntil = await this.storage.keptUntil(job);
         return {
-            id: job.id, pool: job.poolId, accountId: job.accountId, keyId: job.keyId, kind: job.kind, todos: job.todos, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, timeoutSeconds: job.timeoutSeconds,
-            maxAttempts: job.maxAttempts, idempotencyKey: job.idempotencyKey, tags: job.tags, clientAwaySeconds: job.clientAwaySeconds, state: job.state, worker: job.workerId, leaseExpiresAt: nullableInstant(job.leaseExpiresAt), progress: job.progress, result: job.result, error: job.error, waiting,
-            attempts: attempts.map(attemptView), createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt), keptUntil: keptUntil === null ? null : { inputs: instant(keptUntil.inputs), outputs: instant(keptUntil.outputs) },
+            id: job.id,
+            pool: job.poolId,
+            accountId: job.accountId,
+            keyId: job.keyId,
+            kind: job.kind,
+            todos: job.todos,
+            model: job.model,
+            modelVersion: job.modelVersion?.version ?? null,
+            requirements: job.requirements,
+            priority: job.priority,
+            timeoutSeconds: job.timeoutSeconds,
+            maxAttempts: job.maxAttempts,
+            idempotencyKey: job.idempotencyKey,
+            tags: job.tags,
+            clientAwaySeconds: job.clientAwaySeconds,
+            state: job.state,
+            worker: job.workerId,
+            leaseExpiresAt: nullableInstant(job.leaseExpiresAt),
+            progress: job.progress,
+            result: job.result,
+            error: job.error,
+            waiting,
+            attempts: attempts.map(attemptView),
+            createdAt: instant(job.createdAt),
+            updatedAt: instant(job.updatedAt),
+            endedAt: nullableInstant(job.endedAt),
+            keptUntil: keptUntil === null ? null : { inputs: instant(keptUntil.inputs), outputs: instant(keptUntil.outputs) },
         };
     }
 }
@@ -825,8 +865,26 @@ function byActivity(a: WorkerStatus, b: WorkerStatus): number {
 
 function summary(job: JobRow, waiting: Waiting | null): JobSummary {
     return {
-        id: job.id, accountId: job.accountId, keyId: job.keyId, kind: job.kind, model: job.model, modelVersion: job.modelVersion?.version ?? null, requirements: job.requirements, priority: job.priority, tags: job.tags, todoCount: job.todos.length, state: job.state, worker: job.workerId, attemptCount: job.attempts, maxAttempts: job.maxAttempts, progress: job.progress,
-        error: job.error, waiting, createdAt: instant(job.createdAt), updatedAt: instant(job.updatedAt), endedAt: nullableInstant(job.endedAt),
+        id: job.id,
+        accountId: job.accountId,
+        keyId: job.keyId,
+        kind: job.kind,
+        model: job.model,
+        modelVersion: job.modelVersion?.version ?? null,
+        requirements: job.requirements,
+        priority: job.priority,
+        tags: job.tags,
+        todoCount: job.todos.length,
+        state: job.state,
+        worker: job.workerId,
+        attemptCount: job.attempts,
+        maxAttempts: job.maxAttempts,
+        progress: job.progress,
+        error: job.error,
+        waiting,
+        createdAt: instant(job.createdAt),
+        updatedAt: instant(job.updatedAt),
+        endedAt: nullableInstant(job.endedAt),
     };
 }
 

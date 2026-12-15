@@ -110,7 +110,6 @@ describe("keys", () => {
         expect((await callJson<ErrorResponse>("DELETE", `/accounts/${stranger.account.id}/keys/${stranger.client.id}`, user.key.secret)).status).toBe(403);
         expect((await callJson<ErrorResponse>("DELETE", `${keys}/${stranger.client.id}`, user.key.secret)).status).toBe(404);
     });
-
 });
 
 describe("roles", () => {

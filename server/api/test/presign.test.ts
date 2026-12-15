@@ -7,8 +7,14 @@ describe("presign", () => {
     it("signs AWS's documented example of a presigned GET", async () => {
         // "Authenticating Requests: Using Query Parameters (AWS Signature Version 4)", Amazon S3's API reference.
         const url = await presign({
-            method: "GET", url: "https://examplebucket.s3.amazonaws.com/test.txt", region: "us-east-1", service: "s3", accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-            expiresSeconds: 86400, now: new Date(Date.UTC(2013, 4, 24)),
+            method: "GET",
+            url: "https://examplebucket.s3.amazonaws.com/test.txt",
+            region: "us-east-1",
+            service: "s3",
+            accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+            secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            expiresSeconds: 86400,
+            now: new Date(Date.UTC(2013, 4, 24)),
         });
         expect(new URL(url).searchParams.get("X-Amz-Signature")).toBe("aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404");
     });

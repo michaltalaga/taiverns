@@ -435,7 +435,7 @@ export class PostedJob {
     }
 
     private async ended(options: CallOptions): Promise<void> {
-        if (!hasEnded(this.#job)) for await (const event of this.client.events(this.id, options)) if (event.type !== "progress") this.#job = event.job;
+        if (!hasEnded(this.#job)) { for await (const event of this.client.events(this.id, options)) if (event.type !== "progress") this.#job = event.job; }
     }
 
     async cancel(options: CallOptions = {}): Promise<Job> {

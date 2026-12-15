@@ -104,8 +104,7 @@ export function DocumentView({ poolId, document, label }: { poolId: string; docu
     if (value !== null) return <JsonView value={value.json} label={label} />;
     return (
         <p class="small">
-            <code title={document.sha256}>{shortId(document.sha256)}</code> <span class="muted">{bytes(document.size)} of JSON</span>{" "}
-            {value === null && error === null && !elsewhere && !deleted && <span class="muted">loading…</span>}
+            <code title={document.sha256}>{shortId(document.sha256)}</code> <span class="muted">{bytes(document.size)} of JSON</span> {value === null && error === null && !elsewhere && !deleted && <span class="muted">loading…</span>}
             {elsewhere && <span class="muted">not in this tAIvern's store: it went directly between quest giver and peon</span>}
             {deleted && <span class="muted">{deletedWords}</span>}
             {error !== null && <span class="error-text">{error}</span>}
@@ -117,9 +116,7 @@ export function FileList({ poolId, files, label }: { poolId: string; files: read
     if (files.length === 0) return null;
     return (
         <div class="files">
-            {files.map((sha256, index) => (
-                <FileView key={sha256} poolId={poolId} sha256={sha256} label={`${label} ${index + 1}`} />
-            ))}
+            {files.map((sha256, index) => <FileView key={sha256} poolId={poolId} sha256={sha256} label={`${label} ${index + 1}`} />)}
         </div>
     );
 }

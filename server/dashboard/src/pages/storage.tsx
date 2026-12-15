@@ -54,8 +54,7 @@ export function StorageTab({ pool }: { pool: Pool }) {
     return (
         <Section title="Storage">
             <p class="muted small section-note">
-                This tAIvern's files (quests' inputs, their loot, and models' files of its own) go to a store you connect: a bucket, one of Cloudflare R2's or any other S3-compatible store, or a folder of its own in your
-                OneDrive or Google Drive. Peons and quest givers send them straight to it, and you pay for what it holds.
+                This tAIvern's files (quests' inputs, their loot, and models' files of its own) go to a store you connect: a bucket, one of Cloudflare R2's or any other S3-compatible store, or a folder of its own in your OneDrive or Google Drive. Peons and quest givers send them straight to it, and you pay for what it holds.
             </p>
             {(connected !== null || outcome?.connected === true) && store.data !== null && (
                 <div class="card callout callout-good" role="status">
@@ -71,64 +70,67 @@ export function StorageTab({ pool }: { pool: Pool }) {
                     {done}
                 </div>
             )}
-            {store.data === null ? (
-                <>
-                    <Empty title="No store is connected.">Its quests' files go directly between quest giver and peon, and aren't kept: their pictures can't be shown here, and a model's own files must come from a URL.</Empty>
-                    <ConnectForm
-                        pool={pool}
-                        onConnected={async (made) => {
-                            setConnected(made);
-                            await store.refresh();
-                        }}
-                    />
-                </>
-            ) : (
-                <>
-                    {store.data.kind === "s3" ? (
-                        <>
-                            <Facts>
-                                <Fact label="Bucket">{store.data.bucket}</Fact>
-                                <Fact label="Endpoint">
-                                    <code>{store.data.endpoint}</code>
-                                </Fact>
-                                <Fact label="Access key id">
-                                    <code>{store.data.accessKeyId}</code>
-                                </Fact>
-                                <Fact label="Region">{store.data.region}</Fact>
-                                <Fact label="Connected">{when(store.data.connectedAt)}</Fact>
-                            </Facts>
-                            <p class="muted small">The secret is kept by the server, which signs the links to the bucket with it, and is never shown again. To change the key or the bucket, disconnect it and connect again.</p>
-                        </>
-                    ) : (
-                        <>
-                            <Facts>
-                                <Fact label="Store">{accountStores[store.data.kind].label}</Fact>
-                                <Fact label="Account">{store.data.account ?? "not named"}</Fact>
-                                <Fact label="Folder">
-                                    <code>{store.data.folder}</code>
-                                </Fact>
-                                <Fact label="Connected">{when(store.data.connectedAt)}</Fact>
-                            </Facts>
-                            <p class="muted small">
-                                The server keeps the account's tokens, renews them, and never shows them. If {accountStores[store.data.kind].label} stops letting the tAIvern in, as once you take its access away in your account, the
-                                tAIvern's files can't be reached until you disconnect it here and sign in again.
-                            </p>
-                        </>
-                    )}
-                    <ErrorNote error={disconnect.error} />
-                    <div class="form-actions">
-                        <button
-                            type="button"
-                            class="button button-danger"
-                            disabled={disconnect.busy}
-                            onClick={() => window.confirm(`Disconnect ${storeName(store.data!)} from ${pool.name}? Its files stay where they are, but the tAIvern stops using them: its quests' files then go directly between quest giver and peon, and files it needs from a store are uploaded again once one is connected.`) && disconnect.run()}
-                        >
-                            Disconnect
-                        </button>
-                    </div>
-                    <Cleanup pool={pool} />
-                </>
-            )}
+            {store.data === null
+                ? (
+                    <>
+                        <Empty title="No store is connected.">Its quests' files go directly between quest giver and peon, and aren't kept: their pictures can't be shown here, and a model's own files must come from a URL.</Empty>
+                        <ConnectForm
+                            pool={pool}
+                            onConnected={async (made) => {
+                                setConnected(made);
+                                await store.refresh();
+                            }}
+                        />
+                    </>
+                )
+                : (
+                    <>
+                        {store.data.kind === "s3"
+                            ? (
+                                <>
+                                    <Facts>
+                                        <Fact label="Bucket">{store.data.bucket}</Fact>
+                                        <Fact label="Endpoint">
+                                            <code>{store.data.endpoint}</code>
+                                        </Fact>
+                                        <Fact label="Access key id">
+                                            <code>{store.data.accessKeyId}</code>
+                                        </Fact>
+                                        <Fact label="Region">{store.data.region}</Fact>
+                                        <Fact label="Connected">{when(store.data.connectedAt)}</Fact>
+                                    </Facts>
+                                    <p class="muted small">The secret is kept by the server, which signs the links to the bucket with it, and is never shown again. To change the key or the bucket, disconnect it and connect again.</p>
+                                </>
+                            )
+                            : (
+                                <>
+                                    <Facts>
+                                        <Fact label="Store">{accountStores[store.data.kind].label}</Fact>
+                                        <Fact label="Account">{store.data.account ?? "not named"}</Fact>
+                                        <Fact label="Folder">
+                                            <code>{store.data.folder}</code>
+                                        </Fact>
+                                        <Fact label="Connected">{when(store.data.connectedAt)}</Fact>
+                                    </Facts>
+                                    <p class="muted small">
+                                        The server keeps the account's tokens, renews them, and never shows them. If {accountStores[store.data.kind].label} stops letting the tAIvern in, as once you take its access away in your account, the tAIvern's files can't be reached until you disconnect it here and sign in again.
+                                    </p>
+                                </>
+                            )}
+                        <ErrorNote error={disconnect.error} />
+                        <div class="form-actions">
+                            <button
+                                type="button"
+                                class="button button-danger"
+                                disabled={disconnect.busy}
+                                onClick={() => window.confirm(`Disconnect ${storeName(store.data!)} from ${pool.name}? Its files stay where they are, but the tAIvern stops using them: its quests' files then go directly between quest giver and peon, and files it needs from a store are uploaded again once one is connected.`) && disconnect.run()}
+                            >
+                                Disconnect
+                            </button>
+                        </div>
+                        <Cleanup pool={pool} />
+                    </>
+                )}
         </Section>
     );
 }
@@ -143,9 +145,7 @@ function Cleanup({ pool }: { pool: Pool }) {
         <>
             <h2 class="cleanup-heading">What the tAIvern deletes from it</h2>
             <p class="muted small">
-                A file goes once nothing needs it any more and its time has passed: a quest's inputs {keptAfter(view.times.inputsSeconds, "the quest ends")}, its loot {keptAfter(view.times.outputsSeconds, "the quest ends")}, a
-                removed model version's files {keptAfter(view.times.modelFilesSeconds, "it is removed")}, and a file nothing named {keptAfter(view.times.unusedSeconds, "it came")}. A file another quest or a model still needs stays. Change the times on
-                the <a href={href({ page: "pool", poolId: pool.id, tab: "settings" })}>Settings tab</a>.
+                A file goes once nothing needs it any more and its time has passed: a quest's inputs {keptAfter(view.times.inputsSeconds, "the quest ends")}, its loot {keptAfter(view.times.outputsSeconds, "the quest ends")}, a removed model version's files {keptAfter(view.times.modelFilesSeconds, "it is removed")}, and a file nothing named {keptAfter(view.times.unusedSeconds, "it came")}. A file another quest or a model still needs stays. Change the times on the <a href={href({ page: "pool", poolId: pool.id, tab: "settings" })}>Settings tab</a>.
             </p>
             {view.problem !== null && (
                 <div class="card callout callout-warning" role="status">
@@ -171,9 +171,7 @@ function FileList({ title, files: list, empty }: { title: string; files: KeptFil
     return (
         <>
             <h3 class="cleanup-heading">{title}</h3>
-            {list.length === 0 ? (
-                <p class="muted small">{empty}</p>
-            ) : (
+            {list.length === 0 ? <p class="muted small">{empty}</p> : (
                 <div class="list">
                     {list.map((file) => (
                         <div key={file.sha256} class="row">
@@ -225,11 +223,7 @@ function ConnectForm({ pool, onConnected }: { pool: Pool; onConnected: (store: P
     const field = (name: Exclude<keyof BucketForm, "kind">, label: string, placeholder: string, extra: { secret?: boolean; hint?: string } = {}) => (
         <>
             <label for={`store-${name}`}>{label}</label>
-            {extra.secret === true ? (
-                <input id={`store-${name}`} type="password" autoComplete="off" value={form[name]} placeholder={placeholder} onInput={(event) => set({ [name]: (event.target as HTMLInputElement).value })} />
-            ) : (
-                <input id={`store-${name}`} type="text" autoComplete="off" spellcheck={false} value={form[name]} placeholder={placeholder} onInput={(event) => set({ [name]: (event.target as HTMLInputElement).value })} />
-            )}
+            {extra.secret === true ? <input id={`store-${name}`} type="password" autoComplete="off" value={form[name]} placeholder={placeholder} onInput={(event) => set({ [name]: (event.target as HTMLInputElement).value })} /> : <input id={`store-${name}`} type="text" autoComplete="off" spellcheck={false} value={form[name]} placeholder={placeholder} onInput={(event) => set({ [name]: (event.target as HTMLInputElement).value })} />}
             {extra.hint !== undefined && <p class="muted small">{extra.hint}</p>}
         </>
     );
@@ -263,22 +257,21 @@ function ConnectForm({ pool, onConnected }: { pool: Pool; onConnected: (store: P
                     </label>
                 ))}
             </fieldset>
-            {account !== null ? (
-                <>
-                    <p class="muted small">
-                        You sign in to {account.label} there, and agree to let tAIverns keep files in a folder of its own. {account.label} then sends you back here. The server keeps the access it gives, and hands peons and quest givers links to
-                        the tAIvern's files alone.
-                    </p>
-                    <ErrorNote error={signIn.error} />
-                    <div class="form-actions">
-                        <button type="submit" class="button button-primary" disabled={signIn.busy}>
-                            {signIn.busy ? "Going to sign in…" : account.signIn}
-                        </button>
-                    </div>
-                </>
-            ) : (
-                <BucketFields form={form} pool={pool} field={field} request={request} connect={connect} />
-            )}
+            {account !== null
+                ? (
+                    <>
+                        <p class="muted small">
+                            You sign in to {account.label} there, and agree to let tAIverns keep files in a folder of its own. {account.label} then sends you back here. The server keeps the access it gives, and hands peons and quest givers links to the tAIvern's files alone.
+                        </p>
+                        <ErrorNote error={signIn.error} />
+                        <div class="form-actions">
+                            <button type="submit" class="button button-primary" disabled={signIn.busy}>
+                                {signIn.busy ? "Going to sign in…" : account.signIn}
+                            </button>
+                        </div>
+                    </>
+                )
+                : <BucketFields form={form} pool={pool} field={field} request={request} connect={connect} />}
         </form>
     );
 }
@@ -287,27 +280,29 @@ function ConnectForm({ pool, onConnected }: { pool: Pool; onConnected: (store: P
 function BucketFields({ form, pool, field, request, connect }: { form: BucketForm; pool: Pool; field: (name: Exclude<keyof BucketForm, "kind">, label: string, placeholder: string, extra?: { secret?: boolean; hint?: string }) => preact.JSX.Element; request: unknown; connect: { busy: boolean; error: Error | null } }) {
     return (
         <>
-            {form.kind === "r2" ? (
-                <>
-                    <ol class="muted small">
-                        <li>In Cloudflare, under R2, create a bucket for {pool.name}.</li>
-                        <li>
-                            Open{" "}
-                            <a href={r2TokensPage} target="_blank" rel="noreferrer">
-                                R2's API tokens
-                            </a>{" "}
-                            and create one with <strong>Object Read &amp; Write</strong>, applied to that bucket only.
-                        </li>
-                        <li>Paste below the access key id and secret it shows once, and your account id, which R2's overview page shows.</li>
-                    </ol>
-                    {field("accountId", "Account id", "The 32 characters of your Cloudflare account's id", { hint: form.accountId.trim() === "" ? undefined : `The endpoint: ${r2Endpoint(form.accountId)}` })}
-                </>
-            ) : (
-                <>
-                    {field("endpoint", "Endpoint", "https://storage.example:9000", { hint: "The store's address alone, without the bucket: http:// does for a store on your own network." })}
-                    {field("region", "Region", "auto", { hint: "Leave it empty unless the store asks for one, such as us-east-1." })}
-                </>
-            )}
+            {form.kind === "r2"
+                ? (
+                    <>
+                        <ol class="muted small">
+                            <li>In Cloudflare, under R2, create a bucket for {pool.name}.</li>
+                            <li>
+                                Open{" "}
+                                <a href={r2TokensPage} target="_blank" rel="noreferrer">
+                                    R2's API tokens
+                                </a>{" "}
+                                and create one with <strong>Object Read &amp; Write</strong>, applied to that bucket only.
+                            </li>
+                            <li>Paste below the access key id and secret it shows once, and your account id, which R2's overview page shows.</li>
+                        </ol>
+                        {field("accountId", "Account id", "The 32 characters of your Cloudflare account's id", { hint: form.accountId.trim() === "" ? undefined : `The endpoint: ${r2Endpoint(form.accountId)}` })}
+                    </>
+                )
+                : (
+                    <>
+                        {field("endpoint", "Endpoint", "https://storage.example:9000", { hint: "The store's address alone, without the bucket: http:// does for a store on your own network." })}
+                        {field("region", "Region", "auto", { hint: "Leave it empty unless the store asks for one, such as us-east-1." })}
+                    </>
+                )}
             {field("bucket", "Bucket", "my-taivern-files")}
             {field("accessKeyId", "Access key id", "The token's access key id")}
             {field("secretAccessKey", "Secret access key", "The token's secret", { secret: true })}

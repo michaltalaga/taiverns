@@ -67,10 +67,14 @@ async function connect(session: unknown, description: unknown, send: (said: Said
         send({ type: "answer", session, description: answering.description });
         const connection = await answering.connect(signal);
         try {
-            await connection.serve((sha256) => {
-                const file = inputs.get(sha256);
-                return file === undefined ? null : { size: file.size, open: () => file.stream() };
-            }, lootFolder, signal);
+            await connection.serve(
+                (sha256) => {
+                    const file = inputs.get(sha256);
+                    return file === undefined ? null : { size: file.size, open: () => file.stream() };
+                },
+                lootFolder,
+                signal,
+            );
         } finally {
             await connection.close();
         }
@@ -94,4 +98,3 @@ async function upload(api: Api, files: unknown, send: (said: Said) => void, inpu
     }
     send({ type: "uploaded", files: asked });
 }
-

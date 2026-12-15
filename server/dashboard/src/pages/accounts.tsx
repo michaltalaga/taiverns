@@ -137,25 +137,27 @@ function AccountRow({ account, owned, own, now, onChanged }: { account: Account;
                     />
                 )}
             </div>
-            {deleted ? (
-                <button type="button" class="button button-small" disabled={restore.busy} onClick={() => void restore.run()}>
-                    Restore
-                </button>
-            ) : (
-                <div class="row-actions">
-                    <button type="button" class="button button-small" onClick={() => setEditing(!editing)}>
-                        {editing ? "Close" : "Edit"}
+            {deleted
+                ? (
+                    <button type="button" class="button button-small" disabled={restore.busy} onClick={() => void restore.run()}>
+                        Restore
                     </button>
-                    {!own && (
-                        <button type="button" class="button button-small" disabled={change.busy} onClick={() => void change.run()}>
-                            {other === "admin" ? "Make an admin" : "Make a user again"}
+                )
+                : (
+                    <div class="row-actions">
+                        <button type="button" class="button button-small" onClick={() => setEditing(!editing)}>
+                            {editing ? "Close" : "Edit"}
                         </button>
-                    )}
-                    <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(warning) && remove.run()}>
-                        Delete
-                    </button>
-                </div>
-            )}
+                        {!own && (
+                            <button type="button" class="button button-small" disabled={change.busy} onClick={() => void change.run()}>
+                                {other === "admin" ? "Make an admin" : "Make a user again"}
+                            </button>
+                        )}
+                        <button type="button" class="button button-small button-danger" disabled={remove.busy} onClick={() => window.confirm(warning) && remove.run()}>
+                            Delete
+                        </button>
+                    </div>
+                )}
         </div>
     );
 }

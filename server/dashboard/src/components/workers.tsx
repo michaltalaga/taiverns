@@ -46,9 +46,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                 <div class="machine">
                     {machine !== null && (
                         <>
-                            {machine.gpus.map((gpu, index) => (
-                                <MemoryBar key={index} label={`${gpu.name} (${gpu.backends.join(", ")})`} free={gpu.vramFreeGb} total={gpu.vramTotalGb} />
-                            ))}
+                            {machine.gpus.map((gpu, index) => <MemoryBar key={index} label={`${gpu.name} (${gpu.backends.join(", ")})`} free={gpu.vramFreeGb} total={gpu.vramTotalGb} />)}
                             {machine.gpus.length === 0 && <p class="muted small">No GPU: it runs quests on its CPU.</p>}
                             <MemoryBar label="RAM" free={machine.ramFreeGb} total={machine.ramTotalGb} />
                         </>
@@ -78,9 +76,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                 <div>
                     <dt>Can run</dt>
                     <dd>
-                        {worker.plugins === null || worker.plugins.length === 0 ? (
-                            <span class="muted">nothing declared yet</span>
-                        ) : (
+                        {worker.plugins === null || worker.plugins.length === 0 ? <span class="muted">nothing declared yet</span> : (
                             worker.plugins.map((plugin) => (
                                 <span key={plugin.name} class="plugin" title={`The ${plugin.name} plugin, version ${plugin.version}`}>
                                     {plugin.kinds.map((kind) => (
@@ -99,9 +95,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                 <div>
                     <dt>Quests here</dt>
                     <dd>
-                        {finished === 0 ? (
-                            <span class="muted">none finished yet</span>
-                        ) : (
+                        {finished === 0 ? <span class="muted">none finished yet</span> : (
                             <>
                                 {worker.stats.succeeded} done
                                 {worker.stats.failed > 0 && `, ${worker.stats.failed} failed`}
@@ -121,4 +115,3 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
         </article>
     );
 }
-

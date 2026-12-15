@@ -94,7 +94,7 @@ describe.each(providers)("a pool's store in $kind", ({ kind, make, folder, holds
         const completed = await exports.default.fetch(new Request(upload!.complete!.url, { method: "POST", headers: { "Content-Type": "application/json", ...upload!.complete!.headers }, body: JSON.stringify({ parts: sent }) }));
         expect(completed.status, await completed.clone().text()).toBe(201);
         expect(upload!.parts.length > 1).toBe(kind === "onedrive");
-        if (kind === "onedrive") for (const part of upload!.parts.slice(0, -1)) expect(part.length % (320 * 1024)).toBe(0);
+        if (kind === "onedrive") { for (const part of upload!.parts.slice(0, -1)) expect(part.length % (320 * 1024)).toBe(0); }
         expect(holds(account, user.pool.id, `files/${sha256}`)).toEqual(body);
     });
 

@@ -44,15 +44,17 @@ export function ModelsTab({ poolId, owns, workers, names, now }: { poolId: strin
             )}
             {added !== null && (
                 <div class="card callout callout-good" role="status">
-                    {added.created ? (
-                        <p>
-                            <strong>{versionLabel(added.version)}</strong> is added, and {added.version.name} points at it: new quests for {added.version.name} run with it.
-                        </p>
-                    ) : (
-                        <p>
-                            Nothing changed: <strong>{versionLabel(added.version)}</strong>, the current version, is just like it.
-                        </p>
-                    )}
+                    {added.created
+                        ? (
+                            <p>
+                                <strong>{versionLabel(added.version)}</strong> is added, and {added.version.name} points at it: new quests for {added.version.name} run with it.
+                            </p>
+                        )
+                        : (
+                            <p>
+                                Nothing changed: <strong>{versionLabel(added.version)}</strong>, the current version, is just like it.
+                            </p>
+                        )}
                     <button type="button" class="button button-small" onClick={() => setAdded(null)}>
                         Done
                     </button>
@@ -74,9 +76,7 @@ export function ModelsTab({ poolId, owns, workers, names, now }: { poolId: strin
                 />
             )}
             {models.data.length === 0 && adding === null && (owns ? <NoModelsYet poolId={poolId} /> : <Empty title="No models yet." />)}
-            {models.data.map((model) => (
-                <ModelCard key={model.name} poolId={poolId} model={model} owns={owns} workers={workers} names={names} now={now} changed={models.refresh} onAddVersion={() => open(model.current)} />
-            ))}
+            {models.data.map((model) => <ModelCard key={model.name} poolId={poolId} model={model} owns={owns} workers={workers} names={names} now={now} changed={models.refresh} onAddVersion={() => open(model.current)} />)}
         </>
     );
 }
@@ -155,37 +155,39 @@ function ModelCard(props: { poolId: string; model: Model; owns: boolean; workers
                 <>
                     <ErrorNote error={point.error} />
                     <ErrorNote error={removeVersion.error} />
-                    {versions.data === null ? (
-                        versions.error === null ? <Loading /> : <ErrorNote error={versions.error} />
-                    ) : (
-                        <div class="older-versions">
-                            {versions.data
-                                .filter((version) => version.version !== model.current.version)
-                                .map((version) => (
-                                    <div key={version.version} class="older-version">
-                                        <header class="older-version-header">
-                                            <h3>Version {version.version}</h3>
-                                            {owns && (
-                                                <button
-                                                    type="button"
-                                                    class="button button-small button-danger"
-                                                    disabled={removeVersion.busy}
-                                                    onClick={() => window.confirm(`Remove version ${version.version} of ${model.name}? ${filesGo}`) && void removeVersion.run(version.version)}
-                                                >
-                                                    Remove this version
-                                                </button>
-                                            )}
-                                            {owns && (
-                                                <button type="button" class="button button-small" disabled={point.busy} onClick={() => void point.run(version.version)} title={`Point ${model.name} at version ${version.version}: new quests run with it.`}>
-                                                    Use this version
-                                                </button>
-                                            )}
-                                        </header>
-                                        <VersionView version={version} workers={workers} names={names} now={now} />
-                                    </div>
-                                ))}
-                        </div>
-                    )}
+                    {versions.data === null
+                        ? (
+                            versions.error === null ? <Loading /> : <ErrorNote error={versions.error} />
+                        )
+                        : (
+                            <div class="older-versions">
+                                {versions.data
+                                    .filter((version) => version.version !== model.current.version)
+                                    .map((version) => (
+                                        <div key={version.version} class="older-version">
+                                            <header class="older-version-header">
+                                                <h3>Version {version.version}</h3>
+                                                {owns && (
+                                                    <button
+                                                        type="button"
+                                                        class="button button-small button-danger"
+                                                        disabled={removeVersion.busy}
+                                                        onClick={() => window.confirm(`Remove version ${version.version} of ${model.name}? ${filesGo}`) && void removeVersion.run(version.version)}
+                                                    >
+                                                        Remove this version
+                                                    </button>
+                                                )}
+                                                {owns && (
+                                                    <button type="button" class="button button-small" disabled={point.busy} onClick={() => void point.run(version.version)} title={`Point ${model.name} at version ${version.version}: new quests run with it.`}>
+                                                        Use this version
+                                                    </button>
+                                                )}
+                                            </header>
+                                            <VersionView version={version} workers={workers} names={names} now={now} />
+                                        </div>
+                                    ))}
+                            </div>
+                        )}
                 </>
             )}
         </section>
@@ -216,13 +218,15 @@ function VersionView({ version, workers, names, now }: { version: ModelVersion; 
                 <Fact label="Peons">{workers === null ? <span class="muted">…</span> : <Holders version={version} workers={workers} names={names} size={size} />}</Fact>
                 {version.source !== null && (
                     <Fact label="Source">
-                        {hub === null ? (
-                            version.source
-                        ) : (
-                            <a href={hub} target="_blank" rel="noreferrer">
-                                {version.source}
-                            </a>
-                        )}
+                        {hub === null
+                            ? (
+                                version.source
+                            )
+                            : (
+                                <a href={hub} target="_blank" rel="noreferrer">
+                                    {version.source}
+                                </a>
+                            )}
                     </Fact>
                 )}
                 <Fact label="Added">

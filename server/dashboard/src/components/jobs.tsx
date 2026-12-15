@@ -45,15 +45,17 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
             <div class="row-side">
                 <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
                 <span class="muted small">
-                    {job.endedAt !== null ? (
-                        <>
-                            {job.state === "succeeded" ? "took" : "ended after"} {between(job.createdAt, job.endedAt, now)}, <Time instant={job.endedAt} now={now} />
-                        </>
-                    ) : (
-                        <>
-                            posted <Time instant={job.createdAt} now={now} />
-                        </>
-                    )}
+                    {job.endedAt !== null
+                        ? (
+                            <>
+                                {job.state === "succeeded" ? "took" : "ended after"} {between(job.createdAt, job.endedAt, now)}, <Time instant={job.endedAt} now={now} />
+                            </>
+                        )
+                        : (
+                            <>
+                                posted <Time instant={job.createdAt} now={now} />
+                            </>
+                        )}
                 </span>
             </div>
         </a>

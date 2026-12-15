@@ -52,11 +52,10 @@ export default {
 /** The pool's store, asked of its board once, when first needed, and opened by its provider; null when it has none. */
 function storeOf(pool: DurableObjectStub<PoolObject>, stores: StoreProviders): () => Promise<FileStore | null> {
     let store: Promise<FileStore | null> | null = null;
-    return () =>
-        (store ??= pool.storeConfig().then((answer) => {
-            if ("refusal" in answer) throw new BoardError(answer.refusal.code, answer.refusal.message);
-            return answer.config === null ? null : stores.open(answer.config);
-        }));
+    return () => (store ??= pool.storeConfig().then((answer) => {
+        if ("refusal" in answer) throw new BoardError(answer.refusal.code, answer.refusal.message);
+        return answer.config === null ? null : stores.open(answer.config);
+    }));
 }
 
 /**

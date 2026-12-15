@@ -189,8 +189,33 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec(
             `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
              values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            job.id, job.poolId, job.accountId, job.keyId, job.kind, JSON.stringify(job.todos), job.model, toJson(job.modelVersion), JSON.stringify(job.requirements), JSON.stringify(job.priority), job.timeoutSeconds, job.maxAttempts, job.idempotencyKey, JSON.stringify(job.tags), job.clientAwaySeconds, job.clientAwayEndsAt,
-            job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.createdAt, job.updatedAt, job.endedAt,
+            job.id,
+            job.poolId,
+            job.accountId,
+            job.keyId,
+            job.kind,
+            JSON.stringify(job.todos),
+            job.model,
+            toJson(job.modelVersion),
+            JSON.stringify(job.requirements),
+            JSON.stringify(job.priority),
+            job.timeoutSeconds,
+            job.maxAttempts,
+            job.idempotencyKey,
+            JSON.stringify(job.tags),
+            job.clientAwaySeconds,
+            job.clientAwayEndsAt,
+            job.state,
+            job.attempts,
+            job.workerId,
+            job.leaseExpiresAt,
+            job.deadlineAt,
+            toJson(job.progress),
+            toJson(job.result),
+            toJson(job.error),
+            job.createdAt,
+            job.updatedAt,
+            job.endedAt,
         );
         const stored = await this.getJob(job.id);
         if (stored === null) throw new Error(`The job ${job.id} wasn't stored.`);
@@ -200,7 +225,18 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     async updateJob(job: JobRow): Promise<void> {
         this.sql.exec(
             "update jobs set state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, deadline_at = ?, client_away_ends_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
-            job.state, job.attempts, job.workerId, job.leaseExpiresAt, job.deadlineAt, job.clientAwayEndsAt, toJson(job.progress), toJson(job.result), toJson(job.error), job.updatedAt, job.endedAt, job.id,
+            job.state,
+            job.attempts,
+            job.workerId,
+            job.leaseExpiresAt,
+            job.deadlineAt,
+            job.clientAwayEndsAt,
+            toJson(job.progress),
+            toJson(job.result),
+            toJson(job.error),
+            job.updatedAt,
+            job.endedAt,
+            job.id,
         );
     }
 
@@ -272,7 +308,14 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     async insertAttempt(attempt: AttemptRow): Promise<void> {
         this.sql.exec(
             "insert into attempts (job_id, number, worker_id, leased_at, ended_at, outcome, error, record) values (?, ?, ?, ?, ?, ?, ?, ?)",
-            attempt.jobId, attempt.number, attempt.workerId, attempt.leasedAt, attempt.endedAt, attempt.outcome, toJson(attempt.error), toJson(attempt.record),
+            attempt.jobId,
+            attempt.number,
+            attempt.workerId,
+            attempt.leasedAt,
+            attempt.endedAt,
+            attempt.outcome,
+            toJson(attempt.error),
+            toJson(attempt.record),
         );
     }
 
@@ -307,7 +350,18 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_files, files_on_disk, cache, downloads_models, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              on conflict (id) do update set account_id = excluded.account_id, connection_id = excluded.connection_id, version = excluded.version, plugins = excluded.plugins, machine = excluded.machine,
              loaded_files = excluded.loaded_files, files_on_disk = excluded.files_on_disk, cache = excluded.cache, downloads_models = excluded.downloads_models, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
-            worker.id, worker.accountId, worker.connectionId, worker.version, toJson(worker.plugins), toJson(worker.machine), JSON.stringify(worker.loadedFiles), JSON.stringify(worker.filesOnDisk), toJson(worker.cache), worker.downloadsModels ? 1 : 0, worker.readySince, worker.lastSeenAt,
+            worker.id,
+            worker.accountId,
+            worker.connectionId,
+            worker.version,
+            toJson(worker.plugins),
+            toJson(worker.machine),
+            JSON.stringify(worker.loadedFiles),
+            JSON.stringify(worker.filesOnDisk),
+            toJson(worker.cache),
+            worker.downloadsModels ? 1 : 0,
+            worker.readySince,
+            worker.lastSeenAt,
         );
     }
 
@@ -411,21 +465,41 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async getStorageState(): Promise<StorageStateRow> {
         return this.first("select * from storage_state where id = 1", [], (row) => ({
-            since: integer(row.since), claimId: text(row.claim_id), claimedStore: nullableText(row.claimed_store), claimedAt: nullableInteger(row.claimed_at), deletedFiles: integer(row.deleted_files), deletedBytes: integer(row.deleted_bytes), problem: fromNullableJson(row.problem),
+            since: integer(row.since),
+            claimId: text(row.claim_id),
+            claimedStore: nullableText(row.claimed_store),
+            claimedAt: nullableInteger(row.claimed_at),
+            deletedFiles: integer(row.deleted_files),
+            deletedBytes: integer(row.deleted_bytes),
+            problem: fromNullableJson(row.problem),
         }))!;
     }
 
     async putStorageState(state: StorageStateRow): Promise<void> {
         this.sql.exec(
             "update storage_state set since = ?, claim_id = ?, claimed_store = ?, claimed_at = ?, deleted_files = ?, deleted_bytes = ?, problem = ? where id = 1",
-            state.since, state.claimId, state.claimedStore, state.claimedAt, state.deletedFiles, state.deletedBytes, toJson(state.problem),
+            state.since,
+            state.claimId,
+            state.claimedStore,
+            state.claimedAt,
+            state.deletedFiles,
+            state.deletedBytes,
+            toJson(state.problem),
         );
     }
 
     async insertUpload(upload: UploadRow): Promise<void> {
         this.sql.exec(
             "insert into uploads (token_hash, sha256, size, account_id, expires_at, method, object_key, multipart_id, part_bytes) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            upload.tokenHash, upload.sha256, upload.size, upload.accountId, upload.expiresAt, upload.method, upload.objectKey, upload.multipartId, upload.partBytes,
+            upload.tokenHash,
+            upload.sha256,
+            upload.size,
+            upload.accountId,
+            upload.expiresAt,
+            upload.method,
+            upload.objectKey,
+            upload.multipartId,
+            upload.partBytes,
         );
     }
 
@@ -458,7 +532,9 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec(
             `insert into file_store (id, kind, config, connected_at) values (1, ?, ?, ?)
              on conflict (id) do update set kind = excluded.kind, config = excluded.config, connected_at = excluded.connected_at`,
-            kind, JSON.stringify(rest), connectedAt,
+            kind,
+            JSON.stringify(rest),
+            connectedAt,
         );
     }
 
@@ -480,7 +556,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     async getSettings(): Promise<SettingsRow> {
         const none: SettingsRow = { clientAwaySeconds: null, keepInputsSeconds: null, keepOutputsSeconds: null, keepModelFilesSeconds: null };
         return this.first("select * from settings where id = 1", [], (row) => ({
-            clientAwaySeconds: nullableInteger(row.client_away_seconds), keepInputsSeconds: nullableInteger(row.keep_inputs_seconds), keepOutputsSeconds: nullableInteger(row.keep_outputs_seconds), keepModelFilesSeconds: nullableInteger(row.keep_model_files_seconds),
+            clientAwaySeconds: nullableInteger(row.client_away_seconds),
+            keepInputsSeconds: nullableInteger(row.keep_inputs_seconds),
+            keepOutputsSeconds: nullableInteger(row.keep_outputs_seconds),
+            keepModelFilesSeconds: nullableInteger(row.keep_model_files_seconds),
         })) ?? none;
     }
 
@@ -488,14 +567,20 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         this.sql.exec(
             `insert into settings (id, client_away_seconds, keep_inputs_seconds, keep_outputs_seconds, keep_model_files_seconds) values (1, ?, ?, ?, ?)
              on conflict (id) do update set client_away_seconds = excluded.client_away_seconds, keep_inputs_seconds = excluded.keep_inputs_seconds, keep_outputs_seconds = excluded.keep_outputs_seconds, keep_model_files_seconds = excluded.keep_model_files_seconds`,
-            settings.clientAwaySeconds, settings.keepInputsSeconds, settings.keepOutputsSeconds, settings.keepModelFilesSeconds,
+            settings.clientAwaySeconds,
+            settings.keepInputsSeconds,
+            settings.keepOutputsSeconds,
+            settings.keepModelFilesSeconds,
         );
     }
 
     async putModel(model: ModelRow): Promise<void> {
         this.sql.exec(
             "insert into models (name, current, created_at, updated_at) values (?, ?, ?, ?) on conflict (name) do update set current = excluded.current, created_at = excluded.created_at, updated_at = excluded.updated_at, removed_at = null",
-            model.name, model.current, model.createdAt, model.updatedAt,
+            model.name,
+            model.current,
+            model.createdAt,
+            model.updatedAt,
         );
     }
 
@@ -510,7 +595,19 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     async insertModelVersion(version: ModelVersionRow): Promise<void> {
         this.sql.exec(
             "insert into model_versions (name, version, plugin, plugin_version, kinds, files, requirements, licence, defaults, source, account_id, key_id, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            version.name, version.version, version.plugin, version.pluginVersion, JSON.stringify(version.kinds), JSON.stringify(version.files), JSON.stringify(version.requirements), version.licence, JSON.stringify(version.defaults), version.source, version.accountId, version.keyId, version.createdAt,
+            version.name,
+            version.version,
+            version.plugin,
+            version.pluginVersion,
+            JSON.stringify(version.kinds),
+            JSON.stringify(version.files),
+            JSON.stringify(version.requirements),
+            version.licence,
+            JSON.stringify(version.defaults),
+            version.source,
+            version.accountId,
+            version.keyId,
+            version.createdAt,
         );
     }
 
@@ -543,7 +640,9 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     async countOpenJobsWith(name: string, version: number | null): Promise<number> {
         return this.sql.exec<{ count: number }>(
             "select count(*) as count from jobs where state in ('queued', 'leased', 'running') and json_extract(model_version, '$.name') = ? and (? is null or json_extract(model_version, '$.version') = ?)",
-            name, version, version,
+            name,
+            version,
+            version,
         ).one().count;
     }
 }
@@ -589,8 +688,19 @@ function toModel(row: Row): ModelRow {
 
 function toModelVersion(row: Row): ModelVersionRow {
     return {
-        name: text(row.name), version: integer(row.version), plugin: text(row.plugin), pluginVersion: nullableText(row.plugin_version), kinds: fromJson(row.kinds), files: fromJson(row.files), requirements: fromJson(row.requirements),
-        licence: nullableText(row.licence), defaults: fromJson(row.defaults), source: nullableText(row.source), accountId: nullableText(row.account_id), keyId: nullableText(row.key_id), createdAt: integer(row.created_at),
+        name: text(row.name),
+        version: integer(row.version),
+        plugin: text(row.plugin),
+        pluginVersion: nullableText(row.plugin_version),
+        kinds: fromJson(row.kinds),
+        files: fromJson(row.files),
+        requirements: fromJson(row.requirements),
+        licence: nullableText(row.licence),
+        defaults: fromJson(row.defaults),
+        source: nullableText(row.source),
+        accountId: nullableText(row.account_id),
+        keyId: nullableText(row.key_id),
+        createdAt: integer(row.created_at),
     };
 }
 
@@ -618,31 +728,77 @@ function moveToTodos(sql: SqlStorage, now: number): void {
 
 function toJob(row: Row): JobRow {
     return {
-        id: text(row.id), seq: integer(row.seq), poolId: text(row.pool_id), accountId: text(row.account_id), keyId: text(row.key_id), kind: text(row.kind), todos: fromJson(row.todos), model: nullableText(row.model), modelVersion: fromNullableJson(row.model_version),
-        requirements: fromJson(row.requirements), priority: fromJson(row.priority), timeoutSeconds: nullableInteger(row.timeout_seconds), maxAttempts: integer(row.max_attempts), idempotencyKey: nullableText(row.idempotency_key), tags: fromJson(row.tags),
-        clientAwaySeconds: nullableInteger(row.client_away_seconds), clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
-        state: text(row.state) as JobRow["state"], attempts: integer(row.attempts), workerId: nullableText(row.worker_id), leaseExpiresAt: nullableInteger(row.lease_expires_at), deadlineAt: nullableInteger(row.deadline_at),
-        progress: fromNullableJson(row.progress), result: fromNullableJson(row.result), error: fromNullableJson(row.error), createdAt: integer(row.created_at), updatedAt: integer(row.updated_at), endedAt: nullableInteger(row.ended_at),
+        id: text(row.id),
+        seq: integer(row.seq),
+        poolId: text(row.pool_id),
+        accountId: text(row.account_id),
+        keyId: text(row.key_id),
+        kind: text(row.kind),
+        todos: fromJson(row.todos),
+        model: nullableText(row.model),
+        modelVersion: fromNullableJson(row.model_version),
+        requirements: fromJson(row.requirements),
+        priority: fromJson(row.priority),
+        timeoutSeconds: nullableInteger(row.timeout_seconds),
+        maxAttempts: integer(row.max_attempts),
+        idempotencyKey: nullableText(row.idempotency_key),
+        tags: fromJson(row.tags),
+        clientAwaySeconds: nullableInteger(row.client_away_seconds),
+        clientAwayEndsAt: nullableInteger(row.client_away_ends_at),
+        state: text(row.state) as JobRow["state"],
+        attempts: integer(row.attempts),
+        workerId: nullableText(row.worker_id),
+        leaseExpiresAt: nullableInteger(row.lease_expires_at),
+        deadlineAt: nullableInteger(row.deadline_at),
+        progress: fromNullableJson(row.progress),
+        result: fromNullableJson(row.result),
+        error: fromNullableJson(row.error),
+        createdAt: integer(row.created_at),
+        updatedAt: integer(row.updated_at),
+        endedAt: nullableInteger(row.ended_at),
     };
 }
 
 function toAttempt(row: Row): AttemptRow {
     return {
-        jobId: text(row.job_id), number: integer(row.number), workerId: text(row.worker_id), leasedAt: integer(row.leased_at), endedAt: nullableInteger(row.ended_at), outcome: nullableText(row.outcome) as AttemptRow["outcome"],
-        error: fromNullableJson(row.error), record: fromNullableJson(row.record),
+        jobId: text(row.job_id),
+        number: integer(row.number),
+        workerId: text(row.worker_id),
+        leasedAt: integer(row.leased_at),
+        endedAt: nullableInteger(row.ended_at),
+        outcome: nullableText(row.outcome) as AttemptRow["outcome"],
+        error: fromNullableJson(row.error),
+        record: fromNullableJson(row.record),
     };
 }
 
 function toWorker(row: Row): WorkerRow {
     return {
-        id: text(row.id), accountId: text(row.account_id), connectionId: nullableText(row.connection_id), version: nullableText(row.version), plugins: fromNullableJson(row.plugins), machine: fromNullableJson(row.machine),
-        loadedFiles: fromJson(row.loaded_files), filesOnDisk: fromJson(row.files_on_disk), cache: fromNullableJson(row.cache), downloadsModels: integer(row.downloads_models) !== 0, readySince: nullableInteger(row.ready_since), lastSeenAt: integer(row.last_seen_at),
+        id: text(row.id),
+        accountId: text(row.account_id),
+        connectionId: nullableText(row.connection_id),
+        version: nullableText(row.version),
+        plugins: fromNullableJson(row.plugins),
+        machine: fromNullableJson(row.machine),
+        loadedFiles: fromJson(row.loaded_files),
+        filesOnDisk: fromJson(row.files_on_disk),
+        cache: fromNullableJson(row.cache),
+        downloadsModels: integer(row.downloads_models) !== 0,
+        readySince: nullableInteger(row.ready_since),
+        lastSeenAt: integer(row.last_seen_at),
     };
 }
 
 function toUpload(row: Row): UploadRow {
     return {
-        tokenHash: text(row.token_hash), sha256: text(row.sha256), size: integer(row.size), accountId: nullableText(row.account_id), expiresAt: integer(row.expires_at), method: text(row.method) as UploadRow["method"], objectKey: text(row.object_key),
-        multipartId: nullableText(row.multipart_id), partBytes: nullableInteger(row.part_bytes),
+        tokenHash: text(row.token_hash),
+        sha256: text(row.sha256),
+        size: integer(row.size),
+        accountId: nullableText(row.account_id),
+        expiresAt: integer(row.expires_at),
+        method: text(row.method) as UploadRow["method"],
+        objectKey: text(row.object_key),
+        multipartId: nullableText(row.multipart_id),
+        partBytes: nullableInteger(row.part_bytes),
     };
 }

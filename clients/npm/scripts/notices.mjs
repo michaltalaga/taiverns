@@ -14,7 +14,7 @@ const names = [...new Set([...bundle.matchAll(/node_modules\/((?:@[\w.-]+\/)?[\w
 
 /** The package's folder, where Node would find it from here. */
 function folderOf(name) {
-    for (let folder = client; ; folder = dirname(folder)) {
+    for (let folder = client;; folder = dirname(folder)) {
         const candidate = join(folder, "node_modules", name);
         if (existsSync(join(candidate, "package.json"))) return candidate;
         if (dirname(folder) === folder) throw new Error(`The bundle holds ${name}, which isn't installed.`);

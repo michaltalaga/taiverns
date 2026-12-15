@@ -56,7 +56,12 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
             {quest.waiting !== null && (
                 <div class={`callout ${quest.waiting.reason === "busy" ? "callout-waiting" : "callout-warning"}`}>
                     <strong>{ordinal(quest.waiting.position)} in line.</strong> {waitingReason(quest.waiting.reason, quest.kind, quest.requirements, modelLabel(quest))}
-                    {quest.waiting.reason === "noPlugin" && <> A peon takes it once one that runs <code>{quest.kind}</code> joins.</>}
+                    {quest.waiting.reason === "noPlugin" && (
+                        <>
+                            {" "}
+                            A peon takes it once one that runs <code>{quest.kind}</code> joins.
+                        </>
+                    )}
                     {quest.waiting.until != null && <> Unless its quest giver comes back first, it is cancelled at {when(quest.waiting.until)}.</>}
                 </div>
             )}
@@ -148,9 +153,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
             <Section title="Tries" count={quest.attempts.length}>
                 {quest.attempts.length === 0 && <p class="muted">No peon has taken it yet.</p>}
                 <ol class="attempts">
-                    {quest.attempts.map((attempt) => (
-                        <AttemptItem key={attempt.number} attempt={attempt} quest={quest} names={names} now={now} />
-                    ))}
+                    {quest.attempts.map((attempt) => <AttemptItem key={attempt.number} attempt={attempt} quest={quest} names={names} now={now} />)}
                 </ol>
             </Section>
 
@@ -199,9 +202,7 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
                             </Fact>
                         )}
                         <Fact label="Timings">
-                            {Object.entries(record.timings).length === 0 ? (
-                                <span class="muted">none</span>
-                            ) : (
+                            {Object.entries(record.timings).length === 0 ? <span class="muted">none</span> : (
                                 Object.entries(record.timings).map(([phase, milliseconds]) => (
                                     <span key={phase} class="tag">
                                         {phase} {duration(milliseconds)}
@@ -263,9 +264,7 @@ function TodoResults({ poolId, result }: { poolId: string; result: JobResult }) 
                     )}
                     <FileList poolId={poolId} files={todo.files} label="Loot file" />
                     {todo.output !== null &&
-                        (todo.files.length === 0 ? (
-                            <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} />
-                        ) : (
+                        (todo.files.length === 0 ? <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} /> : (
                             <details class="output-details">
                                 <summary>Output details</summary>
                                 <DocumentView poolId={poolId} document={todo.output} label={`The output of todo ${index + 1}`} />
