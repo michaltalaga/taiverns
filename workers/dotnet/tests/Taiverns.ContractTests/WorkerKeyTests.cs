@@ -5,7 +5,10 @@ using Taiverns.Worker;
 
 namespace Taiverns.ContractTests;
 
-/// <summary>A peon's machine gets a worker key of its own, from a join link or by pairing (CONTEXT.md, decision 38), and takes quests with it.</summary>
+/// <summary>
+/// A peon's machine gets a worker key of its own, from a join link or by pairing (CONTEXT.md, decision 38), and takes quests
+/// with it. A key runs one peon at a time (CONTEXT.md, decision 65).
+/// </summary>
 [Collection(nameof(Server))]
 public sealed class WorkerKeyTests(Server server) : IAsyncLifetime
 {
@@ -42,6 +45,37 @@ public sealed class WorkerKeyTests(Server server) : IAsyncLifetime
         var paired = await Enrolment.PairAsync(server.Http, server.Url, "a paired machine", pairing => user.ApprovePairingAsync(pairing.Code, pool), TimeSpan.FromMilliseconds(100), Cancellation);
 
         await TakesAQuestAsync(paired, pool, client);
+    }
+
+    [Fact]
+    public async Task A_peon_whose_key_another_peon_connects_with_ends_and_the_other_takes_the_quests()
+    {
+        var (user, pool, client) = await NewPoolAsync("a key run twice");
+        var key = await user.NewWorkerKeyAsync("a peon started twice", pool);
+        var first = Start(key);
+        await ConnectedAsync(first, pool);
+
+        var second = Start(key);
+        await first.Running.WaitAsync(Cancellation);
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = "a quest for the peon that took the key" }, [], null, Cancellation);
+        await job.ResultAsync(Cancellation);
+
+        Assert.True(first.Worker.Replaced);
+        Assert.False(second.Worker.Replaced);
+        Assert.Equal([job.Id], second.Plugin.Started);
+        Assert.Empty(first.Plugin.Started);
+    }
+
+    private RunningWorker Start((string Id, string Secret) key)
+    {
+        var worker = RunningWorker.Start(server, key);
+        workers.Add(worker);
+        return worker;
+    }
+
+    private async Task ConnectedAsync(RunningWorker worker, string pool)
+    {
+        while (!worker.Worker.Status().Pools.Any(served => served.Pool == pool && served.State == ConnectionState.Connected)) await Task.Delay(50, Cancellation);
     }
 
     private async Task<(User User, string Pool, TaivernsClient Client)> NewPoolAsync(string name)

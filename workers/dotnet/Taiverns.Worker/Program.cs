@@ -30,6 +30,9 @@
 // with a model ahead of its quests. They read the tAIverns with the peon's own key.
 // By default taiverns worker is the peon's watchdog: it runs the peon as a child process, started with --watched, and starts
 // it again whenever it crashes. --no-watchdog runs the peon in this process, for a machine where the system restarts it.
+// One peon runs from a home at a time (CONTEXT.md, decision 65): the watchdog, or the peon with none, holds the home from
+// before it joins or pairs, and taiverns worker started where another holds it says which process does, and ends. A key
+// runs one peon at a time too: a peon whose key another peon connects with ends, and its watchdog doesn't start it again.
 // The peon's page, at http://localhost:8790 unless --ui-port gives another port and off with --no-ui, is served by the
 // watchdog, so that it outlives the peon's crashes. It listens on localhost, unless --ui-address, or TAIVERNS_UI_ADDRESS,
 // gives another address: 0.0.0.0 in the Docker image, whose port the host forwards to its own localhost. The peon tells it
@@ -89,7 +92,8 @@ var usage = $"""
     that tAIvern's Peons tab, and it starts or stops taking its quests with no new command. --pool picks one of them for
     taiverns worker models and model fetch; taiverns worker takes it and ignores it.
     The key may also come from TAIVERNS_KEY; a Hugging Face token from HF_TOKEN. {WorkerHome.Variable} names another folder
-    to keep the peon's key, plugins, cache and engines in, for a second peon on the machine.
+    to keep the peon's key, plugins, cache and engines in, for a second peon on the machine: one peon runs from a folder at
+    a time, and a key runs one peon at a time, so a peon whose key another peon connects with ends.
     The plugins turned on are kept in {PluginChoices.DefaultFile.FullName}. The first start asks which to
     turn on, here or on the peon's page; --yes turns on all that can run here, and --plugin exactly those it names. The page,
     and taiverns worker plugin on|off, change them later: a running peon starts again with them once its job is done.
@@ -231,6 +235,10 @@ async Task<int> WorkerAsync(string? joinLink)
     if (ownEngines.FirstOrDefault(own => !Directory.Exists(own.Value)) is { Key: not null } missing) return Fail($"No such folder: {missing.Value}, given as {missing.Key}'s engine.");
     var modelFolders = All("--models").Select(path => new DirectoryInfo(path)).ToList();
     if (modelFolders.FirstOrDefault(models => !models.Exists) is { } noModels) return Fail($"No such folder: {noModels.FullName}, given with --models.");
+    // One peon runs from a home at a time, held by the watchdog, or by a peon with none, before it joins or pairs: the home
+    // keeps the key, and two peons with one key take each other's place (CONTEXT.md, decision 65). The watched peon runs under its watchdog's hold.
+    using var hold = watched ? null : PeonHold.TryTake(WorkerHome.Folder);
+    if (!watched && hold is null) return Refuse(HeldElsewhere(WorkerHome.Folder, PeonHold.Holder(WorkerHome.Folder)));
 
     using var stop = new CancellationTokenSource();
     StopOnCtrlC(stop);
@@ -795,6 +803,10 @@ async Task<int> WorkerAsync(string? joinLink)
 
 // The plugins the running peon runs, as it last said; null while no run is going, or it hasn't said.
 static IReadOnlySet<string>? RunningOf(StatusBoard board) => board.Snapshot() is { RunningSince: not null, Worker: { } worker } ? worker.Plugins.Select(plugin => plugin.Name).ToHashSet() : null;
+
+// Why a peon doesn't start where another holds the home: which process, and what to do instead (CONTEXT.md, decision 65).
+static string HeldElsewhere(DirectoryInfo home, PeonHolder? holder) =>
+    $"A peon already runs from {home.FullName}{(holder is null ? "" : $": process {holder.ProcessId}, started {holder.Since.ToLocalTime():g}")}. One peon runs from a folder at a time, since the folder keeps its key, and two peons with one key take each other's place. Stop that one first; or, for a second peon on this machine, give it a folder of its own with {WorkerHome.Variable}, where it gets a key of its own when it joins or pairs.";
 
 // Ctrl+C asks a command to stop, through stop, and is kept from ending the process; once the command has ended and stop is
 // disposed, Ctrl+C ends the process as it always does.
