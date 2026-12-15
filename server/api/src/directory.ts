@@ -2,7 +2,7 @@
 // Every call that reaches a pool is first authorized here. Like the board, it knows nothing of Cloudflare.
 
 import type { Account, ApprovePairingRequest, CreateAccountRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, FindPairingRequest, JoinLink, Key, Me, Member, NewPairing, Pairing, PairingRequest, PairingStatus, Pool, Role, SetAccountRoleRequest, SetupRequest, SetupResponse, SetupStatus, SignedIn, SignInProvider, SignInRequest, UpdateAccountRequest, UseJoinLinkRequest, WorkerKey } from "@taiverns/shared";
-import { joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
+import { joinLinkSeconds, pairingSeconds, signInKeyName } from "@taiverns/shared";
 import { allow, allowAdmin, type Principal } from "./auth";
 import type { Clock } from "./board";
 import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolRow, SignInRow } from "./directory-store";
@@ -139,10 +139,10 @@ export class Directory {
     }
 
     /**
-     * Ends a sign-in, once, for the browser that began it, with its verifier: a new account key of the user's, named
-     * `keyName`, which the browser calls with until it signs out and revokes it.
+     * Ends a sign-in, once, for the browser that began it, with its verifier: a new account key of the user's, named for
+     * the provider and marked as its, which the browser calls with until it signs out and revokes it.
      */
-    async signInKey(provider: SignInProvider, verifier: string, keyName: string): Promise<SignedIn> {
+    async signInKey(provider: SignInProvider, verifier: string): Promise<SignedIn> {
         const signIn = await this.store.getSignInByVerifier(await sha256Hex(verifier));
         const unknown = new BoardError("unauthorized", "This browser began no such sign-in, or it is more than ten minutes old: sign in again.");
         if (signIn === null || signIn.provider !== provider || signIn.expiresAt <= this.clock.now()) throw unknown;
@@ -151,7 +151,7 @@ export class Directory {
         if (signIn.error !== null) throw new BoardError("unauthorized", signIn.error);
         const account = await this.store.getAccount(signIn.accountId!);
         if (account === null || account.deletedAt !== null) throw new BoardError("unauthorized", "Your user was deleted: an admin restores them.");
-        const key = await this.newKey(account.id, "account", keyName, null, []);
+        const key = await this.newKey(account.id, "account", signInKeyName(provider), null, [], provider);
         return { key, me: await this.me({ role: "account", accountId: account.id, keyId: key.id, admin: account.role === "admin" }) };
     }
 
@@ -588,9 +588,9 @@ export class Directory {
     }
 
     /** A new key for the account, with its secret, which is shown this once; a worker key joins `pools`. */
-    private async newKey(accountId: string, role: Role, name: string, poolId: string | null, pools: readonly string[]): Promise<CreatedKey> {
+    private async newKey(accountId: string, role: Role, name: string, poolId: string | null, pools: readonly string[], signInProvider: SignInProvider | null = null): Promise<CreatedKey> {
         const secret = newSecret("taiverns_");
-        const key: KeyRow = { id: crypto.randomUUID(), accountId, role, name, poolId, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null };
+        const key: KeyRow = { id: crypto.randomUUID(), accountId, role, name, poolId, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null, signInProvider };
         await this.store.insertKey(key);
         for (const pool of new Set(pools)) await this.store.joinPool(key.id, pool, key.createdAt);
         return { ...(await this.keyView(key)), secret };
@@ -622,7 +622,7 @@ export class Directory {
     /** A worker key, and its secret, for the account: a machine's own, named after it. */
     private async newWorkerKey(accountId: string, machine: string): Promise<{ row: KeyRow; secret: string }> {
         const secret = newSecret("taiverns_");
-        return { row: { id: crypto.randomUUID(), accountId, role: "worker", name: machine, poolId: null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null }, secret };
+        return { row: { id: crypto.randomUUID(), accountId, role: "worker", name: machine, poolId: null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null, signInProvider: null }, secret };
     }
 
     /** A pairing that waits, by the code a user entered; an expired one is no pairing. */
@@ -646,7 +646,7 @@ function accountView(account: AccountRow): Account {
 }
 
 function keyView(key: KeyRow, pools: string[] | null): Key {
-    return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, pools, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt) };
+    return { id: key.id, accountId: key.accountId, role: key.role, name: key.name, pool: key.poolId, pools, createdAt: instant(key.createdAt), revokedAt: key.revokedAt === null ? null : instant(key.revokedAt), signedInWith: key.signInProvider };
 }
 
 /** A key as a pool's list of keys has it: a worker key with whether it has joined that pool, and nothing of others. */

@@ -27,6 +27,7 @@ describe("addresses", () => {
         { page: "pool", poolId: "a pool", tab: "board" },
         { page: "job", poolId: "pool-1", jobId: "job-7" },
         { page: "keys" },
+        { page: "account" },
         { page: "accounts" },
         { page: "pair" },
         { page: "join", code: "a code/with+its own=letters" },
@@ -35,7 +36,7 @@ describe("addresses", () => {
         role,
         admin: false,
         account: { id: "account-1", name: "my-user", email: "my-user@example.test", role: "user", createdAt: "2026-12-04T12:00:00.000Z", deletedAt: null },
-        key: { id: "key-1", accountId: "account-1", role, name: "my key", pool: null, pools: role === "worker" ? ["pool-1"] : null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null },
+        key: { id: "key-1", accountId: "account-1", role, name: "my key", pool: null, pools: role === "worker" ? ["pool-1"] : null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, signedInWith: null },
         pools: ["pool-1"],
     });
     const admin: Me = { ...keyOf("account"), admin: true, account: { ...keyOf("account").account, role: "admin" } };
@@ -113,7 +114,7 @@ describe("making a key", () => {
     });
 
     describe("a new quest giver key's connection string", () => {
-        const created: CreatedKey = { id: "key-1", accountId: "account-1", role: "client", name: "My image app", pool: "0b5c1f0e-1111-4222-8333-944445555666", pools: null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, secret: "taiverns_Ab3-x_Yz09-QWERTYuiop_asdfghjklZXCVbnm1234567" };
+        const created: CreatedKey = { id: "key-1", accountId: "account-1", role: "client", name: "My image app", pool: "0b5c1f0e-1111-4222-8333-944445555666", pools: null, createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, signedInWith: null, secret: "taiverns_Ab3-x_Yz09-QWERTYuiop_asdfghjklZXCVbnm1234567" };
 
         it("is what the clients read as this server, the key's tAIvern and the key", () => {
             for (const origin of ["https://taiverns.example", "http://localhost:5173", "http://127.0.0.1:8787", "http://[::1]:8787", "https://my-taiverns.example:8443"]) {
@@ -421,7 +422,7 @@ describe("words", () => {
 
 describe("a tAIvern's peons", () => {
     const poolId = "pool-1";
-    const peon = (id: string, change: Partial<Key> = {}): Key => ({ id, accountId: "account-1", role: "worker", name: `peon ${id}`, pool: null, pools: [poolId], createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, ...change });
+    const peon = (id: string, change: Partial<Key> = {}): Key => ({ id, accountId: "account-1", role: "worker", name: `peon ${id}`, pool: null, pools: [poolId], createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, signedInWith: null, ...change });
     const connected = (id: string, activity: WorkerActivity = "idle") => ({ id, activity });
 
     it("counts a peon that has joined but never connected as joined, not online", () => {

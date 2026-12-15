@@ -238,6 +238,16 @@ pre {
     max-width: 12rem;
 }
 
+a.top-name {
+    color: inherit;
+    text-decoration: none;
+}
+
+a.top-name:hover,
+a.top-name[aria-current="page"] {
+    text-decoration: underline;
+}
+
 @media (min-width: 720px) {
     .top-nav {
         order: 0;

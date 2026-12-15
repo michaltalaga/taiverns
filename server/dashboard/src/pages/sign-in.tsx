@@ -1,13 +1,13 @@
 // Signing in, with an email and a password, which is one of the user's account keys, or with Google, Microsoft or GitHub;
 // or, on a server no admin can sign in to yet, setting it up as its first admin (CONTEXT.md, decisions 45 and 67).
 
-import type { SetupResponse, SignInProvider } from "@taiverns/shared";
+import { type SetupResponse, type SignInProvider, signInProviderNames } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { Copy, ErrorNote, Loading } from "../components/ui";
 import { useAction, useLoad } from "../hooks";
 import { session } from "../session";
-import { newVerifier, PendingSignIn, type SignInReturn, signInLabels, signInReturn } from "../sign-in-providers";
+import { newVerifier, PendingSignIn, type SignInReturn, signInReturn } from "../sign-in-providers";
 
 export function SignIn({ refusal }: { refusal: string | null }) {
     const setup = useLoad(() => api.setupStatus(), []);
@@ -88,7 +88,7 @@ function ProviderSignIn() {
     });
     const end = useAction(async (provider: SignInProvider) => {
         const verifier = pending.take(provider);
-        if (verifier === null) throw new Error(`This tab didn't begin that sign-in with ${signInLabels[provider]}: sign in again here.`);
+        if (verifier === null) throw new Error(`This tab didn't begin that sign-in with ${signInProviderNames[provider]}: sign in again here.`);
         const signedIn = await api.signInKey(provider, verifier);
         session.signInWithKey(signedIn.key.secret, { accountId: signedIn.key.accountId, keyId: signedIn.key.id });
     });
@@ -96,7 +96,7 @@ function ProviderSignIn() {
         if (back !== null && "provider" in back) void end.run(back.provider);
     }, []);
     // Back from a provider, the key is taken at once: until then, or until it is refused, there is nothing to press.
-    if (back !== null && "provider" in back && end.error === null) return <Loading label={`Signing you in with ${signInLabels[back.provider]}…`} />;
+    if (back !== null && "provider" in back && end.error === null) return <Loading label={`Signing you in with ${signInProviderNames[back.provider]}…`} />;
     const providers = options.data?.providers ?? [];
     return (
         <>
@@ -111,7 +111,7 @@ function ProviderSignIn() {
                     <p class="sign-in-or">or</p>
                     {providers.map((provider) => (
                         <button key={provider} type="button" class="button" disabled={begin.busy} onClick={() => void begin.run(provider)}>
-                            Sign in with {signInLabels[provider]}
+                            Sign in with {signInProviderNames[provider]}
                         </button>
                     ))}
                     <p class="muted small">With an account there whose email is your user's here.</p>

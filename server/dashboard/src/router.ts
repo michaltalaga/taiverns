@@ -11,6 +11,7 @@ export type Route =
     | { page: "pool"; poolId: string; tab: PoolTab }
     | { page: "job"; poolId: string; jobId: string }
     | { page: "keys" }
+    | { page: "account" }
     | { page: "accounts" }
     | { page: "pair" }
     | { page: "join"; code: string }
@@ -23,6 +24,7 @@ export function parseRoute(hash: string): Route {
     const [first, id, second, third, ...rest] = parts;
     if (first === undefined) return { page: "home" };
     if (first === "keys" && id === undefined) return { page: "keys" };
+    if (first === "account" && id === undefined) return { page: "account" };
     if (first === "accounts" && id === undefined) return { page: "accounts" };
     if (first === "pair" && id === undefined) return { page: "pair" };
     if (first === "join" && id !== undefined && second === undefined) return { page: "join", code: id };
@@ -45,6 +47,8 @@ export function href(route: Route): string {
             return `#/pools/${encodeURIComponent(route.poolId)}/jobs/${encodeURIComponent(route.jobId)}`;
         case "keys":
             return "#/keys";
+        case "account":
+            return "#/account";
         case "accounts":
             return "#/accounts";
         case "pair":

@@ -11,7 +11,8 @@ import { ago, shortId } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { session } from "../session";
 import { accountRoles } from "../words";
-import { AccountDetails, CreatedNotice } from "./keys";
+import { AccountDetails } from "./account";
+import { CreatedNotice } from "./keys";
 
 export function AccountsPage() {
     const me = useMe();

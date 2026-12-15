@@ -81,7 +81,7 @@ describe("keys", () => {
         const key = await newKey(account.id, "worker", keyName);
         expect((await expectJson<Me>(200, "GET", "/me", key.secret)).key?.id).toBe(key.id);
         const listed = await expectJson<Key[]>(200, "GET", `/accounts/${account.id}/keys`, adminKey);
-        expect(listed).toEqual([{ id: key.id, accountId: account.id, role: "worker", name: keyName, pool: null, pools: [], createdAt: key.createdAt, revokedAt: null }]);
+        expect(listed).toEqual([{ id: key.id, accountId: account.id, role: "worker", name: keyName, pool: null, pools: [], createdAt: key.createdAt, revokedAt: null, signedInWith: null }]);
         expect(JSON.stringify(listed)).not.toContain(key.secret);
 
         expect((await callJson<ErrorResponse>("POST", "/accounts/no-such-account/keys", adminKey, { role: "client", name: "x" })).status).toBe(404);

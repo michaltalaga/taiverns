@@ -2,10 +2,13 @@
 // in (CONTEXT.md, decisions 45 and 67).
 
 import type { Account, BeginSignInResponse, ErrorResponse, Key, Me, SetupResponse, SetupStatus, SignedIn, SignInOptions, SignInProvider } from "@taiverns/shared";
-import { signInProviders, verifierMinLength } from "@taiverns/shared";
-import { abortAllDurableObjects, reset } from "cloudflare:test";
-import { exports } from "cloudflare:workers";
+import { signInKeyName, signInProviders, verifierMinLength } from "@taiverns/shared";
+import { abortAllDurableObjects, reset, runInDurableObject } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import type { KeyRow } from "../src/directory-store";
+import { dropColumns } from "../src/sqlite";
+import { SqliteDirectoryStore } from "../src/sqlite-directory-store";
 import { FakeGitHub, FakeGoogleDrive, FakeOneDrive } from "./fake-accounts";
 import { adminKey, callJson, expectJson, newEmail, newUser, newVerifier, origin, signInWith, useDirectoryClock, useSignInFetch } from "./helpers";
 
@@ -118,7 +121,7 @@ describe("signing in with a provider", () => {
         expect((await callJson<ErrorResponse>("POST", "/sign-in/google", null, { verifier: "v".repeat(verifierMinLength - 1) })).status).toBe(400);
     });
 
-    it.each(providers)("signs in the user whose email the provider verified, with a new account key, once", async (make) => {
+    it.each(providers)("signs in the user whose email the provider verified, with a new account key that says it is the provider's, once", async (make) => {
         const { provider, fake, emails } = make();
         const user = await newUser("a user");
         emails([user.account.email!.toUpperCase()]);
@@ -129,7 +132,10 @@ describe("signing in with a provider", () => {
         const signedIn = (await takeKey(provider, verifier)).body as SignedIn;
         expect([signedIn.me.account.id, signedIn.me.key.id, signedIn.key.role, signedIn.key.accountId]).toEqual([user.account.id, signedIn.key.id, "account", user.account.id]);
         expect((await expectJson<Me>(200, "GET", "/me", signedIn.key.secret)).account.id).toBe(user.account.id);
-        expect((await expectJson<Key[]>(200, "GET", `/accounts/${user.account.id}/keys`, user.key.secret)).map((key) => key.id)).toContain(signedIn.key.id);
+        // The user's keys say which one the provider's sign-in made, and which they made themselves.
+        const keys = await expectJson<Key[]>(200, "GET", `/accounts/${user.account.id}/keys`, user.key.secret);
+        expect(keys.map((key) => [key.id, key.signedInWith])).toEqual(expect.arrayContaining([[signedIn.key.id, provider], [user.key.id, null]]));
+        expect(signedIn.key.signedInWith).toBe(provider);
 
         expect((await takeKey(provider, verifier)).status).toBe(401);
         await expectJson(200, "DELETE", `/accounts/${user.account.id}/keys/${signedIn.key.id}`, signedIn.key.secret);
@@ -219,5 +225,20 @@ describe("signing in with a provider", () => {
         expect(new URL(back.headers.get("Location")!).searchParams.get("signIn")).toBe("github");
         const refusal = await takeKey("github", verifier);
         expect([refusal.status, (refusal.body as ErrorResponse).error.message]).toEqual([401, expect.stringContaining("access_denied")]);
+    });
+
+    it("marks the account keys made by signing in with a provider before keys said which, by the name the server gave them", async () => {
+        const older = (id: string, name: string): KeyRow => ({ id, accountId: "an-older-account", role: "account", name, poolId: null, hash: `hash-${id}`, createdAt: 1, revokedAt: null, signInProvider: null });
+        const keys = [older("signed-in", signInKeyName("github")), older("password", "Password"), older("renamed", "my laptop")];
+        const directory = env.DIRECTORY.get(env.DIRECTORY.idFromName("a directory made before keys said their provider"));
+        const kept = await runInDurableObject(directory, async (_, state) => {
+            const sql = state.storage.sql;
+            new SqliteDirectoryStore(sql);
+            dropColumns(sql, "keys", ["sign_in_provider"]);
+            sql.exec("insert into accounts (id, name, created_at) values (?, ?, ?)", "an-older-account", "a user", 1);
+            for (const key of keys) sql.exec("insert into keys (id, account_id, role, name, hash, created_at) values (?, ?, ?, ?, ?, ?)", key.id, key.accountId, key.role, key.name, key.hash, key.createdAt);
+            return new SqliteDirectoryStore(sql).listKeys("an-older-account");
+        });
+        expect(kept.map((key) => [key.id, key.signInProvider])).toEqual(expect.arrayContaining([["signed-in", "github"], ["password", null], ["renamed", null]]));
     });
 });

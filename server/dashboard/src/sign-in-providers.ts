@@ -1,11 +1,21 @@
-// Signing in with Google, Microsoft or GitHub (CONTEXT.md, decision 67): what each is called, the verifier this tab keeps
-// while the browser is at the provider, which only it can end the sign-in with, and what the server says when it sends
-// the browser back here, before the page's # address.
+// Signing in with Google, Microsoft or GitHub (CONTEXT.md, decision 67): the verifier this tab keeps while the browser
+// is at the provider, which only it can end the sign-in with, what the server says when it sends the browser back here,
+// before the page's # address, and when the user last signed in with each.
 
-import type { SignInProvider } from "@taiverns/shared";
+import type { Instant, Key, SignInProvider } from "@taiverns/shared";
 import { signInProviders } from "@taiverns/shared";
 
-export const signInLabels: Record<SignInProvider, string> = { google: "Google", microsoft: "Microsoft", github: "GitHub" };
+/** When the user last signed in with each provider: the newest of their keys its sign-in made, revoked since or not; null for a provider they never signed in with. */
+export function lastSignIns(keys: readonly Key[]): Record<SignInProvider, Instant | null> {
+    const last = Object.fromEntries(signInProviders.map((provider) => [provider, null])) as Record<SignInProvider, Instant | null>;
+    for (const key of keys) {
+        const provider = key.signedInWith;
+        if (provider === null) continue;
+        const before = last[provider];
+        if (before === null || Date.parse(key.createdAt) > Date.parse(before)) last[provider] = key.createdAt;
+    }
+    return last;
+}
 
 /** What the server said as it sent the browser back: which provider it was back from, or why it knew no such sign-in. */
 export type SignInReturn = { provider: SignInProvider } | { error: string };

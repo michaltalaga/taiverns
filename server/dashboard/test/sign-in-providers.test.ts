@@ -1,8 +1,8 @@
 // Signing in with a provider: what the server says as it sends the browser back, and the verifier this tab keeps.
 
-import { signInProviders, verifierMinLength } from "@taiverns/shared";
+import { type Key, type SignInProvider, signInProviders, verifierMinLength } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
-import { newVerifier, PendingSignIn, signInReturn } from "../src/sign-in-providers";
+import { lastSignIns, newVerifier, PendingSignIn, signInReturn } from "../src/sign-in-providers";
 
 /** A tab's session storage, in memory. */
 function storage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
@@ -35,5 +35,18 @@ describe("a sign-in with a provider", () => {
         const verifiers = new Set(Array.from({ length: 20 }, () => newVerifier()));
         expect(verifiers.size).toBe(20);
         for (const verifier of verifiers) expect(verifier.length).toBeGreaterThanOrEqual(verifierMinLength);
+    });
+});
+
+describe("when a user last signed in with each provider", () => {
+    const key = (id: string, signedInWith: SignInProvider | null, createdAt: string, revokedAt: string | null = null): Key => ({ id, accountId: "account-1", role: "account", name: id, pool: null, pools: null, createdAt, revokedAt, signedInWith });
+
+    it("is the newest key each provider's sign-in made, revoked since or not, and never for a provider not used", () => {
+        const keys = [key("older", "github", "2026-12-01T10:00:00.000Z", "2026-12-01T11:00:00.000Z"), key("newer", "github", "2026-12-02T10:00:00.000Z", "2026-12-02T11:00:00.000Z"), key("password", null, "2026-12-03T10:00:00.000Z"), key("google", "google", "2026-11-30T10:00:00.000Z")];
+        const last = lastSignIns(keys);
+        expect(last.github).toBe(keys[1]!.createdAt);
+        expect(last.google).toBe(keys[3]!.createdAt);
+        expect(last.microsoft).toBeNull();
+        expect(Object.keys(last).sort()).toEqual([...signInProviders].sort());
     });
 });

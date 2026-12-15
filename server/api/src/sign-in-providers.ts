@@ -4,7 +4,7 @@
 // of its own. Signing in is OAuth's authorization code (oauth.ts); what each provider adds is how it vouches for an
 // email. Another provider is one SignInService.
 
-import { type SignInProvider, signInProviders } from "@taiverns/shared";
+import { type SignInProvider, signInProviderNames, signInProviders } from "@taiverns/shared";
 import { AccountApi } from "./account-api";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
@@ -71,7 +71,7 @@ export class SignInProviders {
 function google(env: Env): SignInService {
     const client = googleClient(env);
     return {
-        name: "Google",
+        name: signInProviderNames.google,
         app: client === null ? null : { ...client, provider: "Google", scopes: ["openid", "email"], authorizeParameters: { prompt: "select_account" } },
         async verifiedEmails(tokens, app) {
             const claims = identity(tokens, app);
@@ -89,7 +89,7 @@ function google(env: Env): SignInService {
 function microsoft(env: Env): SignInService {
     const client = microsoftClient(env);
     return {
-        name: "Microsoft",
+        name: signInProviderNames.microsoft,
         app: client === null ? null : { ...client, provider: "Microsoft", scopes: ["openid", "email"], authorizeParameters: { response_mode: "query", prompt: "select_account" } },
         async verifiedEmails(tokens, app) {
             const claims = identity(tokens, app);
@@ -105,7 +105,7 @@ function gitHub(env: Env): SignInService {
     const api = env.GITHUB_API_URL ?? defaultGitHubApi;
     const app = registered(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
     return {
-        name: "GitHub",
+        name: signInProviderNames.github,
         app: app === null ? null : { ...app, provider: "GitHub", authorizeUrl: `${login}/authorize`, tokenUrl: `${login}/access_token`, scopes: ["user:email"], authorizeParameters: { prompt: "select_account" } },
         async verifiedEmails(tokens, _app, fetch) {
             const headers = { Accept: "application/vnd.github+json", "User-Agent": "taiverns", "X-GitHub-Api-Version": "2022-11-28" };
