@@ -1,24 +1,23 @@
-// The user's own keys: their peons', their quest givers' and their own, made and revoked here, and the user's account,
-// deleted here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way,
+// The user's own keys: their peons', their quest givers' and their own, made and revoked here. A tAIvern's page makes its quest givers' keys with the same form, and shows the new key the same way,
 // with how a project or an agent posts quests with it.
 
-import { type Account, type CreatedKey, connectionStringVariable, type Key, type Pool, type Role } from "@taiverns/shared";
+import { type CreatedKey, connectionStringVariable, type Key, type Pool, type Role } from "@taiverns/shared";
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { GetTaiverns, MCP_TABS, useWayChoice, wayOf } from "../components/get-taiverns";
-import { Chip, Copy, ErrorNote, IdLine, Loading, PageHeader, Section } from "../components/ui";
+import { Chip, Copy, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { CLIENTS, keyRequest, questGiverConnection } from "../key-form";
 import { MCP_PORT, mcpCommand, terminalOf } from "../peon-links";
-import { session } from "../session";
+import { href } from "../router";
 import { roles } from "../words";
 
 const kinds: Role[] = ["worker", "client", "account"];
 
-export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise<void> }) {
+export function KeysPage() {
     const me = useMe();
     const now = useNow();
     const account = me.account;
@@ -60,67 +59,10 @@ export function KeysPage({ onAccountChanged }: { onAccountChanged: () => Promise
                     );
                 })}
 
-            {/* The keys first, with the page's action, as other pages put theirs under their title; the account after. */}
-            <Section title="Your account">
-                <IdLine label="Account id" id={account.id} />
-                <p class="muted small">Give it to a tAIvern's owner, so that they can add you to it.</p>
-                <AccountDetails account={account} onChanged={onAccountChanged} />
-            </Section>
-
-            {me.role === "account" && <DeleteAccount account={account} owned={(pools.data ?? []).filter((pool) => pool.ownerAccountId === account.id)} />}
-        </main>
-    );
-}
-
-/** A user's name and email, which they sign in with, as they or an admin change them. */
-export function AccountDetails({ account, onChanged }: { account: Account; onChanged: () => Promise<void> }) {
-    const [name, setName] = useState(account.name);
-    const [email, setEmail] = useState(account.email ?? "");
-    const save = useAction(async () => {
-        await api.updateAccount(account.id, { name: name.trim(), email: email.trim() });
-        await onChanged();
-    });
-    const unchanged = name.trim() === account.name && email.trim() === (account.email ?? "");
-    return (
-        <form
-            class="form account-details"
-            onSubmit={(event) => {
-                event.preventDefault();
-                void save.run();
-            }}
-        >
-            <label for={`name-${account.id}`}>Name</label>
-            <input id={`name-${account.id}`} value={name} maxLength={200} onInput={(event) => setName((event.target as HTMLInputElement).value)} />
-            <label for={`email-${account.id}`}>Email, to sign in with</label>
-            <input id={`email-${account.id}`} type="email" value={email} placeholder="None yet: they can't sign in" onInput={(event) => setEmail((event.target as HTMLInputElement).value)} />
-            <ErrorNote error={save.error} />
-            <div class="form-actions">
-                <button type="submit" class="button button-small" disabled={save.busy || unchanged || name.trim() === "" || email.trim() === ""}>
-                    Save
-                </button>
-            </div>
-        </form>
-    );
-}
-
-/** The user deletes their own account (CONTEXT.md, decision 44). Only an admin can bring it back. */
-function DeleteAccount({ account, owned }: { account: Account; owned: Pool[] }) {
-    const remove = useAction(async () => {
-        await api.deleteAccount(account.id);
-        session.signOut();
-    });
-    const ownedNames = owned.map((pool) => pool.name).join(", ");
-    const closing = owned.length > 0 ? ` The tAIverns you own close for everyone in them: ${ownedNames}.` : "";
-    return (
-        <Section title="Delete your account">
-            <p class="muted small section-note">
-                Every key of yours stops working at once, and this dashboard signs out.{closing} Nothing is erased: an admin can restore your account, and all of it comes back.
+            <p class="muted small">
+                Your name, your email and how you sign in are on <a href={href({ page: "account" })}>your account</a>.
             </p>
-            <button type="button" class="button button-danger" disabled={remove.busy} onClick={() => window.confirm(`Delete your account, ${account.name}?${closing} Only an admin can restore it.`) && remove.run()}>
-                Delete your account
-            </button>
-            <ErrorNote error={remove.error} />
-        </Section>
+        </main>
     );
 }
 

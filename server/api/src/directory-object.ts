@@ -127,7 +127,7 @@ export class DirectoryObject extends DurableObject<Env> {
             const { state, expiresAt } = await this.directory.beginSignIn(known, verifier, redirectUri);
             return json({ url: this.signIns.authorizeUrl(known, redirectUri, state), expiresAt: new Date(expiresAt).toISOString() } satisfies BeginSignInResponse);
         }
-        if (rest.length === 1 && rest[0] === "key" && method === "POST") return json(await this.directory.signInKey(known, parseSignInVerifier(await readJson(request)), `Signed in with ${this.signIns.name(known)}`));
+        if (rest.length === 1 && rest[0] === "key" && method === "POST") return json(await this.directory.signInKey(known, parseSignInVerifier(await readJson(request))));
         return notFound(request);
     }
 

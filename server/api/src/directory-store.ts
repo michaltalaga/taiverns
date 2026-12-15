@@ -26,6 +26,8 @@ export interface KeyRow {
     hash: string;
     createdAt: number;
     revokedAt: number | null;
+    /** The provider whose sign-in made this account key; null for any other key. */
+    signInProvider: SignInProvider | null;
 }
 
 export interface PoolRow {

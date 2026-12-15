@@ -114,6 +114,14 @@ export interface SignInRequest {
 export const signInProviders = ["google", "microsoft", "github"] as const;
 export type SignInProvider = (typeof signInProviders)[number];
 
+/** Each provider's name, for what a person reads. */
+export const signInProviderNames: Record<SignInProvider, string> = { google: "Google", microsoft: "Microsoft", github: "GitHub" };
+
+/** The name of the account key a sign-in with a provider gives the browser. */
+export function signInKeyName(provider: SignInProvider): string {
+    return `Signed in with ${signInProviderNames[provider]}`;
+}
+
 /** `GET /sign-in`, with no key: the providers this server signs users in with, those its admin registered an app with. */
 export interface SignInOptions {
     providers: SignInProvider[];
@@ -168,6 +176,8 @@ export interface Key {
     pools: string[] | null;
     createdAt: Instant;
     revokedAt: Instant | null;
+    /** The provider whose sign-in made this account key (CONTEXT.md, decision 67), which the dashboard revokes as it signs out; null for any other key. */
+    signedInWith: SignInProvider | null;
 }
 
 /** `POST /accounts/{id}/keys`, by an admin, or by the account's own account key. A new account key is a new password, beside the old until it is revoked. */
