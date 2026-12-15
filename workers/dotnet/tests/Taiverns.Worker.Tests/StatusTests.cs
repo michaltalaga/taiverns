@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Worker.Page;
+using Taiverns.Worker.Plugins;
 
 namespace Taiverns.Worker.Tests;
 
@@ -19,6 +21,14 @@ internal static class Made
     public static EndedJob Ended(JobStatus job, JobOutcome outcome) => new(job.Pool, job.Id, job.Kind, job.Attempt, job.Model, job.StartedAt, At.AddMinutes(1), outcome, null, new Dictionary<string, long> { ["run"] = 60_000 });
 
     public static string Json<T>(T value) => JsonSerializer.Serialize(value, Wire.Json);
+
+    /// <summary>A job's todos, each with a prompt of its own and one input file.</summary>
+    public static JobTodos Todos(string id, int count = 2, int attempt = 1) => new("my-pool", id, attempt, "test.echo", Enumerable.Range(1, count).Select(number => new TodoInput(number, JsonSerializer.SerializeToElement(new { prompt = $"picture {number}" }), [$"{number:x64}"])).ToList());
+
+    /// <summary>A PNG of a grey image of the size given.</summary>
+    public static byte[] Png(int width, int height) => ImageFiles.Png(new Picture(width, height, 1, Enumerable.Repeat((byte)128, width * height).ToArray()), []);
+
+    public static TodoPicture Picture(JobTodos job, int todo, byte[] png, string? file = null) => new(job.Pool, job.Id, job.Attempt, todo, file, 2, 1, png);
 }
 
 internal sealed class RecordingSink : IStatusSink
@@ -26,10 +36,28 @@ internal sealed class RecordingSink : IStatusSink
     public ConcurrentQueue<LogLine> Lines { get; } = new();
     public ConcurrentQueue<WorkerStatus> Statuses { get; } = new();
     public ConcurrentQueue<EndedJob> Ended { get; } = new();
+    public ConcurrentQueue<JobTodos> Todos { get; } = new();
+    public ConcurrentQueue<EndedTodo> EndedTodos { get; } = new();
+    public ConcurrentQueue<TodoPicture> Pictures { get; } = new();
+    private readonly SemaphoreSlim pictured = new(0);
 
     public void Log(LogLine line) => Lines.Enqueue(line);
     public void Status(WorkerStatus status) => Statuses.Enqueue(status);
     public void JobEnded(EndedJob job) => Ended.Enqueue(job);
+    void IStatusSink.Todos(JobTodos todos) => Todos.Enqueue(todos);
+    public void TodoEnded(EndedTodo todo) => EndedTodos.Enqueue(todo);
+
+    public void Picture(TodoPicture picture)
+    {
+        Pictures.Enqueue(picture);
+        pictured.Release();
+    }
+
+    /// <summary>Waits for so many pictures more.</summary>
+    public async Task PicturesAsync(int count)
+    {
+        for (var index = 0; index < count; index++) Assert.True(await pictured.WaitAsync(TimeSpan.FromSeconds(30)), "A picture didn't come.");
+    }
 }
 
 public sealed class StatusBoardTests
@@ -155,6 +183,84 @@ public sealed class StatusBoardTests
     }
 
     [Fact]
+    public void A_jobs_todos_are_kept_with_how_each_ended_and_their_pictures_each_change_a_new_version()
+    {
+        var board = NewBoard();
+        var job = Made.Todos("job-1");
+        var (input, loot) = (Made.Png(1, 1), Made.Png(2, 2));
+
+        board.Todos(job);
+        var started = Assert.Single(board.Snapshot().Todos);
+        board.Picture(Made.Picture(job, 1, input, job.Todos[0].Files[0]));
+        board.TodoEnded(new EndedTodo(job.Pool, job.Id, job.Attempt, 1, 42, null));
+        board.Picture(Made.Picture(job, 1, loot));
+        board.TodoEnded(new EndedTodo(job.Pool, job.Id, job.Attempt, 2, null, "the prompt is empty"));
+
+        var mark = Assert.Single(board.Snapshot().Todos);
+        var view = board.TodosOf(job.Id, job.Attempt)!;
+        Assert.Equal((job.Id, job.Attempt), (mark.Id, mark.Attempt));
+        Assert.True(mark.Version > started.Version);
+        Assert.Equal(mark.Version, view.Version);
+        Assert.Equal(job.Todos.Select(todo => (todo.Number, todo.Input!.Value.GetRawText(), todo.Files[0])), view.Todos.Select(todo => (todo.Number, todo.Input!.Value.GetRawText(), todo.Files[0])));
+        Assert.Equal([(true, (long?)42, (string?)null), (true, null, "the prompt is empty")], view.Todos.Select(todo => (todo.Ended, todo.Seed, todo.Error)));
+        var (inputPicture, lootPicture) = (Assert.Single(view.Todos[0].Inputs), Assert.Single(view.Todos[0].Loot));
+        Assert.Equal(job.Todos[0].Files[0], inputPicture.File);
+        Assert.Null(lootPicture.File);
+        Assert.Equal(input, board.PictureOf(inputPicture.Id));
+        Assert.Equal(loot, board.PictureOf(lootPicture.Id));
+    }
+
+    [Fact]
+    public void Only_the_newest_jobs_todos_are_kept_and_their_pictures_go_with_them()
+    {
+        var board = NewBoard();
+        var jobs = Enumerable.Range(1, StatusBoard.TodoJobs + 1).Select(number => Made.Todos($"job-{number}", count: 1)).ToList();
+        var first = jobs[0];
+        board.Todos(first);
+        board.Picture(Made.Picture(first, 1, Made.Png(1, 1)));
+        var picture = Assert.Single(board.TodosOf(first.Id, first.Attempt)!.Todos[0].Loot);
+
+        foreach (var job in jobs.Skip(1)) board.Todos(job);
+
+        Assert.Equal(jobs.Skip(1).Reverse().Select(job => job.Id), board.Snapshot().Todos.Select(mark => mark.Id));
+        Assert.Null(board.TodosOf(first.Id, first.Attempt));
+        Assert.Null(board.PictureOf(picture.Id));
+    }
+
+    [Fact]
+    public void Pictures_past_what_it_keeps_go_oldest_first()
+    {
+        var board = NewBoard();
+        var job = Made.Todos("job-1");
+        var half = new byte[StatusBoard.PictureBytes / 2];
+        board.Todos(job);
+
+        board.Picture(Made.Picture(job, 1, half));
+        board.Picture(Made.Picture(job, 2, half));
+        board.Picture(Made.Picture(job, 2, new byte[1]));
+
+        var view = board.TodosOf(job.Id, job.Attempt)!;
+        Assert.Empty(view.Todos[0].Loot);
+        Assert.Equal(2, view.Todos[1].Loot.Count);
+    }
+
+    [Fact]
+    public void An_end_or_a_picture_of_a_job_it_doesnt_keep_is_dropped()
+    {
+        var board = NewBoard();
+        var job = Made.Todos("job-1");
+        board.Todos(job);
+        var before = board.Snapshot().Todos;
+
+        board.TodoEnded(new EndedTodo(job.Pool, "another-job", job.Attempt, 1, null, null));
+        board.Picture(Made.Picture(job with { Attempt = job.Attempt + 1 }, 1, Made.Png(1, 1)));
+        board.Picture(Made.Picture(job, job.Todos.Count + 1, Made.Png(1, 1)));
+
+        Assert.Equal(before, board.Snapshot().Todos);
+        Assert.All(board.TodosOf(job.Id, job.Attempt)!.Todos, todo => Assert.Equal((false, 0), (todo.Ended, todo.Loot.Count)));
+    }
+
+    [Fact]
     public async Task Waiting_for_a_change_ends_when_something_changes()
     {
         var board = NewBoard();
@@ -182,10 +288,17 @@ public sealed class StatusPipeTests
         var status = Made.Status(job);
         var ended = Made.Ended(job, JobOutcome.Failed) with { Reason = "the prompt is empty" };
 
+        var todos = Made.Todos(job.Id);
+        var endedTodo = new EndedTodo(todos.Pool, todos.Id, todos.Attempt, 1, 42, null);
+        var picture = Made.Picture(todos, 1, Made.Png(2, 1));
+
         await using (var writer = await StatusPipe.ConnectAsync(listener.Name, timeout.Token))
         {
             foreach (var line in lines) writer.Log(line);
             writer.Status(status);
+            writer.Todos(todos);
+            writer.TodoEnded(endedTodo);
+            writer.Picture(picture);
             writer.JobEnded(ended);
         }
         await reading;
@@ -193,6 +306,9 @@ public sealed class StatusPipeTests
         Assert.Equal(lines, heard.Lines);
         Assert.Equal(Made.Json(status), Made.Json(Assert.Single(heard.Statuses)));
         Assert.Equal(Made.Json(ended), Made.Json(Assert.Single(heard.Ended)));
+        Assert.Equal(Made.Json(todos), Made.Json(Assert.Single(heard.Todos)));
+        Assert.Equal(endedTodo, Assert.Single(heard.EndedTodos));
+        Assert.Equal(picture.Png, Assert.Single(heard.Pictures).Png);
     }
 
     [Fact]
@@ -238,6 +354,25 @@ public sealed class StatusPageTests : IAsyncLifetime
         Assert.Equal("text/html", html.Content.Headers.ContentType!.MediaType);
         Assert.Equal(Made.Json(board.Snapshot().Worker), Made.Json(state!.Worker));
         Assert.Equal([line.Text], log!.Select(kept => kept.Text));
+    }
+
+    [Fact]
+    public async Task It_serves_a_jobs_todos_and_their_pictures_and_says_so_of_those_it_doesnt_keep()
+    {
+        var job = Made.Todos("job-1");
+        var png = Made.Png(2, 1);
+        board.Todos(job);
+        board.Picture(Made.Picture(job, 1, png));
+
+        var view = await http.GetFromJsonAsync<TodosView>(new Uri(page.Url, $"jobs/{job.Id}/{job.Attempt}"), Wire.Json);
+        using var picture = await http.GetAsync(new Uri(page.Url, $"pictures/{Assert.Single(view!.Todos[0].Loot).Id}"));
+        using var otherJob = await http.GetAsync(new Uri(page.Url, $"jobs/{job.Id}/{job.Attempt + 1}"));
+        using var otherPicture = await http.GetAsync(new Uri(page.Url, "pictures/none"));
+
+        Assert.Equal(Made.Json(board.TodosOf(job.Id, job.Attempt)), Made.Json(view));
+        Assert.Equal("image/png", picture.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(png, await picture.Content.ReadAsByteArrayAsync());
+        Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.NotFound), (otherJob.StatusCode, otherPicture.StatusCode));
     }
 
     [Fact]
@@ -353,5 +488,79 @@ public sealed class WatchedPeonTests
         Assert.Equal(0, exitCode);
         Assert.False(stop.IsCancellationRequested);
         try { cache.Delete(recursive: true); } catch (IOException) { }
+    }
+}
+
+public sealed class TodosForPageTests
+{
+    [Fact]
+    public async Task A_job_says_its_todos_at_once_each_end_once_and_pictures_of_the_images_among_its_files_and_loot()
+    {
+        var folder = Directory.CreateTempSubdirectory("taiverns-todos-page-");
+        var (image, notImage, loot) = (Write(folder, Made.Png(30, 20)), Write(folder, "not an image"u8.ToArray()), Write(folder, Made.Png(10, 40)));
+        List<Todo> todos = [new(1, new JsonObject { ["prompt"] = "picture 1" }, [image, notImage]), new(2, null, [])];
+        var sink = new RecordingSink();
+        var page = new TodosForPage(sink, "my-pool", "job-1", 2);
+
+        page.Started("test.echo", todos);
+        await sink.PicturesAsync(1);
+        var said = Assert.Single(sink.Todos);
+        page.Ended(todos[0], new TodoResult(null, [loot], Seed: 42));
+        await sink.PicturesAsync(1);
+        page.EndedAll(todos, new JobResult([new TodoResult(null, [loot]), new TodoResult(null, [], Error: new PluginException("the prompt is empty"))]));
+
+        Assert.Equal(("my-pool", "job-1", 2, "test.echo"), (said.Pool, said.Id, said.Attempt, said.Kind));
+        Assert.Equal(todos.Select(todo => todo.Files.Select(file => file.Name)), said.Todos.Select(todo => todo.Files));
+        Assert.Equal(todos[0].Input!.ToJsonString(), said.Todos[0].Input!.Value.GetRawText());
+        Assert.Null(said.Todos[1].Input);
+        Assert.Equal([(1, (long?)42, (string?)null), (2, null, "the prompt is empty")], sink.EndedTodos.Select(ended => (ended.Todo, ended.Seed, ended.Error)));
+        Assert.Equal([(1, image.Name, 30, 20), (1, null, 10, 40)], sink.Pictures.Select(picture => (picture.Todo, picture.File, picture.Width, picture.Height)));
+        folder.Delete(recursive: true);
+    }
+
+    [Fact]
+    public void An_input_is_shown_with_its_long_strings_and_arrays_cut_and_one_still_too_long_as_the_start_of_its_text()
+    {
+        var input = new JsonObject
+        {
+            ["prompt"] = new string('a', TodosForPage.StringLength * 2),
+            ["steps"] = 20,
+            ["items"] = new JsonArray(Enumerable.Range(0, TodosForPage.ArrayItems + 1).Select(item => (JsonNode?)item).ToArray()),
+        };
+        var big = new JsonObject(Enumerable.Range(0, TodosForPage.InputBytes / 10).Select(index => KeyValuePair.Create($"setting{index}", (JsonNode?)index)));
+
+        var shown = TodosForPage.Shown(input)!.Value;
+        var bigShown = TodosForPage.Shown(big)!.Value;
+
+        Assert.True(shown.GetProperty("prompt").GetString()!.Length < TodosForPage.StringLength * 2);
+        Assert.StartsWith(new string('a', TodosForPage.StringLength), shown.GetProperty("prompt").GetString());
+        Assert.Equal(20, shown.GetProperty("steps").GetInt32());
+        Assert.Equal(TodosForPage.ArrayItems + 1, shown.GetProperty("items").GetArrayLength());
+        Assert.Equal(JsonValueKind.String, shown.GetProperty("items")[TodosForPage.ArrayItems].ValueKind);
+        Assert.Equal(JsonValueKind.String, bigShown.ValueKind);
+        Assert.StartsWith(big.ToJsonString()[..TodosForPage.InputBytes], bigShown.GetString());
+        Assert.Null(TodosForPage.Shown(null));
+    }
+
+    [Fact]
+    public void A_picture_is_no_bigger_than_its_side_keeps_the_images_shape_and_size_and_is_none_of_what_isnt_an_image()
+    {
+        var (width, height) = (Thumbnail.Side * 3, Thumbnail.Side * 3 / 2);
+
+        var picture = Thumbnail.Of(Made.Png(width, height))!;
+        var small = Thumbnail.Of(Made.Png(3, 2))!;
+        var read = StbImageSharp.ImageResult.FromMemory(picture.Png);
+
+        Assert.Equal((width, height), (picture.Width, picture.Height));
+        Assert.Equal((Thumbnail.Side, Thumbnail.Side / 2), (read.Width, read.Height));
+        Assert.Equal((3, 2), (StbImageSharp.ImageResult.FromMemory(small.Png).Width, StbImageSharp.ImageResult.FromMemory(small.Png).Height));
+        Assert.Null(Thumbnail.Of("not an image"u8.ToArray()));
+    }
+
+    private static FileInfo Write(DirectoryInfo folder, byte[] bytes)
+    {
+        var file = new FileInfo(Path.Combine(folder.FullName, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes))));
+        File.WriteAllBytes(file.FullName, bytes);
+        return file;
     }
 }

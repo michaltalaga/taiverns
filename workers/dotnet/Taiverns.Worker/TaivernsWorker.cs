@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using Taiverns.Client;
 using Taiverns.Client.Transfer;
 using Taiverns.Worker.Engines;
+using Taiverns.Worker.Page;
 
 namespace Taiverns.Worker;
 
@@ -604,6 +605,7 @@ public sealed class TaivernsWorker
         ModelFiles? model = null;
         EndedJob? ended = null;
         var work = new DirectoryInfo(Path.Combine(options.Cache.FullName, "work", $"{offer.Id}-{offer.Attempt}"));
+        var page = status is null ? null : new TodosForPage(status, api.Pool, offer.Id, offer.Attempt);
         var transfer = new JobTransfer(api, (signal, sending) => running.Connection.TrySendAsync(new SignalMessage(offer.Id, offer.Attempt, signal), sending), running.Heard.Reader, options.Direct, options.KeepLoot, line => log($"{running.Connection.Label}: {line}"));
         TransferPath? inputs = null, outputs = null;
         try
@@ -617,6 +619,7 @@ public sealed class TaivernsWorker
             inputs = await transfer.FetchInputsAsync(needed, folder, (sha256, bytes) => running.Downloading(sha256, null, bytes, null), cancellation);
             FileInfo InFolder(string sha256) => new(Path.Combine(folder.FullName, sha256));
             var todos = offer.Todos.Select((todo, index) => new Todo(index + 1, todo.Input is { } document ? ReadInput(InFolder(document.Sha256)) : null, todo.Files.Select(InFolder).ToList())).ToList();
+            page?.Started(offer.Kind, todos);
             timings["download"] = Lap(clock);
 
             running.Enter(JobPhase.Loading);
@@ -627,10 +630,11 @@ public sealed class TaivernsWorker
             work.Create();
             running.Enter(JobPhase.Running);
             JobResult result;
-            try { result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, todos, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work, () => SendProgressSoon(running, stop))); }
+            try { result = await plugin.RunAsync(new Job(offer.Id, offer.Kind, todos, model, offer.Attempt, offer.DeadlineAt), new JobContext(running, work, () => SendProgressSoon(running, stop), page)); }
             // What the plugin reported last goes before the outcome, which goes over HTTP, not the WebSocket.
             finally { if (!cancellation.IsCancellationRequested) await SendProgressAsync(running, stop); }
             if (result.Todos.Count != todos.Count) throw new PluginException($"The plugin {PluginNames.Of(plugin)} gave {result.Todos.Count} results for {todos.Count} todos.", "invalidResult");
+            page?.EndedAll(todos, result);
             timings["run"] = Lap(clock);
 
             running.Enter(JobPhase.Uploading);
@@ -829,8 +833,11 @@ public sealed class TaivernsWorker
         public EndedJob Ended(JobOutcome outcome, string? reason, IReadOnlyDictionary<string, long> timings) => new(Connection.Api.Pool, Offer.Id, Offer.Kind, Offer.Attempt, ModelId, StartedAt, DateTimeOffset.UtcNow, outcome, reason, timings);
     }
 
-    /// <summary>A job's surroundings for its plugin. A report that begins another stage goes to the pool at once; the others, with the next heartbeat.</summary>
-    private sealed class JobContext(RunningJob running, DirectoryInfo work, Action sendNow) : IJobContext
+    /// <summary>
+    /// A job's surroundings for its plugin. A report that begins another stage goes to the pool at once; the others, with the
+    /// next heartbeat. A todo's end goes to the peon's page, where it has one.
+    /// </summary>
+    private sealed class JobContext(RunningJob running, DirectoryInfo work, Action sendNow, TodosForPage? page) : IJobContext
     {
         public CancellationToken Cancellation => running.Cancellation.Token;
         public DirectoryInfo WorkDirectory => work;
@@ -839,6 +846,8 @@ public sealed class TaivernsWorker
         {
             if (running.Outbox.Report(progress)) sendNow();
         }
+
+        public void Ended(Todo todo, TodoResult result) => page?.Ended(todo, result);
     }
 
     /// <summary>The worker's WebSocket to one pool, opened again whenever it drops.</summary>

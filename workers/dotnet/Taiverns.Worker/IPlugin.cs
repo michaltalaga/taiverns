@@ -63,7 +63,8 @@ public sealed record Job(string Id, string Kind, IReadOnlyList<Todo> Todos, Mode
     /// Runs each todo in turn with <paramref name="run"/>, for a plugin that takes its todos one at a time. Each gets a context
     /// of its own: a work directory of its own in the job's, and reports that say which todo it is. A todo that fails with
     /// a final <see cref="PluginException"/> gets that error as its result, and the next one goes on; any other exception,
-    /// or a <see cref="PluginException"/> that another attempt may get past, fails the attempt, every todo with it.
+    /// or a <see cref="PluginException"/> that another attempt may get past, fails the attempt, every todo with it. Each
+    /// todo's end is told to the job's context (<see cref="IJobContext.Ended"/>) as it ends.
     /// </summary>
     public async Task<JobResult> RunEachAsync(IJobContext context, Func<Todo, IJobContext, Task<TodoResult>> run)
     {
@@ -71,8 +72,11 @@ public sealed record Job(string Id, string Kind, IReadOnlyList<Todo> Todos, Mode
         foreach (var todo in Todos)
         {
             context.Cancellation.ThrowIfCancellationRequested();
-            try { results.Add(await run(todo, new TodoContext(context, todo, Todos.Count))); }
-            catch (PluginException failure) when (!failure.Retryable) { results.Add(TodoResult.Failed(failure)); }
+            TodoResult result;
+            try { result = await run(todo, new TodoContext(context, todo, Todos.Count)); }
+            catch (PluginException failure) when (!failure.Retryable) { result = TodoResult.Failed(failure); }
+            results.Add(result);
+            context.Ended(todo, result);
         }
         return new JobResult(results);
     }
@@ -124,6 +128,13 @@ public interface IJobContext
     /// not at every step. A report says which todo it is about (<see cref="Progress.Todo"/>), as <see cref="Job.RunEachAsync"/>'s do.
     /// </summary>
     void Report(Progress progress);
+
+    /// <summary>
+    /// Says a todo ended, with its result, before the job does: the peon's page shows each todo's loot as it comes.
+    /// <see cref="Job.RunEachAsync"/> says it of each todo. A plugin that batches its todos needn't: the worker says it of
+    /// those not said yet once the job's result is in. Nothing by default.
+    /// </summary>
+    void Ended(Todo todo, TodoResult result) { }
 }
 
 /// <summary>

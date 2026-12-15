@@ -1,6 +1,7 @@
 // What a worker is doing, for its page (DESIGN.md, "The peon's page"): a snapshot of it now, the jobs it ended, and its
 // log. The worker hands them to an IStatusSink: the page's board in its own process, or a pipe to the watchdog's.
 
+using System.Text.Json;
 using Taiverns.Client;
 using Taiverns.Worker.Engines;
 
@@ -14,6 +15,15 @@ public interface IStatusSink
     void Status(WorkerStatus status);
 
     void JobEnded(EndedJob job);
+
+    /// <summary>The todos of the job in hand, once its inputs are here, for the page to show each one's input. Nothing by default.</summary>
+    void Todos(JobTodos todos) { }
+
+    /// <summary>A todo of the job in hand ended. Nothing by default.</summary>
+    void TodoEnded(EndedTodo todo) { }
+
+    /// <summary>A small picture of a todo's input image, or of its loot. Nothing by default.</summary>
+    void Picture(TodoPicture picture) { }
 }
 
 public sealed record LogLine(DateTimeOffset At, string Text);
@@ -49,3 +59,21 @@ public sealed record LoadedModel(string Id, string Plugin);
 public enum JobOutcome { Done, Failed, Stopped, Lost }
 
 public sealed record EndedJob(string Pool, string Id, string Kind, int Attempt, string? Model, DateTimeOffset StartedAt, DateTimeOffset EndedAt, JobOutcome Outcome, string? Reason = null, IReadOnlyDictionary<string, long>? Timings = null);
+
+/// <summary>
+/// A job's todos, as the page shows them: each one's input, cut short where it is long (<see cref="Page.TodosForPage"/>),
+/// and its input files by sha256.
+/// </summary>
+public sealed record JobTodos(string Pool, string Id, int Attempt, string Kind, IReadOnlyList<TodoInput> Todos);
+
+/// <summary>A todo's number, its input as the page shows it (null where it has none), and its input files by sha256.</summary>
+public sealed record TodoInput(int Number, JsonElement? Input, IReadOnlyList<string> Files);
+
+/// <summary>How one of a job's todos ended: with the seed it used, or its error.</summary>
+public sealed record EndedTodo(string Pool, string Id, int Attempt, int Todo, long? Seed, string? Error);
+
+/// <summary>
+/// A small PNG of an image of a todo's: one of its input files, by its sha256, or of its loot (<c>File</c> null). Width and
+/// height are the image's own, not the picture's.
+/// </summary>
+public sealed record TodoPicture(string Pool, string Id, int Attempt, int Todo, string? File, int Width, int Height, byte[] Png);

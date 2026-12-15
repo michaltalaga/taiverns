@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Testing;
 using Taiverns.Worker;
+using Taiverns.Worker.Plugins;
 
 namespace Taiverns.ContractTests;
 
@@ -356,14 +357,44 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
         Assert.Equal((JobOutcome.Done, null), (ended.Outcome, ended.Reason));
     }
 
+    [Fact]
+    public async Task A_worker_shows_each_todo_its_input_how_it_ended_and_pictures_of_its_images()
+    {
+        var (user, pool, client) = await NewPoolAsync("todos shown", store: true);
+        var heard = new RecordingSink();
+        var worker = await user.StartWorkerWithStatusAsync(heard, pool);
+        workers.Add(worker);
+        var bytes = ImageFiles.Png(new Picture(4, 2, 3, new byte[4 * 2 * 3]), []);
+        var picture = await TempFileAsync(bytes);
+        var (text, seed, error) = ("turn it into a watercolour", 7L, "the prompt is empty");
+
+        var job = await client.PostTodosAsync(TestPlugin.Kind, [new NewTodo(new { text, steps = 1, seed }, [picture]), new NewTodo(new { steps = 1, fail = new { message = error } }, null)], cancellation: Cancellation);
+        await job.ResultsAsync(Cancellation);
+        // The input's picture, and the loot's, a copy of it.
+        while (heard.Ended.All(each => each.Id != job.Id) || heard.Pictures.Count(each => each.Id == job.Id) < 2) await Task.Delay(50, Cancellation);
+
+        var todos = Assert.Single(heard.Todos, each => each.Id == job.Id);
+        Assert.Equal(text, todos.Todos[0].Input!.Value.GetProperty("text").GetString());
+        Assert.Equal([Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes))], todos.Todos[0].Files);
+        Assert.Empty(todos.Todos[1].Files);
+        Assert.Equal([(1, (long?)seed, (string?)null), (2, null, error)], heard.EndedTodos.Where(each => each.Id == job.Id).Select(each => (each.Todo, each.Seed, each.Error)));
+        Assert.Equal([(1, todos.Todos[0].Files[0]), (1, null)], heard.Pictures.Where(each => each.Id == job.Id).Select(each => (each.Todo, each.File)).OrderBy(each => each.File is null));
+    }
+
     private sealed class RecordingSink : IStatusSink
     {
         public System.Collections.Concurrent.ConcurrentQueue<WorkerStatus> Statuses { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<EndedJob> Ended { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<JobTodos> Todos { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<EndedTodo> EndedTodos { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<TodoPicture> Pictures { get; } = new();
 
         public void Log(LogLine line) { }
         public void Status(WorkerStatus status) => Statuses.Enqueue(status);
         public void JobEnded(EndedJob job) => Ended.Enqueue(job);
+        void IStatusSink.Todos(JobTodos todos) => Todos.Enqueue(todos);
+        public void TodoEnded(EndedTodo todo) => EndedTodos.Enqueue(todo);
+        public void Picture(TodoPicture picture) => Pictures.Enqueue(picture);
     }
 
     [Fact]

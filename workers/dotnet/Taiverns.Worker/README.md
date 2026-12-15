@@ -23,7 +23,7 @@ The join link comes from the tAIvern's Peons tab in the dashboard, and works onc
 
 The peon serves the tAIverns its key has joined, which it learns from the server, and hears when they change: add it to another of your tAIverns, or remove it, on that tAIvern's Peons tab, and it starts or stops taking its quests with no new command.
 
-While it runs, the peon's page at http://localhost:8790 shows what it is doing. A watchdog starts the peon again if it crashes.
+While it runs, the peon's page at http://localhost:8790 shows what it is doing: each quest's todos, with their inputs and pictures of their images. A watchdog starts the peon again if it crashes.
 
 One peon runs on a machine at a time, unless each has a folder of its own: `taiverns worker` started where one already runs says which process it is, and ends. For a second peon on the machine, set `TAIVERNS_HOME` to another folder, where it joins or pairs for a key of its own. A key runs one peon at a time too: a peon whose key another peon connects with, on any machine, ends and says why.
 

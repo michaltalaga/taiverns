@@ -3,7 +3,8 @@
     The peon's page (DESIGN.md, "The peon's page"): what this machine's peon is doing, served by its watchdog on localhost.
     One file, no build: the worker embeds it. It listens to /events and draws the board; the theme's words are for here.
     Its Quests and Setup tabs read /setup: the quests waiting in its tAIverns and what each needs, the plugins, their engines,
-    and the tAIverns' models. What it changes is the peon's setup alone: a plugin on or off, an engine's download, a model
+    and the tAIverns' models. The Quests tab also shows the quest in hand and the newest quests ended, each todo with its
+    input and the pictures of its images, which it reads from /jobs/{id}/{attempt} and /pictures/{id} as they change. What it changes is the peon's setup alone: a plugin on or off, an engine's download, a model
     fetched ahead, each sent with the token it is served with, and each download's size on the button that starts it.
 -->
 <html lang="en">
@@ -177,6 +178,24 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
 td.actions-cell { white-space: nowrap; text-align: right; }
 td.actions-cell button { font-size: 13px; padding: 5px 10px; }
 .setup-plugin .actions { margin-top: 10px; }
+
+.part { display: contents; }
+.todos { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; gap: 12px; }
+.todo { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); min-width: 0; }
+.todo.now { border-color: var(--active); }
+.pictures { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pictures img { display: block; max-width: 100%; height: auto; border-radius: 6px; background: var(--surface-2); }
+.pictures.loot img { width: 100%; }
+.pictures.loot.many img { width: calc(50% - 3px); }
+.pictures.inputs img { max-height: 96px; width: auto; }
+.pictures.strip img { height: 72px; width: auto; }
+dl.input { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 8px 0 0; font-size: 13px; }
+dl.input dt { color: var(--muted); }
+dl.input dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.input-text { margin: 8px 0 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.now-input { margin: 10px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+details.ended + details.ended { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+details.ended > summary { cursor: pointer; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -197,7 +216,11 @@ td.actions-cell button { font-size: 13px; padding: 5px 10px; }
     </nav>
     <section id="engines" class="grid" aria-live="polite"></section>
     <main id="board" class="grid" role="tabpanel"></main>
-    <section id="quests" class="grid" role="tabpanel" hidden aria-live="polite"></section>
+    <section id="quests" class="grid" role="tabpanel" hidden>
+        <div id="quests-hand" class="part"></div>
+        <div id="quests-waiting" class="part" aria-live="polite"></div>
+        <div id="quests-ended" class="part"></div>
+    </section>
     <section id="setup" class="grid" role="tabpanel" hidden aria-live="polite"></section>
     <section class="card full" style="margin-top:16px">
         <div class="log-head">
@@ -390,6 +413,11 @@ function questCard(state) {
             h("p", { class: "empty" }, `No quest in hand. ${peon}${counts.all === 1 ? "1 quest waits" : `${counts.all} quests wait`} in ${where}${parts.length === 0 ? "" : `: ${parts.join("; ")}`}.`),
             h("div", { class: "actions" }, h("button", { type: "button", class: counts.here > 0 ? "primary" : "", "data-tab": "quests" }, counts.here > 0 ? "See what they need" : "See the quests")));
     }
+    return card("Quest", "wide", questBody(state, job), handGlance(job));
+}
+
+// The quest in hand: its kind, tAIvern, model and attempt, where it is, its download and the plugin's latest progress.
+function questBody(state, job) {
     const current = phases.findIndex(([phase]) => phase === job.phase);
     const steps = h("ol", { class: "phases", "aria-label": "Where the quest is" }, phases.map(([phase, label], index) =>
         h("li", { class: index < current ? "past" : index === current ? "now" : "", "aria-current": index === current ? "step" : null }, label)));
@@ -411,7 +439,7 @@ function questCard(state) {
     } else if (job.phase === "running") {
         detail.push(meter("Working", "", null, "active"));
     }
-    return card("Quest", "wide",
+    return [
         h("div", { class: "quest-title" }, h("code", { class: "mono", style: "font-size:inherit" }, job.kind)),
         h("ul", { class: "facts" },
             h("li", {}, "tAIvern ", h("b", { title: job.pool }, poolName(job.pool))),
@@ -421,8 +449,176 @@ function questCard(state) {
             h("li", {}, "for ", h("b", {}, since(job.startedAt)))),
         steps,
         h("p", { class: "muted small", style: "margin:0 0 10px" }, `${phases[current]?.[1] ?? job.phase} for ${since(job.phaseStartedAt)}`),
-        detail);
+        detail,
+    ];
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The todos of the newest quests, as the board keeps them: each one's input, how it ended, and the pictures of its images.
+// The state says which quests it keeps, and the version of each; a quest's todos are read again when its version changes.
+
+const todoViews = new Map();
+const todosAsked = new Map();
+const jobKey = (id, attempt) => `${id}/${attempt}`;
+
+function loadTodos(state) {
+    const marks = state.todos ?? [];
+    const kept = new Set(marks.map((mark) => jobKey(mark.id, mark.attempt)));
+    for (const key of [...todoViews.keys()]) if (!kept.has(key)) todoViews.delete(key);
+    for (const mark of marks) {
+        const key = jobKey(mark.id, mark.attempt);
+        if (todoViews.get(key)?.version === mark.version || todosAsked.get(key) === mark.version) continue;
+        todosAsked.set(key, mark.version);
+        fetch(`jobs/${encodeURIComponent(mark.id)}/${mark.attempt}`)
+            .then((response) => response.ok ? response.json() : null)
+            .then((view) => {
+                if (view === null || !kept.has(key) || (todoViews.get(key)?.version ?? -1) >= view.version) return;
+                todoViews.set(key, view);
+                draw();
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (todosAsked.get(key) === mark.version) todosAsked.delete(key);
+            });
+    }
+}
+
+const todoLooks = {
+    done: { label: "Done", tone: "good" },
+    failed: { label: "Failed", tone: "bad" },
+    working: { label: "Working", tone: "active" },
+    waiting: { label: "Waiting", tone: "quiet" },
+};
+
+// The todo of the quest in hand that the peon is on: the one its progress names, or the only one.
+const todoNow = (job, view) => job.phase !== "running" ? null : job.progress?.todo ?? (view.todos.length === 1 ? view.todos[0].number : null);
+
+// A todo of the quest in hand: ended, or the one the peon is on, or waiting its turn.
+function handLook(job, view, todo) {
+    if (todo.ended) return todo.error ? todoLooks.failed : todoLooks.done;
+    return todo.number === todoNow(job, view) ? todoLooks.working : todoLooks.waiting;
+}
+
+// A todo of a quest that ended: done or failed, or, where it didn't end, as its quest did.
+function endedLook(ended, todo) {
+    if (todo.ended) return todo.error ? todoLooks.failed : todoLooks.done;
+    if (ended === null) return { label: "Not done", tone: "quiet" };
+    return ended.outcome === "lost" ? outcomes.lost : ended.outcome === "stopped" ? outcomes.stopped : { label: "Not done", tone: "bad" };
+}
+
+const shortHash = (sha256) => `${sha256.slice(0, 10)}…`;
+const valueText = (value) => typeof value === "string" ? value : JSON.stringify(value);
+
+function picture(view, what) {
+    const label = `${what}, ${view.width} by ${view.height}`;
+    return h("img", { src: `pictures/${encodeURIComponent(view.id)}`, alt: label, title: label, loading: "lazy" });
+}
+
+// A todo's input: each of its settings, or, where it isn't an object, as it is.
+function inputElement(input) {
+    if (input === null || input === undefined) return h("p", { class: "muted small", style: "margin:8px 0 0" }, "No input.");
+    if (typeof input !== "object" || Array.isArray(input)) return h("div", { class: "input-text" }, valueText(input));
+    const entries = Object.entries(input);
+    if (entries.length === 0) return h("p", { class: "muted small", style: "margin:8px 0 0" }, "An empty input.");
+    return h("dl", { class: "input" }, entries.map(([name, value]) => [h("dt", {}, name), h("dd", {}, valueText(value))]));
+}
+
+function todoItem(todo, look, now) {
+    const pictured = new Set(todo.inputs.map((view) => view.file));
+    const others = todo.files.filter((file) => !pictured.has(file));
+    return h("li", { class: now ? "todo now" : "todo" },
+        h("div", { class: "row" }, h("span", { class: "label" }, `Todo ${todo.number}`), pill(look.label, look.tone)),
+        todo.loot.length === 0 ? null : h("div", { class: todo.loot.length > 1 ? "pictures loot many" : "pictures loot" }, todo.loot.map((view) => picture(view, "Its loot"))),
+        inputElement(todo.input),
+        todo.inputs.length === 0 ? null : h("div", { class: "pictures inputs" }, todo.inputs.map((view) => picture(view, "An input file"))),
+        others.length === 0 ? null : h("div", { class: "muted small", style: "margin-top:6px" }, others.length === 1 ? "Input file " : "Input files ", others.map(shortHash).join(", ")),
+        // The seed it used, where its input didn't give that one.
+        todo.seed === null || todo.input?.seed === todo.seed ? null : h("div", { class: "muted small", style: "margin-top:6px" }, `Seed ${todo.seed}`),
+        todo.error ? h("div", { class: "error" }, todo.error) : null);
+}
+
+// On the Now tab, under the quest in hand: what the todo it is on asks, in its input's first words, and its loot so far.
+function handGlance(job) {
+    const view = todoViews.get(jobKey(job.id, job.attempt)) ?? null;
+    if (view === null) return null;
+    const now = view.todos.find((todo) => todo.number === todoNow(job, view)) ?? null;
+    const input = now?.input ?? null;
+    const words = input !== null && typeof input === "object" && !Array.isArray(input) ? Object.entries(input).find(([, value]) => typeof value === "string") ?? null : null;
+    const loot = view.todos.flatMap((todo) => todo.loot);
+    return [
+        words === null ? null : h("p", { class: "now-input" }, h("span", { class: "muted" }, `${words[0]}: `), words[1].length > 300 ? `${words[1].slice(0, 300)}…` : words[1]),
+        loot.length === 0 ? null : h("div", { class: "pictures strip" }, loot.slice(-12).map((view) => picture(view, "Loot"))),
+        h("div", { class: "actions" }, h("button", { type: "button", "data-tab": "quests" }, view.todos.length === 1 ? "See its todo" : `See its ${view.todos.length} todos`)),
+    ];
+}
+
+// The Quests tab's card of the quest in hand: where it is, drawn at each change, and its todos, drawn again only when they
+// change, so that a prompt being read or copied isn't swapped under the pointer.
+let handTodosDrawn = null;
+
+function drawHand(state) {
+    const holder = document.getElementById("quests-hand");
+    const job = state.worker?.job ?? null;
+    if (job === null) {
+        holder.replaceChildren();
+        handTodosDrawn = null;
+        return;
+    }
+    const key = jobKey(job.id, job.attempt);
+    let shown = holder.firstElementChild;
+    if (shown === null || shown.dataset.job !== key) {
+        shown = h("section", { class: "card full", "data-job": key }, h("h2", {}, "Quest in hand"), h("div", { class: "hand-now" }), h("div", { class: "hand-todos" }));
+        holder.replaceChildren(shown);
+        handTodosDrawn = null;
+    }
+    shown.querySelector(".hand-now").replaceChildren(...questBody(state, job).flat(Infinity).filter((part) => part !== null));
+    const view = todoViews.get(key) ?? null;
+    const drawn = JSON.stringify([view?.version ?? null, view === null ? null : todoNow(job, view)]);
+    if (drawn === handTodosDrawn) return;
+    handTodosDrawn = drawn;
+    shown.querySelector(".hand-todos").replaceChildren(view === null
+        ? h("p", { class: "empty" }, "Its todos show here once its inputs are on this peon.")
+        : h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, handLook(job, view, todo), todo.number === todoNow(job, view)))));
+}
+
+// The Quests tab's card of the newest quests ended, each with its todos, the newest open unless closed; drawn again only
+// when they change.
+const endedOpen = new Map();
+let endedDrawn = null;
+
+function drawEnded(state) {
+    const job = state.worker?.job ?? null;
+    const inHand = job === null ? null : jobKey(job.id, job.attempt);
+    const views = (state.todos ?? []).map((mark) => jobKey(mark.id, mark.attempt)).filter((key) => key !== inHand).map((key) => todoViews.get(key)).filter((view) => view !== undefined);
+    const endings = views.map((view) => state.jobs.find((ended) => ended.id === view.id && ended.attempt === view.attempt) ?? null);
+    const drawn = JSON.stringify([views.map((view) => view.version), endings.map((ended) => ended?.outcome ?? null)]);
+    if (drawn === endedDrawn) return;
+    endedDrawn = drawn;
+    const holder = document.getElementById("quests-ended");
+    if (views.length === 0) {
+        holder.replaceChildren();
+        return;
+    }
+    holder.replaceChildren(card("Quests ended", "full",
+        h("p", { class: "muted small", style: "margin:0 0 12px" }, "The quests this peon took last, with their todos: its page keeps the newest few while it runs."),
+        views.map((view, index) => {
+            const key = jobKey(view.id, view.attempt);
+            const ended = endings[index];
+            const look = ended === null ? { label: "Ending", tone: "quiet" } : outcomes[ended.outcome] ?? { label: ended.outcome, tone: "quiet" };
+            const done = view.todos.filter((todo) => todo.ended && !todo.error).length;
+            return h("details", { class: "ended", "data-job": key, open: endedOpen.get(key) ?? index === 0 },
+                h("summary", {},
+                    h("span", {}, h("code", {}, view.kind), ` ${view.todos.length === 1 ? "1 todo" : `${view.todos.length} todos`}${done < view.todos.length ? `, ${done} done` : ""}, in `, h("span", { title: view.pool }, poolName(view.pool)),
+                        ended === null ? "" : [", ", h("span", { "data-ago": ended.endedAt, title: clock(ended.endedAt) }, ago(ended.endedAt))]),
+                    pill(look.label, look.tone)),
+                h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, endedLook(ended, todo), false))));
+        })));
+}
+
+document.getElementById("quests-ended").addEventListener("toggle", (event) => {
+    const key = event.target.dataset?.job;
+    if (key) endedOpen.set(key, event.target.open);
+}, true);
 
 function poolsCard(worker) {
     if (worker === null) return card("tAIverns", "", h("p", { class: "empty" }, "Not known until the peon runs."));
@@ -918,11 +1114,11 @@ function drawSetup() {
     badge.className = counts.here > 0 ? "count needs" : "count";
     badge.title = counts.here > 0 ? `${counts.here} of them need something on this peon` : "";
     if (setup === null) {
-        for (const id of ["setup", "quests"]) document.getElementById(id).replaceChildren(card(id === "setup" ? "Setup" : "Waiting quests", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…")));
+        for (const id of ["setup", "quests-waiting"]) document.getElementById(id).replaceChildren(card(id === "setup" ? "Setup" : "Waiting quests", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…")));
         return;
     }
     const failed = setupError ? [h("div", { class: "card full error", role: "alert" }, setupError)] : [];
-    document.getElementById("quests").replaceChildren(...failed, ...questsCards());
+    document.getElementById("quests-waiting").replaceChildren(...failed, ...questsCards());
     const cards = [...failed];
     if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("below"));
     cards.push(setupPluginsCard(), ...setup.pools.map(modelsCard));
@@ -997,8 +1193,11 @@ function draw() {
     drawEngines();
     document.getElementById("board").replaceChildren(
         questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(state), watchdogCard(state), questsCard(state));
-    // How long quests have waited counts on, on the Quests tab too, which is drawn again only when it changes.
+    drawHand(state);
+    drawEnded(state);
+    // How long quests have waited, and since they ended, counts on, on the Quests tab too, which is drawn again only when it changes.
     for (const element of document.querySelectorAll("[data-since]")) element.textContent = since(element.dataset.since);
+    for (const element of document.querySelectorAll("[data-ago]")) element.textContent = ago(element.dataset.ago);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1074,6 +1273,7 @@ function listen() {
             lastTurned = turned;
             loadSetup();
         }
+        loadTodos(board);
         draw();
         drawSetup();
     });

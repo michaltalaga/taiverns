@@ -26,6 +26,8 @@ namespace Taiverns.Worker.Page;
 /// <item><c>GET /state</c>: the board at a glance, as JSON;</item>
 /// <item><c>GET /log?after=n</c>: the log lines kept after line n;</item>
 /// <item><c>GET /events</c>: server-sent events, a <c>state</c> and the new <c>log</c> lines at once, then again at each change;</item>
+/// <item><c>GET /jobs/{id}/{attempt}</c>: the todos of one of the newest jobs, as JSON: each one's input, how it ended, and its pictures;</item>
+/// <item><c>GET /pictures/{id}</c>: one of those pictures, a PNG, which never changes under its id;</item>
 /// <item><c>POST /engines/{plugin}/download</c>, with <c>{"build": name}</c>: starts the download of one of the builds offered
 /// for the plugin's engine. Any web page can send a request to localhost, so it is taken only from the page itself: with an
 /// <c>Origin</c> that is the page's own, no <c>Sec-Fetch-Site</c> but <c>same-origin</c>, and the token the page was served
@@ -100,13 +102,21 @@ public sealed class StatusPage : IAsyncDisposable
             }
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.XContentTypeOptions = "nosniff";
-            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             await next(context);
         });
         app.MapGet("/", () => Results.Text(html, "text/html; charset=utf-8"));
         app.MapGet("/state", () => Results.Json(board.Snapshot(), Wire.Json));
         app.MapGet("/log", (long? after) => Results.Json(board.LogAfter(after ?? 0), Wire.Json));
         app.MapGet("/events", (HttpContext context) => StreamAsync(board, context, stopping));
+        app.MapGet("/jobs/{id}/{attempt:int}", (string id, int attempt) => board.TodosOf(id, attempt) is { } todos ? Results.Json(todos, Wire.Json) : Results.NotFound());
+        app.MapGet("/pictures/{id}", (string id, HttpContext context) =>
+        {
+            if (board.PictureOf(id) is not { } png) return Results.NotFound();
+            // A picture's id is never another's, so the page drawn again doesn't fetch it again.
+            context.Response.Headers.CacheControl = "private, max-age=86400, immutable";
+            return Results.Bytes(png, "image/png");
+        });
         app.MapPost("/engines/{plugin}/download", async (string plugin, HttpContext context) =>
         {
             if (Refusal(context.Request, token) is { } refusal) return Results.Text(refusal, statusCode: StatusCodes.Status403Forbidden);

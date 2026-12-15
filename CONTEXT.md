@@ -370,6 +370,15 @@ Each was met in practice before tAIverns was thought of:
     - **How the peon tells it:** over a named pipe that only the same user can open, which the watchdog names to the peon. The peon's console stays its own, since native engines write to it too. Under `--no-watchdog`, the peon serves the page itself.
     - **This machine only.** It listens on localhost, at port 8790 unless `--ui-port` gives another, and `--no-ui` turns it off. It answers only requests addressed to localhost, so a web page elsewhere can't read it through a name of its own pointed at 127.0.0.1.
     - **It only shows.** Controls, such as stopping the quest in hand or pausing, can come later. Since decision 41, it can start the download of a plugin's engine. Since decision 48, it also turns plugins on and off and fetches models ahead, on a Setup tab, so that what a person needs to get a peon working is on the page and not only on the command line.
+    - **Each quest's todos, with pictures.** The page shows each todo of the quest in hand, and of the newest quests it ended: its input, how it ended, and small pictures of the images among its input files and its loot, each as it comes; the Quests tab shows the quest in hand above the quests waiting. In the maintainer's words, in Polish, translated: a quest was running while the Quests tab was empty; "if there is a picture, I'd like a preview on the peon"; and "I'd like to see the quests' details: if 5 pictures come in to be made, I'd like to see that, and what the prompts are".
+      - **In the watchdog's memory alone,** the newest 10 quests' todos and their pictures up to 64 MB, and the inputs cut short. Not against decision 55: the dashboard still keeps no input or loot; this page is the peon's own, on its own machine, which has them anyway.
+      - **Pictures, not the loot,** PNGs of 384 pixels on the longer side, made beside the quest from the files' bytes, so the quest never waits for them.
+      - **Read apart from the state,** which goes at each change, twice a second while a quest runs: the state names the quests kept, each with a version, and the page reads a quest's todos when its version changes.
+      - **A todo's end as it comes,** through the plugin's context (`IJobContext.Ended`), which `Job.RunEachAsync` calls, so that five pictures show one by one, not all at the quest's end.
+      - **Weighed:**
+        - the pictures in the state: simple, but megabytes twice a second;
+        - the loot whole, kept on disk: a folder to clean up, for a preview;
+        - a waiting quest's inputs too: the peon has them only once it takes the quest, and the server never reads them (decision 55).
     - **Not against decision 2:** the server still never calls a peon, and a peon still needs no open port. Only a browser on the same machine reaches the page.
     - **Weighed:**
       - the page in the peon: simpler, with no pipe, but it goes dark at each crash and loses what came before;

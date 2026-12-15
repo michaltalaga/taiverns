@@ -49,12 +49,15 @@ public static class StatusPipe
             if (line?.Log is { } log) sink.Log(log);
             if (line?.Status is { } status) sink.Status(status);
             if (line?.Ended is { } ended) sink.JobEnded(ended);
+            if (line?.Todos is { } todos) sink.Todos(todos);
+            if (line?.EndedTodo is { } todo) sink.TodoEnded(todo);
+            if (line?.Picture is { } picture) sink.Picture(picture);
         }
     }
 }
 
-/// <summary>One line of a status pipe: one of a log line, a status, or a job that ended.</summary>
-public sealed record StatusLine([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LogLine? Log = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkerStatus? Status = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EndedJob? Ended = null);
+/// <summary>One line of a status pipe: one of a log line, a status, a job that ended, a job's todos, a todo that ended, or a todo's picture.</summary>
+public sealed record StatusLine([property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LogLine? Log = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkerStatus? Status = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EndedJob? Ended = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobTodos? Todos = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EndedTodo? EndedTodo = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TodoPicture? Picture = null);
 
 /// <summary>
 /// The watchdog's end of a status pipe, for one run of the peon: it waits for the peon to connect, then hands what it says
@@ -102,6 +105,12 @@ public sealed class StatusPipeWriter : IStatusSink, IAsyncDisposable
     public void Status(WorkerStatus status) => lines.Writer.TryWrite(new StatusLine(Status: status));
 
     public void JobEnded(EndedJob job) => lines.Writer.TryWrite(new StatusLine(Ended: job));
+
+    public void Todos(JobTodos todos) => lines.Writer.TryWrite(new StatusLine(Todos: todos));
+
+    public void TodoEnded(EndedTodo todo) => lines.Writer.TryWrite(new StatusLine(EndedTodo: todo));
+
+    public void Picture(TodoPicture picture) => lines.Writer.TryWrite(new StatusLine(Picture: picture));
 
     /// <summary>Writes what is queued, then closes the pipe.</summary>
     public async ValueTask DisposeAsync()

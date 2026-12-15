@@ -98,6 +98,27 @@ public sealed class PluginTests
     }
 
     [Fact]
+    public async Task Each_todos_end_is_told_to_the_jobs_context_as_it_ends_a_failure_too()
+    {
+        var work = Directory.CreateTempSubdirectory("taiverns-todos-");
+        var context = new RecordingContext(work);
+        var todos = Enumerable.Range(1, 3).Select(number => new Todo(number, null, [])).ToList();
+        var final = new PluginException("the prompt is empty", "emptyPrompt");
+        var endedBefore = new List<int>();
+
+        var result = await new Job("job-1", TestPlugin.Kind, todos, null, 1, null).RunEachAsync(context, (todo, _) =>
+        {
+            endedBefore.Add(context.EndedTodos.Count);
+            return todo.Number == 2 ? throw final : Task.FromResult(new TodoResult(null, [], Seed: todo.Number));
+        });
+
+        Assert.Equal(todos, context.EndedTodos.Select(ended => ended.Todo));
+        Assert.Equal(result.Todos, context.EndedTodos.Select(ended => ended.Result));
+        Assert.Equal([0, 1, 2], endedBefore);
+        work.Delete(recursive: true);
+    }
+
+    [Fact]
     public async Task The_test_plugin_runs_each_todo_and_fails_one_alone_when_asked()
     {
         var work = Directory.CreateTempSubdirectory("taiverns-test-plugin-");
@@ -128,7 +149,9 @@ public sealed class PluginTests
         public List<Progress> Reported { get; } = [];
         public CancellationToken Cancellation => CancellationToken.None;
         public DirectoryInfo WorkDirectory => work;
+        public List<(Todo Todo, TodoResult Result)> EndedTodos { get; } = [];
         public void Report(Progress progress) => Reported.Add(progress);
+        public void Ended(Todo todo, TodoResult result) => EndedTodos.Add((todo, result));
     }
 
     private sealed class StableDiffusionCppPlugin : IPlugin
