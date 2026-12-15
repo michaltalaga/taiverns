@@ -11,7 +11,7 @@
       ONNX Runtime's CPU build, for its native library, which the onnx plugin's tests load as the plugin loads an engine
       (OnnxTests.cs): of the release the plugin pins, as the worker's managed API is (OnnxReleaseTests).
     -->
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.26.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

@@ -57,16 +57,24 @@ public sealed record EngineFiles(string Pattern, string Into = "")
 }
 
 /// <summary>
-/// What a CUDA build needs of an NVIDIA GPU: a driver that runs its CUDA, by the major version alone, since CUDA lets a driver
-/// for 13.0 run what was built with 13.1; and a card whose compute capability is at least the lowest the build was compiled
-/// for, since what is compiled for one capability runs on the newer ones too.
+/// What a CUDA build needs of an NVIDIA GPU:
+/// <list type="bullet">
+/// <item>a driver that runs its CUDA, by the major version alone, since CUDA lets a driver for 13.0 run what was built with
+/// 13.1;</item>
+/// <item>a card of at least <see cref="Capability"/>, the lowest compute capability the build runs on, its own code's or its
+/// libraries' (cuDNN's), whichever is higher;</item>
+/// <item>and, for a build whose own code is compiled as machine code alone (<see cref="Compiled"/>), with no PTX for newer
+/// cards to compile as they load it, a card that code runs on: what is compiled for X.y runs on X.y and the newer cards of
+/// the same major version, X.z, and on no other. Without it, every card from <see cref="Capability"/> on runs the build.</item>
+/// </list>
 /// </summary>
-public sealed record CudaNeeds(int Cuda, Version Capability)
+public sealed record CudaNeeds(int Cuda, Version Capability, IReadOnlyList<Version>? Compiled = null)
 {
     /// <summary>Why <paramref name="gpu"/> can't run the build, in a few words; null where it can, or where its driver doesn't say.</summary>
     public string? WhyNot(Gpu gpu) =>
         gpu.Cuda is { } driver && driver.Major < Cuda ? $"needs a driver for CUDA {Cuda}, and the {gpu.Name}'s runs CUDA {driver} at most"
         : gpu.Capability is { } capability && capability < Capability ? $"needs a card of compute capability {Capability} or newer, and the {gpu.Name} is {capability}"
+        : gpu.Capability is { } card && Compiled is { } compiled && !compiled.Any(built => built.Major == card.Major && built.Minor <= card.Minor) ? $"has code for cards of compute capability {string.Join(", ", compiled)} alone, and the {gpu.Name} is {card}"
         : null;
 }
 
