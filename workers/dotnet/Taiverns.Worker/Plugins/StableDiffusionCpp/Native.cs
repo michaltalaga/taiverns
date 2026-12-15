@@ -18,15 +18,16 @@ internal static unsafe class Native
 
     public enum CancelMode { All, NewLatents, Reset }
 
-    public enum MetadataFormat { Png, Jpeg, Xmp, Avi }
-
-    /// <summary>sd_generation_progress_t: the strings are valid only during the callback; a total of 0 means unknown.</summary>
+    /// <summary>
+    /// sd_generation_progress_t: the strings are valid only during the callback; a total of 0 means unknown. <c>StageData</c>
+    /// is more of a stage the engine knows ("sampling", "loading"), which the plugin doesn't read.
+    /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct GenerationProgress
     {
         public byte* Stage, Detail, Unit;
-        public int SamplePass;
         public long Completed, Total;
+        public void* StageData;
     }
 
     /// <summary>sd_lora_t: a LoRA file and how strongly it applies. The setter copies the path. <c>IsHighNoise</c> is for the high-noise stage of video models.</summary>
@@ -65,9 +66,9 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<nint, nuint, long> sd_tensor_dim;
     public static delegate* unmanaged[Cdecl]<nint, nuint> sd_tensor_byte_size;
     public static delegate* unmanaged[Cdecl]<nint, void*> sd_tensor_data;
-    public static delegate* unmanaged[Cdecl]<byte*, MetadataFormat, void**, nuint*, Status> sd_get_metadata_chunk;
-    public static delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<int, int, float, void*, void>, void*, void> sd_set_progress_callback;
-    public static delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<GenerationProgress*, void*, void>, void*, void> sd_set_generation_progress_callback;
+    public static delegate* unmanaged[Cdecl]<byte*, byte*> sd_get_generation_metadata;
+    // The last is sd_progress_options_t*: null subscribes with no previews and no progress bars on the console.
+    public static delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<GenerationProgress*, void*, void>, void*, void*, Status> sd_ctx_set_progress_callback;
 
     /// <summary>The functions above, by name: a build that lacks one isn't the release the plugin was written for.</summary>
     public static IReadOnlyList<string> Functions { get; } =
@@ -75,7 +76,7 @@ internal static unsafe class Native
         "sd_get_last_error", "sd_ctx_opt_create", "sd_img_gen_opt_create", "sd_opt_free", "sd_opt_set_bool", "sd_opt_set_int", "sd_opt_set_float", "sd_opt_set_string",
         "sd_opt_set_tensor", "sd_opt_set_tensors", "sd_opt_set_loras", "sd_ctx_create", "sd_ctx_free", "sd_ctx_supports_image_generation", "sd_get_model_version_name", "sd_generate_image",
         "sd_cancel_generation", "sd_result_get_image_count", "sd_result_get_image", "sd_result_get_generation_info", "sd_result_free", "sd_tensor_create", "sd_tensor_free",
-        "sd_tensor_dim", "sd_tensor_byte_size", "sd_tensor_data", "sd_get_metadata_chunk", "sd_set_progress_callback", "sd_set_generation_progress_callback",
+        "sd_tensor_dim", "sd_tensor_byte_size", "sd_tensor_data", "sd_get_generation_metadata", "sd_ctx_set_progress_callback",
     ];
 
     /// <summary>Whether the functions are bound: the engine is loaded.</summary>
@@ -111,9 +112,8 @@ internal static unsafe class Native
         sd_tensor_dim = (delegate* unmanaged[Cdecl]<nint, nuint, long>)Get(nameof(sd_tensor_dim));
         sd_tensor_byte_size = (delegate* unmanaged[Cdecl]<nint, nuint>)Get(nameof(sd_tensor_byte_size));
         sd_tensor_data = (delegate* unmanaged[Cdecl]<nint, void*>)Get(nameof(sd_tensor_data));
-        sd_get_metadata_chunk = (delegate* unmanaged[Cdecl]<byte*, MetadataFormat, void**, nuint*, Status>)Get(nameof(sd_get_metadata_chunk));
-        sd_set_progress_callback = (delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<int, int, float, void*, void>, void*, void>)Get(nameof(sd_set_progress_callback));
-        sd_set_generation_progress_callback = (delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<GenerationProgress*, void*, void>, void*, void>)Get(nameof(sd_set_generation_progress_callback));
+        sd_get_generation_metadata = (delegate* unmanaged[Cdecl]<byte*, byte*>)Get(nameof(sd_get_generation_metadata));
+        sd_ctx_set_progress_callback = (delegate* unmanaged[Cdecl]<nint, delegate* unmanaged[Cdecl]<GenerationProgress*, void*, void>, void*, void*, Status>)Get(nameof(sd_ctx_set_progress_callback));
     }
 
     /// <summary>The engine's diagnostic for the call that just failed, on this thread: read it before any other engine call.</summary>
