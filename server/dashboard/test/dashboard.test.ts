@@ -1,17 +1,18 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Key, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason, type WorkerActivity } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
+import { joinedPeons, peonCounts } from "../src/peons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
 import { href, opens, parseRoute, type Route, shown } from "../src/router";
-import { keptAfter, keptForWords, ordinal, requirements, roles, versionLabel, waitingReason } from "../src/words";
+import { keptAfter, keptForWords, ordinal, peonsLine, requirements, roles, versionLabel, waitingReason } from "../src/words";
 
 describe("addresses", () => {
     const routes: Route[] = [
@@ -415,6 +416,41 @@ describe("words", () => {
         expect(new Set([1, 2, 3, 4].map(suffix)).size).toBe(4);
         expect([11, 12, 13, 14, 111, 112].map(suffix)).toEqual(Array(6).fill(suffix(4)));
         expect([21, 22, 23, 24, 102].map(suffix)).toEqual([1, 2, 3, 4, 2].map(suffix));
+    });
+});
+
+describe("a tAIvern's peons", () => {
+    const poolId = "pool-1";
+    const peon = (id: string, change: Partial<Key> = {}): Key => ({ id, accountId: "account-1", role: "worker", name: `peon ${id}`, pool: null, pools: [poolId], createdAt: "2026-12-04T12:00:00.000Z", revokedAt: null, ...change });
+    const connected = (id: string, activity: WorkerActivity = "idle") => ({ id, activity });
+
+    it("counts a peon that has joined but never connected as joined, not online", () => {
+        expect(peonCounts([peon("a")], [], poolId)).toEqual({ joined: 1, online: 0, working: 0 });
+    });
+
+    it("leaves out the keys that haven't joined it: revoked ones, those that serve other tAIverns, and quest givers'", () => {
+        const keys = [peon("a"), peon("revoked", { revokedAt: "2026-12-05T12:00:00.000Z" }), peon("elsewhere", { pools: [] }), peon("quest giver", { role: "client", pool: poolId, pools: null })];
+        expect(joinedPeons(keys, poolId).map((key) => key.id)).toEqual(["a"]);
+    });
+
+    it("counts a peon still on the board that has left the tAIvern neither as joined nor as online", () => {
+        expect(peonCounts([peon("a", { pools: [] })], [connected("a", "offline")], poolId)).toEqual({ joined: 0, online: 0, working: 0 });
+    });
+
+    it("counts a connected peon as joined before the list of keys shows it", () => {
+        expect(peonCounts([], [connected("a")], poolId)).toEqual({ joined: 1, online: 1, working: 0 });
+    });
+
+    it("counts each peon once, and those on a quest among those online", () => {
+        expect(peonCounts([peon("a"), peon("b"), peon("c")], [connected("a", "working"), connected("b", "busy"), connected("c", "offline")], poolId)).toEqual({ joined: 3, online: 2, working: 1 });
+    });
+
+    it("says that no peon has joined differently from no peon being online, and how many are on a quest", () => {
+        const none = peonsLine({ joined: 0, online: 0, working: 0 });
+        const offline = peonsLine({ joined: 2, online: 0, working: 0 });
+        expect(offline).not.toBe(none);
+        expect(peonsLine({ joined: 2, online: 2, working: 0 })).not.toBe(offline);
+        expect(peonsLine({ joined: 3, online: 3, working: 2 })).toContain("2");
     });
 });
 
