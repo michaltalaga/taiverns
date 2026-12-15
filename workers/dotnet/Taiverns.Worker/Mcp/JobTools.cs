@@ -11,14 +11,20 @@ using Job = Taiverns.Client.Job;
 /// The tools of taiverns mcp (CONTEXT.md, decision 58). The agent they serve is the quest giver: it knows what it wants
 /// done, how, and with which model. They are a thin layer on Taiverns.Client, with the kinds' contracts to tell the agent
 /// what a kind takes and to check a job's input before it goes, and the plugins built in to tell it what files a model of
-/// each is made of. A job's files are paths on this machine, and its loot is saved into a folder, as files the agent opens,
-/// once the job ends, whether or not a call still waits for it: a job posted here is followed until it ends, for as long as
-/// the tools last. <paramref name="apart"/>: taiverns mcp runs apart from the agent, as a server of its own, whose working
-/// folder isn't the agent's, so that paths are taken only in full. <paramref name="log"/> hears what is posted and how it
-/// ends.
+/// each is made of. A job's files are paths on this machine, and its loot is saved into a folder, as files the agent opens.
+/// <paramref name="run"/> says how taiverns mcp runs: for an agent's session or as a server of its own, a job posted here is
+/// followed until it ends, for as long as the tools last, and its loot saved then, whether or not a call still waits for it;
+/// a server of its own runs apart from the agent, in a working folder that isn't the agent's, so that paths are taken only
+/// in full. For one call from the command line, a job goes through the tAIvern's store, and its loot is saved by the call
+/// that finds it ended. <paramref name="log"/> hears what is posted and how it ends.
 /// </summary>
-internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plugins, DirectoryInfo lootFolder, HuggingFace hub, bool apart = false, Action<string>? log = null) : IAsyncDisposable
+internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plugins, DirectoryInfo lootFolder, HuggingFace hub, McpRun run = McpRun.Session, Action<string>? log = null) : IAsyncDisposable
 {
+    private readonly bool apart = run == McpRun.Server;
+
+    /// <summary>A job posted from the command line goes through the store, and nothing follows it once the call ends.</summary>
+    private readonly bool once = run == McpRun.Call;
+
     /// <summary>How long a call waits for its job to end by default: under the minute some clients give a call before they give up on it.</summary>
     public const int DefaultWaitSeconds = 50;
 
@@ -40,21 +46,26 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
     /// <summary>
     /// Where the loot goes when neither the agent nor --folder names a folder: taiverns-loot in the user's home for a server
     /// of its own, which may be started anywhere, the folder of a project included, where its loot would mix with the
-    /// project's files; in the working folder for a session's own, which its agent starts in its project.
+    /// project's files; in the working folder for a session's own, which its agent starts in its project, and for a call
+    /// from the command line, which its agent runs there.
     /// </summary>
-    public static DirectoryInfo DefaultFolder(bool apart) => new(Path.GetFullPath(Path.Combine(apart ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Environment.CurrentDirectory, "taiverns-loot")));
+    public static DirectoryInfo DefaultFolder(McpRun run) => new(Path.GetFullPath(Path.Combine(run == McpRun.Server ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Environment.CurrentDirectory, "taiverns-loot")));
 
     /// <summary>What the server tells the agent of itself as it starts.</summary>
     public string Instructions => apart ? Told + "\nGive files and folders as full paths: taiverns mcp runs apart from you, as a server of its own." : Told;
 
-    private const string Told = """
+    /// <summary>What becomes of a job's loot once it ends, and of its input files.</summary>
+    private string LootSaved => once
+        ? "Its input files are paths on this machine, which go to the tAIvern's store before the job is posted. A job that\n  outlasts the call goes on, and its loot waits in the store once it ends: get_job saves it."
+        : "The loot is saved once the job ends, whether or not a call still waits for it. Its input files are paths on this\n  machine.";
+
+    private string Told => $"""
         tAIverns runs AI jobs (quests) on the GPU machines (peons) of a tAIvern, a queue they share. You are the quest giver: you
         decide what to do, how, and with which model; a peon only runs it.
         - list_models: the models on the tAIvern's shelf, each with the kinds of job it runs and its default settings.
         - describe_kinds: what a kind of job, such as image.generate, takes and gives back (its contract), and which models run it.
         - run_job: posts a job and waits for it, then saves its output files (the loot) into a folder and gives their paths.
-          The loot is saved once the job ends, whether or not a call still waits for it. Its input files are paths on this
-          machine. A job of many todos (one image for each of several prompts) runs on one
+          {LootSaved} A job of many todos (one image for each of several prompts) runs on one
           peon with the model loaded once.
         - get_job, list_jobs, cancel_job: wait for a job again, find the jobs posted, or cancel one. A job goes on when a call
           stops waiting for it.
@@ -65,6 +76,11 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
           once its owner says yes, so a new model's jobs wait until one has.
         A peon runs one job at a time; yours go before batch work, but after the job in hand.
         """;
+
+    /// <summary>What becomes of a job left running when a call's wait is over.</summary>
+    private string LeftRunning => once
+        ? "A job left running when the wait is over goes on, and its loot waits in the tAIvern's store once it ends: get_job saves it."
+        : "A job left running when the wait is over goes on, and its loot is saved once it ends: get_job waits for it again.";
 
     public IReadOnlyList<McpTool> Tools =>
     [
@@ -106,7 +122,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
               "required": ["name", "plugin", "kinds", "files"]
             }
             """), AddModelAsync),
-        new("run_job", "Posts a job to the tAIvern and waits for it to end, then saves its loot into a folder and gives each file's path, with each todo's output. A job left running when the wait is over goes on, and its loot is saved once it ends: get_job waits for it again.", WithFolder(Schema($$"""
+        new("run_job", $"Posts a job to the tAIvern and waits for it to end, then saves its loot into a folder and gives each file's path, with each todo's output. {LeftRunning}", WithFolder(Schema($$"""
             {
               "type": "object",
               "properties": {
@@ -323,11 +339,37 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         var priority = Text(arguments, "priority") == "batch" ? PriorityClass.Batch : PriorityClass.Interactive;
         var model = Text(arguments, "model");
         var tags = Strings(arguments, "tags");
-        var job = await client.PostTodosAsync(kind, posted, new JobOptions(Model: model, Priority: new Priority(priority, 0), Tags: tags.Count > 0 ? tags : null), call.Cancellation);
-        log?.Invoke($"Posted {job.Id}, {kind}{(model is null ? "" : $" on {model}")}, of {posted.Count} todo{(posted.Count == 1 ? "" : "s")}{(tags.Count == 0 ? "" : $", tagged {string.Join(", ", job.Job.Tags)}")}: its loot goes into {Path.Combine(folder.FullName, job.Id)}.");
-        Keep(job.Job, folder);
+        var options = new JobOptions(Model: model, Priority: new Priority(priority, 0), Tags: tags.Count > 0 ? tags : null);
+        PostedJob job;
+        if (once)
+        {
+            try { job = await client.PostUploadedTodosAsync(kind, await UploadedAsync(posted, call), options, call.Cancellation); }
+            catch (TaivernsException error) when (error.Code == "noStore") { return McpResult.Error(NoStore); }
+        }
+        else job = await client.PostTodosAsync(kind, posted, options, call.Cancellation);
+        log?.Invoke($"Posted {job.Id}, {kind}{(model is null ? "" : $" on {model}")}, of {posted.Count} todo{(posted.Count == 1 ? "" : "s")}{(tags.Count == 0 ? "" : $", tagged {string.Join(", ", job.Job.Tags)}")}: its loot goes into {Path.Combine(folder.FullName, job.Id)}{(once ? " once a call finds it ended" : "")}.");
+        if (!once) Keep(job.Job, folder);
         await call.ProgressAsync($"Posted as {job.Id}.");
         return await AnswerAsync(job.Job, WaitSeconds(arguments), folder, call);
+    }
+
+    private const string NoStore = "The job wasn't posted: the tAIvern has no store. taiverns mcp call hands a job's files over through the tAIvern's store, so that the job needs nothing of the command once it ends: the tAIvern's owner connects one on its Storage tab. Or run taiverns mcp, as a server of its own (--port) or for your session, which serves a job's files itself while it runs.";
+
+    /// <summary>The todos, with their files uploaded to the tAIvern's store, each by its sha256: their inputs go there as the job is posted.</summary>
+    private async Task<List<UploadedTodo>> UploadedAsync(IEnumerable<NewTodo> todos, McpCall call)
+    {
+        var uploaded = new List<UploadedTodo>();
+        foreach (var todo in todos)
+        {
+            var files = new List<string>();
+            foreach (var file in todo.Files ?? [])
+            {
+                await call.ProgressAsync($"Uploading {file.Name} to the tAIvern's store.");
+                files.Add(await client.UploadAsync(file, call.Cancellation));
+            }
+            uploaded.Add(new UploadedTodo(todo.Input, files));
+        }
+        return uploaded;
     }
 
     private async Task<McpResult> GetJobAsync(JsonObject arguments, McpCall call)
@@ -380,9 +422,14 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         job = await FollowAsync(job, waitSeconds, call);
         if (!job.Ended)
         {
-            Keep(job, folder);
+            var place = Path.Combine(folder.FullName, job.Id);
             var standing = Standing(job);
-            standing["note"] = $"It goes on, and its loot is saved into {Path.Combine(folder.FullName, job.Id)} once it ends: get_job with its id waits for it again.";
+            if (once) standing["note"] = $"It goes on, and its loot waits in the tAIvern's store once it ends: get_job with its id saves it into {place}.";
+            else
+            {
+                Keep(job, folder);
+                standing["note"] = $"It goes on, and its loot is saved into {place} once it ends: get_job with its id waits for it again.";
+            }
             return McpResult.Json(standing);
         }
         return McpResult.Json(await SavedAsync(job, folder, call.Cancellation), isError: job.State != JobState.Succeeded);

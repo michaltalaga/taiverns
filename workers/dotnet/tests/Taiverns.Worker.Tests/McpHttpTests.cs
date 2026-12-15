@@ -238,7 +238,7 @@ public sealed class McpApartTests : IAsyncLifetime
     public Task InitializeAsync()
     {
         client = new TaivernsClient(new Uri("https://taiverns.example"), "my-pool", "my-key", new HttpClient(taivern));
-        tools = new JobTools(client, [new TestPlugin()], loot, new HuggingFace(new HttpClient(taivern)), apart: true);
+        tools = new JobTools(client, [new TestPlugin()], loot, new HuggingFace(new HttpClient(taivern)), McpRun.Server);
         session = new McpSession(new McpServer("taiverns", "1.2.3", tools.Instructions, tools.Tools));
         return Task.CompletedTask;
     }
@@ -275,13 +275,13 @@ public sealed class McpApartTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Without_a_folder_named_a_server_of_its_own_saves_loot_in_the_users_home_wherever_it_starts_and_a_sessions_own_where_it_starts()
+    public void Without_a_folder_named_a_server_of_its_own_saves_loot_in_the_users_home_wherever_it_starts_and_a_session_or_a_call_where_it_starts()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        Assert.Equal(home, JobTools.DefaultFolder(apart: true).Parent!.FullName.TrimEnd(Path.DirectorySeparatorChar));
-        Assert.Equal(Environment.CurrentDirectory.TrimEnd(Path.DirectorySeparatorChar), JobTools.DefaultFolder(apart: false).Parent!.FullName.TrimEnd(Path.DirectorySeparatorChar));
-        Assert.Equal(JobTools.DefaultFolder(apart: true).Name, JobTools.DefaultFolder(apart: false).Name);
+        Assert.Equal(home, JobTools.DefaultFolder(McpRun.Server).Parent!.FullName.TrimEnd(Path.DirectorySeparatorChar));
+        foreach (var run in new[] { McpRun.Session, McpRun.Call }) Assert.Equal(Environment.CurrentDirectory.TrimEnd(Path.DirectorySeparatorChar), JobTools.DefaultFolder(run).Parent!.FullName.TrimEnd(Path.DirectorySeparatorChar));
+        Assert.Single(Enum.GetValues<McpRun>().Select(run => JobTools.DefaultFolder(run).Name).Distinct());
     }
 
     [Fact]

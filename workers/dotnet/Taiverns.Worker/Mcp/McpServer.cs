@@ -150,7 +150,7 @@ public sealed class McpServer(string name, string version, string instructions, 
             case "ping":
                 return Answered(Answer(id, new JsonObject()));
             case "tools/list":
-                return Answered(Answer(id, new JsonObject { ["tools"] = new JsonArray([.. tools.Select(tool => (JsonNode)new JsonObject { ["name"] = tool.Name, ["description"] = tool.Description, ["inputSchema"] = tool.InputSchema.DeepClone() })]) }));
+                return Answered(Answer(id, new JsonObject { ["tools"] = new JsonArray([.. tools.Select(tool => (JsonNode)Describe(tool))]) }));
             case "tools/call":
                 var toolName = parameters?["name"] is JsonValue nameValue && nameValue.GetValueKind() == JsonValueKind.String ? nameValue.GetValue<string>() : null;
                 if (tools.FirstOrDefault(tool => tool.Name == toolName) is not { } found) return Answered(Refusal(id, InvalidParams, toolName is null ? "tools/call names no tool." : $"No such tool: {toolName}. The tools are {string.Join(", ", tools.Select(tool => tool.Name))}."));
@@ -159,6 +159,9 @@ public sealed class McpServer(string name, string version, string instructions, 
                 return Answered(Refusal(id, MethodNotFound, $"This server doesn't do {method}: it serves tools."));
         }
     }
+
+    /// <summary>A tool as tools/list gives it: its name, what it does, and the schema of its arguments.</summary>
+    public static JsonObject Describe(McpTool tool) => new() { ["name"] = tool.Name, ["description"] = tool.Description, ["inputSchema"] = tool.InputSchema.DeepClone() };
 
     /// <summary>Whether a message is a request that may take long to answer: a tool's call.</summary>
     public static bool IsCall(JsonNode? message) => message is JsonObject fields && fields["id"] is not null && fields["method"] is JsonValue method && method.GetValueKind() == JsonValueKind.String && method.GetValue<string>() == "tools/call";

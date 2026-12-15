@@ -36,7 +36,7 @@ public sealed class McpTests(Server server) : IAsyncLifetime
     }
 
     /// <summary>A user's pool, a worker of it with the test plugin unless <paramref name="worker"/> says not, and taiverns mcp's tools over a client of it.</summary>
-    private async Task<JobTools> NewToolsAsync(string name, bool? store = null, bool worker = true, bool apart = false)
+    private async Task<JobTools> NewToolsAsync(string name, bool? store = null, bool worker = true, McpRun run = McpRun.Session)
     {
         var user = await server.NewUserAsync($"{name}'s owner");
         var pool = await user.OpenPoolAsync(name, store);
@@ -47,9 +47,22 @@ public sealed class McpTests(Server server) : IAsyncLifetime
         }
         var client = await user.NewClientAsync(pool);
         cleanUps.Add(() => { client.Dispose(); return ValueTask.CompletedTask; });
-        var tools = new JobTools(client, [new TestPlugin()], loot, new HuggingFace(server.Http), apart);
+        var tools = new JobTools(client, [new TestPlugin()], loot, new HuggingFace(server.Http), run);
         cleanUps.Add(tools.DisposeAsync);
         return tools;
+    }
+
+    /// <summary>
+    /// One taiverns mcp call from the command line, as its own process makes it: a client and the tools of its own, gone
+    /// once the call ends. Its answer, parsed, where it printed one; its exit code; and what it wrote to the error output.
+    /// </summary>
+    private async Task<(JsonNode? Answer, int Code, string Error)> CallOnceAsync(User user, string pool, string tool, JsonObject arguments)
+    {
+        using var client = await user.NewClientAsync(pool);
+        await using var tools = new JobTools(client, [new TestPlugin()], loot, new HuggingFace(server.Http), McpRun.Call);
+        using StringWriter output = new(), error = new();
+        var code = await McpCommandLine.CallAsync(tools.Tools, tool, arguments.ToJsonString(), output, error, Cancellation);
+        return (output.ToString() is { Length: > 0 } printed ? JsonNode.Parse(printed) : null, code, error.ToString());
     }
 
     private async Task<(FileInfo File, byte[] Bytes)> TempFileAsync(string text)
@@ -139,10 +152,61 @@ public sealed class McpTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_job_posted_by_one_command_needs_nothing_of_it_and_a_later_command_saves_its_loot_from_the_store()
+    {
+        var user = await server.NewUserAsync("an agent with a shell's owner");
+        var pool = await user.OpenPoolAsync("an agent with a shell", store: true);
+        var (first, firstBytes) = await TempFileAsync("a first picture posted from a shell");
+        var (second, secondBytes) = await TempFileAsync("a second picture posted from a shell");
+
+        // No peon serves the tAIvern yet: the job waits, and the command that posted it ends.
+        var (posted, postedCode, _) = await CallOnceAsync(user, pool, "run_job", new JsonObject
+        {
+            ["kind"] = TestPlugin.Kind,
+            ["todos"] = new JsonArray(
+                new JsonObject { ["input"] = new JsonObject { ["text"] = "first", ["picture"] = first.FullName }, ["files"] = new JsonArray(first.FullName) },
+                new JsonObject { ["input"] = new JsonObject { ["text"] = "second" }, ["files"] = new JsonArray(second.FullName) }),
+            ["waitSeconds"] = 0,
+        });
+        var running = await user.StartWorkerAsync(pool);
+        cleanUps.Add(running.DisposeAsync);
+        var (collected, collectedCode, _) = await CallOnceAsync(user, pool, "get_job", new JsonObject { ["id"] = posted!["id"]!.DeepClone(), ["waitSeconds"] = 60 });
+
+        Assert.Equal(0, postedCode);
+        Assert.Equal("queued", posted["state"]!.GetValue<string>());
+        Assert.Equal(0, collectedCode);
+        Assert.Equal("succeeded", collected!["state"]!.GetValue<string>());
+        var results = collected["results"]!.AsArray();
+        Assert.Equal(["first", "second"], results.Select(todo => todo!["output"]!["input"]!["text"]!.GetValue<string>()));
+        // The input named the first file by its path, and the peon got its sha256 there.
+        Assert.Equal(Sha256(firstBytes), results[0]!["output"]!["input"]!["picture"]!.GetValue<string>());
+        Assert.Equal([firstBytes, secondBytes], await Task.WhenAll(results.Select(todo => File.ReadAllBytesAsync(todo!["files"]![0]!["path"]!.GetValue<string>(), Cancellation))));
+        using var reader = await user.NewClientAsync(pool);
+        var job = await reader.GetAsync(posted["id"]!.GetValue<string>(), Cancellation);
+        Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Attempts).Record!.Transfer);
+    }
+
+    [Fact]
+    public async Task A_command_posts_nothing_to_a_tAIvern_with_no_store_and_says_why()
+    {
+        var user = await server.NewUserAsync("a shell with no store's owner");
+        var pool = await user.OpenPoolAsync("a shell with no store", store: false);
+        var (picture, _) = await TempFileAsync("a picture with no store to go to");
+
+        var (answer, code, error) = await CallOnceAsync(user, pool, "run_job", new JsonObject { ["kind"] = TestPlugin.Kind, ["input"] = new JsonObject { ["text"] = "nowhere" }, ["files"] = new JsonArray(picture.FullName) });
+        var (jobs, _, _) = await CallOnceAsync(user, pool, "list_jobs", new JsonObject { ["states"] = new JsonArray("queued", "leased", "running", "succeeded", "failed", "cancelled") });
+
+        Assert.Equal(1, code);
+        Assert.Null(answer);
+        Assert.NotEqual("", error.Trim());
+        Assert.Empty(jobs!["jobs"]!.AsArray());
+    }
+
+    [Fact]
     public async Task An_agents_session_runs_a_job_through_taiverns_mcp_served_over_HTTP()
     {
         const string token = "the token";
-        var tools = await NewToolsAsync("an agent over HTTP", apart: true);
+        var tools = await NewToolsAsync("an agent over HTTP", run: McpRun.Server);
         await using var served = await McpHttpServer.StartAsync(new McpServer("taiverns", TaivernsWorker.Version, tools.Instructions, tools.Tools), 0, token, Cancellation);
         using var agent = new McpHttpClient(served.Url, token);
         var (picture, bytes) = await TempFileAsync("a picture sent over HTTP");
