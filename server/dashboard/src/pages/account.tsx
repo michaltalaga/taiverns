@@ -1,10 +1,11 @@
 // The user's own page: what the server keeps about them, which the privacy page (public/privacy.html) tells all users;
 // how they sign in, by their email with a password or with a provider that vouches for it (CONTEXT.md, decision 67);
-// the tAIverns they are in and how many keys they have. Their name and email are changed here, and their account deleted.
+// the tAIverns they are in, and their peons and quest givers. Their name and email are changed here, and their account deleted.
 
 import { type Account, type Key, type Pool, type Role, type SignInProvider, signInProviderNames } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
+import { ProviderIcon } from "../components/provider-icons";
 import { Chip, Day, ErrorNote, Fact, Facts, IdLine, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { ago } from "../format";
@@ -12,9 +13,13 @@ import { useAction, useLoad, useNow } from "../hooks";
 import { href } from "../router";
 import { session } from "../session";
 import { lastSignIns } from "../sign-in-providers";
-import { accountRoles, roles } from "../words";
+import { accountRoles } from "../words";
 
-const kinds: Role[] = ["worker", "client", "account"];
+/** The keys the page lists, each kind in a section of its own: the user's account keys are how they sign in, above. */
+const kinds: { role: Role; title: string }[] = [
+    { role: "worker", title: "Your peons" },
+    { role: "client", title: "Your quest givers" },
+];
 
 export function AccountPage({ onAccountChanged }: { onAccountChanged: () => Promise<void> }) {
     const me = useMe();
@@ -25,6 +30,7 @@ export function AccountPage({ onAccountChanged }: { onAccountChanged: () => Prom
     const offered = useLoad(() => api.signInOptions(), []);
 
     const mine = (pools.data ?? []).filter((pool) => me.pools.includes(pool.id));
+    const poolNames = new Map((pools.data ?? []).map((pool) => [pool.id, pool.name]));
     return (
         <main class="page">
             <PageHeader title="Your account">
@@ -49,7 +55,8 @@ export function AccountPage({ onAccountChanged }: { onAccountChanged: () => Prom
             <Section title="Signing in">
                 <ErrorNote error={keys.error ?? offered.error} />
                 {(keys.data === null || offered.data === null) && keys.error === null && offered.error === null && <Loading />}
-                {keys.data !== null && offered.data !== null && <SignInWays email={account.email} keys={keys.data} providers={offered.data.providers} current={me.key.signedInWith} now={now} />}
+                {account.email === null && <p class="muted">You have no email yet, so you can't sign in: give yourself one above.</p>}
+                {account.email !== null && keys.data !== null && offered.data !== null && <SignInWays keys={keys.data} providers={offered.data.providers} current={me.key.signedInWith} now={now} />}
             </Section>
 
             <Section title="Your tAIverns" count={mine.length}>
@@ -61,21 +68,27 @@ export function AccountPage({ onAccountChanged }: { onAccountChanged: () => Prom
                 </div>
             </Section>
 
-            <Section title="Your keys">
-                <ErrorNote error={keys.error} />
-                {keys.data !== null && (
-                    <Facts>
-                        {kinds.map((role) => (
-                            <Fact key={role} label={roles[role].plural}>
-                                {keys.data!.filter((key) => key.role === role && key.revokedAt === null).length}
-                            </Fact>
-                        ))}
-                    </Facts>
-                )}
-                <p class="muted small">
-                    Not counting those revoked. <a href={href({ page: "keys" })}>Make and revoke them on your keys</a>.
-                </p>
-            </Section>
+            {kinds.map((kind) => {
+                const ofKind = (keys.data ?? []).filter((key) => key.role === kind.role && key.revokedAt === null);
+                return (
+                    <Section
+                        key={kind.role}
+                        title={kind.title}
+                        count={keys.data === null ? undefined : ofKind.length}
+                        actions={
+                            <a class="button button-small" href={href({ page: "keys" })}>
+                                Manage
+                            </a>
+                        }
+                    >
+                        <ErrorNote error={keys.error} />
+                        {keys.data !== null && ofKind.length === 0 && <p class="muted">None yet.</p>}
+                        <div class="list">
+                            {ofKind.map((key) => <KeyLine key={key.id} keyRow={key} poolNames={poolNames} now={now} />)}
+                        </div>
+                    </Section>
+                );
+            })}
 
             {me.role === "account" && <DeleteAccount account={account} owned={mine.filter((pool) => pool.ownerAccountId === account.id)} />}
         </main>
@@ -83,49 +96,56 @@ export function AccountPage({ onAccountChanged }: { onAccountChanged: () => Prom
 }
 
 /**
- * The ways the user signs in: their email with one of their account keys as the password, and each provider the server
- * offers, with any account there whose verified email is theirs. Nothing links a provider's account to the user: the
- * email is what counts, so the page says when they last used each, not that one is theirs.
+ * The ways the user signs in: their email and a password, and each provider the server offers, with when they last
+ * signed in with it. Nothing links a provider's account to the user (CONTEXT.md, decision 67), so a provider is never
+ * shown as theirs, only as used.
  */
-function SignInWays({ email, keys, providers, current, now }: { email: string | null; keys: readonly Key[]; providers: readonly SignInProvider[]; current: SignInProvider | null; now: number }) {
-    if (email === null) return <p class="muted">You have no email yet, so you can't sign in: give yourself one above.</p>;
-    const passwords = keys.filter((key) => key.role === "account" && key.signedInWith === null && key.revokedAt === null).length;
+function SignInWays({ keys, providers, current, now }: { keys: readonly Key[]; providers: readonly SignInProvider[]; current: SignInProvider | null; now: number }) {
     const last = lastSignIns(keys);
     return (
-        <>
-            <div class="list">
-                <div class="row">
-                    <div class="row-main">
-                        <div class="row-title">
-                            Email and password
-                            {current === null && <Chip tone="good">This dashboard</Chip>}
-                        </div>
-                        <div class="row-meta">
-                            {email}, with {passwordWords(passwords)} as the password
-                        </div>
+        <div class="list">
+            <div class="row">
+                <div class="row-main">
+                    <div class="row-title">
+                        Email and password
+                        {current === null && <Chip tone="good">This dashboard</Chip>}
                     </div>
                 </div>
-                {providers.map((provider) => {
-                    const lastSignIn = last[provider];
-                    return (
-                        <div key={provider} class="row">
-                            <div class="row-main">
-                                <div class="row-title">
-                                    {signInProviderNames[provider]}
-                                    {current === provider && <Chip tone="good">This dashboard</Chip>}
-                                </div>
-                                <div class="row-meta">
-                                    any {signInProviderNames[provider]} account whose verified email is {email} · {lastSignIn === null ? "not used yet" : `last signed in ${ago(lastSignIn, now)}`}
-                                </div>
+            </div>
+            {providers.map((provider) => {
+                const lastSignIn = last[provider];
+                return (
+                    <div key={provider} class="row">
+                        <div class="row-main">
+                            <div class="row-title">
+                                <ProviderIcon provider={provider} />
+                                {signInProviderNames[provider]}
+                                {current === provider && <Chip tone="good">This dashboard</Chip>}
                             </div>
                         </div>
-                    );
-                })}
+                        <div class="row-side muted small">{lastSignIn === null ? "never" : ago(lastSignIn, now)}</div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+/** A peon key or a quest giver key of the user's, not revoked: what it is called, the tAIverns it is for, and when it was made. */
+function KeyLine({ keyRow, poolNames, now }: { keyRow: Key; poolNames: ReadonlyMap<string, string>; now: number }) {
+    const name = (id: string) => poolNames.get(id) ?? "a tAIvern you left";
+    const serves = keyRow.pools ?? [];
+    const reach = keyRow.role === "client" ? (keyRow.pool === null ? null : `posts to ${name(keyRow.pool)}`) : serves.length === 0 ? "serves no tAIvern yet" : `serves ${serves.map(name).join(", ")}`;
+    return (
+        <div class="row">
+            <div class="row-main">
+                <div class="row-title">{keyRow.name}</div>
+                <div class="row-meta">
+                    {reach !== null && <>{reach} · </>}
+                    made {ago(keyRow.createdAt, now)}
+                </div>
             </div>
-            <p class="muted small">
-                {providers.length === 0 ? "This server offers no provider to sign in with." : "No account at a provider is linked to you: the email is what counts. Signing out revokes the key a provider's sign-in gave that browser."}
-            </p>
-        </>
+        </div>
     );
 }
 
@@ -193,10 +213,4 @@ function DeleteAccount({ account, owned }: { account: Account; owned: Pool[] }) 
             <ErrorNote error={remove.error} />
         </Section>
     );
-}
-
-/** The account keys the user made themselves, which they sign in with as a password, in words. */
-function passwordWords(count: number): string {
-    if (count === 0) return "an account key, which you make on your keys";
-    return count === 1 ? "your account key" : `one of your ${count} account keys`;
 }
