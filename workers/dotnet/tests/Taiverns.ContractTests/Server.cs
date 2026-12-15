@@ -252,6 +252,9 @@ public sealed class RunningWorker : IAsyncDisposable
     public string? KeyId { get; private init; }
     public TaivernsWorker Worker { get; private set; } = null!;
 
+    /// <summary>The worker's run, which ends once the test stops it, or once it ends of itself.</summary>
+    public Task Running => running;
+
     /// <summary>A peon with a key the test made: it serves the pools the key has joined.</summary>
     public static RunningWorker Start(Server server, (string Id, string Secret) key, string pluginVersion = TestPlugin.DefaultVersion, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null) =>
         Start(server, key.Secret, pluginVersion, status: status, direct: direct, http: http, heartbeat: heartbeat, keyId: key.Id);

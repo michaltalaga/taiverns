@@ -2,7 +2,7 @@
 // worker learns them from `GET /me`, and hears over its connections when they change; leaving a pool gives back the job
 // it held there at once.
 
-import type { ErrorResponse, Key, Me } from "@taiverns/shared";
+import { closeCodes, type ErrorResponse, type Key, type Me } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -157,8 +157,25 @@ describe("a worker that leaves a pool", () => {
 
         await expectJson(200, "DELETE", `/accounts/${user.account.id}/keys/${user.worker.id}`, user.key.secret);
         expect(await worker.expect("cancel")).toEqual({ type: "cancel", jobId: job.id, attempt: offer.attempt, reason: "left" });
-        await worker.closed;
+        expect((await worker.closed).code).toBe(closeCodes.removed);
         const back = await getJob(user.pool.id, user.client.secret, job.id);
         expect([back.state, back.attempts]).toEqual(["queued", []]);
+    });
+});
+
+// A key runs one peon: another connection with it takes the place of the one open, which is closed so that its peon ends
+// rather than connect again (CONTEXT.md, decision 65).
+describe("a worker key connected to a pool a second time", () => {
+    it("closes the first connection, replaced, and offers the pool's jobs to the second", async () => {
+        const user = await newUser();
+        const first = await TestWorker.start(user.pool.id, user.worker.secret);
+        expect(await first.ready()).toBeNull();
+
+        const second = await TestWorker.start(user.pool.id, user.worker.secret);
+        expect((await first.closed).code).toBe(closeCodes.replaced);
+        expect(await second.ready()).toBeNull();
+        const job = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        expect((await second.expect("offer")).job.id).toBe(job.id);
+        second.close();
     });
 });

@@ -929,6 +929,14 @@ export type ServerMessage =
     | { type: "error"; code: ErrorCode; message: string };
 
 /**
+ * The codes the server closes a connection with, besides a plain close. `replaced`: a worker's, when another connection
+ * opened to the pool with its key and takes its place; a key runs one peon, so the peon closed ends rather than connect
+ * again (CONTEXT.md, decision 65). `removed`: a worker's or a client's, when its key may no longer reach the pool: it was
+ * revoked, it left the pool, or its user, or the pool's owner, was deleted.
+ */
+export const closeCodes = { replaced: 4000, removed: 4001 } as const;
+
+/**
  * `POST /pools/{pool}/jobs/{id}/done`, with the worker key: the attempt ran every todo. 200 with the job, also on a
  * repeat; 409 notLeased when the attempt isn't the worker's any more. The job succeeds when one of its todos did; when
  * every todo failed, it fails, with the first todo's error.

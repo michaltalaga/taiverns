@@ -2,7 +2,7 @@
 // jobs it follows, each answered with the job as it is, then gets their events until each ends.
 
 import type { Job, Member } from "@taiverns/shared";
-import { maxFollowedAtOnce } from "@taiverns/shared";
+import { closeCodes, maxFollowedAtOnce } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { addMember, at, done, expectJson, getJob, JobWatcher, newKey, newUser, postJob, progressOf, sha256Of, TestWorker, useManualClock } from "./helpers";
 
@@ -132,7 +132,7 @@ describe("a quest giver's connection", () => {
         expect((await getJob(user.pool.id, user.client.secret, job.id)).waiting?.reason).toBe("noWorkers");
 
         await expectJson(200, "DELETE", `/accounts/${user.account.id}/keys/${user.client.id}`, user.key.secret);
-        expect((await client.closed).code).toBe(4001);
+        expect((await client.closed).code).toBe(closeCodes.removed);
         expect((await getJob(user.pool.id, user.key.secret, job.id)).waiting).toEqual({ reason: "clientAway", position: 1, until: at(clock, 600) });
     });
 
@@ -148,7 +148,7 @@ describe("a quest giver's connection", () => {
         await inOwn.expect("state");
 
         await expectJson<Member[]>(200, "DELETE", `/pools/${owner.pool.id}/members/${fellow.account.id}`, owner.key.secret);
-        expect((await client.closed).code).toBe(4001);
+        expect((await client.closed).code).toBe(closeCodes.removed);
         // Its client key for its own pool keeps its connection there.
         await inOwn.follow([own.id]);
         expect((await inOwn.expect("state")).job.id).toBe(own.id);

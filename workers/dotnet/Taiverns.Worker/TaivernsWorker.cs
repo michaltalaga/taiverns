@@ -72,7 +72,8 @@ public sealed record WorkerOptions(Uri Server, string Key, DirectoryInfo Cache)
 /// reported, and the job's lease brings it back for another worker; <see cref="RunAsync"/> returns once the job has
 /// stopped, as on a cancel, so that nothing the worker started is still at work, in its cache folder or in a plugin, when
 /// its caller cleans up after it. Draining it instead ends it once its job is done: it
-/// takes no new job, and <see cref="RunAsync"/> returns once the job in hand is reported. Given an <see cref="IStatusSink"/>,
+/// takes no new job, and <see cref="RunAsync"/> returns once the job in hand is reported. A key runs one peon at a time:
+/// when another connects with its key, the run ends as if stopped (<see cref="Replaced"/>). Given an <see cref="IStatusSink"/>,
 /// it tells it what it is doing, for its page.
 /// </summary>
 public sealed class TaivernsWorker
@@ -115,6 +116,8 @@ public sealed class TaivernsWorker
     private Task runningJob = Task.CompletedTask;
     private Holding? loaded;
     private bool draining;
+    /// <summary>1 once another peon took this one's place, with its key: <see cref="Replaced"/>.</summary>
+    private int replaced;
     private CancellationTokenSource? ending;
     private IReadOnlyList<string> declared = [];
 
@@ -170,6 +173,24 @@ public sealed class TaivernsWorker
             try { await runningJob; }
             catch (OperationCanceledException) { }
         }
+    }
+
+    /// <summary>
+    /// Whether the run ended because another peon connected with this one's key, and took its place: a key runs one peon at
+    /// a time, so this one ended rather than take its place back (CONTEXT.md, decision 65).
+    /// </summary>
+    public bool Replaced => Volatile.Read(ref replaced) == 1;
+
+    /// <summary>
+    /// Another peon connected to a pool with this one's key, and the server closed this one's connection: the run ends, as if
+    /// stopped, its job dropped for the lease to bring back. Connecting again would take the other's place, which would take
+    /// it back in turn, every few seconds, for as long as both run.
+    /// </summary>
+    private async Task ReplacedAsync(PoolConnection connection)
+    {
+        if (Interlocked.Exchange(ref replaced, 1) == 1) return;
+        log($"{connection.Api.Pool}: another peon connected with this peon's key, and took its place. A key runs one peon at a time, so this one ends. To run both, give each a key of its own: a machine gets one when it joins with a link or pairs, and a second peon on one machine needs a folder of its own, named by {WorkerHome.Variable}.");
+        if (ending is { } running) await running.CancelAsync();
     }
 
     /// <summary>Takes no new job, and ends the run once the job in hand, if any, is reported.</summary>
@@ -878,8 +899,14 @@ public sealed class TaivernsWorker
                                     break;
                             }
                         }
-                        worker.log($"{Api.Pool}: the connection closed: {opened.CloseStatusDescription}");
                         Status = new PoolStatus(Api.Pool, ConnectionState.Disconnected, DateTimeOffset.UtcNow, Error: opened.CloseStatusDescription);
+                        // Another peon connected with the key: connecting again would only take its place back, again and again.
+                        if ((int?)opened.CloseStatus == CloseCodes.Replaced && !stop.IsCancellationRequested)
+                        {
+                            await worker.ReplacedAsync(this);
+                            return;
+                        }
+                        worker.log($"{Api.Pool}: the connection closed: {opened.CloseStatusDescription}");
                         // Closed by the server, as when the key left the pool or was revoked: which pools it serves may have changed.
                         if (!stop.IsCancellationRequested) worker.AskPoolsAgain();
                     }

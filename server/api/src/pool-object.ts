@@ -3,7 +3,7 @@
 // SQLite storage, the hibernating WebSockets and the alarm, and answers the Cloudflare Worker's calls for the file routes
 // and the directory's to close keys' connections.
 
-import type { AccountStoreKind, ClientEvent, ErrorCode, JobEvent, ServerMessage, Sha256, Signal } from "@taiverns/shared";
+import { type AccountStoreKind, type ClientEvent, closeCodes, type ErrorCode, type JobEvent, type ServerMessage, type Sha256, type Signal } from "@taiverns/shared";
 import { DurableObject } from "cloudflare:workers";
 import type { Principal } from "./auth";
 import { type AlarmScheduler, Board, type Clock, type Connections, type NewUpload, systemClock } from "./board";
@@ -56,7 +56,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     }
 
     async acceptWorker(workerId: string, accountId: string): Promise<Response> {
-        for (const old of this.ctx.getWebSockets(workerTag(workerId))) close(old, 4000, "A newer connection of this worker replaced this one.");
+        for (const old of this.ctx.getWebSockets(workerTag(workerId))) close(old, closeCodes.replaced, "Another peon connected with this peon's key, and took its place.");
         const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
         const connectionId = crypto.randomUUID();
         this.ctx.acceptWebSocket(server, [workerTag(workerId)]);
@@ -215,11 +215,11 @@ class SocketConnections implements Connections {
     }
 
     closeKey(keyId: string, reason: string): string[] {
-        for (const socket of this.ctx.getWebSockets(workerTag(keyId))) close(socket, 4001, reason);
+        for (const socket of this.ctx.getWebSockets(workerTag(keyId))) close(socket, closeCodes.removed, reason);
         const served = new Set<string>();
         for (const socket of this.ctx.getWebSockets(clientTag(keyId))) {
             for (const jobId of this.follows.drop((socket.deserializeAttachment() as Attachment).connectionId)) served.add(jobId);
-            close(socket, 4001, reason);
+            close(socket, closeCodes.removed, reason);
         }
         return [...served];
     }

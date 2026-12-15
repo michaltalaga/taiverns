@@ -72,6 +72,13 @@ internal sealed record ClientSignalMessage(string JobId, int Attempt, JsonNode S
 /// <summary>No client serves the job: none had a signal the worker sent, or the last one has gone.</summary>
 internal sealed record ClientAwayMessage(string JobId, int Attempt) : ServerMessage;
 
+/// <summary>The codes the server closes a worker's connection with, besides a plain close: <c>closeCodes</c> in server/shared.</summary>
+internal static class CloseCodes
+{
+    /// <summary>Another connection opened to the pool with the worker's key, and took this one's place (CONTEXT.md, decision 65).</summary>
+    public const int Replaced = 4000;
+}
+
 internal sealed record DoneRequest(int Attempt, Client.JobResult Result, RunRecord Record);
 
 internal sealed record FailedRequest(int Attempt, JobError Error, RunRecord? Record);
