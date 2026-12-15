@@ -7,8 +7,10 @@ import { api } from "../api";
 import { Chip, Copy, Empty, ErrorNote, Loading, PageHeader, Section } from "../components/ui";
 import { useMe } from "../context";
 import { useAction, useLoad } from "../hooks";
+import { peonCounts } from "../peons";
 import { poolRequest } from "../pool-form";
 import { href } from "../router";
+import { peonsLine } from "../words";
 
 export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }) {
     const me = useMe();
@@ -81,9 +83,10 @@ export function Home({ onPoolsChanged }: { onPoolsChanged: () => Promise<void> }
 function PoolCard({ pool }: { pool: Pool }) {
     const me = useMe();
     const board = useLoad(() => api.board(pool.id), [pool.id], 10_000);
+    // Which peons have joined it, which the board doesn't know of those that never connected.
+    const keys = useLoad(() => api.poolKeys(pool.id), [pool.id], 30_000);
     const view = board.data;
-    const online = view?.workers.filter((worker) => worker.activity !== "offline").length ?? 0;
-    const working = view?.workers.filter((worker) => worker.activity === "working").length ?? 0;
+    const peons = view === null || keys.data === null ? null : peonCounts(keys.data, view.workers, pool.id);
     return (
         <a class="card pool-card" href={href({ page: "pool", poolId: pool.id, tab: "board" })}>
             <header>
@@ -93,7 +96,7 @@ function PoolCard({ pool }: { pool: Pool }) {
                     {pool.ownerAccountId === me.account.id && <Chip tone="good">Yours</Chip>}
                 </div>
             </header>
-            {view === null ? <p class="muted small">{board.error?.message ?? "Loading…"}</p> : (
+            {view === null || peons === null ? <p class="muted small">{board.error?.message ?? keys.error?.message ?? "Loading…"}</p> : (
                 <dl class="pool-stats">
                     <div>
                         <dt>Waiting</dt>
@@ -106,8 +109,8 @@ function PoolCard({ pool }: { pool: Pool }) {
                     <div>
                         <dt>Peons online</dt>
                         <dd>
-                            {online}
-                            <span class="muted small"> of {view.workers.length}</span>
+                            {peons.online}
+                            <span class="muted small"> of {peons.joined}</span>
                         </dd>
                     </div>
                     <div>
@@ -116,9 +119,9 @@ function PoolCard({ pool }: { pool: Pool }) {
                     </div>
                 </dl>
             )}
-            {view !== null && (
+            {view !== null && peons !== null && (
                 <p class="muted small pool-card-foot">
-                    {working > 0 ? `${working} peon${working === 1 ? " is" : "s are"} on a quest` : online > 0 ? "Peons are online and waiting" : view.workers.length === 0 ? "No peon has joined yet" : "No peon is online"}
+                    {peonsLine(peons)}
                     {view.lastDay.failed > 0 && ` · ${view.lastDay.failed} failed in 24 h`}
                 </p>
             )}

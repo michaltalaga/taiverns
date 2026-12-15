@@ -17,6 +17,7 @@ import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { pairCommand } from "../peon-links";
+import { joinedPeons, peonCounts } from "../peons";
 import { href, type PoolTab } from "../router";
 
 const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
@@ -115,6 +116,7 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
     const online = view.workers.filter((worker) => worker.activity !== "offline");
     const idle = online.filter((worker) => worker.activity === "idle").length;
     const working = online.filter((worker) => worker.activity === "working").length;
+    const peons = peonCounts(names.keys, view.workers, poolId);
     const inProgress = view.counts.leased + view.counts.running;
     const open = inProgress + view.counts.queued;
     const total = Object.values(view.counts).reduce((sum, count) => sum + count, 0);
@@ -127,7 +129,7 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
                 <div class="tiles">
                     <Tile label="Waiting" value={view.counts.queued} tone={view.counts.queued > 0 ? "waiting" : undefined} hint={view.queued[0] !== undefined ? <>oldest posted {ago(oldest(view), now)}</> : "nothing on the board"} />
                     <Tile label="In progress" value={inProgress} tone={inProgress > 0 ? "active" : undefined} hint={inProgress === 1 ? "1 quest" : `${inProgress} quests`} />
-                    <Tile label="Peons online" value={`${online.length} of ${view.workers.length}`} href={workersTab} hint={online.length === 0 ? "none connected" : [working > 0 && `${working} on a quest`, idle > 0 && `${idle} idle`].filter(Boolean).join(", ") || "busy elsewhere"} />
+                    <Tile label="Peons online" value={`${peons.online} of ${peons.joined}`} href={workersTab} hint={online.length === 0 ? "none connected" : [working > 0 && `${working} on a quest`, idle > 0 && `${idle} idle`].filter(Boolean).join(", ") || "busy elsewhere"} />
                     <Tile label="Done in 24 h" value={view.lastDay.succeeded} tone={view.lastDay.succeeded > 0 ? "good" : undefined} hint={`${view.counts.succeeded} in all`} />
                     <Tile label="Failed in 24 h" value={view.lastDay.failed} tone={view.lastDay.failed > 0 ? "bad" : undefined} hint={view.lastDay.cancelled > 0 ? `${view.lastDay.cancelled} cancelled` : `${view.counts.failed} in all`} />
                 </div>
@@ -193,8 +195,7 @@ function oldest(view: BoardView): string {
 function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolean; view: BoardView; names: PoolNames; now: number }) {
     const poolId = pool.id;
     const seen = new Set(view.workers.map((worker) => worker.id));
-    // The peons whose keys have joined the tAIvern, connected or not: those it hands quests to (CONTEXT.md, decision 60).
-    const joined = names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && (key.pools ?? []).includes(poolId));
+    const joined = joinedPeons(names.keys, poolId);
     return (
         <>
             <p class="lead small">Peons are the programs that run quests, on machines with a GPU. Each runs one quest at a time, and takes the quest whose model it already has, when it can.</p>

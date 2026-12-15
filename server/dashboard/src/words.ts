@@ -1,6 +1,7 @@
 // The theme's words, for what people see (DESIGN.md, "Words"): the API's plain values, as the dashboard says them.
 
 import type { AccountRole, AttemptOutcome, JobState, KeptFor, ModelRef, Requirements, Role, WaitingReason, WorkerActivity } from "@taiverns/shared";
+import type { PeonCounts } from "./peons";
 
 /** How each state looks: its label, and the tone that colours it. */
 export type Tone = "waiting" | "active" | "good" | "bad" | "quiet";
@@ -21,6 +22,13 @@ export const activities: Record<WorkerActivity, { label: string; tone: Tone; mea
     connecting: { label: "Connecting", tone: "quiet", meaning: "Connected, and hasn't said yet what it can run." },
     offline: { label: "Offline", tone: "quiet", meaning: "Not connected to this tAIvern." },
 };
+
+/** A tAIvern's peons in a line: on its quests, waiting for them, none connected, or none that has joined it. */
+export function peonsLine({ joined, online, working }: PeonCounts): string {
+    if (working > 0) return `${working} peon${working === 1 ? " is" : "s are"} on a quest`;
+    if (online > 0) return "Peons are online and waiting";
+    return joined === 0 ? "No peon has joined yet" : "No peon is online";
+}
 
 export const outcomes: Record<AttemptOutcome, { label: string; tone: Tone }> = {
     succeeded: { label: "Done", tone: "good" },
