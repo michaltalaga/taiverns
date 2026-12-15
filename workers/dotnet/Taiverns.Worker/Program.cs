@@ -291,7 +291,9 @@ async Task<int> WorkerAsync(string? joinLink)
         {
             var enrolled = await enrol(http);
             enrolled.Save(savedFile);
-            Console.WriteLine($"This machine is a peon of {enrolled.Server}, named {Environment.MachineName}, serving {string.Join(", ", enrolled.Pools)}. Its key is kept in {savedFile.FullName}: from now on, taiverns worker alone starts it.");
+            var names = await Task.WhenAll(enrolled.Pools.Select(pool => ServedPools.NameAsync(new Api(enrolled.Server, pool, enrolled.Key, http), stop.Token)));
+            var serving = enrolled.Pools.Count == 0 ? "no tAIvern yet" : string.Join(", ", enrolled.Pools.Select((pool, index) => ServedPools.Label(pool, names[index])));
+            Console.WriteLine($"This machine is a peon of {enrolled.Server}, named {Environment.MachineName}, serving {serving}. Its key is kept in {savedFile.FullName}: from now on, taiverns worker alone starts it.");
             return enrolled;
         }
         catch (Exception error) when (error is TaivernsException or HttpRequestException or TimeoutException)
@@ -656,7 +658,7 @@ async Task<int> WorkerAsync(string? joinLink)
                 }
                 Interlocked.Increment(ref ours);
                 try { await fetcher.FetchAsync(model.Pool, model.Model.Name, model.Model.Version, "as asked at the terminal", stop.Token); }
-                catch (Exception error) when (error is SetupException or TaivernsException or HttpRequestException) { Log($"{model.Pool}: {model.Model} didn't come: {error.Message}"); }
+                catch (Exception error) when (error is SetupException or TaivernsException or HttpRequestException) { Log($"{setup.Label(model.Pool)}: {model.Model} didn't come: {error.Message}"); }
             }
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
@@ -992,7 +994,7 @@ async Task<int> FetchModelAsync(string named)
         if (!yes)
         {
             if (!terminal.CanAsk) return Refuse($"{found.Name}@{found.Version} is {Words.Bytes(size - here)} to download: add --yes to fetch it.");
-            if (!await YesAsync($"Fetch {found.Name}@{found.Version} of {pool}, for {found.Plugin}: {Words.Bytes(size - here)} to download{(here > 0 ? $", {Words.Bytes(here)} of it here already" : "")}? [Y]es, [n]o: ", stop.Token)) return 1;
+            if (!await YesAsync($"Fetch {found.Name}@{found.Version} of {setup.Label(pool)}, for {found.Plugin}: {Words.Bytes(size - here)} to download{(here > 0 ? $", {Words.Bytes(here)} of it here already" : "")}? [Y]es, [n]o: ", stop.Token)) return 1;
         }
         var pace = new Pace();
         // The fetch reports its last file's end and its own: the line is drawn once whole.
@@ -1003,7 +1005,7 @@ async Task<int> FetchModelAsync(string named)
             whole = bytes >= size;
             terminal.Progress((double)bytes / size, Pace.Words(bytes, size, pace.Add(DateTimeOffset.UtcNow, bytes)), done: whole);
         }, stop.Token);
-        Console.WriteLine($"{found.Name}@{found.Version} is in the cache, {setup.Cache.PathOf(found.Files[0].Sha256).DirectoryName}. A peon running on this machine tells {pool} within seconds.");
+        Console.WriteLine($"{found.Name}@{found.Version} is in the cache, {setup.Cache.PathOf(found.Files[0].Sha256).DirectoryName}. A peon running on this machine tells {setup.Label(pool)} within seconds.");
         return 0;
     }
     catch (SetupException error) { return Refuse(error.Message); }

@@ -76,6 +76,7 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
     public async Task<SetupAnswer> FetchAsync(string pool, string model, int? version, string asked, CancellationToken cancellation)
     {
         var found = await setup.FindVersionAsync(pool, model, version, cancellation);
+        var label = setup.Label(pool);
         var size = SetupPlanner.SizeOf(found);
         var since = DateTimeOffset.UtcNow;
         var shown = DateTimeOffset.MinValue;
@@ -91,20 +92,20 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         // A refusal is the answer; a download that failed at once is shown as failed, as one that fails later is.
         if (fetching.IsFaulted && fetching.Exception?.InnerException is SetupException) await fetching;
         Interlocked.Increment(ref started);
-        log($"{pool}: fetching {found.Name}@{found.Version} ahead, {Words.Bytes(size)}, {asked}.");
+        log($"{label}: fetching {found.Name}@{found.Version} ahead, {Words.Bytes(size)}, {asked}.");
         _ = Task.Run(async () =>
         {
             try
             {
                 await fetching;
                 Show(size, FetchPhase.Done);
-                log($"{pool}: {found.Name}@{found.Version} is in the cache.");
+                log($"{label}: {found.Name}@{found.Version} is in the cache.");
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or CacheFullException or Client.TaivernsException or SetupException or TaskCanceledException)
             {
                 Show(got, FetchPhase.Failed, error.Message);
-                log($"{pool}: {found.Name}@{found.Version} didn't come: {error.Message}");
+                log($"{label}: {found.Name}@{found.Version} didn't come: {error.Message}");
             }
         }, CancellationToken.None);
         return new SetupAnswer(true, $"Fetching {found.Name}@{found.Version}, {Words.Bytes(size)}.");

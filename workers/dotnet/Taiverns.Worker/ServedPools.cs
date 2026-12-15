@@ -21,5 +21,18 @@ public static class ServedPools
     /// <summary>Whether the server refused the key itself, as for one revoked, rather than failing to answer.</summary>
     public static bool IsRefusal(Exception error) => error is TaivernsException { Code: "unauthorized" };
 
+    /// <summary>The tAIvern's name, for people to read (<c>GET /pools/{pool}</c>); null when the server doesn't say it, and the tAIvern is shown by its id.</summary>
+    internal static async Task<string?> NameAsync(Api api, CancellationToken cancellation)
+    {
+        try { return (await api.SendAsync<NamedPool>(HttpMethod.Get, api.PoolPath(), null, cancellation)).Name; }
+        catch (Exception error) when (error is TaivernsException or HttpRequestException || error is TaskCanceledException && !cancellation.IsCancellationRequested) { return null; }
+    }
+
+    /// <summary>How a line names a tAIvern: by its name, or by its id where its name isn't known.</summary>
+    public static string Label(string pool, string? name) => name ?? pool;
+
+    /// <summary>How a line names a tAIvern where its id is wanted too, as the first time a log names it, or for the command line, which takes the id: its name, with its id.</summary>
+    public static string FullLabel(string pool, string? name) => name is null ? pool : $"{name} ({pool})";
+
     private sealed record KeyPools(IReadOnlyList<string> Pools);
 }

@@ -469,7 +469,7 @@ Each peon has a page of its own, for whoever sits at its machine, which shows wh
   - on its Setup tab, the peon's setup: the plugins built in, each on or off, and the tAIverns' models, with the folder the models are kept in;
   - the watchdog: how many times it started the peon, and each crash, with its exit code and the quest it was on;
   - the quests it ended, newest first: done, failed, stopped (and why), or lost in a crash;
-  - its log.
+  - its log, the console's lines, which name each tAIvern by its name, as the server says it, with its id only the first time; a tAIvern whose name the server hasn't said is named by its id.
 - **The watchdog serves it,** so it outlives the peon's crashes.
   - The peon tells its watchdog what it is doing over a named pipe that only the same user can open. The watchdog opens the pipe before it starts the peon, and names it to the peon (`--status-pipe`).
   - Each line on the pipe is JSON: a log line, the peon's status (every half second), or a quest that ended.
