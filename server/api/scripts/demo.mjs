@@ -270,19 +270,21 @@ const bram = await call("POST", "/accounts", adminKey, { name: "Bram", email: `b
 const bramKey = await call("POST", `/accounts/${bram.id}/keys`, adminKey, { role: "account", name: "Bram's browser" });
 
 const lab = await call("POST", "/pools", adaKey.secret, { name: "Home lab" });
-await call("POST", "/pools", adaKey.secret, { name: "Night batch" });
+const night = await call("POST", "/pools", adaKey.secret, { name: "Night batch" });
 await call("POST", "/pools", bramKey.secret, { name: "Open studio", public: true });
 await call("POST", `/pools/${lab.id}/members`, adaKey.secret, { accountId: bram.id });
 await call("PUT", `/pools/${lab.id}/store`, adaKey.secret, await startBucket());
 
-const key = (owner, role, name, pool) => call("POST", `/accounts/${owner.account.id}/keys`, owner.secret, { role, name, pool });
+// A client key posts to `pool`; a worker key joins `pools`.
+const key = (owner, role, name, pool, pools) => call("POST", `/accounts/${owner.account.id}/keys`, owner.secret, { role, name, pool, pools });
 const adaOwner = { account: ada, secret: adaKey.secret };
 const bramOwner = { account: bram, secret: bramKey.secret };
 const photoApp = await key(adaOwner, "client", "photo-app", lab.id);
 const notesSearch = await key(bramOwner, "client", "notes-search", lab.id);
-const desktopKey = await key(adaOwner, "worker", "desktop-gpu");
-const laptopKey = await key(adaOwner, "worker", "laptop");
-const rigKey = await key(bramOwner, "worker", "bram-rig");
+// Ada's peons serve Night batch too, a tAIvern with no models yet, whose Models tab offers what they hold from the lab.
+const desktopKey = await key(adaOwner, "worker", "desktop-gpu", undefined, [lab.id, night.id]);
+const laptopKey = await key(adaOwner, "worker", "laptop", undefined, [lab.id, night.id]);
+const rigKey = await key(bramOwner, "worker", "bram-rig", undefined, [lab.id]);
 await key(adaOwner, "worker", "old-server");
 
 // The lab's models, by the hashes of made-up files on a made-up hub: no weights are downloaded, the peons are fake.
@@ -294,11 +296,19 @@ const imageV2 = await addModel("my-image-model", { plugin: "stable-diffusion-cpp
 const editModel = await addModel("my-edit-model", { plugin: "stable-diffusion-cpp", kinds: ["image.edit"], files: [weights("my-edit-model", "diffusion", 11_000_000_000), vae], licence: "my-licence" });
 const embedding = await addModel("my-embedding-model", { plugin: "onnx", kinds: ["image.embed"], files: [weights("my-embedding-model", "model", 350_000_000)] });
 await addModel("my-3d-model", { plugin: "image-to-3d", kinds: ["mesh.generate"], files: [weights("my-3d-model", "model", 4_000_000_000)] });
+// A model of the lab's own, its file in the lab's store with no URL, which Night batch can't take from a peon.
+const ownBytes = new TextEncoder().encode("my-own-model's weights");
+const ownModel = await addModel("my-own-model", { plugin: "onnx", kinds: ["image.embed"], files: [{ role: "model", sha256: await upload(lab.id, photoApp.secret, ownBytes), size: ownBytes.length, url: null }] });
 const filesOf = (...versions) => [...new Set(versions.flatMap((version) => version.files.map((file) => file.sha256)))];
 const cache = (budgetGb, ...versions) => ({ usedBytes: versions.flatMap((version) => version.files).reduce((sum, file) => sum + file.size, 0), budgetBytes: budgetGb * 1_000_000_000 });
 
-const desktop = new Peon("desktop-gpu", lab.id, desktopKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin, { name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [gpu("a 12 GB GPU", 12, 3.4)], ramTotalGb: 32, ramFreeGb: 11.5 }, loadedFiles: [], filesOnDisk: filesOf(imageV2, editModel), cache: cache(100, imageV2, editModel) }, "work");
-const laptop = new Peon("laptop", lab.id, laptopKey.secret, { workerVersion: "0.1.0", plugins: [embedPlugin], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedFiles: filesOf(embedding), filesOnDisk: filesOf(embedding), cache: cache(20, embedding) }, "idle");
+const desktopSays = { workerVersion: "0.1.0", plugins: [imagePlugin, { name: "test", version: "1.0.0", kinds: ["test.echo"] }], machine: { gpus: [gpu("a 12 GB GPU", 12, 3.4)], ramTotalGb: 32, ramFreeGb: 11.5 }, loadedFiles: [], filesOnDisk: filesOf(imageV2, editModel), cache: cache(100, imageV2, editModel) };
+const laptopSays = { workerVersion: "0.1.0", plugins: [embedPlugin], machine: { gpus: [], ramTotalGb: 16, ramFreeGb: 7.2 }, loadedFiles: filesOf(embedding), filesOnDisk: filesOf(embedding, ownModel), cache: cache(20, embedding, ownModel) };
+const desktop = new Peon("desktop-gpu", lab.id, desktopKey.secret, desktopSays, "work");
+const laptop = new Peon("laptop", lab.id, laptopKey.secret, laptopSays, "idle");
+// Their connections to Night batch, where they have nothing to do.
+const nightDesktop = new Peon("desktop-gpu", night.id, desktopKey.secret, desktopSays, "busy");
+const nightLaptop = new Peon("laptop", night.id, laptopKey.secret, laptopSays, "idle");
 const rig = new Peon("bram-rig", lab.id, rigKey.secret, { workerVersion: "0.1.0", plugins: [imagePlugin], machine: { gpus: [gpu("a 16 GB GPU", 16, 9.1)], ramTotalGb: 64, ramFreeGb: 40 }, loadedFiles: filesOf(imageV2), filesOnDisk: filesOf(imageV1, imageV2), cache: cache(50, imageV1, imageV2) }, "busy");
 
 const input = await upload(lab.id, photoApp.secret, photo());
@@ -326,6 +336,10 @@ await rig.connect();
 await rig.busy();
 await laptop.connect();
 await laptop.idle();
+await nightDesktop.connect();
+await nightDesktop.busy();
+await nightLaptop.connect();
+await nightLaptop.idle();
 await edit("turn it into an oil painting", { priority: { class: "interactive", value: 0 } });
 await desktop.take();
 const working = desktop.run(40, 1500);
@@ -338,10 +352,11 @@ await generate("a lantern-lit street");
 console.log(`
 The demo is running. Open ${server}/ and sign in with an email and its password, an account key:
 
-  Ada (owns "Home lab")   ${ada.email}   ${adaKey.secret}
-  Bram (a member)         ${bram.email}   ${bramKey.secret}
+  Ada (owns "Home lab" and "Night batch")   ${ada.email}   ${adaKey.secret}
+  Bram (a member of "Home lab")              ${bram.email}   ${bramKey.secret}
 
-desktop-gpu works through the queue; photo-app posts a new quest now and then. Ctrl+C to stop.`);
+desktop-gpu works through the queue; photo-app posts a new quest now and then. Night batch has no models: its Models
+tab offers Ada those her peons hold from Home lab. Ctrl+C to stop.`);
 
 await working;
 let posted = 0;
