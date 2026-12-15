@@ -82,7 +82,7 @@ async function sendPart(fetch: typeof globalThis.fetch, part: UploadPart, file: 
 
 /** Runs `send` up to `partAttempts` times, while it fails in a way another try may mend: the network, or a store that was busy or broke (5xx, 429). */
 async function withAttempts<T>(send: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt = 1;; attempt++) {
         try {
             return await send();
         } catch (error) {
@@ -139,7 +139,7 @@ interface Sink {
 async function fetchInto(fetch: typeof globalThis.fetch, request: DownloadRequest, sink: Sink, options: DownloadOptions): Promise<void> {
     const { signal, onProgress } = options;
     const retries = options.retries ?? defaultDownloadRetries;
-    for (let silent = 0; ; ) {
+    for (let silent = 0;;) {
         const before = await sink.held();
         const stall = new AbortController();
         let timer = setTimeout(() => stall.abort(), retries.stallAfterMs);

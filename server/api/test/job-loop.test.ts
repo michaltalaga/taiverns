@@ -86,7 +86,6 @@ describe("the job loop", () => {
         watcher.close();
         await watcher.closed;
     });
-
 });
 
 /** Whether the server closes the watcher's connection within `ms`. */

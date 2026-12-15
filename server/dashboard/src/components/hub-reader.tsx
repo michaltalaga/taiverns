@@ -79,9 +79,7 @@ export function HubFiles({ model, open, onAdd, onForm }: { model: HubModel; open
                     <li key={file.path}>
                         <span class="hub-file-path">{file.path}</span>
                         <span class="muted small">{bytes(file.size)}</span>
-                        {onForm(fileUrl(model, file.path)) ? (
-                            <span class="muted small">on the form</span>
-                        ) : (
+                        {onForm(fileUrl(model, file.path)) ? <span class="muted small">on the form</span> : (
                             <button type="button" class="button button-small" disabled={add.busy} onClick={() => void add.run(file)}>
                                 {adding === file ? "Adding…" : "Add"}
                             </button>

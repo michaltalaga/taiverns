@@ -42,15 +42,15 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
                     <p class="small">
                         The machine trades it for a peon key of its own, in {names.account(pool.ownerAccountId)}'s account, and serves {pool.name}. A link works once, within an hour.
                     </p>
-                    {made === null ? (
-                        <div class="toolbar">
-                            <button type="button" class="button button-primary" disabled={make.busy} onClick={() => void make.run()}>
-                                Make a join link
-                            </button>
-                        </div>
-                    ) : (
-                        <MadeLink made={made} way={way} onDone={() => setMade(null)} />
-                    )}
+                    {made === null
+                        ? (
+                            <div class="toolbar">
+                                <button type="button" class="button button-primary" disabled={make.busy} onClick={() => void make.run()}>
+                                    Make a join link
+                                </button>
+                            </div>
+                        )
+                        : <MadeLink made={made} way={way} onDone={() => setMade(null)} />}
                     <ErrorNote error={make.error} />
                 </div>
                 <div class="card invite-way">
@@ -65,9 +65,7 @@ export function InvitePeon({ pool, names, now }: { pool: Pool; names: PoolNames;
             <ErrorNote error={links.error} />
             {(links.data ?? []).length > 0 && (
                 <div class="list">
-                    {links.data!.map((link) => (
-                        <JoinLinkRow key={link.id} link={link} names={names} now={now} busy={revoke.busy} onRevoke={() => void revoke.run(link)} />
-                    ))}
+                    {links.data!.map((link) => <JoinLinkRow key={link.id} link={link} names={names} now={now} busy={revoke.busy} onRevoke={() => void revoke.run(link)} />)}
                 </div>
             )}
             <ErrorNote error={revoke.error} />
@@ -175,73 +173,75 @@ export function PairPage() {
                     {approved.pools?.[0] !== undefined && <a href={href({ page: "pool", poolId: approved.pools[0], tab: "workers" })}>See it among {poolName(approved.pools[0])}'s peons ›</a>}
                 </div>
             )}
-            {found === null ? (
-                <form
-                    class="card form"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        void find.run();
-                    }}
-                >
-                    <label for="pairing-code">The code the peon shows</label>
-                    <div class="input-row">
-                        <input id="pairing-code" class="code-input" value={code} placeholder="ABCD-EFGH" autoComplete="off" autoCapitalize="characters" spellcheck={false} onInput={(event) => setCode((event.target as HTMLInputElement).value)} />
-                        <button type="submit" class="button button-primary" disabled={find.busy || code.trim() === ""}>
-                            Find the peon
-                        </button>
-                    </div>
-                    <ErrorNote error={find.error} />
-                </form>
-            ) : (
-                <div class="card callout callout-warning pairing">
-                    <h2>Approve {found.pairing.machine}?</h2>
-                    <Facts>
-                        <Fact label="Machine">{found.pairing.machine}</Fact>
-                        <Fact label="Connects from">{found.pairing.from ?? "Unknown"}</Fact>
-                        <Fact label="Code expires">{ago(found.pairing.expiresAt, now)}</Fact>
-                    </Facts>
-                    <p>
-                        <strong>Approve only a peon you started yourself, just now.</strong> Approving gives this machine a peon key in your account: it takes the quests of the tAIverns you pick, and sees what they hold. If someone sent you this code, don't approve it.
-                    </p>
-                    {pools.data === null ? (
-                        <Loading />
-                    ) : theirs.length === 0 ? (
+            {found === null
+                ? (
+                    <form
+                        class="card form"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void find.run();
+                        }}
+                    >
+                        <label for="pairing-code">The code the peon shows</label>
+                        <div class="input-row">
+                            <input id="pairing-code" class="code-input" value={code} placeholder="ABCD-EFGH" autoComplete="off" autoCapitalize="characters" spellcheck={false} onInput={(event) => setCode((event.target as HTMLInputElement).value)} />
+                            <button type="submit" class="button button-primary" disabled={find.busy || code.trim() === ""}>
+                                Find the peon
+                            </button>
+                        </div>
+                        <ErrorNote error={find.error} />
+                    </form>
+                )
+                : (
+                    <div class="card callout callout-warning pairing">
+                        <h2>Approve {found.pairing.machine}?</h2>
+                        <Facts>
+                            <Fact label="Machine">{found.pairing.machine}</Fact>
+                            <Fact label="Connects from">{found.pairing.from ?? "Unknown"}</Fact>
+                            <Fact label="Code expires">{ago(found.pairing.expiresAt, now)}</Fact>
+                        </Facts>
                         <p>
-                            You belong to no tAIvern yet, so there is nothing for it to serve: <a href="#/">open one</a> first.
+                            <strong>Approve only a peon you started yourself, just now.</strong> Approving gives this machine a peon key in your account: it takes the quests of the tAIverns you pick, and sees what they hold. If someone sent you this code, don't approve it.
                         </p>
-                    ) : (
-                        <fieldset class="choices">
-                            <legend>The tAIverns it serves</legend>
-                            {theirs.map((pool) => (
-                                <label key={pool.id} class="check">
-                                    <input type="checkbox" checked={picked.includes(pool.id)} onChange={(event) => setPicked((event.target as HTMLInputElement).checked ? [...picked, pool.id] : picked.filter((id) => id !== pool.id))} />
-                                    <span>
-                                        {pool.name}
-                                        {pool.ownerAccountId !== me.account.id && <span class="muted small"> · you are a member</span>}
-                                    </span>
-                                </label>
-                            ))}
-                            <p class="muted small">Add it to others, or remove it, later on each tAIvern's Peons tab: it follows without being started again.</p>
-                        </fieldset>
-                    )}
-                    <ErrorNote error={approve.error} />
-                    <div class="form-actions">
-                        <button type="button" class="button button-primary" disabled={approve.busy || picked.length === 0} onClick={() => void approve.run(found)}>
-                            Approve
-                        </button>
-                        <button
-                            type="button"
-                            class="button"
-                            onClick={() => {
-                                setFound(null);
-                                approve.clear();
-                            }}
-                        >
-                            Not this one
-                        </button>
+                        {pools.data === null ? <Loading /> : theirs.length === 0
+                            ? (
+                                <p>
+                                    You belong to no tAIvern yet, so there is nothing for it to serve: <a href="#/">open one</a> first.
+                                </p>
+                            )
+                            : (
+                                <fieldset class="choices">
+                                    <legend>The tAIverns it serves</legend>
+                                    {theirs.map((pool) => (
+                                        <label key={pool.id} class="check">
+                                            <input type="checkbox" checked={picked.includes(pool.id)} onChange={(event) => setPicked((event.target as HTMLInputElement).checked ? [...picked, pool.id] : picked.filter((id) => id !== pool.id))} />
+                                            <span>
+                                                {pool.name}
+                                                {pool.ownerAccountId !== me.account.id && <span class="muted small"> · you are a member</span>}
+                                            </span>
+                                        </label>
+                                    ))}
+                                    <p class="muted small">Add it to others, or remove it, later on each tAIvern's Peons tab: it follows without being started again.</p>
+                                </fieldset>
+                            )}
+                        <ErrorNote error={approve.error} />
+                        <div class="form-actions">
+                            <button type="button" class="button button-primary" disabled={approve.busy || picked.length === 0} onClick={() => void approve.run(found)}>
+                                Approve
+                            </button>
+                            <button
+                                type="button"
+                                class="button"
+                                onClick={() => {
+                                    setFound(null);
+                                    approve.clear();
+                                }}
+                            >
+                                Not this one
+                            </button>
+                        </div>
                     </div>
-                </div>
-            )}
+                )}
         </main>
     );
 }
@@ -314,13 +314,7 @@ function GetPeon({ choice, onChoose }: { choice: PeonChoice; onChoose: (choice: 
                     </button>
                 ))}
             </div>
-            {way === null || isDownload(way) ? (
-                <DownloadPeon download={way} onChoose={(download) => onChoose({ ...choice, download })} />
-            ) : isDotnetTool(way) ? (
-                <DotnetPeon tool={way} />
-            ) : (
-                <DockerPeon gpu={way} onChoose={(gpu) => onChoose({ ...choice, gpu })} />
-            )}
+            {way === null || isDownload(way) ? <DownloadPeon download={way} onChoose={(download) => onChoose({ ...choice, download })} /> : isDotnetTool(way) ? <DotnetPeon tool={way} /> : <DockerPeon gpu={way} onChoose={(gpu) => onChoose({ ...choice, gpu })} />}
         </div>
     );
 }
@@ -336,16 +330,14 @@ function DockerPeon({ gpu, onChoose }: { gpu: DockerGpu; onChoose: (gpu: DockerG
             <p class="small muted">
                 {gpu === DOCKER_GPUS.nvidia
                     ? "On Linux, Docker needs the NVIDIA Container Toolkit to hand it to the container. On Windows, download the peon instead: Docker Desktop hands a container the GPU for CUDA alone, which stable-diffusion.cpp doesn't build for Linux, so its engine would run on the CPU."
-                    : "The container gets the GPU's devices, in /dev/dri, which only Linux has."}{" "}
-                On a Mac, Docker hands a container no GPU: download the peon for macOS instead. For another GPU:{" "}
-                {others.map((other, index) => (
-                    <span key={other.flags}>
-                        {index > 0 && " · "}
-                        <button type="button" class="link-button" onClick={() => onChoose(other)}>
-                            {other.gpu}
-                        </button>
-                    </span>
-                ))}
+                    : "The container gets the GPU's devices, in /dev/dri, which only Linux has."} On a Mac, Docker hands a container no GPU: download the peon for macOS instead. For another GPU: {others.map((other, index) => (
+                        <span key={other.flags}>
+                            {index > 0 && " · "}
+                            <button type="button" class="link-button" onClick={() => onChoose(other)}>
+                                {other.gpu}
+                            </button>
+                        </span>
+                    ))}
             </p>
             <p class="small muted">
                 Once it has its key, the same command with <code>worker</code> alone after the image starts it again, and with <code>-d --restart unless-stopped</code> in place of <code>-it --rm</code> Docker keeps it running. Its page is at http://localhost:8790 while it runs. Later, <code>{imagePullCommand}</code> gets the newest.

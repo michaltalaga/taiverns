@@ -28,7 +28,7 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
     useEffect(() => {
         let url: string | null = null;
         let gone = false;
-        (async () => {
+        void (async () => {
             try {
                 const blob = await api.file(poolId, sha256);
                 const picture = pictureType(new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
@@ -85,7 +85,7 @@ export function DocumentView({ poolId, document, label }: { poolId: string; docu
 
     useEffect(() => {
         let gone = false;
-        (async () => {
+        void (async () => {
             try {
                 const json: unknown = JSON.parse(await (await api.file(poolId, document.sha256)).text());
                 if (!gone) setValue({ json });
@@ -104,8 +104,7 @@ export function DocumentView({ poolId, document, label }: { poolId: string; docu
     if (value !== null) return <JsonView value={value.json} label={label} />;
     return (
         <p class="small">
-            <code title={document.sha256}>{shortId(document.sha256)}</code> <span class="muted">{bytes(document.size)} of JSON</span>{" "}
-            {value === null && error === null && !elsewhere && !deleted && <span class="muted">loading…</span>}
+            <code title={document.sha256}>{shortId(document.sha256)}</code> <span class="muted">{bytes(document.size)} of JSON</span> {value === null && error === null && !elsewhere && !deleted && <span class="muted">loading…</span>}
             {elsewhere && <span class="muted">not in this tAIvern's store: it went directly between quest giver and peon</span>}
             {deleted && <span class="muted">{deletedWords}</span>}
             {error !== null && <span class="error-text">{error}</span>}
@@ -117,9 +116,7 @@ export function FileList({ poolId, files, label }: { poolId: string; files: read
     if (files.length === 0) return null;
     return (
         <div class="files">
-            {files.map((sha256, index) => (
-                <FileView key={sha256} poolId={poolId} sha256={sha256} label={`${label} ${index + 1}`} />
-            ))}
+            {files.map((sha256, index) => <FileView key={sha256} poolId={poolId} sha256={sha256} label={`${label} ${index + 1}`} />)}
         </div>
     );
 }

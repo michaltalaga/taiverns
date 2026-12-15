@@ -19,7 +19,7 @@ test("nothing changed runs nothing", () => {
 });
 
 test("a change to the shared types runs everything that uses them", () => {
-    assert.deepEqual(running(planOf(["server/shared/src/index.ts"])), ["shared", "server", "dashboard", "client", "contract"]);
+    assert.deepEqual(running(planOf(["server/shared/src/index.ts"])), ["shared", "server", "dashboard", "client", "contract", "lint"]);
 });
 
 test("the lock file counts as shared by every npm part", () => {
@@ -27,17 +27,18 @@ test("the lock file counts as shared by every npm part", () => {
 });
 
 test("the server's code runs the server and both sets of contract tests, its tests the server alone", () => {
-    assert.deepEqual(running(planOf(["server/api/src/board.ts"])), ["server", "client", "contract"]);
-    assert.deepEqual(running(planOf(["server/api/test/jobs.test.ts"])), ["server"]);
+    assert.deepEqual(running(planOf(["server/api/src/board.ts"])), ["server", "client", "contract", "lint"]);
+    assert.deepEqual(running(planOf(["server/api/test/jobs.test.ts"])), ["server", "lint"]);
 });
 
 test("the dashboard runs the dashboard alone", () => {
-    assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx"])), ["dashboard"]);
+    assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx"])), ["dashboard", "lint"]);
 });
 
 test("the npm client runs itself and the .NET contract tests, which run a quest giver on it; its tests run the npm client alone", () => {
-    for (const file of ["clients/npm/src/client.ts", "clients/npm/package.json", "clients/npm/tsdown.config.ts"]) assert.deepEqual(running(planOf([file])), ["client", "contract"]);
-    assert.deepEqual(running(planOf(["clients/npm/test/contract/jobs.test.ts", "clients/npm/test/client.test.ts"])), ["client"]);
+    for (const file of ["clients/npm/src/client.ts", "clients/npm/tsdown.config.ts"]) assert.deepEqual(running(planOf([file])), ["client", "contract", "lint"]);
+    assert.deepEqual(running(planOf(["clients/npm/package.json"])), ["client", "contract"]);
+    assert.deepEqual(running(planOf(["clients/npm/test/contract/jobs.test.ts", "clients/npm/test/client.test.ts"])), ["client", "lint"]);
 });
 
 test(".NET's code runs .NET and the contract tests; each set of tests runs itself", () => {
@@ -46,8 +47,22 @@ test(".NET's code runs .NET and the contract tests; each set of tests runs itsel
     assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/JobLoopTests.cs"])), ["contract"]);
 });
 
+test("JavaScript and TypeScript are linted wherever they are, and so are the tsconfigs that type them", () => {
+    assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/npm-quest-giver.mjs"])), ["contract", "lint"]);
+    assert.deepEqual(running(planOf(["server/api/tsconfig.json"])), ["server", "client", "contract", "lint"]);
+});
+
+test("lint's rules and the formatter's settings run lint alone", () => {
+    for (const file of [".oxlintrc.json", "dprint.json"]) assert.deepEqual(running(planOf([file])), ["lint"]);
+});
+
+test("the Claude Code hook runs lint, which runs its tests; what Claude Code and git alone read runs nothing", () => {
+    for (const file of [".claude/hooks/formatEditedFile.ts", ".claude/hooks/formatEditedFile.test.ts"]) assert.deepEqual(running(planOf([file])), ["lint"]);
+    assert.deepEqual(running(planOf([".claude/settings.json", ".husky/pre-commit", ".git-blame-ignore-revs"])), []);
+});
+
 test("changes add up", () => {
-    assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx", "workers/dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs", "README.md"])), ["dashboard", "dotnet"]);
+    assert.deepEqual(running(planOf(["server/dashboard/src/app.tsx", "workers/dotnet/tests/Taiverns.Worker.Tests/PluginTests.cs", "README.md"])), ["dashboard", "dotnet", "lint"]);
 });
 
 test("what the checks read runs everything", () => {

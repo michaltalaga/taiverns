@@ -29,15 +29,15 @@ export function googleDrive(env: Env): AccountService {
         name: "Google Drive",
         app: registered
             ? {
-                  provider: "Google Drive",
-                  clientId: env.GOOGLE_CLIENT_ID!,
-                  clientSecret: env.GOOGLE_CLIENT_SECRET!,
-                  authorizeUrl: env.GOOGLE_AUTH_URL ?? defaultAuthorize,
-                  tokenUrl: env.GOOGLE_TOKEN_URL ?? defaultToken,
-                  scopes: ["openid", "email", "https://www.googleapis.com/auth/drive.file"],
-                  // A refresh token comes only with offline access, and again only when the owner is asked again.
-                  authorizeParameters: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
-              }
+                provider: "Google Drive",
+                clientId: env.GOOGLE_CLIENT_ID!,
+                clientSecret: env.GOOGLE_CLIENT_SECRET!,
+                authorizeUrl: env.GOOGLE_AUTH_URL ?? defaultAuthorize,
+                tokenUrl: env.GOOGLE_TOKEN_URL ?? defaultToken,
+                scopes: ["openid", "email", "https://www.googleapis.com/auth/drive.file"],
+                // A refresh token comes only with offline access, and again only when the owner is asked again.
+                authorizeParameters: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
+            }
             : null,
         async folder(accessToken, poolId, fetch) {
             const folders = new DriveFolders(new AccountApi("Google Drive", fetch, accessToken), api, "root");
@@ -131,10 +131,9 @@ export class GoogleDriveStore implements FileStore {
         const headers: Record<string, string> = { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/octet-stream", "X-Upload-Content-Length": String(size) };
         if (this.origin !== null) headers.Origin = this.origin;
         const step = `start an upload of ${key}`;
-        const response =
-            existing === undefined
-                ? await this.place(key).then(({ parent, name }) => this.api.send(`${this.base}/upload/drive/v3/files?uploadType=resumable`, { method: "POST", headers, body: JSON.stringify({ name, parents: [parent] }) }, step))
-                : await this.api.send(`${this.base}/upload/drive/v3/files/${existing.id}?uploadType=resumable`, { method: "PATCH", headers, body: "{}" }, step);
+        const response = existing === undefined
+            ? await this.place(key).then(({ parent, name }) => this.api.send(`${this.base}/upload/drive/v3/files?uploadType=resumable`, { method: "POST", headers, body: JSON.stringify({ name, parents: [parent] }) }, step))
+            : await this.api.send(`${this.base}/upload/drive/v3/files/${existing.id}?uploadType=resumable`, { method: "PATCH", headers, body: "{}" }, step);
         const session = response.headers.get("Location");
         if (!response.ok || session === null) throw await this.api.refusal(step, response);
         await response.body?.cancel();

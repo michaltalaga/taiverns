@@ -831,12 +831,16 @@ workers/
   dotnet/         Taiverns.Worker (its plugins in Plugins/, its page in Page/), and the Dockerfile of its image
     tests/        Taiverns.Worker.Tests, Taiverns.ContractTests, and Taiverns.TestPlugin, the test plugin they hand to the worker
 Taiverns.slnx     every .NET project, and Directory.Build.props, the settings they share
-package.json      npm workspaces: server/*, clients/npm
+package.json      npm workspaces: server/*, clients/npm; and the formatter, the linter and the pre-commit hook
+dprint.json       how JavaScript and TypeScript are formatted; .oxlintrc.json, how they are linted (CONTEXT.md, decision 63)
 scripts/ci/       what CI checks of a change (plan.mjs) and what a release publishes (versions.mjs), and their tests
 .github/          CI's workflows, and the setup its jobs share
+.claude/          Claude Code's settings, and the hook that formats and lints each file Claude edits, with its tests
+.husky/           the pre-commit hook, which formats and lints the files a commit stages
 ```
 
-- `dotnet build` and `dotnet test` at the top cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages.
+- `dotnet build` and `dotnet test` at the top cover everything .NET (.NET 10, and .NET Standard 2.0 for the client and the kinds); `npm install` at the top covers the server and the npm packages, and sets up the pre-commit hook.
+- `npm run format` formats every JavaScript and TypeScript file with dprint and applies oxlint's safe fixes; `npm run lint` lints them, type-aware, and `npm test` at the top lints before it type-checks and tests the workspaces. Claude Code does both to each file it edits, and the pre-commit hook to what a commit stages. `node --test ".claude/hooks/*.test.ts"` tests Claude Code's hook. `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` pass over the commit that formatted everything.
 - `dotnet test -p:ClientTargetFramework=netstandard2.0` builds the client for .NET Standard 2.0 alone, so the worker and the contract tests run on that build. Run it as well as the plain `dotnet test`.
 - The contract tests start the server under `wrangler dev` themselves, with a fresh state and a lease of 3 seconds, and set it up as its first admin, so `npm install` comes first. Set `TAIVERNS_TEST_SERVER` and `ADMIN_KEY`, an admin's account key, to run them against a server already running.
 - Some contract tests run a real engine, and are skipped unless the machine names one. Those of `stable-diffusion-cpp` run on a GPU: an `image.edit` quest that the plugin brings back with the edited image, and quests with a LoRA. They need `TAIVERNS_SD_ENGINE`, a folder with the plugin's engine, and `TAIVERNS_SD_MODEL`, a model's files on the machine, as `role=path;role=path`; `TAIVERNS_SD_DEFAULTS` may give the version's defaults, as JSON, and `TAIVERNS_SD_LORA` a LoRA made for the model. Those of `onnx` run on the GPU or the CPU, with `TAIVERNS_ONNX_ENGINE`, a folder with the plugin's engine: one runs an `image.matte` quest, and needs `TAIVERNS_MATTE_MODEL`, a matting network's ONNX file, where `TAIVERNS_MATTE_DEFAULTS` may give the version's defaults; another runs an `image.embed` quest of pictures of several shapes, one at a size of its own, and checks each vector against the one ONNX Runtime's CPU provider makes in the test's process. It needs `TAIVERNS_EMBED_MODEL`, a vision network's ONNX file; `TAIVERNS_EMBED_DATA` may give its weights' file, under the name the network gives it, and `TAIVERNS_EMBED_DEFAULTS` the version's defaults. A third runs an `image.detect` quest of pictures, one halved and one at a higher score of its own, and checks each object against what the CPU provider finds in the test's process, the halved picture's against the whole's, and the higher score's against the first. It needs `TAIVERNS_DETECT_MODEL`, a detection network's ONNX file, and `TAIVERNS_DETECT_PICTURES`, a folder of pictures or their paths separated by `;`; `TAIVERNS_DETECT_DEFAULTS` may give the version's defaults, its layout and names among them. The one of `trellis-cpp` runs a `mesh.generate` quest, on the GPU: it needs `TAIVERNS_TRELLIS_ENGINE`, a folder with the plugin's engine, and `TAIVERNS_TRELLIS_MODEL`, the model's files, as `role=path;role=path`; `TAIVERNS_TRELLIS_PICTURE` may give a picture of one's own, cut out. The peon finds the files by hash in their folders, as with `--models`, so nothing goes up to the server.
@@ -855,14 +859,16 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   - the dashboard, type-checked, tested and built;
   - the npm client, type-checked and tested, packed and tried as installed, and its contract tests run;
   - .NET: everything built, and the worker's tests run twice, as built and with the client built for .NET Standard 2.0 alone;
-  - the contract tests, both ways too, each run starting the server under `wrangler dev`.
+  - the contract tests, both ways too, each run starting the server under `wrangler dev`;
+  - lint: oxlint over every JavaScript and TypeScript file, type-aware, failing on errors alone, and the tests of Claude Code's hook. Formatting is never checked (CONTEXT.md, decision 63).
 - **Only what a change could break.** `scripts/ci/plan.mjs` reads which files changed and says which parts to check:
   - the shared types, or the npm lock file: every npm part, and the contract tests;
   - the server's code: the server, and both sets of contract tests (the npm client's and .NET's); its tests alone: the server;
   - the dashboard: the dashboard;
   - the npm client: the npm client;
   - .NET's code: .NET and the contract tests; one set of tests: that set;
-  - the docs alone: nothing;
+  - any JavaScript or TypeScript, or a tsconfig: lint as well, whatever else it runs; lint's rules, the formatter's settings (which the hook's tests format with), Claude Code's hook, or the lock file: lint;
+  - the docs alone, Claude Code's settings, the pre-commit hook or `.git-blame-ignore-revs`: nothing;
   - CI itself (`scripts/ci/`, `ci.yml`, `.github/actions/`), or a file no rule knows: everything.
 
   `node scripts/ci/plan.mjs main` says what CI would check of the work in progress, and the run's page says why.

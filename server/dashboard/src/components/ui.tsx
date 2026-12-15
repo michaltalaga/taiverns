@@ -85,9 +85,7 @@ export function Tile({ label, value, hint, tone, href }: { label: string; value:
         </>
     );
     const className = `tile ${tone === undefined ? "" : `tile-${tone}`}`;
-    return href === undefined ? (
-        <div class={className}>{body}</div>
-    ) : (
+    return href === undefined ? <div class={className}>{body}</div> : (
         <a class={`${className} tile-link`} href={href}>
             {body}
         </a>

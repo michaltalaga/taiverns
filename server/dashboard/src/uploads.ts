@@ -38,7 +38,7 @@ export async function uploadFile(file: Blob, sha256: Sha256, transport: UploadTr
     let before = 0;
     for (const [index, part] of plan.parts.entries()) {
         const bytes = file.slice(part.offset, part.offset + part.length);
-        for (let attempt = 1; ; attempt++) {
+        for (let attempt = 1;; attempt++) {
             signal?.throwIfAborted();
             try {
                 const etag = await transport.send(part, bytes, (partBytes) => progress(before + Math.min(partBytes, part.length)), signal);
@@ -98,7 +98,6 @@ const corsAdvice = "its CORS rules must allow PUT from this site, with the heade
 export function corsRule(origin: string): unknown {
     return [{ AllowedOrigins: [origin], AllowedMethods: ["PUT"], AllowedHeaders: ["content-type", "x-amz-checksum-sha256"], ExposeHeaders: ["ETag"], MaxAgeSeconds: 3600 }];
 }
-
 
 /** The server's message, or the first of a bucket's XML answer. */
 function refusalOf(text: string): string {

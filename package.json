@@ -2,13 +2,31 @@
   "name": "taiverns",
   "private": true,
   "license": "MIT",
+  "type": "module",
   "workspaces": [
     "server/*",
     "clients/npm"
   ],
   "scripts": {
-    "test": "npm run typecheck --workspaces --if-present && npm test --workspaces --if-present",
+    "test": "npm run lint && npm run typecheck --workspaces --if-present && npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "dev": "npm run dev -w @taiverns/server"
+    "lint": "oxlint",
+    "format": "dprint fmt && oxlint --fix",
+    "dev": "npm run dev -w @taiverns/server",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@dprint/typescript": "0.104.2",
+    "dprint": "0.67.1",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}": [
+      "oxlint --fix --no-error-on-unmatched-pattern",
+      "dprint fmt --allow-no-files"
+    ]
   }
 }

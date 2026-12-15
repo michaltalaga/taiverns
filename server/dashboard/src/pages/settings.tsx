@@ -61,8 +61,7 @@ function KeepFilesForm({ pool, settings, onSaved }: { pool: Pool; settings: Pool
         >
             <h2>How long the bucket keeps files</h2>
             <p class="muted small">
-                The tAIvern deletes from its bucket the files nothing needs any more, once their time has passed: a file that another quest, or a model, still needs stays. A quest whose files are gone keeps its record and their hashes,
-                but can't be replayed from the bucket, nor its pictures shown. Leave a time empty for the default.
+                The tAIvern deletes from its bucket the files nothing needs any more, once their time has passed: a file that another quest, or a model, still needs stays. A quest whose files are gone keeps its record and their hashes, but can't be replayed from the bucket, nor its pictures shown. Leave a time empty for the default.
             </p>
             {field("inputsDays", "Days a quest's inputs are kept after it ends", defaultTimes.inputsSeconds, "Its input documents and files. 0 deletes them as the quest ends.")}
             {field("outputsDays", "Days a quest's loot is kept after it ends", defaultTimes.outputsSeconds, "Its output documents and files, with the seed and settings they ran with. At least an hour (0.0417 days), for its quest giver to collect it.")}
@@ -97,8 +96,7 @@ function ClientAwayForm({ pool, settings, onSaved }: { pool: Pool; settings: Poo
         >
             <h2>When a quest giver goes away</h2>
             <p class="muted small">
-                A quest whose input files only its quest giver has, with no bucket holding them, waits while that quest giver is away, as when it starts again. If it isn't back in time, the quest is cancelled, and says why. A quest
-                giver can give its own quests another time when it posts them.
+                A quest whose input files only its quest giver has, with no bucket holding them, waits while that quest giver is away, as when it starts again. If it isn't back in time, the quest is cancelled, and says why. A quest giver can give its own quests another time when it posts them.
             </p>
             <label for="client-away-minutes">Minutes a quest waits for its quest giver</label>
             <input

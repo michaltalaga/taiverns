@@ -212,15 +212,14 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
     const busy = phase !== null;
 
     // Of the repositories read, the files a role no file plays yet recognises: to pick one where there are several, or to add an optional one.
-    const offers =
-        roles === null || fetching > 0
-            ? []
-            : reads.flatMap((read) => {
-                  const offered = proposal(read.model.files, roles, played(draft), near(draft, read));
-                  return [...offered.choices.map((found) => ({ read, ...found })), ...offered.chosen.map(({ role, file }) => ({ read, role, files: [file] }))];
-              })
-              // What the model can't do without comes first; what it may do without, after.
-              .sort((a, b) => Number(b.role.required) - Number(a.role.required));
+    const offers = roles === null || fetching > 0
+        ? []
+        : reads.flatMap((read) => {
+            const offered = proposal(read.model.files, roles, played(draft), near(draft, read));
+            return [...offered.choices.map((found) => ({ read, ...found })), ...offered.chosen.map(({ role, file }) => ({ read, role, files: [file] }))];
+        })
+            // What the model can't do without comes first; what it may do without, after.
+            .sort((a, b) => Number(b.role.required) - Number(a.role.required));
     // Why several files could play one role is said once, on the first offer where it shows.
     const explained = offers.find((offer) => offer.files.length > 1) ?? null;
     const missing = shown.filter((problem) => problem.missing !== null && !offers.some((offer) => offer.role === problem.missing));
@@ -269,13 +268,15 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
             }}
         >
             <h2>
-                {base === null ? (
-                    "Add a model"
-                ) : (
-                    <>
-                        A new version of <span class="model">{base.name}</span>
-                    </>
-                )}
+                {base === null
+                    ? (
+                        "Add a model"
+                    )
+                    : (
+                        <>
+                            A new version of <span class="model">{base.name}</span>
+                        </>
+                    )}
             </h2>
             <p class="muted small">
                 {base === null
@@ -299,14 +300,10 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
             {started && (
                 <fieldset class="model-files-field">
                     <legend>Its files</legend>
-                    {reads.map((read) => (
-                        <HubSummary key={`${read.model.repo}@${read.model.commit}`} model={read.model} />
-                    ))}
+                    {reads.map((read) => <HubSummary key={`${read.model.repo}@${read.model.commit}`} model={read.model} />)}
                     {draft.files.length > 0 && (
                         <div class="file-rows">
-                            {draft.files.map((row) => (
-                                <FileRowView key={row.origin} row={row} roles={roles} problems={shown.filter((problem) => problem.row === row)} busy={busy} onRole={(role) => setRole(row, role)} onName={(typed) => setName(row, typed)} onReplace={() => pick({ replace: row.origin })} onRemove={() => remove(row)} />
-                            ))}
+                            {draft.files.map((row) => <FileRowView key={row.origin} row={row} roles={roles} problems={shown.filter((problem) => problem.row === row)} busy={busy} onRole={(role) => setRole(row, role)} onName={(typed) => setName(row, typed)} onReplace={() => pick({ replace: row.origin })} onRemove={() => remove(row)} />)}
                         </div>
                     )}
                     {fetching > 0 && <p class="muted small">Getting the files' hashes from Hugging Face…</p>}
@@ -376,34 +373,37 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
             {started && (
                 <fieldset class="model-files-field model-runs">
                     <legend>What it does</legend>
-                    {choices.length === 0 && undecided ? (
-                        <p class="callout callout-warning small">
-                            No peon has joined this tAIvern yet, so nothing says what can run this model. <a href={href({ page: "pool", poolId, tab: "workers" })}>Invite one on the Peons tab</a>, then come back to add it. If you know which plugin runs it, name it under More options.
-                        </p>
-                    ) : undecided || choosing ? (
-                        <PluginChooser choices={choices} current={choice} onChoose={choose} />
-                    ) : (
-                        <>
-                            <p class="small runs-on">
-                                {choice === null ? (
-                                    <>
-                                        No peon of this tAIvern has said it runs <strong>{draft.plugin.trim()}</strong>: its quests wait until one does.
-                                    </>
-                                ) : (
-                                    <>
-                                        Peons run it with <strong>{choice.name}</strong>
-                                        {choice.peons.length === 0 ? ", which none of this tAIvern's peons has said it runs yet." : `: ${choice.peons.length === 1 ? "1 peon" : `${choice.peons.length} peons`} of this tAIvern ${choice.peons.length === 1 ? "has" : "have"} it.`}
-                                    </>
-                                )}{" "}
-                                {choices.length > 1 && (
-                                    <button type="button" class="link-button" disabled={busy} onClick={() => setChoosing(true)}>
-                                        Change
-                                    </button>
-                                )}
+                    {choices.length === 0 && undecided
+                        ? (
+                            <p class="callout callout-warning small">
+                                No peon has joined this tAIvern yet, so nothing says what can run this model. <a href={href({ page: "pool", poolId, tab: "workers" })}>Invite one on the Peons tab</a>, then come back to add it. If you know which plugin runs it, name it under More options.
                             </p>
-                            <KindChecks offered={[...new Set([...(choice?.kinds ?? []), ...splitList(draft.kinds)])]} chosen={splitList(draft.kinds)} onToggle={toggleKind} />
-                        </>
-                    )}
+                        )
+                        : undecided || choosing
+                        ? <PluginChooser choices={choices} current={choice} onChoose={choose} />
+                        : (
+                            <>
+                                <p class="small runs-on">
+                                    {choice === null
+                                        ? (
+                                            <>
+                                                No peon of this tAIvern has said it runs <strong>{draft.plugin.trim()}</strong>: its quests wait until one does.
+                                            </>
+                                        )
+                                        : (
+                                            <>
+                                                Peons run it with <strong>{choice.name}</strong>
+                                                {choice.peons.length === 0 ? ", which none of this tAIvern's peons has said it runs yet." : `: ${choice.peons.length === 1 ? "1 peon" : `${choice.peons.length} peons`} of this tAIvern ${choice.peons.length === 1 ? "has" : "have"} it.`}
+                                            </>
+                                        )} {choices.length > 1 && (
+                                        <button type="button" class="link-button" disabled={busy} onClick={() => setChoosing(true)}>
+                                            Change
+                                        </button>
+                                    )}
+                                </p>
+                                <KindChecks offered={[...new Set([...(choice?.kinds ?? []), ...splitList(draft.kinds)])]} chosen={splitList(draft.kinds)} onToggle={toggleKind} />
+                            </>
+                        )}
                     <Note problem={problemOf("plugin") ?? problemOf("kinds")}>{null}</Note>
                 </fieldset>
             )}
@@ -445,9 +445,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                                     ))}
                                 </div>
                                 <datalist id="model-roles">
-                                    {[...new Set([...(roles ?? []).map((role) => role.role), ...roleChoices(models)])].map((role) => (
-                                        <option key={role} value={role} />
-                                    ))}
+                                    {[...new Set([...(roles ?? []).map((role) => role.role), ...roleChoices(models)])].map((role) => <option key={role} value={role} />)}
                                 </datalist>
                             </>
                         )}
@@ -455,9 +453,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                         <label for="model-plugin">Plugin</label>
                         <input id="model-plugin" type="text" autoComplete="off" spellcheck={false} list="model-plugins" value={draft.plugin} placeholder="stable-diffusion-cpp" onInput={(event) => set("plugin", (event.target as HTMLInputElement).value)} />
                         <datalist id="model-plugins">
-                            {choices.map((known) => (
-                                <option key={known.name} value={known.name} />
-                            ))}
+                            {choices.map((known) => <option key={known.name} value={known.name} />)}
                         </datalist>
                         <p class="muted small field-note">The part of the peon that runs it. Choosing what it does, above, sets it.</p>
 
@@ -466,9 +462,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                         </label>
                         <input id="model-plugin-version" type="text" autoComplete="off" spellcheck={false} list="model-plugin-versions" value={draft.pluginVersion} placeholder={choice?.versions[0] ?? "1.2.0"} onInput={(event) => set("pluginVersion", (event.target as HTMLInputElement).value)} />
                         <datalist id="model-plugin-versions">
-                            {choice?.versions.map((version) => (
-                                <option key={version} value={version} />
-                            ))}
+                            {choice?.versions.map((version) => <option key={version} value={version} />)}
                         </datalist>
                         <Note problem={problemOf("pluginVersion")}>Peons take its quests only with this version of the plugin, or a newer one. Empty for any version.</Note>
 
@@ -789,7 +783,7 @@ function hostOf(url: string): string {
 /** Files from this computer go straight to a connected bucket, which takes them only if its CORS rules let this site send them. */
 function CorsNote({ bucket, endpoint }: { bucket: string; endpoint: string }) {
     const rule = JSON.stringify(corsRule(window.location.origin), null, 2);
-    const r2 = /\.r2\.cloudflarestorage\.com$/.test(new URL(endpoint).hostname);
+    const r2 = new URL(endpoint).hostname.endsWith(".r2.cloudflarestorage.com");
     return (
         <details class="help cors-note">
             <summary>Files from this computer go straight to the bucket {bucket}</summary>

@@ -47,8 +47,8 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
     const listed = tabs.filter((entry) => owns || entry.ownerOnly !== true);
     if (!listed.some((entry) => entry.tab === tab)) return <NotFound />;
     // Its owner makes quest givers' keys here, in their own account. An admin's key belongs to no account to make them in.
-    const newQuestGiver =
-        me.role === "account" && me.account.id === pool.data.ownerAccountId ? (
+    const newQuestGiver = me.role === "account" && me.account.id === pool.data.ownerAccountId
+        ? (
             <NewKey
                 accountId={me.account.id}
                 kinds={["client"]}
@@ -58,7 +58,8 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                     await names.refresh();
                 }}
             />
-        ) : null;
+        )
+        : null;
     const view = board.data;
     return (
         <main class="page">
@@ -78,19 +79,21 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                 ))}
             </nav>
             {created !== null && <CreatedNotice created={created} poolName={pool.data.name} onDone={() => setCreated(null)} />}
-            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" && tab !== "settings" ? (
-                board.error === null ? <Loading /> : <ErrorNote error={board.error} />
-            ) : (
-                <>
-                    {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} newQuestGiver={newQuestGiver} />}
-                    {tab === "workers" && view !== null && <WorkersTab pool={pool.data} owns={owns} view={view} names={names} now={now} />}
-                    {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
-                    {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
-                    {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
-                    {tab === "storage" && <StorageTab pool={pool.data} />}
-                    {tab === "settings" && <SettingsTab pool={pool.data} />}
-                </>
-            )}
+            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" && tab !== "settings"
+                ? (
+                    board.error === null ? <Loading /> : <ErrorNote error={board.error} />
+                )
+                : (
+                    <>
+                        {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} newQuestGiver={newQuestGiver} />}
+                        {tab === "workers" && view !== null && <WorkersTab pool={pool.data} owns={owns} view={view} names={names} now={now} />}
+                        {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
+                        {tab === "jobs" && <HistoryTab poolId={poolId} names={names} now={now} />}
+                        {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
+                        {tab === "storage" && <StorageTab pool={pool.data} />}
+                        {tab === "settings" && <SettingsTab pool={pool.data} />}
+                    </>
+                )}
         </main>
     );
 }
@@ -133,14 +136,15 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
             {total === 0 && (
                 <Empty title="No quests yet.">
                     <p>
-                        Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>.{" "}
-                        {newQuestGiver === null ? (
-                            <>
-                                Make one on <a href={href({ page: "keys" })}>your keys</a>, and give the project its connection string.
-                            </>
-                        ) : (
-                            "Make one here, and give the project its connection string."
-                        )}
+                        Quests come from quest givers: apps and projects that post AI work to this tAIvern with a <strong>quest giver key</strong>. {newQuestGiver === null
+                            ? (
+                                <>
+                                    Make one on <a href={href({ page: "keys" })}>your keys</a>, and give the project its connection string.
+                                </>
+                            )
+                            : (
+                                "Make one here, and give the project its connection string."
+                            )}
                     </p>
                     {newQuestGiver}
                     {view.workers.length === 0 && (
@@ -154,16 +158,12 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
             {/* What is open matters most, so it always has its place first, each quest in full, even when there is none. */}
             {total > 0 && (
                 <Section title="Open quests" count={open}>
-                    {open === 0 ? (
-                        <p class="muted small section-note">Nothing is waiting or in progress. A quest shows here, with its progress, from the moment it is posted until it ends.</p>
-                    ) : (
+                    {open === 0 ? <p class="muted small section-note">Nothing is waiting or in progress. A quest shows here, with its progress, from the moment it is posted until it ends.</p> : (
                         view.counts.queued > 0 && <p class="muted small section-note">In progress first, then those waiting, in line: interactive quests first, then by priority, then the oldest. A peon that has a quest's model loaded may take it out of turn.</p>
                     )}
                     {open > 0 && (
                         <div class="list">
-                            {[...view.active, ...view.queued].map((job) => (
-                                <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
-                            ))}
+                            {[...view.active, ...view.queued].map((job) => <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />)}
                         </div>
                     )}
                     {view.counts.queued > view.queued.length && (
@@ -177,9 +177,7 @@ function BoardTab({ poolId, view, names, now, newQuestGiver }: { poolId: string;
             {view.recent.length > 0 && (
                 <Section title="Last finished" actions={<a href={href({ page: "pool", poolId, tab: "jobs" })}>All quests in History ›</a>}>
                     <div class="list">
-                        {view.recent.map((job) => (
-                            <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />
-                        ))}
+                        {view.recent.map((job) => <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} />)}
                     </div>
                 </Section>
             )}
@@ -202,22 +200,24 @@ function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolea
             <p class="lead small">Peons are the programs that run quests, on machines with a GPU. Each runs one quest at a time, and takes the quest whose model it already has, when it can.</p>
             {view.workers.length === 0 && joined.length === 0 && (
                 <Empty title="No peon has joined this tAIvern yet.">
-                    {owns ? (
-                        <p>
-                            A peon is the program that runs quests, on a machine with a GPU. Invite one below: with a join link for your own machine, or by pairing any machine.
-                        </p>
-                    ) : (
-                        <>
-                            <p>A peon is the program that runs quests, on a machine with a GPU. Run this on the machine, then enter the code it shows on <a href={href({ page: "pair" })}>Pair a peon</a>, and pick this tAIvern:</p>
-                            <pre class="command">{pairCommand(window.location.origin)}</pre>
-                        </>
-                    )}
+                    {owns
+                        ? (
+                            <p>
+                                A peon is the program that runs quests, on a machine with a GPU. Invite one below: with a join link for your own machine, or by pairing any machine.
+                            </p>
+                        )
+                        : (
+                            <>
+                                <p>
+                                    A peon is the program that runs quests, on a machine with a GPU. Run this on the machine, then enter the code it shows on <a href={href({ page: "pair" })}>Pair a peon</a>, and pick this tAIvern:
+                                </p>
+                                <pre class="command">{pairCommand(window.location.origin)}</pre>
+                            </>
+                        )}
                 </Empty>
             )}
             <div class="worker-grid">
-                {view.workers.map((worker) => (
-                    <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />
-                ))}
+                {view.workers.map((worker) => <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />)}
             </div>
             <PoolPeons pool={pool} owns={owns} joined={joined} seen={seen} names={names} now={now} />
             {owns && <InvitePeon pool={pool} names={names} now={now} />}
@@ -397,9 +397,7 @@ function HistoryTab({ poolId, names, now }: { poolId: string; names: PoolNames; 
             {current === null && pages.error === null && <Loading />}
             {current !== null && jobs.length === 0 && <Empty title={tag !== "" ? `No ${filter === 0 ? "" : `${filters[filter]!.label.toLowerCase()} `}quests tagged “${tag}”.` : filter === 0 ? "No quests yet." : `No ${filters[filter]!.label.toLowerCase()} quests.`} />}
             <div class="list">
-                {jobs.map((job) => (
-                    <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} tag={tag === "" ? null : tag} />
-                ))}
+                {jobs.map((job) => <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} tag={tag === "" ? null : tag} />)}
             </div>
             {next !== null && (
                 <div class="toolbar">
@@ -438,8 +436,7 @@ function MembersTab({ pool, names, now, newQuestGiver }: { pool: Pool; names: Po
         <>
             <Section title="Members" count={names.members.length}>
                 <p class="muted small section-note">
-                    Members are the users who share this tAIvern: each sees all its quests, and each one's peons take them. {names.members.length <= 1 ? "So far it is only its owner. " : ""}Quest givers, below, are not members:
-                    they are keys, which apps and projects post quests with.
+                    Members are the users who share this tAIvern: each sees all its quests, and each one's peons take them. {names.members.length <= 1 ? "So far it is only its owner. " : ""}Quest givers, below, are not members: they are keys, which apps and projects post quests with.
                 </p>
                 <div class="list">
                     {names.members.map((member) => (

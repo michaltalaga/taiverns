@@ -9,7 +9,6 @@ import { AccountApi, contentRange, rangeHeader } from "./account-api";
 import type { Env } from "./env";
 import { BoardError } from "./errors";
 import { bytesOf, type FileLinks, type FileStore, sha256OfBytes, type StoredObject, type UploadOverrides, type UploadSizes } from "./file-store";
-import type { FetchLike } from "./s3-store";
 import type { AccountService } from "./store-providers";
 
 const defaultLogin = "https://login.microsoftonline.com/common/oauth2/v2.0";

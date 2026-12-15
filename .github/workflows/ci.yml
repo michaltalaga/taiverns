@@ -36,6 +36,7 @@ jobs:
       client: ${{ steps.plan.outputs.client }}
       dotnet: ${{ steps.plan.outputs.dotnet }}
       contract: ${{ steps.plan.outputs.contract }}
+      lint: ${{ steps.plan.outputs.lint }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -179,11 +180,29 @@ jobs:
         if: ${{ !cancelled() }}
         run: dotnet test workers/dotnet/tests/Taiverns.ContractTests -p:ClientTargetFramework=netstandard2.0
 
+  # Errors alone fail it: formatting is never checked, since dprint formats each file as it is written (CONTEXT.md, "Conventions").
+  lint:
+    name: Lint
+    needs: plan
+    if: needs.plan.outputs.lint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Every workspace's packages: the lint is type-aware.
+      - uses: ./.github/actions/setup
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint -- --format=github
+      - name: The Claude Code hook's tests
+        if: ${{ !cancelled() }}
+        run: node --test ".claude/hooks/*.test.ts"
+
   # Cloudflare is to deploy the branch `live`, which only this job moves: what is there has passed every check its change needed. Once the
   # run has ended, release.yml releases live. A new job that should hold a deploy back is added here twice: to `needs`, and to the condition.
   live:
     name: Move live
-    needs: [plan, shared, server, dashboard, client, dotnet, contract]
+    needs: [plan, shared, server, dashboard, client, dotnet, contract, lint]
     # A check either passed, or the plan said it was not needed. Any other way of not running (cancelled, out of time) does not count.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
@@ -192,7 +211,8 @@ jobs:
       && (needs.dashboard.result == 'success' || needs.plan.outputs.dashboard == 'false')
       && (needs.client.result == 'success' || needs.plan.outputs.client == 'false')
       && (needs.dotnet.result == 'success' || needs.plan.outputs.dotnet == 'false')
-      && (needs.contract.result == 'success' || needs.plan.outputs.contract == 'false') }}
+      && (needs.contract.result == 'success' || needs.plan.outputs.contract == 'false')
+      && (needs.lint.result == 'success' || needs.plan.outputs.lint == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

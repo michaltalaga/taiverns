@@ -1,0 +1,34 @@
+// Lint catches real bugs only. Formatting is dprint's job and is never checked.
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "error" },
+  "options": { "typeAware": true },
+  "rules": {
+    // node:test's describe() and test() return promises that the test runner awaits itself.
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          { "from": "package", "package": "node:test", "name": ["describe", "suite", "it", "test", "skip", "todo", "only"] }
+        ]
+      }
+    ],
+    // A name that starts with _ is unused on purpose: a parameter a callback's type needs, or a property left out of a copy
+    // (`{ path: _, ...file }`).
+    "no-unused-vars": ["error", { "varsIgnorePattern": "^_", "argsIgnorePattern": "^_", "ignoreRestSiblings": true }],
+    // A URL and its search params go into a template as their text, which is what they are for; and an error names the value a type guard
+    // has just refused, which TypeScript then calls `never`.
+    "typescript/restrict-template-expressions": ["error", { "allowNever": true, "allow": ["URL", "URLSearchParams"] }],
+    // A string is spread into its characters on purpose: the bytes atob gives, a pattern read one character at a time. Every other spread
+    // is still checked.
+    "typescript/no-misused-spread": ["error", { "allow": ["string"] }],
+    // A collection spread into an array before a loop is copied on purpose: the loop's body may change it, as a follower that stops
+    // following while an event is handed out (clients/npm/src/following.ts).
+    "unicorn/no-useless-spread": "off",
+    // A class made inside a method reaches the object that made it through a name, as the test fakes' WebSocket does; everywhere else,
+    // arrow functions keep `this`.
+    "typescript/no-this-alias": "off",
+    // Names and paths are checked for control characters on purpose, by regexes that name them (server/shared/src/model-file-paths.ts).
+    "no-control-regex": "off"
+  }
+}

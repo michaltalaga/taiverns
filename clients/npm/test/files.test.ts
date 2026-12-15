@@ -88,7 +88,6 @@ describe("uploads", () => {
         expect(completed.parts).toEqual(parts.map((request, index) => ({ partNumber: index + 1, etag: etagOfPart(request.url) })));
     });
 
-
     it("ends a plan with no call to complete it at its one request, which needs no ETag", async () => {
         const { fetch, seen } = serving(planOf(10, 10, false), () => json({}, 201));
 

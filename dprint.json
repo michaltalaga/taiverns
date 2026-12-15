@@ -1,0 +1,22 @@
+// Lines have no length limit: dprint keeps the line breaks the code was written with and never adds one to fit a width.
+{
+  "lineWidth": 10000,
+  "indentWidth": 4,
+  "newLineKind": "auto",
+  "typescript": {
+    "operatorPosition": "sameLine",
+    "conditionalExpression.operatorPosition": "nextLine",
+    "unionAndIntersectionType.operatorPosition": "nextLine",
+    "constructorType.spaceAfterNewKeyword": true,
+    "quoteStyle": "preferDouble",
+    "quoteProps": "asNeeded",
+    "useBraces": "maintain",
+    "forInStatement.preferHanging": true,
+    "forOfStatement.preferHanging": true,
+    "module.sortImportDeclarations": "maintain",
+    "module.sortExportDeclarations": "maintain",
+    "importDeclaration.sortNamedImports": "maintain",
+    "exportDeclaration.sortNamedExports": "maintain"
+  },
+  "plugins": ["./node_modules/@dprint/typescript/plugin.wasm"]
+}
