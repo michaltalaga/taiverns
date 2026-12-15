@@ -1,7 +1,7 @@
 // Fakes for the unit tests: a server that answers fetch from handlers, and WebSockets that play scripted messages.
 
 import type { Job, JobSummary } from "@taiverns/shared";
-import type { WebSocketLike } from "../src/api";
+import type { WebSocketConstructor, WebSocketLike } from "../src/api";
 
 /** A request as the fake server saw it, its body read. */
 export interface Seen {
@@ -100,8 +100,8 @@ export class ScriptedSockets {
         this.scripts = scripts.map((script) => (script === null || script === "error only" ? script : script.map((message) => JSON.stringify(message))));
     }
 
-    /** The constructor to give the client. */
-    get WebSocket() {
+    /** The constructor to give the client, typed as the client takes it: a class of its own has no type a declaration can name. */
+    get WebSocket(): WebSocketConstructor {
         const sockets = this;
         return class implements WebSocketLike {
             binaryType = "blob";
