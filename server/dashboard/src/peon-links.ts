@@ -5,11 +5,14 @@
 
 import type { JoinLink } from "@taiverns/shared";
 
+/** tAIverns' repository, whose code every server and peon runs: the sign-in page links to it. */
+export const REPOSITORY = "https://github.com/michaltalaga/taiverns";
+
 /**
  * The repository's releases, where each release carries the worker as one executable per OS and CPU. The files keep their
  * names from one release to the next, so `latest/download/<file>` always gives the newest (.github/workflows/release.yml).
  */
-export const RELEASES = "https://github.com/michaltalaga/taiverns/releases";
+export const RELEASES = `${REPOSITORY}/releases`;
 
 /** One of the worker's executables: the system it runs on, as people name it, and its file on a release. */
 export interface WorkerDownload {

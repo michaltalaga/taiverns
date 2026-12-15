@@ -1699,6 +1699,16 @@ a.row:focus-visible,
     border-top: 1px solid var(--border);
 }
 
+/* The link to tAIverns' code, at the foot of the sign-in card. */
+.source-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    margin-top: 1.25rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
 .help {
     margin-top: 1.25rem;
     font-size: 0.88rem;

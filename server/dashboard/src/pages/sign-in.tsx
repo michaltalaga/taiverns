@@ -4,8 +4,10 @@
 import { type SetupResponse, type SignInProvider, signInProviderNames } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { ProviderIcon } from "../components/provider-icons";
 import { Copy, ErrorNote, Loading } from "../components/ui";
 import { useAction, useLoad } from "../hooks";
+import { REPOSITORY } from "../peon-links";
 import { session } from "../session";
 import { newVerifier, PendingSignIn, type SignInReturn, signInReturn } from "../sign-in-providers";
 
@@ -18,6 +20,10 @@ export function SignIn({ refusal }: { refusal: string | null }) {
                 <p class="lead">One queue for every AI job: projects post quests, and peons on any machine with a GPU take them.</p>
                 <ErrorNote error={setup.error} />
                 {setup.data === null ? setup.error === null && <Loading /> : setup.data.open ? <SetUp /> : <SignInForm refusal={refusal} />}
+                <a class="source-link" href={REPOSITORY} target="_blank" rel="noreferrer">
+                    <ProviderIcon provider="github" />
+                    tAIverns on GitHub
+                </a>
             </div>
         </main>
     );
