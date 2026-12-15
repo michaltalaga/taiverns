@@ -594,6 +594,21 @@ public sealed class OnnxReleaseTests
 
     private static Gpu Nvidia(string? cuda, string? capability) => new("my GPU", ["cuda", "vulkan"], 16, null, cuda is null ? null : Version.Parse(cuda), capability is null ? null : Version.Parse(capability));
 
+    private static string Rid => $"{(OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux")}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
+
+    /// <summary>
+    /// A newer managed API asks the native library for a version of its C API that the pinned release lacks, and the plugin
+    /// stays off on every peon; a newer native library in the tests would hide that, since it serves the older API too.
+    /// </summary>
+    [Fact]
+    public void The_managed_API_the_worker_carries_and_the_native_library_the_tests_load_are_of_the_pinned_release()
+    {
+        var engine = new OnnxPlugin().LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, _ => { });
+
+        Assert.Equal(Release.Tag, OnnxRuntimeEngine.ManagedVersion);
+        Assert.Equal(Release.Tag, engine.Version);
+    }
+
     [Fact]
     public void Windows_and_Linux_on_x64_have_a_CUDA_build_for_CUDA_13_and_one_for_CUDA_12_beside_the_CPU_one_each_checked_by_its_hash()
     {

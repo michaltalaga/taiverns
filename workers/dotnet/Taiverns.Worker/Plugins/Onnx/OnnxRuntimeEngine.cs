@@ -175,7 +175,8 @@ internal static class OnnxRuntimeEngine
         return run;
     }
 
-    private static string ManagedVersion => typeof(OrtEnv).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? typeof(OrtEnv).Assembly.GetName().Version?.ToString() ?? "";
+    /// <summary>The version of the managed API the worker is built with, which should be the pinned release's (<see cref="OnnxPlugin.PinnedRelease"/>).</summary>
+    public static string ManagedVersion =>typeof(OrtEnv).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? typeof(OrtEnv).Assembly.GetName().Version?.ToString() ?? "";
 
     /// <summary>Hands the managed API the library loaded from the folder, in place of its own search for one.</summary>
     private static void UseLibrary()

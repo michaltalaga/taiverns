@@ -18,8 +18,10 @@ updates:
         update-types: [patch, minor]
 
   # Each project that has packages of its own, named, rather than the solution, whose .slnx Dependabot may not read. Packages that ship
-  # together move together, majors too: ONNX Runtime's managed and native halves, the WebRTC stack's three, and .NET's own. Of the rest,
-  # patch and minor updates come as one pull request, majors one each.
+  # together move together, majors too: the WebRTC stack's three, and .NET's own. Of the rest, patch and minor updates come as one pull
+  # request, majors one each. ONNX Runtime's packages are left alone: the worker's managed API is of the release the onnx plugin pins as
+  # its engine (OnnxPlugin.PinnedRelease), whose builds are listed by hash, and the tests' native library too, so all three move together,
+  # by hand (CONTEXT.md, decision 64).
   - package-ecosystem: nuget
     directories:
       - /clients/dotnet/Taiverns.Client
@@ -33,9 +35,9 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "Microsoft.ML.OnnxRuntime*"
     groups:
-      onnx-runtime:
-        patterns: ["Microsoft.ML.OnnxRuntime*"]
       webrtc:
         patterns: ["Proxeno.Keryx.*"]
       dotnet:
