@@ -108,7 +108,7 @@ public static class SetupText
     }
 
     /// <summary>A tAIvern for people to read: its name, with its id, which the command line takes; its id alone where its name isn't known.</summary>
-    public static string Label(PoolView pool) => pool.Name is { } name ? $"{name} ({pool.Pool})" : pool.Pool;
+    public static string Label(PoolView pool) => ServedPools.FullLabel(pool.Pool, pool.Name);
 
     public static string Model(string pool, ModelView model, Machine? machine = null)
     {

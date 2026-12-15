@@ -16,6 +16,7 @@ namespace Taiverns.Worker;
 /// client puts them in the store first. The loot goes directly to the client, or into the store when no path is made or the
 /// client is away; with no store, the worker keeps it and offers it again for a while.
 /// </summary>
+/// <param name="log">Where it says how the files went: the worker names the pool before each line.</param>
 internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Task<bool>> signal, ChannelReader<ServerMessage> heard, DirectOptions? direct, TimeSpan keepLoot, Action<string> log)
 {
     /// <summary>How long between offers to a client that is away.</summary>
@@ -46,7 +47,7 @@ internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Tas
                         return PathOf(connection);
                     }
                     catch (DirectRefusedException refused) { throw new PluginException($"The quest giver doesn't have the input file it named: {refused.Message}", "missingFiles", retryable: false); }
-                    catch (DirectPathException lost) { log($"{api.Pool}: the direct connection to the quest giver broke off ({lost.Message}); asking for the files through the store."); }
+                    catch (DirectPathException lost) { log($"the direct connection to the quest giver broke off ({lost.Message}); asking for the files through the store."); }
                 }
                 missing = missing.Where(sha256 => !File.Exists(PathOf(folder, sha256))).ToList();
             }
@@ -83,7 +84,7 @@ internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Tas
                             for (var index = 0; index < loot.Count; index++) await connection.PutAsync(hashes[index], loot[index].Length, loot[index].FullName, cancellation);
                             return (hashes, PathOf(connection));
                         }
-                        catch (Exception error) when (error is DirectPathException or DirectRefusedException) { log($"{api.Pool}: the loot didn't go directly to the quest giver ({error.Message}); putting it in the store."); }
+                        catch (Exception error) when (error is DirectPathException or DirectRefusedException) { log($"the loot didn't go directly to the quest giver ({error.Message}); putting it in the store."); }
                     }
                 }
                 if (await ToStoreAsync(loot, hashes, cancellation)) return (hashes, TransferPath.Store);
@@ -114,24 +115,24 @@ internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Tas
         if (reply is ClientAwayMessage) throw new ClientAwayException();
         if (reply is not ClientSignalMessage { Signal: var said })
         {
-            log($"{api.Pool}: the quest giver didn't answer the offer of a direct connection.");
+            log($"the quest giver didn't answer the offer of a direct connection.");
             return null;
         }
         if (Type(said) != "answer")
         {
-            log($"{api.Pool}: the quest giver refused a direct connection: {Text(said, "message") ?? "it gave no reason"}");
+            log($"the quest giver refused a direct connection: {Text(said, "message") ?? "it gave no reason"}");
             return null;
         }
         try
         {
             var answer = said["description"].Deserialize<DirectDescription>(Wire.Json) ?? throw new JsonException("The answer has no description.");
             var connection = await offered.ConnectAsync(answer, cancellation);
-            log($"{api.Pool}: connected directly to the quest giver ({connection.Path}).");
+            log($"connected directly to the quest giver ({connection.Path}).");
             return connection;
         }
         catch (Exception error) when (error is DirectPathException or JsonException)
         {
-            log($"{api.Pool}: no direct path to the quest giver: {error.Message}");
+            log($"no direct path to the quest giver: {error.Message}");
             return null;
         }
     }

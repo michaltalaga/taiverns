@@ -189,7 +189,7 @@ public sealed class TaivernsWorker
     private async Task ReplacedAsync(PoolConnection connection)
     {
         if (Interlocked.Exchange(ref replaced, 1) == 1) return;
-        log($"{connection.Api.Pool}: another peon connected with this peon's key, and took its place. A key runs one peon at a time, so this one ends. To run both, give each a key of its own: a machine gets one when it joins with a link or pairs, and a second peon on one machine needs a folder of its own, named by {WorkerHome.Variable}.");
+        log($"{connection.Label}: another peon connected with this peon's key, and took its place. A key runs one peon at a time, so this one ends. To run both, give each a key of its own: a machine gets one when it joins with a link or pairs, and a second peon on one machine needs a folder of its own, named by {WorkerHome.Variable}.");
         if (ending is { } running) await running.CancelAsync();
     }
 
@@ -305,7 +305,6 @@ public sealed class TaivernsWorker
     {
         var wanted = pools.Distinct().ToList();
         List<Serving> left = [];
-        List<string> joined = [];
         bool first;
         lock (pooling)
         {
@@ -319,19 +318,18 @@ public sealed class TaivernsWorker
             {
                 var connection = new PoolConnection(this, new Api(options.Server, pool, options.Key, http));
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(run);
+                // The connection says it serves the pool, once it has asked the pool's name.
                 serving[pool] = new Serving(connection, stop, Task.Run(() => connection.RunAsync(stop.Token), CancellationToken.None));
-                joined.Add(pool);
             }
             connections = wanted.Select(pool => serving[pool].Connection).ToList();
             if (wanted.Count > 0) poolsNote = null;
             first = !served;
             served = true;
         }
-        foreach (var pool in joined) log($"{pool}: serving it.");
         if (wanted.Count == 0 && (first || left.Count > 0) && poolsNote is null) log(ServedPools.None);
         foreach (var each in left)
         {
-            log($"{each.Connection.Api.Pool}: no longer served: this peon's key left it.");
+            log($"{each.Connection.Label}: no longer served: this peon's key left it.");
             await StopJobOfAsync(each.Connection);
             // Its loop isn't waited for here: this may run on that very loop, which ends once it returns. The worker waits
             // for it when it stops.
@@ -356,7 +354,7 @@ public sealed class TaivernsWorker
         try
         {
             if (current is not { } running || running.Connection != connection || running.Reporting) return;
-            log($"{connection.Api.Pool}: job {running.Offer.Id} stopped: left.");
+            log($"{connection.Label}: job {running.Offer.Id} stopped: left.");
             running.StopReason = "left";
             running.Cancellation.Cancel();
         }
@@ -431,7 +429,7 @@ public sealed class TaivernsWorker
             // The job runs on the worker's token, not the connection's: a pool the worker leaves closes its connection, and
             // a job whose end is being reported then is left to finish its report (StopJobOfAsync).
             current = new RunningJob(connection, offer, CancellationTokenSource.CreateLinkedTokenSource(run));
-            log($"{connection.Api.Pool}: took job {offer.Id} ({offer.Kind}), attempt {offer.Attempt}.");
+            log($"{connection.Label}: took job {offer.Id} ({offer.Kind}), attempt {offer.Attempt}.");
             foreach (var other in connections.Where(other => other != connection)) await other.SendAsync(new BusyMessage(), stop);
             await SendHeartbeatUnderGateAsync(connection, stop);
             var running = current;
@@ -451,7 +449,7 @@ public sealed class TaivernsWorker
                 // A cancel heard now either crossed the report, as the one that answers a heartbeat reaching the server after
                 // it, or ended the attempt before it, and then the report is refused.
                 if (running.Reporting) return;
-                log($"{connection.Api.Pool}: job {cancel.JobId} stopped: {cancel.Reason}.");
+                log($"{connection.Label}: job {cancel.JobId} stopped: {cancel.Reason}.");
                 running.StopReason = cancel.Reason;
                 running.Cancellation.Cancel();
             }
@@ -553,7 +551,7 @@ public sealed class TaivernsWorker
             Func<HttpRequestMessage> request = file.Url is { } url ? () => UrlRequest(new Uri(url)) : () => api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1"));
             try
             {
-                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation, progress: bytes => running.Downloading(file.Sha256, file.Role, bytes, file.Size), downloading: () => log($"{api.Pool}: downloading {model.Name}'s {file.Role} ({file.Size} bytes)."));
+                var (path, fetched) = await cache.EnsureAsync(file.Sha256, file.Size, request, http, keep, cancellation, progress: bytes => running.Downloading(file.Sha256, file.Role, bytes, file.Size), downloading: () => log($"{running.Connection.Label}: downloading {model.Name}'s {file.Role} ({file.Size} bytes)."));
                 downloaded |= fetched;
                 files.Add(new ModelFile(file.Role, path, file.Sha256));
             }
@@ -606,7 +604,7 @@ public sealed class TaivernsWorker
         ModelFiles? model = null;
         EndedJob? ended = null;
         var work = new DirectoryInfo(Path.Combine(options.Cache.FullName, "work", $"{offer.Id}-{offer.Attempt}"));
-        var transfer = new JobTransfer(api, (signal, sending) => running.Connection.TrySendAsync(new SignalMessage(offer.Id, offer.Attempt, signal), sending), running.Heard.Reader, options.Direct, options.KeepLoot, log);
+        var transfer = new JobTransfer(api, (signal, sending) => running.Connection.TrySendAsync(new SignalMessage(offer.Id, offer.Attempt, signal), sending), running.Heard.Reader, options.Direct, options.KeepLoot, line => log($"{running.Connection.Label}: {line}"));
         TransferPath? inputs = null, outputs = null;
         try
         {
@@ -646,8 +644,8 @@ public sealed class TaivernsWorker
             // From here a cancel leaves the job be: the server's answer to the report says how it ended (CancelledAsync).
             running.Enter(JobPhase.Reporting);
             var record = Record(plugin, model, timings, inputs, outputs);
-            var refused = await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(results), record), cancellation);
-            if (refused is null) log($"{api.Pool}: job {offer.Id} done.");
+            var refused = await ReportAsync(running.Connection, $"/jobs/{Uri.EscapeDataString(offer.Id)}/done", new DoneRequest(offer.Attempt, new Client.JobResult(results), record), cancellation);
+            if (refused is null) log($"{running.Connection.Label}: job {offer.Id} done.");
             ended = refused is null ? running.Ended(JobOutcome.Done, null, timings) : running.Ended(JobOutcome.Stopped, refused, timings);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -658,12 +656,12 @@ public sealed class TaivernsWorker
         catch (Exception error)
         {
             var failure = error as PluginException;
-            log($"{api.Pool}: job {offer.Id} failed: {error.Message}");
+            log($"{running.Connection.Label}: job {offer.Id} failed: {error.Message}");
             var record = plugin is null ? null : Record(plugin, model, timings, inputs, outputs);
             running.Enter(JobPhase.Reporting);
             try
             {
-                await ReportAsync(api, $"/jobs/{Uri.EscapeDataString(offer.Id)}/failed", new FailedRequest(offer.Attempt, new JobError(failure?.Code, error.Message, failure?.Retryable ?? false), record), cancellation);
+                await ReportAsync(running.Connection, $"/jobs/{Uri.EscapeDataString(offer.Id)}/failed", new FailedRequest(offer.Attempt, new JobError(failure?.Code, error.Message, failure?.Retryable ?? false), record), cancellation);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             ended = running.Ended(JobOutcome.Failed, error.Message, timings);
@@ -742,8 +740,9 @@ public sealed class TaivernsWorker
     /// Reports an outcome, again and again until the server accepts it, or says the attempt isn't this worker's any more.
     /// Returns null once accepted, or what the server said when it refused.
     /// </summary>
-    private async Task<string?> ReportAsync(Api api, string path, object report, CancellationToken cancellation)
+    private async Task<string?> ReportAsync(PoolConnection connection, string path, object report, CancellationToken cancellation)
     {
+        var api = connection.Api;
         var delay = TimeSpan.FromSeconds(1);
         while (true)
         {
@@ -754,12 +753,12 @@ public sealed class TaivernsWorker
             }
             catch (TaivernsException refused) when (refused.Code is "notLeased" or "conflict" or "notFound" or "forbidden" or "unauthorized")
             {
-                log($"{api.Pool}: the report was refused: {refused.Message}");
+                log($"{connection.Label}: the report was refused: {refused.Message}");
                 return refused.Message;
             }
             catch (Exception error) when (error is HttpRequestException or TaivernsException or TaskCanceledException && !cancellation.IsCancellationRequested)
             {
-                log($"{api.Pool}: the report didn't go through ({error.Message}); trying again in {delay.TotalSeconds} s.");
+                log($"{connection.Label}: the report didn't go through ({error.Message}); trying again in {delay.TotalSeconds} s.");
                 await Task.Delay(delay, cancellation);
                 delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, TimeSpan.FromSeconds(30).Ticks));
             }
@@ -849,18 +848,29 @@ public sealed class TaivernsWorker
         private ClientWebSocket? socket;
         private TimeSpan heartbeatInterval = TimeSpan.FromSeconds(5);
 
+        /// <summary>The pool's name, as the server last said it; null until it has.</summary>
+        private string? name;
+
         public Api Api { get; } = api;
+
+        /// <summary>How a log line names the pool: by its name, or by its id until the server has said its name.</summary>
+        public string Label => ServedPools.Label(Api.Pool, name);
 
         /// <summary>The connection's state, for the worker's status.</summary>
         public PoolStatus Status { get; private set; } = new(api.Pool, ConnectionState.Connecting, DateTimeOffset.UtcNow);
 
         public async Task RunAsync(CancellationToken stop)
         {
+            var introduced = false;
             while (!stop.IsCancellationRequested)
             {
                 if (Status.State != ConnectionState.Connecting) Status = Status with { State = ConnectionState.Connecting, Since = DateTimeOffset.UtcNow, WorkerId = null };
                 try
                 {
+                    // The name is asked at each connection, so that a pool renamed is named anew; the first line names the id too.
+                    name = await ServedPools.NameAsync(Api, stop) ?? name;
+                    if (!introduced) worker.log($"{ServedPools.FullLabel(Api.Pool, name)}: serving it.");
+                    introduced = true;
                     using var opened = await Api.ConnectAsync(Api.PoolPath("/workers/connect"), stop);
                     socket = opened;
                     await SendAsync(worker.Registration(), stop);
@@ -875,7 +885,7 @@ public sealed class TaivernsWorker
                                 case RegisteredMessage registered:
                                     heartbeatInterval = worker.options.HeartbeatInterval ?? TimeSpan.FromSeconds(Math.Min(5, registered.LeaseSeconds / 4));
                                     if (heartbeats.IsCompleted) heartbeats = HeartbeatsAsync(connected.Token);
-                                    if (Status.State != ConnectionState.Connected) worker.log($"{Api.Pool}: connected, waiting for jobs.");
+                                    if (Status.State != ConnectionState.Connected) worker.log($"{Label}: connected, waiting for jobs.");
                                     Status = new PoolStatus(Api.Pool, ConnectionState.Connected, DateTimeOffset.UtcNow, registered.WorkerId);
                                     await worker.RegisteredAsync(this, stop);
                                     break;
@@ -886,7 +896,7 @@ public sealed class TaivernsWorker
                                     await worker.CancelledAsync(this, cancel, stop);
                                     break;
                                 case ServerErrorMessage error:
-                                    worker.log($"{Api.Pool}: the server says {error.Code}: {error.Message}");
+                                    worker.log($"{Label}: the server says {error.Code}: {error.Message}");
                                     break;
                                 case ClientSignalMessage signal:
                                     worker.Heard(this, signal.JobId, signal.Attempt, signal);
@@ -906,7 +916,7 @@ public sealed class TaivernsWorker
                             await worker.ReplacedAsync(this);
                             return;
                         }
-                        worker.log($"{Api.Pool}: the connection closed: {opened.CloseStatusDescription}");
+                        worker.log($"{Label}: the connection closed: {opened.CloseStatusDescription}");
                         // Closed by the server, as when the key left the pool or was revoked: which pools it serves may have changed.
                         if (!stop.IsCancellationRequested) worker.AskPoolsAgain();
                     }
@@ -921,7 +931,7 @@ public sealed class TaivernsWorker
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 catch (Exception error) when (error is WebSocketException or HttpRequestException or IOException)
                 {
-                    worker.log($"{Api.Pool}: the connection failed: {error.Message}");
+                    worker.log($"{Label}: the connection failed: {error.Message}");
                     Status = new PoolStatus(Api.Pool, ConnectionState.Disconnected, DateTimeOffset.UtcNow, Error: error.Message);
                     // Refused, as for a pool the key no longer serves, or the server is down: asking says which.
                     worker.AskPoolsAgain();

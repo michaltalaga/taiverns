@@ -38,6 +38,8 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     private (DateTimeOffset At, IReadOnlyList<PoolRead> Pools, string? Note)? lastRead;
     /// <summary>The tAIverns the key served when the server last said, for when it doesn't answer.</summary>
     private IReadOnlyList<string> known = [];
+    /// <summary>The names of the tAIverns read, by id, as the server last said them: kept when what it said is forgotten.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> names = new();
 
     /// <summary>What the setup says of a machine that has no key yet.</summary>
     public const string NotAPeon = "This machine isn't a peon of any tAIvern yet: join one with taiverns worker join <link>.";
@@ -167,6 +169,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
             if (lastRead is { } last && DateTimeOffset.UtcNow - last.At < Fresh) return last.Pools;
             var (served, note) = await ReadServedAsync(identity, cancellation);
             var pools = await Task.WhenAll(served.Select(pool => ReadPoolAsync(new Api(identity.Server, pool, identity.Key, http), cancellation)));
+            foreach (var pool in pools) if (pool.Name is { } name) names[pool.Pool] = name;
             lastRead = (DateTimeOffset.UtcNow, pools, note);
             return pools;
         }
@@ -191,6 +194,9 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         }
     }
 
+    /// <summary>How a line names a tAIvern: by its name, as the server last said it, or by its id where it hasn't.</summary>
+    public string Label(string pool) => ServedPools.Label(pool, names.GetValueOrDefault(pool));
+
     /// <summary>The ids of the tAIverns shown (<see cref="ReadPoolsAsync"/>); refused, with why, when there are none.</summary>
     public async Task<IReadOnlyList<string>> ServedPoolsAsync(CancellationToken cancellation)
     {
@@ -201,10 +207,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
 
     private static async Task<PoolRead> ReadPoolAsync(Api api, CancellationToken cancellation)
     {
-        // The name is for people to read: a tAIvern that doesn't say it is shown by its id.
-        string? name = null;
-        try { name = (await api.SendAsync<NamedPool>(HttpMethod.Get, api.PoolPath(), null, cancellation)).Name; }
-        catch (Exception error) when (Unanswered(error, cancellation)) { }
+        var name = await ServedPools.NameAsync(api, cancellation);
         IReadOnlyList<Model> models;
         try { models = await api.SendAsync<IReadOnlyList<Model>>(HttpMethod.Get, api.PoolPath("/models"), null, cancellation); }
         catch (Exception error) when (Unanswered(error, cancellation)) { return new PoolRead(api.Pool, [], null, error.Message, name); }
@@ -268,7 +271,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         var api = new Api(identity.Server, pool, identity.Key, http);
         var path = api.PoolPath($"/models/{Uri.EscapeDataString(name)}");
         try { return version is { } number ? await api.SendAsync<ModelVersion>(HttpMethod.Get, $"{path}/versions/{number}", null, cancellation) : (await api.SendAsync<Model>(HttpMethod.Get, path, null, cancellation)).Current; }
-        catch (TaivernsException missing) when (missing.Status == System.Net.HttpStatusCode.NotFound) { throw new SetupException($"{pool} has no model {name}{(version is null ? "" : $" at version {version}")}.", SetupProblem.NotFound); }
+        catch (TaivernsException missing) when (missing.Status == System.Net.HttpStatusCode.NotFound) { throw new SetupException($"{Label(pool)} has no model {name}{(version is null ? "" : $" at version {version}")}.", SetupProblem.NotFound); }
     }
 
     /// <summary>

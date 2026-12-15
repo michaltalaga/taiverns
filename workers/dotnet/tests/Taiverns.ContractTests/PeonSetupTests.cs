@@ -40,7 +40,8 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
     public async Task A_peon_that_downloads_no_model_leaves_its_quest_waiting_until_the_model_is_fetched_ahead()
     {
         var user = await server.NewUserAsync("a careful peon's owner");
-        var pool = await user.OpenPoolAsync("a careful peon's tAIvern");
+        var name = "a careful peon's tAIvern";
+        var pool = await user.OpenPoolAsync(name);
         await user.ConnectStoreAsync(pool);
         using var client = await user.NewClientAsync(pool);
         var model = await AddTestModelAsync(client);
@@ -62,6 +63,8 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
             await setup.FetchAsync(pool, await setup.FindVersionAsync(pool, model.Name, null, Cancellation), _ => { }, Cancellation);
             await job.ResultAsync(Cancellation);
             Assert.Equal(JobState.Succeeded, job.Job.State);
+            // What the setup says of the tAIvern, on the page and at the command line, names it as its owner did.
+            Assert.Equal(name, setup.Label(pool));
         }
         finally
         {

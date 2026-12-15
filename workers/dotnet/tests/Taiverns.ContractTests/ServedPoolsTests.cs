@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Taiverns.Client;
 using Taiverns.Testing;
 using Taiverns.Worker;
@@ -57,6 +58,27 @@ public sealed class ServedPoolsTests(Server server) : IAsyncLifetime
         Assert.Equal(JobState.Succeeded, waiting.Job.State);
         Assert.Equal([taken.Id, waiting.Id], worker.Plugin.Started);
         await ServesAsync(worker, first, second);
+    }
+
+    [Fact]
+    public async Task A_peon_names_the_pools_it_serves_in_its_log_by_their_names_and_gives_each_ones_id_once()
+    {
+        var user = await server.NewUserAsync("the owner of a named pool");
+        var name = "a pool with a name to read";
+        var pool = await user.OpenPoolAsync(name);
+        using var client = await user.NewClientAsync(pool);
+        var lines = new ConcurrentQueue<string>();
+        var (id, secret) = await user.NewWorkerKeyAsync("a peon whose log is read", pool);
+        var worker = RunningWorker.Start(server, secret, keyId: id, log: lines.Enqueue);
+        workers.Add(worker);
+
+        await ServesAsync(worker, pool);
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = "a quest the log tells of" }, [], null, Cancellation);
+        await job.ResultAsync(Cancellation);
+
+        Assert.Contains(lines, line => line.Contains(job.Id) && line.Contains(name));
+        Assert.All(lines.Where(line => line.Contains(pool)), line => Assert.Contains(name, line));
+        Assert.Single(lines, line => line.Contains(pool));
     }
 
     [Fact]
