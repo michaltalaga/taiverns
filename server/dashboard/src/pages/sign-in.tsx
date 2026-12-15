@@ -1,31 +1,22 @@
-// Signing in, with an email and a password, which is one of the user's account keys, or with Google, Microsoft or GitHub;
+// Signing in, on the landing page, with an email and a password, which is one of the user's account keys, or with Google, Microsoft or GitHub;
 // or, on a server no admin can sign in to yet, setting it up as its first admin (CONTEXT.md, decisions 45 and 67).
 
 import { type SetupResponse, type SignInProvider, signInProviderNames } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
-import { ProviderIcon } from "../components/provider-icons";
 import { Copy, ErrorNote, Loading } from "../components/ui";
 import { useAction, useLoad } from "../hooks";
-import { REPOSITORY } from "../peon-links";
 import { session } from "../session";
 import { newVerifier, PendingSignIn, type SignInReturn, signInReturn } from "../sign-in-providers";
 
-export function SignIn({ refusal }: { refusal: string | null }) {
+/** The card that signs a user in, or sets a new server up: the landing page holds it, beside what tAIverns is (landing.tsx). */
+export function SignInCard({ refusal }: { refusal: string | null }) {
     const setup = useLoad(() => api.setupStatus(), []);
     return (
-        <main class="sign-in">
-            <div class="sign-in-card card">
-                <Logo large />
-                <p class="lead">One queue for every AI job: projects post quests, and peons on any machine with a GPU take them.</p>
-                <ErrorNote error={setup.error} />
-                {setup.data === null ? setup.error === null && <Loading /> : setup.data.open ? <SetUp /> : <SignInForm refusal={refusal} />}
-                <a class="source-link" href={REPOSITORY} target="_blank" rel="noreferrer">
-                    <ProviderIcon provider="github" />
-                    tAIverns on GitHub
-                </a>
-            </div>
-        </main>
+        <div id="sign-in" class="sign-in-card card">
+            <ErrorNote error={setup.error} />
+            {setup.data === null ? setup.error === null && <Loading /> : setup.data.open ? <SetUp /> : <SignInForm refusal={refusal} />}
+        </div>
     );
 }
 
@@ -44,6 +35,7 @@ function SignInForm({ refusal }: { refusal: string | null }) {
                     void signIn.run();
                 }}
             >
+                <h2>Sign in</h2>
                 <label for="email">Email</label>
                 <input id="email" type="email" autoComplete="username" value={email} onInput={(event) => setEmail((event.target as HTMLInputElement).value)} />
                 <label for="password">Password</label>

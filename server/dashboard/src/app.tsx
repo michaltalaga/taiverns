@@ -10,9 +10,10 @@ import { AccountsPage } from "./pages/accounts";
 import { Home } from "./pages/home";
 import { JobPage } from "./pages/job";
 import { KeysPage } from "./pages/keys";
+import { Landing } from "./pages/landing";
 import { JoinLinkPage, PairPage } from "./pages/peons";
 import { PoolPage } from "./pages/pool";
-import { Logo, SignIn } from "./pages/sign-in";
+import { Logo } from "./pages/sign-in";
 import { href, opens, type Route, shown, useRoute } from "./router";
 import { session } from "./session";
 import { accountRoles, roles } from "./words";
@@ -50,7 +51,7 @@ export function App() {
 
     // A join link opened in a browser says what to run on the machine, to anyone, signed in or not.
     if (route.page === "join") return <JoinLinkPage code={route.code} />;
-    if (who.state === "signedOut") return <SignIn refusal={who.refusal} />;
+    if (who.state === "signedOut") return <Landing refusal={who.refusal} />;
     if (who.state === "checking") return <Loading label="Opening the dashboard…" />;
     if (who.state === "unreachable") {
         return (

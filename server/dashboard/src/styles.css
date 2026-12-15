@@ -1655,18 +1655,18 @@ a.row:focus-visible,
     margin: 0.75rem 0 1.25rem;
 }
 
-.sign-in form {
+.sign-in-card form {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
 }
 
-.sign-in label {
+.sign-in-card label {
     font-weight: 600;
     font-size: 0.9rem;
 }
 
-.sign-in .button-primary {
+.sign-in-card .button-primary {
     margin-top: 0.4rem;
     padding: 0.65rem;
 }
@@ -1697,16 +1697,6 @@ a.row:focus-visible,
     content: "";
     flex: 1;
     border-top: 1px solid var(--border);
-}
-
-/* The link to tAIverns' code, at the foot of the sign-in card. */
-.source-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4em;
-    margin-top: 1.25rem;
-    color: var(--muted);
-    font-size: 0.85rem;
 }
 
 .help {
@@ -2242,4 +2232,773 @@ textarea:focus {
     height: 1.1em;
     flex-shrink: 0;
     vertical-align: -0.15em;
+}
+
+/* The landing page (pages/landing.tsx): what someone who isn't signed in sees, with the sign-in card at the top. */
+
+.landing {
+    flex: 1;
+}
+
+.landing-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.55rem max(1rem, env(safe-area-inset-left));
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+}
+
+.landing-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.landing-nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.4rem 0.6rem;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+@media (max-width: 479px) {
+    .landing-nav-link-wide {
+        display: none;
+    }
+}
+
+.landing-nav-link:hover {
+    color: var(--text);
+    background: var(--surface-2);
+    text-decoration: none;
+}
+
+/* The text, then the card, then the picture, on a phone; the card beside the text and the picture, on a wide screen. */
+.landing-hero {
+    display: grid;
+    grid-template-areas: "text" "card" "art";
+    gap: 1.5rem;
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 2rem 1rem 1rem;
+}
+
+@media (min-width: 900px) {
+    .landing-hero {
+        grid-template-columns: minmax(0, 1fr) 24rem;
+        grid-template-areas: "text card" "art card";
+        column-gap: 2.5rem;
+        padding-top: 3rem;
+    }
+}
+
+.landing-hero-text {
+    grid-area: text;
+}
+
+.landing-hero-card {
+    grid-area: card;
+    align-self: start;
+}
+
+.landing-hero-card .sign-in-card {
+    max-width: none;
+}
+
+.landing-hero-card .sign-in-card h2 {
+    margin-bottom: 0.25rem;
+}
+
+.landing-hero-art {
+    grid-area: art;
+}
+
+.landing-eyebrow {
+    margin: 0 0 0.6rem;
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.landing-hero h1 {
+    font-size: clamp(1.9rem, 4.5vw, 2.9rem);
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    max-width: 18ch;
+}
+
+.landing-lead {
+    margin: 1rem 0 0;
+    max-width: 58ch;
+    color: var(--muted);
+    font-size: 1.08rem;
+}
+
+.landing-lead strong {
+    color: var(--text);
+}
+
+.landing-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1.5rem;
+}
+
+.landing-actions-center {
+    justify-content: center;
+}
+
+.landing-actions .button {
+    padding: 0.65rem 1.1rem;
+}
+
+.scene {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.tavern-scene {
+    border-radius: 18px;
+    box-shadow: 0 10px 30px rgb(40 20 50 / 0.25);
+}
+
+.landing-section {
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 3.5rem 1rem 0;
+}
+
+.landing-section h2 {
+    font-size: clamp(1.4rem, 3vw, 1.9rem);
+    letter-spacing: -0.015em;
+}
+
+.landing-section-lead {
+    margin: 0.5rem 0 1.5rem;
+    max-width: 62ch;
+    color: var(--muted);
+    font-size: 1.02rem;
+}
+
+.landing-figure {
+    margin-bottom: 1.5rem;
+    overflow-x: auto;
+}
+
+/* The picture of how it works is drawn twice: side by side, and, on a phone, one part above another. */
+.flow-wide {
+    display: none;
+}
+
+.flow-tall {
+    max-width: 26rem;
+    margin: 0 auto;
+}
+
+@media (min-width: 640px) {
+    .flow-wide {
+        display: block;
+    }
+
+    .flow-tall {
+        display: none;
+    }
+}
+
+.landing-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: 1rem;
+}
+
+.landing-grid-4 {
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+}
+
+.landing-grid h3 {
+    font-size: 1rem;
+}
+
+.landing-grid p {
+    color: var(--muted);
+    font-size: 0.92rem;
+}
+
+.landing-point {
+    padding-left: 0.85rem;
+    border-left: 3px solid var(--accent);
+}
+
+.landing-problem {
+    padding: 1rem 1.1rem;
+}
+
+.landing-feature {
+    display: flex;
+    gap: 0.85rem;
+    align-items: flex-start;
+}
+
+.landing-feature-icon {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 2.6rem;
+    height: 2.6rem;
+    border-radius: 10px;
+    background: var(--waiting-bg);
+    color: var(--accent);
+}
+
+.landing-kinds {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: 0.75rem;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    list-style: none;
+}
+
+.landing-kinds li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.8rem 1rem;
+}
+
+.landing-kinds code {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.landing-kinds span {
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.landing-words {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+}
+
+.landing-words div {
+    padding: 0.8rem 1rem;
+    border-radius: var(--radius);
+    background: var(--surface-2);
+}
+
+.landing-words dt {
+    font-weight: 700;
+}
+
+.landing-words dd {
+    margin: 0.2rem 0 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.landing-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+}
+
+.landing-steps li {
+    position: relative;
+    padding: 1rem 1.1rem 1rem 3.4rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    counter-increment: step;
+}
+
+.landing-steps li::before {
+    content: counter(step);
+    position: absolute;
+    left: 1rem;
+    top: 1rem;
+    display: grid;
+    place-items: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 700;
+    font-size: 0.9rem;
+}
+
+.landing-steps p {
+    color: var(--muted);
+    font-size: 0.92rem;
+}
+
+.landing main {
+    padding-bottom: 3.5rem;
+}
+
+/* The diagrams' boxes and words, in the page's colours, light or dark. */
+
+.flow-box,
+.flow-panel {
+    fill: var(--surface);
+    stroke: var(--border);
+    stroke-width: 1.5;
+}
+
+.flow-panel {
+    fill: var(--surface-2);
+    stroke: none;
+}
+
+.flow-taivern {
+    fill: var(--waiting-bg);
+    stroke: var(--accent);
+    stroke-width: 2;
+}
+
+.flow-quest {
+    fill: var(--surface);
+    stroke: var(--border);
+}
+
+.flow-quest-lines,
+.flow-token-lines {
+    stroke: var(--muted);
+    stroke-width: 2;
+    stroke-linecap: round;
+    opacity: 0.6;
+}
+
+.flow-token-lines {
+    stroke-width: 1.3;
+}
+
+.flow-token-quest {
+    fill: #f3e3c0;
+    stroke: #a8741a;
+    stroke-width: 1.2;
+}
+
+.flow-dot {
+    fill: var(--quiet-bg);
+    stroke: var(--muted);
+}
+
+.flow-dot-active {
+    fill: var(--active);
+    stroke: none;
+    animation: pulse 1.6s ease-in-out infinite;
+}
+
+.flow-line {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 2.5;
+    stroke-dasharray: 6 6;
+    animation: march 1.2s linear infinite;
+}
+
+.flow-line-loot {
+    stroke: color-mix(in srgb, #e9b949 60%, var(--border));
+    animation-direction: reverse;
+}
+
+.flow-icon {
+    color: var(--accent);
+}
+
+.flow-title {
+    fill: var(--text);
+    font-weight: 700;
+    font-size: 14px;
+}
+
+.flow-detail,
+.flow-label {
+    fill: var(--muted);
+    font-size: 12px;
+}
+
+.flow-label {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.brawl-oom {
+    fill: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+}
+
+/* What moves. A part that turns or swings turns about its own box. */
+
+.twinkle {
+    animation: twinkle 3s ease-in-out infinite;
+}
+
+.flicker {
+    animation: flicker 2.3s ease-in-out infinite;
+}
+
+.smoke {
+    filter: blur(1.5px);
+    transform-box: fill-box;
+    transform-origin: center;
+    opacity: 0;
+    animation: smoke 6s ease-out infinite;
+}
+
+.sign-swing {
+    transform-origin: 456px 198px;
+    animation: swing 2.8s ease-in-out infinite alternate;
+}
+
+.note-flutter {
+    transform-box: fill-box;
+    transform-origin: top center;
+    animation: flutter 2.2s ease-in-out infinite alternate;
+}
+
+.bounce {
+    animation: bounce 1.4s ease-in-out infinite;
+}
+
+.tail-swish {
+    transform-box: fill-box;
+    transform-origin: 0% 100%;
+    animation: swish 2.6s ease-in-out infinite alternate;
+}
+
+.blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 5s infinite;
+}
+
+.firefly {
+    animation: firefly 5.5s ease-in-out infinite;
+}
+
+.peon-walk {
+    animation: walk 11s linear infinite;
+}
+
+.peon-bob {
+    animation: bob 0.5s ease-in-out infinite alternate;
+}
+
+.peon-leg-a,
+.peon-leg-b {
+    transform-box: fill-box;
+    transform-origin: top center;
+    animation: step 0.5s ease-in-out infinite alternate;
+}
+
+.peon-leg-b {
+    animation-direction: alternate-reverse;
+}
+
+.whistle {
+    animation: whistle 2s ease-out infinite;
+}
+
+.fan-spin {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: spin 0.6s linear infinite;
+}
+
+.tug {
+    animation: tug 0.7s ease-in-out infinite alternate;
+}
+
+.shake {
+    animation: shake 0.18s linear infinite;
+}
+
+.spark {
+    animation: flash 0.5s steps(2) infinite;
+}
+
+.oom {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: oom 1.4s ease-in-out infinite;
+}
+
+.wait {
+    animation: bob 1.2s ease-in-out infinite alternate;
+}
+
+.done {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: done 2.4s ease-out infinite;
+}
+
+@keyframes march {
+    to {
+        stroke-dashoffset: -12;
+    }
+}
+
+@keyframes twinkle {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.25;
+    }
+}
+
+@keyframes flicker {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    30% {
+        opacity: 0.82;
+    }
+    55% {
+        opacity: 0.95;
+    }
+    70% {
+        opacity: 0.78;
+    }
+}
+
+@keyframes smoke {
+    0% {
+        opacity: 0;
+        transform: translate(0, 0) scale(0.5);
+    }
+    15% {
+        opacity: 0.55;
+    }
+    100% {
+        opacity: 0;
+        transform: translate(-36px, -90px) scale(2);
+    }
+}
+
+@keyframes swing {
+    from {
+        transform: rotate(-7deg);
+    }
+    to {
+        transform: rotate(7deg);
+    }
+}
+
+@keyframes flutter {
+    from {
+        transform: rotate(-3deg);
+    }
+    to {
+        transform: rotate(4deg);
+    }
+}
+
+@keyframes bounce {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-6px);
+    }
+}
+
+@keyframes swish {
+    from {
+        transform: rotate(-14deg);
+    }
+    to {
+        transform: rotate(12deg);
+    }
+}
+
+@keyframes blink {
+    0%,
+    92%,
+    100% {
+        transform: scaleY(1);
+    }
+    95% {
+        transform: scaleY(0.1);
+    }
+}
+
+@keyframes firefly {
+    0%,
+    100% {
+        opacity: 0;
+        transform: translate(0, 0);
+    }
+    30% {
+        opacity: 1;
+    }
+    50% {
+        transform: translate(10px, -14px);
+    }
+    70% {
+        opacity: 0.8;
+    }
+    85% {
+        transform: translate(-6px, -6px);
+    }
+}
+
+/* The peon comes in from the right, and goes in at the door. */
+@keyframes walk {
+    0% {
+        transform: translateX(300px);
+        opacity: 0;
+    }
+    6% {
+        opacity: 1;
+    }
+    72% {
+        transform: translateX(0);
+        opacity: 1;
+    }
+    84% {
+        transform: translateX(-30px);
+        opacity: 0;
+    }
+    100% {
+        transform: translateX(-30px);
+        opacity: 0;
+    }
+}
+
+@keyframes bob {
+    from {
+        transform: translateY(0);
+    }
+    to {
+        transform: translateY(-2.5px);
+    }
+}
+
+@keyframes step {
+    from {
+        transform: rotate(-18deg);
+    }
+    to {
+        transform: rotate(18deg);
+    }
+}
+
+@keyframes whistle {
+    0% {
+        opacity: 0;
+        transform: translate(0, 4px);
+    }
+    25% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0;
+        transform: translate(-8px, -12px);
+    }
+}
+
+@keyframes tug {
+    from {
+        transform: translateX(-7px);
+    }
+    to {
+        transform: translateX(7px);
+    }
+}
+
+@keyframes shake {
+    0%,
+    100% {
+        transform: translate(0, 0);
+    }
+    25% {
+        transform: translate(1px, -1px);
+    }
+    75% {
+        transform: translate(-1px, 1px);
+    }
+}
+
+@keyframes flash {
+    from {
+        opacity: 1;
+    }
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes oom {
+    0%,
+    100% {
+        transform: scale(1) rotate(-2deg);
+    }
+    50% {
+        transform: scale(1.08) rotate(2deg);
+    }
+}
+
+@keyframes done {
+    0% {
+        opacity: 0;
+        transform: scale(0.4) translateY(8px);
+    }
+    20% {
+        opacity: 1;
+        transform: scale(1.1) translateY(0);
+    }
+    30%,
+    75% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    100% {
+        opacity: 0;
+        transform: scale(1) translateY(-10px);
+    }
+}
+
+/* A reader who asks for less motion gets still pictures: nothing moves, and what would travel along a path isn't drawn. */
+@media (prefers-reduced-motion: reduce) {
+    .landing svg *,
+    .landing svg {
+        animation: none !important;
+    }
+
+    .landing .moving {
+        display: none;
+    }
 }
