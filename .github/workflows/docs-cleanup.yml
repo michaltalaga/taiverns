@@ -1,0 +1,29 @@
+name: Docs cleanup
+
+# Every Monday, and by hand (Actions → Docs cleanup → Run workflow), Claude reads the docs and makes them clearer, through the shared workflow
+# of the template the maintainer's projects are made from (CONTEXT.md, decision 64; DESIGN.md, "CI"). It opens one pull request for the
+# maintainer to review, and merges nothing. It skips a week while its last pull request is still open, or when no Markdown file changed since
+# its last run. The repository's own rules for the docs come first (CLAUDE.md): it keeps every decision, a replaced one too, and moves no file
+# that CLAUDE.md or the code names. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    uses: michaltalaga/project-template/.github/workflows/docs-cleanup.yml@main
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

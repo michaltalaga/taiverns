@@ -54,8 +54,9 @@ const RULES = [
     [/^(\.oxlintrc|dprint)\.json$/, ["lint"]],
     // Read by Claude Code and git alone; the Claude Code hook's code is linted, and its tests run with lint (LINTED, above).
     [/^\.claude\/(settings\.json$|hooks\/)|^\.husky\/|^\.git-blame-ignore-revs$/, []],
-    // Read by people, or by the nightly check, the release and the weekly engine check alone, which CI never runs.
-    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release|engine-check)\.yml$/, []],
+    // Read by people, or by what CI never runs: the nightly check, the release, the weekly engine check, Dependabot and what follows its pull
+    // requests' runs, and the docs cleanup.
+    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.github\/workflows\/(full|release|engine-check|dependabot|docs-cleanup)\.yml$|^\.github\/dependabot\.yml$/, []],
 ];
 
 const everything = why => ({ ...Object.fromEntries(ALL.map(part => [part, true])), why });

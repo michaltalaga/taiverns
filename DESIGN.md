@@ -834,7 +834,7 @@ Taiverns.slnx     every .NET project, and Directory.Build.props, the settings th
 package.json      npm workspaces: server/*, clients/npm; and the formatter, the linter and the pre-commit hook
 dprint.json       how JavaScript and TypeScript are formatted; .oxlintrc.json, how they are linted (CONTEXT.md, decision 63)
 scripts/ci/       what CI checks of a change (plan.mjs) and what a release publishes (versions.mjs), and their tests
-.github/          CI's workflows, and the setup its jobs share
+.github/          CI's workflows, the setup its jobs share, and Dependabot's settings
 .claude/          Claude Code's settings, and the hook that formats and lints each file Claude edits, with its tests
 .husky/           the pre-commit hook, which formats and lints the files a commit stages
 ```
@@ -868,7 +868,7 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   - the npm client: the npm client;
   - .NET's code: .NET and the contract tests; one set of tests: that set;
   - any JavaScript or TypeScript, or a tsconfig: lint as well, whatever else it runs; lint's rules, the formatter's settings (which the hook's tests format with), Claude Code's hook, or the lock file: lint;
-  - the docs alone, Claude Code's settings, the pre-commit hook or `.git-blame-ignore-revs`: nothing;
+  - the docs alone, Claude Code's settings, the pre-commit hook, `.git-blame-ignore-revs`, Dependabot's settings, or a workflow CI never runs (the nightly check, the release, the engine check, Dependabot's and the docs cleanup): nothing;
   - CI itself (`scripts/ci/`, `ci.yml`, `.github/actions/`), or a file no rule knows: everything.
 
   `node scripts/ci/plan.mjs main` says what CI would check of the work in progress, and the run's page says why.
@@ -876,6 +876,13 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
 - **`live`.** When everything a push to `main` needed has passed, the last job moves `live` to that commit, forwards only and never by force, and the end of the run starts the release of `live` ("Releasing", below). If `live` holds commits that `main` doesn't, it fails and says so: bring them into `main`, or move `live` back by hand. Nothing else should push to `live`.
 - **Every night,** if `main` brought anything new, and by hand (Actions → Full check), `full.yml` runs everything, with the packages installed anew, so that a lock file npm refuses or a package gone is found within a day. CI itself can run everything by hand too (Actions → CI → Run workflow).
 - **Every week,** and by hand (Actions → Engine check), `engine-check.yml` tries the newest release of stable-diffusion.cpp with the `stable-diffusion-cpp` plugin (CONTEXT.md, decision 41): it loads that release's Windows CPU build with `taiverns engine check`, which fails if the library doesn't load or lacks a function the plugin calls, and shows in its summary how the engine's C header changed since the release the plugin names.
+- **Dependabot** (CONTEXT.md, decision 64). `.github/dependabot.yml` has it offer updates of the npm packages and the NuGet packages every Monday, and of the workflows' actions every month, each version once it is a week old; security updates at once. Patch and minor updates come as one pull request for each ecosystem, majors one each, but packages that ship together move together. Each time CI's run on one of its pull requests ends, `dependabot.yml` acts on it:
+  - **the run passed:** the pull request merges into `main`, if it is still at the commit the run checked;
+  - **the run failed:** Claude reads the run's log, fixes the code on the pull request's branch until the whole check passes (`npm test`, the dashboard's build, the npm client's contract tests, `dotnet test Taiverns.slnx`), and merges it;
+  - **after a merge:** CI is started on `main` by hand, since a merge made with a run's own token starts no workflow. With nothing to compare with, that run checks everything, and its end releases the merge.
+
+  Both are the shared workflows of the template the maintainer's projects are made from (`dependabot-after-ci.yml`, which hands a failing pull request to its `fix-dependabot.yml`), called from its `main` as they are. They act only on Dependabot's own branches of this repository: a pull request from a fork or a person reaches neither a merge nor Claude. Before Claude starts, `.github/actions/setup` runs with `full`, which sets up .NET too.
+- **The docs cleanup,** every Monday and by hand (Actions → Docs cleanup), through the template's shared `docs-cleanup.yml`: Claude reads the docs, makes them clearer, and opens one pull request, on a branch `docs-cleanup/…`, for the maintainer to review. It follows CLAUDE.md's rules for the docs first, keeps every decision, and moves no file that CLAUDE.md or the code names. It skips a week while its last pull request is open, or when no Markdown file changed since its last run.
 - **.NET 11.** CI builds with the .NET 11 SDK, so the client's net11.0 is built and checked; the .NET 10 runtime runs the rest.
 - **Node 26.** Every job runs on Node 26, the Node `@taiverns/client` asks of its users (CONTEXT.md, decision 40). The cache of the npm packages keeps each workspace's own `node_modules` as well as the top one: npm puts a package there when a workspace needs another version of it than the others, and without it the workspace would quietly get theirs.
 - **Releasing** (CONTEXT.md, decision 40). Every move of `live` releases what changed of it, and nothing is done by hand. Each time CI's run on `main` ends, `release.yml` starts (`workflow_run`), and releases what `live` holds (by hand too: Actions → Release → Run workflow, on `live`). A push made with a run's own token starts no workflow, so CI's move of `live` can't start it, but the end of CI's run can. npm and .NET are released apart, each side only when its own files changed since its last release (`scripts/ci/versions.mjs`), so a change to the dashboard, the server, the docs or the tests publishes nothing:
@@ -913,6 +920,9 @@ What the maintainer sets up, outside the repository:
     4. Once a release has gone through: Settings → Publishing access → Require two-factor authentication and disallow tokens.
   - **GitHub:** nothing for the release itself, which the run makes, its tags too, with its own token. A tag `npm-v…` or `dotnet-v…` pushed by hand would count as a release and move the next version on, so they are left to the release.
   - **GitHub's registry:** nothing before the first release, whose run pushes the image with its own token and makes the package, linked to the repository. Once it has, open the package from the repository's page (Packages → worker) and check that it is public; if GitHub made it private, Package settings → Change visibility → Public, once, so that anyone can pull it.
+- **Claude in Actions,** for the Dependabot pull requests CI fails on and for the docs cleanup ("Dependabot" and "The docs cleanup", above):
+  1. `claude setup-token`, on the Claude account that is to pay for these runs, gives a token; the repository's Settings → Secrets and variables → Actions → Secrets → New repository secret: `CLAUDE_CODE_OAUTH_TOKEN`, that token. It lasts a year, and is made again the same way.
+  2. Settings → Actions → General → Workflow permissions: tick "Allow GitHub Actions to create and approve pull requests", without which the docs cleanup can't open its pull request.
 - **Protecting `live`,** optionally: a rule that only GitHub Actions may push to it, and never by force.
 
 ## Plan
