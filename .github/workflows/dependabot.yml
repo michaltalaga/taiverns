@@ -2,9 +2,9 @@ name: Dependabot
 
 # What follows each end of CI's run on a pull request from Dependabot (.github/dependabot.yml), through the shared workflow of the template
 # the maintainer's projects are made from (CONTEXT.md, decision 64; DESIGN.md, "CI"). Where the run passed, the pull request merges into main;
-# where it failed, Claude reads the run's log, fixes the pull request on its branch until `check-command` passes, and merges it. Either way CI
-# is then started on main (workflow_dispatch), since a merge made with a run's own token starts no workflow, and the end of that run releases
-# the merge like any other change (release.yml). The shared workflow acts only on Dependabot's own branches of this repository: a pull request
+# where it failed, Claude reads the run's log, fixes the pull request on its branch until `check-command` passes, and merges it. Either way the
+# merge is then announced (main-changed), since a merge made with a run's own token starts no workflow, and CI, which listens for it, checks
+# main and puts the merge live, which releases it like any other change (release.yml). The shared workflow acts only on Dependabot's own branches of this repository: a pull request
 # from a fork or a person reaches neither a merge nor Claude. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 
 on:
@@ -29,3 +29,4 @@ jobs:
       # client's contract tests, which build it; .NET's build, its tests and its contract tests. The setup action, given `full`, sets .NET up.
       check-command: npm test && npm run build -w @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test Taiverns.slnx
       allowed-tools: Bash(dotnet:*)
+      announce: true

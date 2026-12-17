@@ -1,8 +1,8 @@
 name: Release
 
 # Every move of the branch live releases what changed of what tAIverns publishes (CONTEXT.md, decision 40; DESIGN.md, "CI"). CI's last job
-# moves live to what passed on main, and this starts when CI's run on main has ended: a push made with a run's own token starts no
-# workflow, but the end of a run does. Started so, this file runs as main has it. By hand: Actions → Release → Run workflow, on live.
+# moves live to what passed on main and announces it (live-moved), and this listens for that: a push made with a run's own token starts no
+# workflow, but an announcement always does. Started so, this file runs as main has it. By hand: Actions → Release → Run workflow, on live.
 # Started either way, it releases what live holds and nothing else, npm and .NET apart: each side whose own files changed since its last
 # release, as the next patch of the two numbers in its version.txt (scripts/ci/versions.mjs). It releases only a commit CI passed, and
 # checks nothing again: CI checked what each change could break, and full.yml checks everything every night. Each side's tag is made
@@ -20,11 +20,9 @@ name: Release
 # nothing.
 
 on:
-  # Each end of CI's run on main, whatever its conclusion: what live holds is what is released, so any of them will do.
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  # Each move of live by CI. What live holds is what is released, so a later move's release takes an earlier one's too.
+  repository_dispatch:
+    types: [live-moved]
   workflow_dispatch:
 
 permissions:
@@ -59,30 +57,30 @@ jobs:
         with:
           ref: live
           fetch-depth: 0
-      # Only a commit CI passed is released. Started by the end of CI's run on live's commit, as it mostly is, the release has that run's
-      # conclusion. Otherwise it asks GitHub for it, and where that run hasn't ended yet, its end releases live.
+      # Only a commit CI passed is released. Started by CI's announcement that it moved live to live's commit, as it mostly is: CI moves live
+      # only when every check passed, so that is enough, with no wait for its run to end. Otherwise it asks GitHub for CI's run on live's
+      # commit, and where that run hasn't ended yet, its move of live has started a release already.
       - name: Passed by CI
         id: passed
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          ENDED: ${{ github.event.workflow_run.head_sha }}
-          ENDED_RUN: ${{ github.event.workflow_run.id }}
-          ENDED_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          MOVED: ${{ github.event.client_payload.commit }}
         run: |
           commit=$(git rev-parse HEAD)
-          if [ "$commit" = "$ENDED" ]; then
-            run=$ENDED_RUN status=completed conclusion=$ENDED_CONCLUSION
-          else
-            found=$(gh run list --repo "$REPO" --workflow ci.yml --commit "$commit" --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty | "\(.databaseId) \(.status) \(.conclusion)"')
-            if [ -z "$found" ]; then
-              echo "::error::CI never ran on $commit, live's commit, and only a commit CI passed is released."
-              exit 1
-            fi
-            read -r run status conclusion <<< "$found"
+          if [ "$commit" = "$MOVED" ]; then
+            echo "CI moved live to $commit, which it does only when every check passed." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          found=$(gh run list --repo "$REPO" --workflow ci.yml --commit "$commit" --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty | "\(.databaseId) \(.status) \(.conclusion)"')
+          if [ -z "$found" ]; then
+            echo "::error::CI never ran on $commit, live's commit, and only a commit CI passed is released."
+            exit 1
+          fi
+          read -r run status conclusion <<< "$found"
           if [ "$status" != completed ]; then
-            echo "CI's run on $commit, live's commit, hasn't ended, and its end releases it: https://github.com/$REPO/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "CI's run on $commit, live's commit, hasn't ended, and its move of live releases it: https://github.com/$REPO/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$conclusion" != success ]; then

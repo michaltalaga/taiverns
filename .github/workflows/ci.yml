@@ -1,8 +1,10 @@
 name: CI
 
 # Checks what a push or a pull request could have broken, and nothing else: scripts/ci/plan.mjs says what that is, and the run's page says
-# why. What passes on main goes live (the last job), and the end of the run starts its release (release.yml). Everything runs every night
-# (full.yml), and by hand here (Actions → CI → Run workflow).
+# why. What passes on main goes live (the last job), which announces it (live-moved), and that starts its release (release.yml). A change a
+# workflow announces (main-changed), such as a Dependabot merge, is checked as a push is: GitHub starts no workflow for a push or a merge
+# made with a run's own token, but always starts those that listen for an announcement (the template's README, "Events"). Everything runs
+# every night (full.yml), and by hand here (Actions → CI → Run workflow).
 #
 # There is no `paths:` filter on purpose: GitHub reads only the first files of a push for it, and the plan says more than it can.
 #
@@ -13,6 +15,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  repository_dispatch:
+    types: [main-changed]
   workflow_dispatch:
 
 permissions:
@@ -47,8 +51,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # A pull request is checked out as merged: what it changes is what differs from the branch it goes into, its first parent. A push
-        # is compared with the last one that passed, not with the one before it, which may have failed or been replaced. By hand, with
-        # nothing: everything runs, as it does where the commit cannot be had.
+        # is compared with the last one that passed, not with the one before it, which may have failed or been replaced. By hand or by an
+        # announcement, with nothing: everything runs, as it does where the commit cannot be had.
         run: |
           case "${{ github.event_name }}" in
             pull_request) base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1) ;;
@@ -198,8 +202,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test ".claude/hooks/*.test.ts"
 
-  # Cloudflare is to deploy the branch `live`, which only this job moves: what is there has passed every check its change needed. Once the
-  # run has ended, release.yml releases live. A new job that should hold a deploy back is added here twice: to `needs`, and to the condition.
+  # Cloudflare is to deploy the branch `live`, which only this job moves: what is there has passed every check its change needed. A move is
+  # announced (live-moved), and release.yml, which listens for it, releases live. A new job that should hold a deploy back is added here
+  # twice: to `needs`, and to the condition.
   live:
     name: Move live
     needs: [plan, shared, server, dashboard, client, dotnet, contract, lint]
@@ -219,6 +224,7 @@ jobs:
       contents: write
     steps:
       - name: Move the branch live to this commit
+        id: move
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -229,13 +235,15 @@ jobs:
             grep -q "HTTP 404" error.txt || { cat error.txt; exit 1; }
             gh api "repos/$REPO/git/refs" -f ref=refs/heads/live -f sha="$COMMIT" --silent
             echo "The branch live is new, at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "moved=true" >> "$GITHUB_OUTPUT"
             exit
           fi
           standing=$(gh api "repos/$REPO/compare/live...$COMMIT?per_page=1" --jq .status)
           case "$standing" in
             ahead)
               gh api -X PATCH "repos/$REPO/git/refs/heads/live" -f sha="$COMMIT" -F force=false --silent
-              echo "live is now at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY" ;;
+              echo "live is now at $COMMIT." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "moved=true" >> "$GITHUB_OUTPUT" ;;
             identical)
               echo "live is at $COMMIT already." | tee -a "$GITHUB_STEP_SUMMARY" ;;
             behind)
@@ -244,3 +252,9 @@ jobs:
               echo "::error::live holds commits that main does not, so it was not moved. Bring them into main, or move live back by hand (DESIGN.md, \"CI\")."
               exit 1 ;;
           esac
+      # Its release follows the announcement, with no wait for this run to end: this job runs only when every check passed.
+      - if: steps.move.outputs.moved == 'true'
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: live-moved
+          commit: ${{ github.sha }}
