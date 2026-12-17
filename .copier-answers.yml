@@ -1,5 +1,6 @@
-# Written by Copier; don't edit by hand. Pull in template changes with: uvx copier update
-_commit: 733fd02
+# Written by Copier; don't edit by hand. Pull in the changes of this and every other template with:
+#   node scripts/update-templates.ts
+_commit: e0f3f23
 _src_path: gh:michaltalaga/project-template
 app_dir: .
 check_command: npm test && npm run build -w @taiverns/dashboard && npm run e2e -w

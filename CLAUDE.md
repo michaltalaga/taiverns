@@ -4,9 +4,11 @@ An LLM writes all the code in this repository. These rules apply to every change
 
 ## Where these rules come from
 
-This file, the Claude Code hooks, the lint and format settings and the GitHub workflows come from the Copier template `michaltalaga/project-template` (answers in `.copier-answers.yml`). A generic improvement belongs there, so every project gets it: change it in the template, then pull it in here with `uvx copier update`. The workflows here only call the template's shared workflows, so a change to those reaches this project at once.
+This file, the Claude Code hooks, the lint and format settings and the GitHub workflows come from the Copier template `michaltalaga/project-template` (answers in `.copier-answers.yml`). A generic improvement belongs there, so every project gets it: change it in the template, then pull it in here with `node scripts/update-templates.ts`. The workflows here only call the template's shared workflows, so a change to those reaches this project at once.
 
-Rules that only this project needs go in `.claude/rules/`, one file per topic. Claude Code loads them like this file, and templates layered on top of this one add theirs there too.
+Templates layered on top of this one (any other `.copier-answers.<name>.yml` in the root names one) add their own files, and their rules for Claude in `.claude/rules/`, which Claude Code loads like this file. Rules that only this project needs go there too, one file per topic.
+
+`node scripts/update-templates.ts` pulls in the changes of every template this project is made from, project-template first, each in a commit of its own. It needs a clean working tree, and stops at a conflict: resolve it, commit, and run it again.
 
 ## Shared memory
 
