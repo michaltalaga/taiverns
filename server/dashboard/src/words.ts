@@ -117,3 +117,6 @@ export function keptAfter(seconds: number, event: string): string {
     const count = seconds / size;
     return `${count === 1 ? (unit === "hour" ? "an" : "a") : count} ${unit}${count === 1 ? "" : "s"} after ${event}`;
 }
+
+/** The buttons over a picture shown large (components/lightbox.tsx), by what each does. */
+export const lightboxTools = { zoomOut: "Zoom out", fit: "Fit to the window", zoomIn: "Zoom in", newTab: "Open in a new tab", close: "Close" };

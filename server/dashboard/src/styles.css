@@ -1142,12 +1142,118 @@ h1 .kind {
     overflow: hidden;
 }
 
-.file img {
+.file > a > img {
     display: block;
     width: 100%;
     max-height: 22rem;
     object-fit: contain;
     background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface) 0% 50%) 50% / 16px 16px;
+}
+
+.file > a {
+    cursor: zoom-in;
+}
+
+/* A picture over the page, to zoom into: dark around it whatever the theme, so that it shows as it is. */
+.lightbox {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: rgb(12 10 8 / 0.95);
+    color: #f3ebe0;
+    overflow: hidden;
+}
+
+.lightbox::backdrop {
+    background: transparent;
+}
+
+html:has(.lightbox[open]) {
+    overflow: hidden;
+}
+
+.lightbox-stage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    touch-action: none;
+}
+
+.lightbox-picture {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    max-width: none;
+    user-select: none;
+    cursor: zoom-in;
+}
+
+.lightbox-zoomed {
+    cursor: grab;
+}
+
+.lightbox-dragging {
+    cursor: grabbing;
+}
+
+.lightbox-tools {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.25rem;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.6);
+}
+
+.lightbox-tool,
+.lightbox-scale {
+    display: grid;
+    place-items: center;
+    height: 2.25rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.lightbox-tool {
+    width: 2.25rem;
+}
+
+.lightbox-scale {
+    min-width: 3.5rem;
+    padding: 0 0.4rem;
+    font: inherit;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.lightbox-tool:hover:not(:disabled),
+.lightbox-scale:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.16);
+}
+
+.lightbox-tool:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.lightbox-scale:disabled {
+    cursor: default;
+}
+
+.lightbox-tool:focus-visible,
+.lightbox-scale:focus-visible {
+    outline: 2px solid #e7a34a;
+    outline-offset: 1px;
 }
 
 .file figcaption {

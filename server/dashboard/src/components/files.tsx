@@ -2,12 +2,15 @@
 // only with a key, so the dashboard fetches the bytes and hands the browser a local link to them. A file that went
 // directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown. A todo's input and
 // output are JSON documents that travel as files (CONTEXT.md, decision 55): shown as JSON when the store holds them.
+// A click on a picture opens it large, over the page; a Ctrl-click (Cmd on a Mac) opens it in a new tab.
 
 import type { JsonFile } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api";
 import { bytes, shortId } from "../format";
 import { pictureType } from "../pictures";
+import { opensHere } from "../zoom";
+import { Lightbox } from "./lightbox";
 import { JsonView } from "./ui";
 
 interface Loaded {
@@ -24,6 +27,7 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
     const [error, setError] = useState<string | null>(null);
     const [elsewhere, setElsewhere] = useState(false);
     const [deleted, setDeleted] = useState(false);
+    const [viewing, setViewing] = useState(false);
 
     useEffect(() => {
         let url: string | null = null;
@@ -52,10 +56,20 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
     return (
         <figure class="file">
             {loaded?.picture != null && (
-                <a href={loaded.url} target="_blank" rel="noreferrer">
+                <a
+                    href={loaded.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(event) => {
+                        if (!opensHere(event)) return;
+                        event.preventDefault();
+                        setViewing(true);
+                    }}
+                >
                     <img src={loaded.url} alt={label} loading="lazy" />
                 </a>
             )}
+            {viewing && loaded?.picture != null && <Lightbox src={loaded.url} label={label} onClose={() => setViewing(false)} />}
             <figcaption>
                 <code title={sha256}>{shortId(sha256)}</code>
                 {loaded !== null && <span class="muted">{bytes(loaded.size)}</span>}

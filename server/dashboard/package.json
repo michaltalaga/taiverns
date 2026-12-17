@@ -9,13 +9,15 @@
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@taiverns/shared": "0.0.0",
     "preact": "11.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@preact/preset-vite": "2.10.6",
     "typescript": "7.0.2",
     "vite": "8.4.1",
