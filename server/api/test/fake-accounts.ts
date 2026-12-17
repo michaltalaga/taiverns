@@ -102,6 +102,8 @@ export class FakeOneDrive {
     readonly requests: { method: string; url: URL; authorization: boolean; headers: Headers }[] = [];
     /** The time, which tests move with the server's clock. */
     now: () => number = () => Date.now();
+    /** This many of the next calls with the key are answered 504, as by a gateway that timed out for a moment. */
+    gatewayTimeouts = 0;
     private readonly sessions = new Map<string, { path: string; size: number; chunks: Uint8Array[]; next: number }>();
     private readonly downloads = new Map<string, string>();
     private count = 0;
@@ -130,6 +132,10 @@ export class FakeOneDrive {
         if (path.startsWith("/download/")) return this.download(request, path.slice("/download/".length));
         if (!path.startsWith("/v1.0/")) return graphError(404, "itemNotFound", "No such call.");
         if (!this.tokens.authorized(request, this.now(), false)) return graphError(401, "InvalidAuthenticationToken", "Access token is empty or expired.");
+        if (this.gatewayTimeouts > 0) {
+            this.gatewayTimeouts--;
+            return graphError(504, "UnknownError", "The gateway timed out.");
+        }
         if (path === "/v1.0/me/drive/special/approot" && request.method === "GET") return Response.json({ id: "approot", name: this.appName, folder: {} });
 
         const match = /^\/v1\.0\/me\/drive\/items\/([^/:]+)(?::\/([^:]*))?(?::\/(content|createUploadSession|children))?$|^\/v1\.0\/me\/drive\/items\/([^/:]+)\/children$/.exec(path);
@@ -249,6 +255,8 @@ export class FakeGoogleDrive {
     readonly files = new Map<string, DriveFile>();
     readonly requests: { method: string; url: URL; authorization: boolean; headers: Headers }[] = [];
     now: () => number = () => Date.now();
+    /** This many of the next calls with the key are answered 504, as by a gateway that timed out for a moment. */
+    gatewayTimeouts = 0;
     private readonly sessions = new Map<string, { name: string; parent: string; replaces: string | null; size: number }>();
     private count = 0;
 
@@ -275,6 +283,10 @@ export class FakeGoogleDrive {
         // A resumable session's URL takes the bytes with no key.
         if (url.searchParams.has("upload_id")) return this.session(request, url.searchParams.get("upload_id")!);
         if (!this.tokens.authorized(request, this.now(), true)) return driveError(401, "Request had invalid authentication credentials.");
+        if (this.gatewayTimeouts > 0) {
+            this.gatewayTimeouts--;
+            return driveError(504, "The gateway timed out.");
+        }
 
         if (path === "/drive/v3/files" && request.method === "GET") return Response.json({ files: this.query(url) });
         if (path === "/drive/v3/files" && request.method === "POST") {

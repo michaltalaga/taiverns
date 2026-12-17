@@ -79,6 +79,17 @@ describe.each(providers)("a pool's store in $kind", ({ kind, make, folder, holds
         expect([through.status, [...new Uint8Array(await through.arrayBuffer())]]).toEqual([206, [...body.slice(10, 20)]]);
     });
 
+    it("looks a file up again when the provider's gateway times out for a moment", async () => {
+        const user = await newUser();
+        const account = await connected(user);
+        const body = bytes(1000);
+        const sha256 = await uploadTo(user, body);
+
+        account.gatewayTimeouts = 1;
+        const read = await call("GET", `/pools/${user.pool.id}/files/${sha256}`, user.worker.secret);
+        expect([read.status, account.gatewayTimeouts, new Uint8Array(await read.arrayBuffer())]).toEqual([200, 0, body]);
+    });
+
     it("takes a big file as its provider does: OneDrive's in parts, in order, Google Drive's in one request", async () => {
         const user = await newUser();
         const account = await connected(user);

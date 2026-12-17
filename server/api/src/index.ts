@@ -20,6 +20,7 @@ import type { FileStore } from "./file-store";
 import { handleFiles, uploadOverrides } from "./files";
 import type { PoolObject } from "./pool-object";
 import { StoreProviders } from "./store-providers";
+import { realWait, retryTransient } from "./transient-retry";
 
 export { DirectoryObject } from "./directory-object";
 export { PoolObject } from "./pool-object";
@@ -41,7 +42,7 @@ export default {
         const pool = env.POOLS.get(env.POOLS.idFromName(poolId));
 
         if (collection === "files" && rest.length <= 1) {
-            const stores = new StoreProviders(env, (outgoing) => fetch(outgoing), () => Date.now(), new URL(request.url).origin);
+            const stores = new StoreProviders(env, retryTransient((outgoing) => fetch(outgoing), realWait), () => Date.now(), new URL(request.url).origin);
             return handleFiles(request, poolId, sha256 ?? null, rest, { store: storeOf(pool, stores), directory, pool, overrides: uploadOverrides(env), now: () => new Date() });
         }
 

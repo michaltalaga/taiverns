@@ -15,6 +15,7 @@ import type { FetchLike } from "./s3-store";
 import { SqliteBoardStore } from "./sqlite-board-store";
 import { SqliteFollows } from "./sqlite-follows";
 import { StoreProviders } from "./store-providers";
+import { realWait, retryTransient } from "./transient-retry";
 import { parseClientMessage, parseWorkerMessage } from "./validate";
 
 /**
@@ -42,7 +43,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         super(ctx, env);
         const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000 };
         const clock = { now: () => this.clock.now() };
-        this.stores = new StoreProviders(env, (request) => this.fetcher(request), () => this.clock.now());
+        this.stores = new StoreProviders(env, retryTransient((request) => this.fetcher(request), realWait), () => this.clock.now());
         this.board = new Board(new SqliteBoardStore(ctx.storage.sql), clock, new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql)), new StorageAlarm(ctx.storage), settings, this.stores);
         void ctx.blockConcurrencyWhile(() => this.board.storage.wakeIfUnmarked());
     }
