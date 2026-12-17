@@ -25,8 +25,9 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
     with:
-      # What CI and the nightly check run, cheapest first: lint, the type-checks and the workspaces' tests; the dashboard's build; the npm
-      # client's contract tests, which build it; .NET's build, its tests and its contract tests. The setup action, given `full`, sets .NET up.
-      check-command: npm test && npm run build -w @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test Taiverns.slnx
+      # What CI and the nightly check run, cheapest first: lint, the type-checks and the workspaces' tests; the dashboard's build and its
+      # end-to-end tests; the npm client's contract tests, which build it; .NET's build, its tests and its contract tests. The setup action,
+      # given `full`, sets .NET and the browser up.
+      check-command: npm test && npm run build -w @taiverns/dashboard && npm run e2e -w @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test Taiverns.slnx
       allowed-tools: Bash(dotnet:*)
       announce: true

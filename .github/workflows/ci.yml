@@ -107,6 +107,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        with:
+          browser: "true"
       - name: Type-check
         if: ${{ !cancelled() }}
         run: npm run typecheck -w @taiverns/dashboard
@@ -116,6 +118,9 @@ jobs:
       - name: Build
         if: ${{ !cancelled() }}
         run: npm run build -w @taiverns/dashboard
+      - name: End-to-end tests
+        if: ${{ !cancelled() }}
+        run: npm run e2e -w @taiverns/dashboard
 
   client:
     name: npm client

@@ -1,7 +1,7 @@
 name: Full check
 
 # Everything, every night that brought something new to main, and by hand (Actions → Full check → Run workflow): the packages installed
-# anew, then the lint, every type-check, test and build, the npm client's package and contract tests, and .NET's contract tests both
+# anew, then the lint, every type-check, test and build, the dashboard's end-to-end tests, the npm client's package and contract tests, and .NET's contract tests both
 # ways. What CI's choice of checks (ci.yml) lets through fails here.
 
 on:
@@ -35,6 +35,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           dotnet: "true"
+          browser: "true"
           fresh: "true"
       # Each runs whether or not the one before passed.
       - name: The plan's tests
@@ -55,6 +56,9 @@ jobs:
       - name: Dashboard build
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
         run: npm run build -w @taiverns/dashboard
+      - name: Dashboard end-to-end tests
+        if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
+        run: npm run e2e -w @taiverns/dashboard
       - name: The npm client's package, and its contract tests
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
         run: |

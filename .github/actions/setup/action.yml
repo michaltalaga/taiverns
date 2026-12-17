@@ -3,8 +3,8 @@ description: >-
   Node 26, and the repository's node_modules (all its npm workspaces) as its lock file has them: from a cache of the folders themselves where
   there is one, else by `npm ci`. With `dotnet` "true", also the .NET 10 and .NET 11 SDKs and the NuGet packages. Not from a cache where `fresh`
   is "true": the nightly check installs everything anew, so that a lock file npm refuses, or a package gone, is found within a day.
-  With `full` "true", everything any check needs, .NET too: the shared workflow that hands a failing Dependabot pull request to Claude asks
-  for it by that name.
+  With `browser` "true", also Playwright's Chromium, for the dashboard's end-to-end tests. With `full` "true", everything any check needs,
+  .NET and the browser too: the shared workflow that hands a failing Dependabot pull request to Claude asks for it by that name.
 
 inputs:
   dotnet:
@@ -13,8 +13,11 @@ inputs:
   fresh:
     description: Install the packages anew, whatever the cache holds ("true").
     default: "false"
+  browser:
+    description: Install Playwright's Chromium too ("true").
+    default: "false"
   full:
-    description: Set up everything any check needs, .NET too ("true").
+    description: Set up everything any check needs, .NET and the browser too ("true").
     default: "false"
 
 runs:
@@ -70,3 +73,9 @@ runs:
         version=$(dotnet --version)
         echo "The .NET SDK: $version"
         [ "${version%%.*}" -ge 11 ] || { echo "::error::The .NET SDK is $version, which does not build net11.0."; exit 1; }
+
+    # The browser the dashboard's end-to-end tests run in: the build of it that the lock file's Playwright drives, with what it needs of
+    # the system. A headless shell is all they use.
+    - if: inputs.browser == 'true' || inputs.full == 'true'
+      shell: bash
+      run: npx playwright install --with-deps --only-shell chromium
