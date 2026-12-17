@@ -1,7 +1,11 @@
 # Written by Copier; don't edit by hand. Pull in template changes with: uvx copier update
-_commit: acb4674
+_commit: 733fd02
 _src_path: gh:michaltalaga/project-template
 app_dir: .
+check_command: npm test && npm run build -w @taiverns/dashboard && npm run e2e -w
+    @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test
+    Taiverns.slnx
+claude_tools: Bash(dotnet:*)
 node_version: '26'
 own_ci: true
 owner_name: Michal

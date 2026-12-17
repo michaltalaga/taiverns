@@ -65,6 +65,7 @@ Nothing is done until it is tested. Every change is covered by tests in the same
 - When the code gets its first layers, add an architecture test that checks that dependencies point inward, and keep it passing.
 - When you add the unit test config, set coverage thresholds in it, and never lower them.
 - Run the full check (`npm run check`) before you call work finished. After changing a hook in `.claude/hooks/` or a script in `.github/scripts/`, also run `node --test ".claude/hooks/*.test.ts"` (and `".github/scripts/*.test.ts"` when there are any).
+- CI runs `check`, or, where the app's `package.json` has scripts named `ci:<part>`, each part on a machine of its own, all at the same time. The parts must together cover everything `check` does: what you add to `check`, add to a part too.
 
 ## Documentation
 

@@ -1,10 +1,8 @@
+# Runs Claude Code once when CI announces that main failed its tests (main-failed), through project-template's
+# shared workflow, which also holds the security checks: Claude fixes main and announces the change, or opens an
+# issue saying why it can't. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+# The project's own CI announces main-failed, and its own .github/actions/setup sets up the check (the template's README).
 name: Fix CI
-
-# When CI announces that a check failed on main (main-failed), Claude tries once to fix main, through the shared workflow of the template the
-# maintainer's projects are made from (CONTEXT.md, decision 74; DESIGN.md, "CI"): it reads the run's log, fixes the cause until `check-command`
-# passes, pushes the fix to main and announces it (main-changed), so CI checks it and, once it passes, puts it live. Where it can't, or where
-# CI fails again on its own fix, it opens an issue saying why. The shared workflow acts only on a run of main started by a push, by hand or by
-# an announcement, and only on CI's newest run there. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
 
 on:
   repository_dispatch:
@@ -30,8 +28,7 @@ jobs:
     with:
       app-dir: .
       setup: project
-      # What CI and the nightly check run, as Dependabot's fixer has it (dependabot.yml).
-      check-command: npm test && npm run build -w @taiverns/dashboard && npm run e2e -w @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test Taiverns.slnx
-      allowed-tools: Bash(dotnet:*)
-      # CI announces main-failed only when a check failed, and its jobs are named for their part, not "Tests": any failed job counts.
+      check-command: 'npm test && npm run build -w @taiverns/dashboard && npm run e2e -w @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test Taiverns.slnx'
+      allowed-tools: 'Bash(dotnet:*)'
+      # The project's CI names its jobs as it likes, and announces main-failed only when a check failed: any failed job counts.
       tests-job: ""
