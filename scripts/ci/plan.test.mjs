@@ -11,7 +11,7 @@ test("a change to the docs alone runs nothing", () => {
 });
 
 test("the nightly check, the release, the engine check, Dependabot and the docs cleanup, which CI doesn't run, run nothing", () => {
-    assert.deepEqual(running(planOf([".github/workflows/full.yml", ".github/workflows/release.yml", ".github/workflows/engine-check.yml", ".github/workflows/dependabot.yml", ".github/dependabot.yml", ".github/workflows/docs-cleanup.yml"])), []);
+    assert.deepEqual(running(planOf([".github/workflows/full.yml", ".github/workflows/release.yml", ".github/workflows/engine-check.yml", ".github/workflows/dependabot.yml", ".github/workflows/fix-ci.yml", ".github/dependabot.yml", ".github/workflows/docs-cleanup.yml"])), []);
 });
 
 test("what Copier, a cloud session's setup and people's Node version read, which CI doesn't, runs nothing", () => {

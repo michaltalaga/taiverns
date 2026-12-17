@@ -1,7 +1,8 @@
 name: CI
 
 # Checks what a push or a pull request could have broken, and nothing else: scripts/ci/plan.mjs says what that is, and the run's page says
-# why. What passes on main goes live (the last job), which announces it (live-moved), and that starts its release (release.yml). A change a
+# why. What passes on main goes live (the last job), which announces it (live-moved), and that starts its release (release.yml). The result on
+# main is announced too (main-passed or main-failed), and a failure goes to Claude (fix-ci.yml), whose fix is announced in turn. A change a
 # workflow announces (main-changed), such as a Dependabot merge, is checked as a push is: GitHub starts no workflow for a push or a merge
 # made with a run's own token, but always starts those that listen for an announcement (the template's README, "Events"). Everything runs
 # every night (full.yml), and by hand here (Actions → CI → Run workflow).
@@ -206,6 +207,23 @@ jobs:
       - name: The Claude Code hook's tests
         if: ${{ !cancelled() }}
         run: node --test ".claude/hooks/*.test.ts"
+
+  # The result on main, for the workflows that listen for it: main-failed starts Claude's fix (fix-ci.yml). Not when the run was cancelled, or
+  # a check was, as by its time running out: that says nothing about main. A new check job is added to `needs`, as it is to live's.
+  announce:
+    name: Announce the result
+    needs: [plan, shared, server, dashboard, client, dotnet, contract, lint]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: ${{ contains(needs.*.result, 'failure') && 'main-failed' || 'main-passed' }}
+          commit: ${{ github.sha }}
+          run: ${{ github.run_id }}
 
   # Cloudflare is to deploy the branch `live`, which only this job moves: what is there has passed every check its change needed. A move is
   # announced (live-moved), and release.yml, which listens for it, releases live. A new job that should hold a deploy back is added here

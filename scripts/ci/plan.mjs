@@ -55,9 +55,9 @@ const RULES = [
     // Read by Claude Code and git alone; the Claude Code hook's code is linted, and its tests run with lint (LINTED, above).
     [/^\.claude\/(settings\.json$|hooks\/)|^\.husky\/|^\.git-blame-ignore-revs$/, []],
     // Read by people, or by what CI never runs: the nightly check, the release, the weekly engine check, Dependabot and what follows its pull
-    // requests' runs, the docs cleanup, Copier (CONTEXT.md, decision 72), a cloud session's setup, and the Node version people's tools pick
+    // requests' runs, the fixer of CI on main, the docs cleanup, Copier (CONTEXT.md, decision 72), a cloud session's setup, and the Node version people's tools pick
     // (CI's setup names its own).
-    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.copier-answers\.yml$|^\.nvmrc$|^scripts\/cloud-environment-setup(\.sh$|\.d\/)|^\.github\/workflows\/(full|release|engine-check|dependabot|docs-cleanup)\.yml$|^\.github\/dependabot\.yml$/, []],
+    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.copier-answers\.yml$|^\.nvmrc$|^scripts\/cloud-environment-setup(\.sh$|\.d\/)|^\.github\/workflows\/(full|release|engine-check|dependabot|fix-ci|docs-cleanup)\.yml$|^\.github\/dependabot\.yml$/, []],
 ];
 
 const everything = why => ({ ...Object.fromEntries(ALL.map(part => [part, true])), why });

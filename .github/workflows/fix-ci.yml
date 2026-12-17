@@ -1,0 +1,37 @@
+name: Fix CI
+
+# When CI announces that a check failed on main (main-failed), Claude tries once to fix main, through the shared workflow of the template the
+# maintainer's projects are made from (CONTEXT.md, decision 74; DESIGN.md, "CI"): it reads the run's log, fixes the cause until `check-command`
+# passes, pushes the fix to main and announces it (main-changed), so CI checks it and, once it passes, puts it live. Where it can't, or where
+# CI fails again on its own fix, it opens an issue saying why. The shared workflow acts only on a run of main started by a push, by hand or by
+# an announcement, and only on CI's newest run there. Needs the Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+
+on:
+  repository_dispatch:
+    types: [main-failed]
+
+# One fix at a time: a later failure waits, and then finds whether main is still broken.
+concurrency:
+  group: fix-ci
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    uses: michaltalaga/project-template/.github/workflows/fix-ci.yml@main
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    with:
+      app-dir: .
+      setup: project
+      # What CI and the nightly check run, as Dependabot's fixer has it (dependabot.yml).
+      check-command: npm test && npm run build -w @taiverns/dashboard && npm run e2e -w @taiverns/dashboard && npm run test:contract -w @taiverns/client && dotnet test Taiverns.slnx
+      allowed-tools: Bash(dotnet:*)
+      # CI announces main-failed only when a check failed, and its jobs are named for their part, not "Tests": any failed job counts.
+      tests-job: ""
