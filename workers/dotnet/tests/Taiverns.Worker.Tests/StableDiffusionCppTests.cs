@@ -380,7 +380,7 @@ public sealed class EngineSessionTests
             var context = new FakeContext((pass, _, _) => next.Count > 0 && next.Dequeue() is { } failure ? throw failure : FakeContext.Blank(pass));
             made.Add((fromDisk, context));
             return context;
-        }, _ => { });
+        }, (_, _) => { });
         return (session, made);
     }
 

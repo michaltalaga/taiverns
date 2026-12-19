@@ -205,7 +205,7 @@ finally
 
 async Task<int> WorkerAsync(string? joinLink)
 {
-    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--engine", "--engine-build", "--cache", "--cache-gb", "--models", "--ui-port", "--ui-address", StatusPipe.Option]).ToList();
+    var unknownOptions = options.Keys.Except(["--server", "--key", "--pool", "--plugin", "--engine", "--engine-build", "--cache", "--cache-gb", "--models", "--ui-port", "--ui-address", StatusPipe.Option, StatusPage.UrlOption]).ToList();
     if (unknownOptions.Count > 0) return Fail($"Unknown option {unknownOptions[0]}.");
     var uiPort = StatusPage.DefaultPort;
     if (One("--ui-port") is { } port && (!int.TryParse(port, out uiPort) || uiPort is < 1 or > 65535)) return Fail($"--ui-port takes a port, 1 to 65535, not {port}.");
@@ -324,9 +324,9 @@ async Task<int> WorkerAsync(string? joinLink)
     if (cache.BudgetBytes is { } budget) workerOptions = workerOptions with { CacheBudgetBytes = budget };
     // Log lines go to the console and, once there is one, to the page's board or the watchdog's pipe.
     IStatusSink? status = null;
-    void Log(string text)
+    void Log(string text, Tone tone = Tone.Plain)
     {
-        terminal.Line(text);
+        terminal.Line(text, tone);
         status?.Log(new LogLine(DateTimeOffset.Now, text));
     }
     // A page that doesn't open, as when another peon on the machine has the port, leaves the peon running without one.
@@ -335,19 +335,19 @@ async Task<int> WorkerAsync(string? joinLink)
         try
         {
             var page = await StatusPage.StartAsync(board, uiPort, stop.Token, uiAddress, setup);
-            Log($"The peon's page: {page.Url}");
+            Log($"The peon's page: {page.Url}", Tone.Good);
             return page;
         }
         catch (IOException error)
         {
-            Log($"The peon's page didn't open: {error.Message} Give it another port with --ui-port, or none with --no-ui.");
+            Log($"The peon's page didn't open: {error.Message} Give it another port with --ui-port, or none with --no-ui.", Tone.Warning);
             return null;
         }
     }
     // What the person reads first: whom the peon serves, and the GPUs found.
     void Introduce(Machine machine)
     {
-        Log($"A peon of {identity.Server}, serving the tAIverns its key has joined.");
+        Log($"A peon of {identity.Server}, serving the tAIverns its key has joined.", Tone.Good);
         Log(machine.Gpus.Count == 0 ? "No GPUs found." : string.Join("\n", machine.Gpus.Select(gpu => $"Found {gpu.Name} ({string.Join(", ", gpu.Backends)}), {gpu.VramTotalGb} GB of VRAM{(gpu.Cuda is { } cuda ? $", a driver for CUDA {cuda}" : "")}{(gpu.Capability is { } capability ? $", compute capability {capability}" : "")}.")));
     }
     // The page's setup view and its changes, in the process that serves the page.
@@ -383,7 +383,7 @@ async Task<int> WorkerAsync(string? joinLink)
 #pragma warning disable IL3000
         var self = Path.GetFileNameWithoutExtension(host) == "dotnet" ? [typeof(TaivernsWorker).Assembly.Location] : Array.Empty<string>();
 #pragma warning restore IL3000
-        Console.WriteLine($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.");
+        Log($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.", Tone.Good);
         var board = noUi ? null : new StatusBoard(watched: true);
         status = board;
         Machine machine;
@@ -410,7 +410,8 @@ async Task<int> WorkerAsync(string? joinLink)
             // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets
             // the plugins whose engines are ready, and each engine's build, as planned when it starts.
             // What the peon writes comes through the watchdog, so that a download of the watchdog's stays drawn in place under it.
-            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan)), TimeSpan.FromSeconds(10), token, board, drain, terminal.Plain);
+            // It writes in colour where the watchdog's console shows colours.
+            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan), watchdogPage?.Url), TimeSpan.FromSeconds(10), token, board, drain, terminal.Plain, terminal.ChildEnvironment);
             board?.PeonExited(exitCode);
             return exitCode;
         }, Log, wait: (delay, token) =>
@@ -476,18 +477,20 @@ async Task<int> WorkerAsync(string? joinLink)
             if (load.Loaded is not null) running.Add(plugin);
         }
     }
-    var worker = new TaivernsWorker(workerOptions, running, probe, log: Log, status: status, engines: loads);
+    // The log links each job to the peon's page: its own, or, watched, its watchdog's.
+    var pageUrl = ownPage?.Url ?? (One(StatusPage.UrlOption) is { } watchdogPageUrl ? new Uri(watchdogPageUrl) : null);
+    var worker = new TaivernsWorker(workerOptions with { PageUrl = pageUrl }, running, probe, log: Log, status: status, engines: loads);
     await worker.RunAsync(stop.Token, drain.Token);
     return 0;
 
     int NothingToRun()
     {
-        Log("No plugin is left to turn on, so the peon doesn't start.");
+        Log("No plugin is left to turn on, so the peon doesn't start.", Tone.Error);
         return 1;
     }
 
     // Says that no plugin is on, and how to turn one on: the watchdog follows a change, the peon alone takes it at its next start.
-    void NothingOn(Uri? pageUrl, bool follows) => Log($"No plugin is on: this peon takes no quests. Turn one on {(pageUrl is null ? "" : $"on its page, {pageUrl}, or ")}with taiverns worker plugin on <name>{(follows ? "; the peon starts again with it" : ", and start the peon again")}.");
+    void NothingOn(Uri? pageUrl, bool follows) => Log($"No plugin is on: this peon takes no quests. Turn one on {(pageUrl is null ? "" : $"on its page, {pageUrl}, or ")}with taiverns worker plugin on <name>{(follows ? "; the peon starts again with it" : ", and start the peon again")}.", Tone.Warning);
 
     // The plugins turned on, built in, in the order kept.
     List<IPlugin> TurnedOn(PluginChoices? chosen) => (chosen?.On ?? []).Select(plugin => available.GetValueOrDefault(plugin.Name)).OfType<IPlugin>().ToList();
@@ -513,13 +516,13 @@ async Task<int> WorkerAsync(string? joinLink)
             foreach (var plugin in candidates)
             {
                 try { await setup.TurnOnAsync(plugin.Name, null, null, engineSetup, approved: true, stop.Token); }
-                catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}"); }
+                catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}", Tone.Warning); }
             }
             return setup.Saved();
         }
         if (!terminal.CanAsk)
         {
-            Log($"No plugins are turned on yet: choose them on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker plugin on <name>, or start taiverns worker with --yes to turn on all that can run here.");
+            Log($"No plugins are turned on yet: choose them on the peon's page{(pageUrl is null ? "" : $", {pageUrl}")}, or with taiverns worker plugin on <name>, or start taiverns worker with --yes to turn on all that can run here.", Tone.Warning);
             return null;
         }
         // What the quests waiting in the peon's tAIverns need: a server slow to answer only leaves that out.
@@ -585,7 +588,7 @@ async Task<int> WorkerAsync(string? joinLink)
                 {
                     if (await setup.TurnOnAsync(plugin.Name, picked == 0 ? null : installs[picked].Build, null, engineSetup, approved: true, stop.Token)) Log($"{plugin.Name} is on.");
                 }
-                catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}"); }
+                catch (Exception error) when (error is SetupException or EngineException) { Log($"{plugin.Name} stays off: {error.Message}", Tone.Warning); }
                 finally
                 {
                     Volatile.Write(ref mine, setup.Saved());
@@ -728,12 +731,12 @@ async Task<int> WorkerAsync(string? joinLink)
         catch (OperationCanceledException) { }
     }
 
-    // The watched peon's arguments: the options, but the plugins and engines, which are those planned.
-    List<string> ChildArguments(IEnumerable<string> self, IReadOnlyList<Planned> plan) => self.Append("worker")
+    // The watched peon's arguments: the options, but the plugins and engines, which are those planned, and the watchdog's page.
+    List<string> ChildArguments(IEnumerable<string> self, IReadOnlyList<Planned> plan, Uri? pageUrl) => self.Append("worker")
         .Concat(options.Where(option => option.Key is not ("--plugin" or "--engine" or "--engine-build")).SelectMany(option => option.Value.SelectMany(value => new[] { option.Key, value })))
         .Concat(plan.SelectMany(planned => new[] { "--plugin", PluginNames.Of(planned.Plugin) }))
         .Concat(plan.Where(planned => planned.Engine is not null).SelectMany(planned => planned.Engine!.Build is { } build ? new[] { "--engine-build", $"{PluginNames.Of(planned.Plugin)}={build.Name}" } : ["--engine", $"{PluginNames.Of(planned.Plugin)}={planned.Engine.Folder.FullName}"]))
-        .Concat(noUi ? ["--no-ui"] : []).Concat(yes ? ["--yes"] : []).Append("--watched").ToList();
+        .Concat(noUi ? ["--no-ui"] : []).Concat(yes ? ["--yes"] : []).Concat(pageUrl is null ? [] : [StatusPage.UrlOption, pageUrl.AbsoluteUri]).Append("--watched").ToList();
 
     // Gets engines ready, showing how it goes on the board, if there is one, and the terminal.
     EngineSetup EngineSetupOf(StatusBoard? board, Uri? pageUrl, HttpClient http)
@@ -866,9 +869,9 @@ int Stopped()
 PeonSetup CommandSetup(HttpClient http, SavedWorker? identity)
 {
     Machine machine;
-    using (var probe = new SystemMachineProbe(Console.Error.WriteLine)) machine = probe.Describe();
+    using (var probe = new SystemMachineProbe((text, _) => Console.Error.WriteLine(text))) machine = probe.Describe();
     var (folder, budget) = CacheFolder();
-    var cache = TaivernsWorker.CacheIn(folder, budget ?? WorkerOptions.DefaultCacheBudgetBytes, All("--models").Select(path => new DirectoryInfo(path)).ToList(), Console.Error.WriteLine);
+    var cache = TaivernsWorker.CacheIn(folder, budget ?? WorkerOptions.DefaultCacheBudgetBytes, All("--models").Select(path => new DirectoryInfo(path)).ToList(), (text, _) => Console.Error.WriteLine(text));
     return new PeonSetup(builtIn, machine, EngineStore.Default, choicesFile, identity, cache, http, urlAuthorization) { Only = All("--pool") is { Count: > 0 } picked ? picked : null };
 }
 
@@ -944,7 +947,7 @@ async Task<int> PluginOnAsync(string name)
         approved = true;
     }
     var pace = new Pace();
-    var engineSetup = new EngineSetup(EngineStore.Default, http, terminal.Plain, state =>
+    var engineSetup = new EngineSetup(EngineStore.Default, http, terminal.Say, state =>
     {
         if (state is { Phase: EnginePhase.Downloading, Build: { } build, Bytes: { } bytes }) terminal.Progress((double)bytes / build.Size, Pace.Words(bytes, build.Size, pace.Add(state.Since, bytes)), done: bytes >= build.Size, of: state.Plugin);
         else terminal.Drop(state.Plugin);
@@ -1044,7 +1047,7 @@ int CheckEngine(DirectoryInfo folder)
     if (!folder.Exists) return Fail($"No such folder: {folder.FullName}.");
     try
     {
-        var loaded = plugin.LoadEngine(folder, null, Console.Error.WriteLine);
+        var loaded = plugin.LoadEngine(folder, null, (text, _) => Console.Error.WriteLine(text));
         Console.WriteLine($"""
             {plugin.Release.Engine} loaded from {folder.FullName}, with every function {PluginNames.Of(plugin)} uses.
             Commit: {loaded.Commit ?? "unknown"}

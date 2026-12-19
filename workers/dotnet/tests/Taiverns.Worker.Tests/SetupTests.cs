@@ -21,7 +21,7 @@ internal sealed class MyEnginePlugin(EngineRelease release, bool canRun = true) 
     public IReadOnlyList<FileRole> Roles => [];
     public bool CanRunOn(Machine machine) => canRun;
     public string WhyNotOn(Machine machine) => "it needs a GPU of its own";
-    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log) => throw new EngineException("The setup's tests load no engine.");
+    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log) => throw new EngineException("The setup's tests load no engine.");
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation) => Task.CompletedTask;
     public Task<JobResult> RunAsync(Job job, IJobContext context) => throw new NotSupportedException();
     public void Unload() { }
@@ -283,7 +283,7 @@ public sealed class PeonSetupTests : IDisposable
     private EngineSetup EngineSetup(HttpClient http, EngineStore store, params Index[] answers)
     {
         var next = new Queue<Index>(answers);
-        return new EngineSetup(store, http, _ => { }, _ => { })
+        return new EngineSetup(store, http, (_, _) => { }, _ => { })
         {
             Ask = (question, options, cancellation) =>
             {
@@ -343,7 +343,7 @@ public sealed class PeonSetupTests : IDisposable
         var downloads = server.Requests.Count;
         var stayOff = new List<string>();
 
-        var plan = another.PlanStart(another.Saved()!, new Dictionary<string, string>(), new Dictionary<string, string>(), stayOff.Add);
+        var plan = another.PlanStart(another.Saved()!, new Dictionary<string, string>(), new Dictionary<string, string>(), (line, _) => stayOff.Add(line));
         // Asked for a download, the other copy hears no, and its peon would start without the plugin.
         var started = await EngineSetup(http, anotherStore, ^1).ReadyAsync(name, served.Release, another.ChoiceFor(plugin, null), CancellationToken.None);
 
@@ -365,7 +365,7 @@ public sealed class PeonSetupTests : IDisposable
         var setup = Setup(http, test, new MyEnginePlugin(served.Release));
         var stayOff = new List<string>();
 
-        var plan = setup.PlanStart(PluginChoices.None.With(new ChosenPlugin("my-engine")).With(new ChosenPlugin("test")), new Dictionary<string, string>(), new Dictionary<string, string>(), stayOff.Add);
+        var plan = setup.PlanStart(PluginChoices.None.With(new ChosenPlugin("my-engine")).With(new ChosenPlugin("test")), new Dictionary<string, string>(), new Dictionary<string, string>(), (line, _) => stayOff.Add(line));
 
         Assert.Same(test, Assert.Single(plan).Plugin);
         Assert.Single(stayOff);

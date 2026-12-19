@@ -13,17 +13,17 @@ namespace Taiverns.Worker;
 public sealed class LocalModelFiles
 {
     private readonly FileInfo indexFile;
-    private readonly Action<string> log;
+    private readonly Logger log;
     private readonly SemaphoreSlim finding = new(1, 1);
     private readonly Lock gate = new();
     private Dictionary<string, IndexedFile>? index;
 
     /// <param name="indexFile">Where the hashes found are kept, outside the folders, which are the person's.</param>
-    public LocalModelFiles(IReadOnlyList<DirectoryInfo> folders, FileInfo indexFile, Action<string>? log = null)
+    public LocalModelFiles(IReadOnlyList<DirectoryInfo> folders, FileInfo indexFile, Logger? log = null)
     {
         Folders = folders;
         this.indexFile = indexFile;
-        this.log = log ?? (_ => { });
+        this.log = log ?? ((_, _) => { });
     }
 
     public IReadOnlyList<DirectoryInfo> Folders { get; }

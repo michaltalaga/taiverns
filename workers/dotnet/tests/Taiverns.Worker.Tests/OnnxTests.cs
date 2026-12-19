@@ -380,7 +380,7 @@ public sealed class MattingTests : IDisposable
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-onnx-");
     private readonly OnnxPlugin plugin = new();
 
-    public MattingTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, _ => { });
+    public MattingTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, (_, _) => { });
 
     public void Dispose()
     {
@@ -603,7 +603,7 @@ public sealed class OnnxReleaseTests
     [Fact]
     public void The_managed_API_the_worker_carries_and_the_native_library_the_tests_load_are_of_the_pinned_release()
     {
-        var engine = new OnnxPlugin().LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, _ => { });
+        var engine = new OnnxPlugin().LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, (_, _) => { });
 
         Assert.Equal(Release.Tag, OnnxRuntimeEngine.ManagedVersion);
         Assert.Equal(Release.Tag, engine.Version);

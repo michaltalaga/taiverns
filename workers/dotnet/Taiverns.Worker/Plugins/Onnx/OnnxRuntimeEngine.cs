@@ -38,7 +38,7 @@ internal static class OnnxRuntimeEngine
     private static readonly Lock gate = new();
     private static Loaded? loaded;
     private static nint library;
-    private static Action<string>? log;
+    private static Logger? log;
 
     private sealed record Loaded(string Folder, LoadedEngine Engine, OnnxProvider Provider, string Where);
 
@@ -62,9 +62,9 @@ internal static class OnnxRuntimeEngine
         get { lock (gate) return loaded?.Where ?? "the CPU"; }
     }
 
-    public static void Log(string line) => log?.Invoke(line);
+    public static void Log(string line, Tone tone = Tone.Plain) => log?.Invoke(line, tone);
 
-    public static LoadedEngine Load(DirectoryInfo folder, Action<string> logTo)
+    public static LoadedEngine Load(DirectoryInfo folder, Logger logTo)
     {
         lock (gate)
         {
@@ -228,7 +228,7 @@ internal static class OnnxRuntimeEngine
     {
         try
         {
-            if (severity >= OrtLoggingLevel.ORT_LOGGING_LEVEL_WARNING && message.Trim() is { Length: > 0 } line) log?.Invoke($"ONNX Runtime: {line}");
+            if (severity >= OrtLoggingLevel.ORT_LOGGING_LEVEL_WARNING && message.Trim() is { Length: > 0 } line) log?.Invoke($"ONNX Runtime: {line}", severity == OrtLoggingLevel.ORT_LOGGING_LEVEL_WARNING ? Tone.Warning : Tone.Error);
         }
         catch { /* called from native code: nothing may escape */ }
     }

@@ -95,7 +95,7 @@ internal sealed partial class TrellisServer : IMeshServer
     }
 
     /// <summary>Starts a server and waits until it answers; throws <see cref="MeshServerException"/> with what it printed when it doesn't.</summary>
-    public static async Task<IMeshServer> StartAsync(ServerStart start, Action<string> log, CancellationToken cancellation)
+    public static async Task<IMeshServer> StartAsync(ServerStart start, Logger log, CancellationToken cancellation)
     {
         var executable = Path.Combine(start.Engine.FullName, Executable);
         if (!File.Exists(executable)) throw new MeshServerException($"The engine's folder {start.Engine.FullName} has no {Executable}.", []);

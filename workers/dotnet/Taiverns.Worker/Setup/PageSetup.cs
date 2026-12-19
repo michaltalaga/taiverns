@@ -29,7 +29,7 @@ public sealed record SetupAnswer(bool Started, string Message);
 /// <param name="running">The plugins the running peon runs, or null where that isn't known.</param>
 /// <param name="engineSetup">Gets an engine ready, showing how it goes on the board.</param>
 /// <param name="stopping">Stops what the page started, as the peon's process stops.</param>
-public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnlySet<string>?> running, SetupApplies applies, EngineSetup engineSetup, Action<string> log, CancellationToken stopping) : ISetupActions
+public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnlySet<string>?> running, SetupApplies applies, EngineSetup engineSetup, Logger log, CancellationToken stopping) : ISetupActions
 {
     /// <summary>How often a fetch's progress goes to the board at most.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromMilliseconds(250);
@@ -56,11 +56,11 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         {
             try
             {
-                if (await turning) log($"{plugin} is on: {when}.");
-                else log($"{plugin} stays off: its engine didn't come.");
+                if (await turning) log($"{plugin} is on: {when}.", Tone.Good);
+                else log($"{plugin} stays off: its engine didn't come.", Tone.Warning);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
-            catch (Exception error) when (error is SetupException or EngineException or IOException) { log($"{plugin} stays off: {error.Message}"); }
+            catch (Exception error) when (error is SetupException or EngineException or IOException) { log($"{plugin} stays off: {error.Message}", Tone.Error); }
         }, CancellationToken.None);
         return new SetupAnswer(true, turning.IsCompleted ? $"{plugin} is on: {when}." : $"Getting {plugin}'s engine ready; {when}.");
     }
@@ -113,7 +113,7 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
             catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or CacheFullException or Client.TaivernsException or SetupException or TaskCanceledException)
             {
                 Show(got, FetchPhase.Failed, error.Message);
-                log($"{label}: {found.Name}@{found.Version} didn't come: {error.Message}");
+                log($"{label}: {found.Name}@{found.Version} didn't come: {error.Message}", Tone.Error);
             }
         }, CancellationToken.None);
         return new SetupAnswer(true, $"Fetching {found.Name}@{found.Version}, {Words.Bytes(size)}.");

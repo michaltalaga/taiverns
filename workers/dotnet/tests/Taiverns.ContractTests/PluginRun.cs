@@ -34,7 +34,7 @@ internal sealed class PluginRun : IAsyncDisposable
     public ModelVersion Model { get; private set; } = null!;
     public TaivernsWorker Worker { get; private set; } = null!;
 
-    public void Log(string line)
+    public void Log(string line, Tone tone = Tone.Plain)
     {
         lock (logFile) logFile.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff} {line}");
     }

@@ -35,7 +35,7 @@ public sealed record ReadyEngine(DirectoryInfo Folder, EngineBuild? Build);
 /// </summary>
 /// <param name="log">The lines the person reads, one step each.</param>
 /// <param name="show">Each change of the engine's state, for the page and the command line's progress.</param>
-public sealed class EngineSetup(EngineStore store, HttpClient http, Action<string> log, Action<EngineState> show)
+public sealed class EngineSetup(EngineStore store, HttpClient http, Logger log, Action<EngineState> show)
 {
     /// <summary>Asks a question at the terminal and gives the line typed; null where there is no terminal.</summary>
     public Choose? Ask { get; init; }
@@ -69,7 +69,7 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
 
         if (choice.Build is not { } build)
         {
-            log($"{plugin} stays off: {choice.Why}.");
+            log($"{plugin} stays off: {choice.Why}.", Tone.Warning);
             show(State(null, EnginePhase.Failed, error: choice.Why));
             return null;
         }
@@ -91,7 +91,7 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
             var answer = approved && failures == 0 ? build : await AnswerAsync(plugin, offered, failures, stop);
             if (answer is null)
             {
-                log($"Not downloaded: {plugin} stays off. Start taiverns worker again to download it.");
+                log($"Not downloaded: {plugin} stays off. Start taiverns worker again to download it.", Tone.Warning);
                 show(State(build, EnginePhase.Declined, choice.Others));
                 return null;
             }
@@ -123,11 +123,11 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
             {
                 failures++;
                 failure = error.Message;
-                log($"The download failed: {failure}");
+                log($"The download failed: {failure}", Tone.Error);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
-                log($"Stopped, with {Words.Bytes(got)} of {Words.Bytes(build.Size)} downloaded: the download goes on from there next time.");
+                log($"Stopped, with {Words.Bytes(got)} of {Words.Bytes(build.Size)} downloaded: the download goes on from there next time.", Tone.Warning);
                 throw;
             }
         }
@@ -152,7 +152,7 @@ public sealed class EngineSetup(EngineStore store, HttpClient http, Action<strin
         if (Yes)
         {
             var wait = RetryAfter(failures);
-            log($"Trying again in {Words.Duration(wait)}.");
+            log($"Trying again in {Words.Duration(wait)}.", Tone.Warning);
             waits.Add(Task.Delay(wait, answered.Token).ContinueWith(_ => (EngineBuild?)offered[0], answered.Token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default));
         }
         if (waits.Count == 0) throw new EngineException("There is nobody to say yes to the download: no terminal to ask at, and no page. Start taiverns worker with --yes, or give a build of your own with --engine.");

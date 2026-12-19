@@ -302,7 +302,7 @@ public sealed class EmbeddingTests : IDisposable
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-embed-");
     private readonly OnnxPlugin plugin = new();
 
-    public EmbeddingTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, _ => { });
+    public EmbeddingTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, (_, _) => { });
 
     public void Dispose()
     {

@@ -1,18 +1,31 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
 namespace Taiverns.Worker;
 
 /// <summary>
-/// The console the person reads, through Spectre.Console (CONTEXT.md, decision 70): lines with the time; how far each
-/// download is, as bars drawn in place under the lines on a terminal, a row each, and written every few seconds where the
-/// output goes elsewhere; and questions, whose answer is picked with the arrow keys, asked only where someone can answer them.
+/// The console the person reads, through Spectre.Console (CONTEXT.md, decision 70): lines with the time, in their tone's
+/// colour, each web address in them a link; how far each download is, as bars drawn in place under the lines on a terminal,
+/// a row each, and written every few seconds where the output goes elsewhere; and questions, whose answer is picked with the
+/// arrow keys, asked only where someone can answer them. Colours and links are written only where the console shows them.
 /// </summary>
-public sealed class Terminal
+public sealed partial class Terminal
 {
+    /// <summary>
+    /// Set by a watchdog whose console shows colours, for the peon it starts: the peon's output is a pipe to the watchdog, which
+    /// writes it on that console as it comes, so the peon writes its colours and links as if its output were that console.
+    /// </summary>
+    public const string StyledVariable = "TAIVERNS_STYLED_CONSOLE";
+
     /// <summary>How far in continuation lines start, under the text after the time.</summary>
     private const string Indent = "         ";
+
+    private static readonly Style TimeStyle = new(Color.Grey);
+
+    /// <summary>A web address in a line of no other colour.</summary>
+    private static readonly Color LinkColour = Color.Teal;
 
     private readonly IAnsiConsole console;
     private readonly bool inPlace;
@@ -33,32 +46,87 @@ public sealed class Terminal
         CanAsk = canAsk && inPlace;
     }
 
-    /// <summary>The process's console: drawn in place where its output is a terminal that understands ANSI codes.</summary>
-    public static Terminal Console { get; } = new(AnsiConsole.Create(new AnsiConsoleSettings
+    /// <summary>
+    /// The process's console: drawn in place where its output is a terminal that understands ANSI codes, and in colour there or
+    /// where its watchdog says that the console it writes on shows colours.
+    /// </summary>
+    public static Terminal Console { get; } = OfProcess();
+
+    private static Terminal OfProcess()
     {
-        Ansi = System.Console.IsOutputRedirected ? AnsiSupport.No : AnsiSupport.Detect,
-        Interactive = System.Console.IsOutputRedirected ? InteractionSupport.No : InteractionSupport.Yes,
-        Out = new AnsiConsoleOutput(System.Console.Out),
-    }), !System.Console.IsInputRedirected && !System.Console.IsOutputRedirected);
+        var styled = Environment.GetEnvironmentVariable(StyledVariable) == "1";
+        var redirected = System.Console.IsOutputRedirected;
+        return new(AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Ansi = styled ? AnsiSupport.Yes : redirected ? AnsiSupport.No : AnsiSupport.Detect,
+            ColorSystem = styled ? ColorSystemSupport.Standard : ColorSystemSupport.Detect,
+            Interactive = redirected ? InteractionSupport.No : InteractionSupport.Yes,
+            Out = new AnsiConsoleOutput(System.Console.Out),
+        }), !System.Console.IsInputRedirected && !redirected);
+    }
 
     public bool CanAsk { get; }
+
+    /// <summary>
+    /// What the environment of a child whose output this console writes as it comes (<see cref="Plain"/>) needs, for the child
+    /// to write its lines as this console's are: in colour where this one shows colours.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> ChildEnvironment => console.Profile.Capabilities is { Ansi: true, ColorSystem: not ColorSystem.NoColors } ? new Dictionary<string, string> { [StyledVariable] = "1" } : new Dictionary<string, string>();
 
     /// <summary>How often progress is written where it can't be drawn in place.</summary>
     public TimeSpan ProgressEvery { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>Writes a line, after the time; a line break in it starts a line under the text. A progress drawn stays under it.</summary>
-    public void Line(string text) => Write($"{DateTimeOffset.Now:HH:mm:ss} {text.Replace("\n", "\n" + Indent, StringComparison.Ordinal)}");
+    /// <summary>
+    /// Writes a line, after the time, in its tone's colour, with each web address in it a link; a line break in it starts a line
+    /// under the text. A progress drawn stays under it.
+    /// </summary>
+    public void Line(string text, Tone tone = Tone.Plain) => Write(Styled(text, tone, timed: true));
+
+    /// <summary>Writes a command's own line, as <see cref="Line"/> does but with no time before it.</summary>
+    public void Say(string text, Tone tone = Tone.Plain) => Write(Styled(text, tone, timed: false));
 
     /// <summary>
     /// Writes a line as it is, with no time before it: one another process wrote, as the watched peon's, which the watchdog
-    /// hands on so that the two never write over each other, or a command's own. A progress drawn stays under it.
+    /// hands on so that the two never write over each other. A progress drawn stays under it.
     /// </summary>
-    public void Plain(string text) => Write(text);
+    public void Plain(string text) => Write(Lines.Unstyled(text));
 
-    private void Write(string text)
+    private void Write(IEnumerable<IEnumerable<Segment>> rows)
     {
-        lock (gate) console.Write(new Lines(text, erase: inPlace));
+        lock (gate) console.Write(new Lines(rows, erase: inPlace));
     }
+
+    // The rows of a line: the time, where it has one, then the text, its continuation lines indented under it.
+    private static List<List<Segment>> Styled(string text, Tone tone, bool timed) => text.Split('\n')
+        .Select((row, index) => (timed ? [index == 0 ? new Segment($"{DateTimeOffset.Now:HH:mm:ss} ", TimeStyle) : new Segment(Indent)] : new List<Segment>()).Concat(Linked(row, tone)).ToList())
+        .ToList();
+
+    // A row's text in its tone's colour, each web address in it a link, underlined, in the tone's colour or the links' own.
+    private static IEnumerable<Segment> Linked(string row, Tone tone)
+    {
+        var style = StyleOf(tone);
+        var linkStyle = new Style(tone == Tone.Plain ? LinkColour : style.Foreground, decoration: Decoration.Underline);
+        var from = 0;
+        foreach (Match address in WebAddress().Matches(row))
+        {
+            if (address.Index > from) yield return new Segment(row[from..address.Index], style);
+            yield return new Segment(address.Value, linkStyle, new Link(address.Value));
+            from = address.Index + address.Length;
+        }
+        if (from < row.Length) yield return new Segment(row[from..], style);
+    }
+
+    private static Style StyleOf(Tone tone) => tone switch
+    {
+        Tone.Good => new Style(Color.Green),
+        Tone.Warning => new Style(Color.Yellow),
+        Tone.Error => new Style(Color.Red),
+        _ => Style.Plain,
+    };
+
+    /// <summary>A web address, without the punctuation of the sentence it ends.</summary>
+    [GeneratedRegex(@"https?://\S+?(?=[.,;:!?)]*(?:\s|$))")]
+    private static partial Regex WebAddress();
 
     /// <summary>
     /// Shows how far something is, <paramref name="fraction"/> of the way, with a few words; at the end, a line of it stays.
@@ -76,7 +144,7 @@ public sealed class Terminal
                 if (done || !written.TryGetValue(key, out var last) || DateTimeOffset.UtcNow - last >= ProgressEvery)
                 {
                     written[key] = DateTimeOffset.UtcNow;
-                    console.Write(new Lines($"{DateTimeOffset.Now:HH:mm:ss} {(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}", erase: false));
+                    console.Write(new Lines(Styled($"{(of is null ? "" : $"{of}: ")}{Percent(fraction)}, {text}", Tone.Plain, timed: true), erase: false));
                 }
                 if (done) written.Remove(key);
                 return;
@@ -151,7 +219,7 @@ public sealed class Terminal
                 .AddChoices(Enumerable.Range(0, options.Count))
                 .UseConverter(index => Markup.Escape(options[index].Text));
             var picked = await prompt.ShowAsync(console, cancellation);
-            lock (gate) console.Write(new Lines($"{question}\n  {options[picked].Text}", erase: true));
+            lock (gate) console.Write(new Lines(Lines.Unstyled($"{question}\n  {options[picked].Text}"), erase: true));
             return picked;
         }
         catch (OperationCanceledException)
@@ -275,17 +343,20 @@ public sealed class Terminal
         public override IRenderable Render(RenderOptions options, ProgressTask task, TimeSpan deltaTime) => new Text(words.GetValueOrDefault(task, "")) { Overflow = Overflow.Ellipsis };
     }
 
-    // Lines written as they are, never wrapped to the console's width; where it draws in place, each wipes what is left of the
+    // Rows written as they are, never wrapped to the console's width; where it draws in place, each wipes what is left of the
     // row it is written on, as of a progress drawn there before.
-    private sealed class Lines(string text, bool erase) : IRenderable
+    private sealed class Lines(IEnumerable<IEnumerable<Segment>> rows, bool erase) : IRenderable
     {
+        /// <summary>The rows of a text, as it is: any ANSI codes in it are written as they are.</summary>
+        public static IEnumerable<IEnumerable<Segment>> Unstyled(string text) => text.Split('\n').Select(row => new[] { new Segment(row) });
+
         public Measurement Measure(RenderOptions options, int maxWidth) => new(0, maxWidth);
 
         public IEnumerable<Segment> Render(RenderOptions options, int maxWidth)
         {
-            foreach (var line in text.Split('\n'))
+            foreach (var row in rows)
             {
-                yield return new Segment(line);
+                foreach (var segment in row) yield return segment;
                 if (erase) yield return Segment.Control("\u001b[K");
                 yield return Segment.LineBreak;
             }

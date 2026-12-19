@@ -92,7 +92,7 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
         var lacking = Assert.Single(before.Needs);
         var version = await setup.FindVersionAsync(pool, model.Name, null, Cancellation);
         await setup.FetchAsync(pool, version, _ => { }, Cancellation);
-        Assert.True(await setup.TurnOnAsync(PluginNames.Of(plugin), null, null, new EngineSetup(new EngineStore([]), server.Http, _ => { }, _ => { }), approved: false, Cancellation));
+        Assert.True(await setup.TurnOnAsync(PluginNames.Of(plugin), null, null, new EngineSetup(new EngineStore([]), server.Http, (_, _) => { }, _ => { }), approved: false, Cancellation));
         var after = Assert.Single((await setup.ViewAsync(null, SetupApplies.NextStart, Cancellation)).Pools);
 
         Assert.Equal((Lack.PluginOff, PluginNames.Of(plugin), 1, new ModelRef(model.Name, model.Version)), (lacking.Lack, lacking.Plugin, lacking.Quests, lacking.Model));

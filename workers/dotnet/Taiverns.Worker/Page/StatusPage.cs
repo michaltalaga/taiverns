@@ -69,6 +69,9 @@ public sealed class StatusPage : IAsyncDisposable
 
     public Uri Url { get; }
 
+    /// <summary>The option that names the watchdog's page to the peon it watches, for its log to link to.</summary>
+    public const string UrlOption = "--page-url";
+
     /// <summary>The token the page was served with, new each time the page starts.</summary>
     public string Token { get; }
 

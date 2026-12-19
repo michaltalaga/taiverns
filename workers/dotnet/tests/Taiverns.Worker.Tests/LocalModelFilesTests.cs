@@ -28,7 +28,7 @@ public sealed class LocalModelFilesTests : IDisposable
     private (LocalModelFiles Local, Func<int> Hashed) NewLocal()
     {
         var hashed = 0;
-        return (new LocalModelFiles([Models], Index, _ => hashed++), () => hashed);
+        return (new LocalModelFiles([Models], Index, (_, _) => hashed++), () => hashed);
     }
 
     [Fact]

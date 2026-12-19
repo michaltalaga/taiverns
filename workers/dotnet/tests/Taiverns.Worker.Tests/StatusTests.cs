@@ -529,8 +529,9 @@ public sealed class WatchedPeonTests
         try { cache.Delete(recursive: true); } catch (IOException) { }
     }
 
-    [Fact]
-    public async Task What_a_watched_peon_writes_comes_through_its_watchdog_line_by_line()
+    // Runs a watched peon until it logs something, and gives what it logged and what it wrote through its watchdog. With a
+    // server nobody answers at, it can't learn which pools it serves, and says so.
+    private static async Task<(IReadOnlyList<NumberedLine> Logged, IReadOnlyList<string> Relayed)> UntilAWatchedPeonSaysSomethingAsync(IReadOnlyDictionary<string, string>? environment = null)
     {
         using var stop = new CancellationTokenSource();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -541,7 +542,7 @@ public sealed class WatchedPeonTests
         var relayed = new System.Collections.Concurrent.ConcurrentQueue<string>();
 
         board.PeonStarted();
-        var running = Watchdog.RunProcessAsync(host, arguments, TimeSpan.FromSeconds(10), stop.Token, board, output: relayed.Enqueue);
+        var running = Watchdog.RunProcessAsync(host, arguments, TimeSpan.FromSeconds(10), stop.Token, board, output: relayed.Enqueue, environment: environment);
         while (board.LogAfter(0).Count == 0)
         {
             Assert.False(running.IsCompleted, "The peon ended before it said anything.");
@@ -549,11 +550,28 @@ public sealed class WatchedPeonTests
         }
         await stop.CancelAsync();
         await running.WaitAsync(timeout.Token);
+        try { cache.Delete(recursive: true); } catch (IOException) { }
+        return (board.LogAfter(0), relayed.ToList());
+    }
+
+    [Fact]
+    public async Task What_a_watched_peon_writes_comes_through_its_watchdog_line_by_line()
+    {
+        var (logged, relayed) = await UntilAWatchedPeonSaysSomethingAsync();
 
         // Each line the peon logged came through as it wrote it, after its time.
-        foreach (var said in board.LogAfter(0).Select(logged => logged.Text.Split('\n')[0]))
+        foreach (var said in logged.Select(line => line.Text.Split('\n')[0]))
             Assert.Contains(relayed, line => line.EndsWith(said, StringComparison.Ordinal));
-        try { cache.Delete(recursive: true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public async Task A_watched_peon_writes_in_colour_only_where_its_watchdog_says_its_console_shows_colours()
+    {
+        var (_, styled) = await UntilAWatchedPeonSaysSomethingAsync(new Dictionary<string, string> { [Terminal.StyledVariable] = "1" });
+        var (_, plain) = await UntilAWatchedPeonSaysSomethingAsync();
+
+        Assert.Contains(styled, line => line.Contains('\u001b', StringComparison.Ordinal));
+        Assert.DoesNotContain(plain, line => line.Contains('\u001b', StringComparison.Ordinal));
     }
 
     [Fact]

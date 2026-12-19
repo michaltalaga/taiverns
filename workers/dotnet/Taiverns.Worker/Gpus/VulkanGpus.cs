@@ -32,7 +32,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
     private readonly List<(nint Device, bool Budget)> devices = [];
     private readonly List<string?> uuids = [];
 
-    public VulkanGpus(bool skipNvidia, Action<string>? log = null)
+    public VulkanGpus(bool skipNvidia, Logger? log = null)
     {
         if (!NativeLibrary.TryLoad(OperatingSystem.IsWindows() ? "vulkan-1.dll" : "libvulkan.so.1", out library)) return;
         try
@@ -50,7 +50,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
                 var application = new ApplicationInfo { Type = ApplicationInfoType, Name = applicationName, ApiVersion = apiVersion };
                 var create = new InstanceCreateInfo { Type = InstanceCreateInfoType, Application = &application };
                 nint created;
-                if (createInstance == null || createInstance(&create, 0, &created) != Success) { log?.Invoke("Vulkan didn't start: no GPUs found through it."); Close(); return; }
+                if (createInstance == null || createInstance(&create, 0, &created) != Success) { log?.Invoke("Vulkan didn't start: no GPUs found through it.", Tone.Warning); Close(); return; }
                 instance = created;
             }
             destroyInstance = (delegate* unmanaged<nint, nint, void>)Proc(getProc, instance, "vkDestroyInstance");
@@ -89,7 +89,7 @@ public sealed unsafe class VulkanGpus : IGpuSource
         }
         catch (EntryPointNotFoundException missing)
         {
-            log?.Invoke($"The Vulkan loader is incomplete ({missing.Message}): no GPUs found through it.");
+            log?.Invoke($"The Vulkan loader is incomplete ({missing.Message}): no GPUs found through it.", Tone.Warning);
             Close();
         }
     }

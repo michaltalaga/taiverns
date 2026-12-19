@@ -21,7 +21,7 @@ public sealed record WatchdogTiming(TimeSpan FirstWait, TimeSpan MaxWait, TimeSp
 /// </param>
 /// <param name="wait">Waits between runs; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> unless a test gives its own.</param>
 /// <param name="now">The time now; the system's clock unless a test gives its own.</param>
-public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int>> run, Action<string> log, WatchdogTiming? timing = null, Func<TimeSpan, CancellationToken, Task>? wait = null, Func<DateTimeOffset>? now = null)
+public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int>> run, Logger log, WatchdogTiming? timing = null, Func<TimeSpan, CancellationToken, Task>? wait = null, Func<DateTimeOffset>? now = null)
 {
     /// <summary>The line a watched peon reads on its input as a request to end once its job is done.</summary>
     public const string DrainLine = "drain";
@@ -56,13 +56,14 @@ public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int
             {
                 lock (gate) restart = new CancellationTokenSource();
                 asked.Dispose();
-                log(exitCode == 0 ? "Starting the peon again." : $"The peon crashed as it ended (exit code {Code(exitCode)}); starting it again.");
+                if (exitCode == 0) log("Starting the peon again.");
+                else log($"The peon crashed as it ended (exit code {Code(exitCode)}); starting it again.", Tone.Error);
                 next = timing.FirstWait;
                 continue;
             }
             if (exitCode == 0) return exitCode;
             if (now() - started >= timing.HealthyRun) next = timing.FirstWait;
-            log($"The peon crashed (exit code {Code(exitCode)}); starting it again in {next.TotalSeconds:0.#} s.");
+            log($"The peon crashed (exit code {Code(exitCode)}); starting it again in {next.TotalSeconds:0.#} s.", Tone.Error);
             try { await wait(next, stop); }
             catch (OperationCanceledException) { return exitCode; }
             next = TimeSpan.FromTicks(Math.Min(next.Ticks * 2, timing.MaxWait.Ticks));
@@ -78,12 +79,14 @@ public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int
     /// to its input, which asks it to end once its job is done. Given a <paramref name="status"/> sink, the watchdog opens a
     /// <see cref="StatusPipe"/>, names it to the child, and hands the sink what the child says on it. Given an
     /// <paramref name="output"/>, the child's output and errors go to it line by line, rather than to the console the two
-    /// share, so that the watchdog can write them around a progress it draws in place.
+    /// share, so that the watchdog can write them around a progress it draws in place. <paramref name="environment"/> adds to the
+    /// child's environment.
     /// </summary>
-    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null, CancellationToken drain = default, Action<string>? output = null)
+    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null, CancellationToken drain = default, Action<string>? output = null, IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardInput = true, RedirectStandardOutput = output is not null, RedirectStandardError = output is not null, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
         using var pipe = status is null ? null : new StatusPipeListener();
         if (pipe is not null) foreach (var argument in new[] { StatusPipe.Option, pipe.Name }) start.ArgumentList.Add(argument);
         using var listening = new CancellationTokenSource();

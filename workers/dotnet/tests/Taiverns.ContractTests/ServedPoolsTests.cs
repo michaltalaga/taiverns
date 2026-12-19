@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using Taiverns.Client;
 using Taiverns.Testing;
 using Taiverns.Worker;
@@ -10,7 +11,7 @@ namespace Taiverns.ContractTests;
 /// runs (CONTEXT.md, decision 60).
 /// </summary>
 [Collection(nameof(Server))]
-public sealed class ServedPoolsTests(Server server) : IAsyncLifetime
+public sealed partial class ServedPoolsTests(Server server) : IAsyncLifetime
 {
     private readonly CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
     private readonly List<IAsyncDisposable> workers = [];
@@ -69,17 +70,22 @@ public sealed class ServedPoolsTests(Server server) : IAsyncLifetime
         using var client = await user.NewClientAsync(pool);
         var lines = new ConcurrentQueue<string>();
         var (id, secret) = await user.NewWorkerKeyAsync("a peon whose log is read", pool);
-        var worker = RunningWorker.Start(server, secret, keyId: id, log: lines.Enqueue);
+        var worker = RunningWorker.Start(server, secret, keyId: id, log: (line, _) => lines.Enqueue(line));
         workers.Add(worker);
 
         await ServesAsync(worker, pool);
         var job = await client.PostAsync(TestPlugin.Kind, new { text = "a quest the log tells of" }, [], null, Cancellation);
         await job.ResultAsync(Cancellation);
 
-        Assert.Contains(lines, line => line.Contains(job.Id) && line.Contains(name));
-        Assert.All(lines.Where(line => line.Contains(pool)), line => Assert.Contains(name, line));
-        Assert.Single(lines, line => line.Contains(pool));
+        // The links to the dashboard hold the pool's id, as its addresses do: the words around them name it by its name.
+        var words = lines.Select(line => WebAddress().Replace(line, "")).ToList();
+        Assert.Contains(words, line => line.Contains(job.Id) && line.Contains(name));
+        Assert.All(words.Where(line => line.Contains(pool)), line => Assert.Contains(name, line));
+        Assert.Single(words, line => line.Contains(pool));
     }
+
+    [GeneratedRegex(@"https?://\S+")]
+    private static partial Regex WebAddress();
 
     [Fact]
     public async Task A_peon_removed_from_a_pool_stops_its_quest_which_another_takes_and_it_serves_its_other_pools_on()

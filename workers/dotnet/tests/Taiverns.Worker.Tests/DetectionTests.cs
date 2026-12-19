@@ -315,7 +315,7 @@ public sealed class DetectionTests : IDisposable
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-detect-");
     private readonly OnnxPlugin plugin = new();
 
-    public DetectionTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, _ => { });
+    public DetectionTests() => plugin.LoadEngine(new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, "runtimes", Rid, "native")), null, (_, _) => { });
 
     public void Dispose()
     {

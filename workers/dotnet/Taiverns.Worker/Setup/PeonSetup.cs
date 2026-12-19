@@ -92,7 +92,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     /// and <paramref name="ownEngines"/>, by plugin, are those the command line gives, which come before those kept.
     /// <paramref name="log"/> hears why each other plugin kept stays off.
     /// </summary>
-    public List<Planned> PlanStart(PluginChoices chosen, IReadOnlyDictionary<string, string> builds, IReadOnlyDictionary<string, string> ownEngines, Action<string> log)
+    public List<Planned> PlanStart(PluginChoices chosen, IReadOnlyDictionary<string, string> builds, IReadOnlyDictionary<string, string> ownEngines, Logger log)
     {
         var plan = new List<Planned>();
         foreach (var plugin in chosen.On.Select(kept => Plugin(kept.Name)).OfType<IPlugin>())
@@ -107,12 +107,12 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
             if ((ownEngines.GetValueOrDefault(name) ?? chosen.Of(name)?.Engine) is { } own)
             {
                 if (Directory.Exists(own)) plan.Add(new Planned(plugin, new ReadyEngine(new DirectoryInfo(own), null)));
-                else log($"{name} stays off: its engine of your own, in {own}, isn't there.");
+                else log($"{name} stays off: its engine of your own, in {own}, isn't there.", Tone.Warning);
                 continue;
             }
             var choice = ChoiceFor(engine, builds.GetValueOrDefault(name) ?? chosen.Of(name)?.Build);
             if (choice.Build is { } build && store.Find(name, engine.Release, build) is { } folder) plan.Add(new Planned(plugin, new ReadyEngine(folder, build)));
-            else log($"{name} stays off: its engine isn't on this machine. Turn it on on the peon's page, or with taiverns worker plugin on {name}, which downloads it.");
+            else log($"{name} stays off: its engine isn't on this machine. Turn it on on the peon's page, or with taiverns worker plugin on {name}, which downloads it.", Tone.Warning);
         }
         return plan;
     }

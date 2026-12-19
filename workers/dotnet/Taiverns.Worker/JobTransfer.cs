@@ -17,7 +17,7 @@ namespace Taiverns.Worker;
 /// client is away; with no store, the worker keeps it and offers it again for a while.
 /// </summary>
 /// <param name="log">Where it says how the files went: the worker names the pool before each line.</param>
-internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Task<bool>> signal, ChannelReader<ServerMessage> heard, DirectOptions? direct, TimeSpan keepLoot, Action<string> log)
+internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Task<bool>> signal, ChannelReader<ServerMessage> heard, DirectOptions? direct, TimeSpan keepLoot, Logger log)
 {
     /// <summary>How long between offers to a client that is away.</summary>
     private static readonly TimeSpan OfferAgainAfter = TimeSpan.FromSeconds(5);
@@ -47,7 +47,7 @@ internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Tas
                         return PathOf(connection);
                     }
                     catch (DirectRefusedException refused) { throw new PluginException($"The quest giver doesn't have the input file it named: {refused.Message}", "missingFiles", retryable: false); }
-                    catch (DirectPathException lost) { log($"the direct connection to the quest giver broke off ({lost.Message}); asking for the files through the store."); }
+                    catch (DirectPathException lost) { log($"the direct connection to the quest giver broke off ({lost.Message}); asking for the files through the store.", Tone.Warning); }
                 }
                 missing = missing.Where(sha256 => !File.Exists(PathOf(folder, sha256))).ToList();
             }
@@ -84,7 +84,7 @@ internal sealed class JobTransfer(Api api, Func<JsonNode, CancellationToken, Tas
                             for (var index = 0; index < loot.Count; index++) await connection.PutAsync(hashes[index], loot[index].Length, loot[index].FullName, cancellation);
                             return (hashes, PathOf(connection));
                         }
-                        catch (Exception error) when (error is DirectPathException or DirectRefusedException) { log($"the loot didn't go directly to the quest giver ({error.Message}); putting it in the store."); }
+                        catch (Exception error) when (error is DirectPathException or DirectRefusedException) { log($"the loot didn't go directly to the quest giver ({error.Message}); putting it in the store.", Tone.Warning); }
                     }
                 }
                 if (await ToStoreAsync(loot, hashes, cancellation)) return (hashes, TransferPath.Store);

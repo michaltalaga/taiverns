@@ -75,22 +75,22 @@ public sealed class TrellisCppPlugin : IEnginePlugin
         new(BiRefNet, "Cuts the subject out of its background, when a job asks for it: BiRefNet.", false, ["*birefnet*.gguf"]),
     ];
 
-    private readonly Func<ServerStart, Action<string>, CancellationToken, Task<IMeshServer>> startServer;
+    private readonly Func<ServerStart, Logger, CancellationToken, Task<IMeshServer>> startServer;
     private DirectoryInfo? engine;
     private Gpu? gpu;
-    private Action<string> log = _ => { };
+    private Logger log = (_, _) => { };
     private Loaded? loaded;
     private IMeshServer? server;
 
     public TrellisCppPlugin() => startServer = TrellisServer.StartAsync;
 
     /// <summary>A plugin that starts its servers with <paramref name="startServer"/>, from <paramref name="engine"/> as it is, for <paramref name="gpu"/>: for tests.</summary>
-    internal TrellisCppPlugin(Func<ServerStart, Action<string>, CancellationToken, Task<IMeshServer>> startServer, DirectoryInfo engine, Action<string>? log = null, Gpu? gpu = null)
+    internal TrellisCppPlugin(Func<ServerStart, Logger, CancellationToken, Task<IMeshServer>> startServer, DirectoryInfo engine, Logger? log = null, Gpu? gpu = null)
     {
         this.startServer = startServer;
         this.engine = engine;
         this.gpu = gpu;
-        this.log = log ?? (_ => { });
+        this.log = log ?? ((_, _) => { });
     }
 
     public string Version => "0.1.0";
@@ -116,7 +116,7 @@ public sealed class TrellisCppPlugin : IEnginePlugin
         : "it needs a GPU, found through CUDA or Vulkan: trellis.cpp runs its models on a GPU, the CPU being far too slow for them";
 
     /// <summary>Checks that the folder holds trellis-server and that it starts: its libraries, the GPU's runtime among them, load.</summary>
-    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log)
+    public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
         var executable = Path.Combine(folder.FullName, TrellisServer.Executable);
         if (!File.Exists(executable)) throw new EngineException($"{folder.FullName} has no {TrellisServer.Executable}: it isn't a build of trellis.cpp.");

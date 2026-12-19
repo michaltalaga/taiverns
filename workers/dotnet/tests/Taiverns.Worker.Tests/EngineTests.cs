@@ -501,7 +501,7 @@ public sealed class EngineSetupTests : IDisposable
     private EngineStore Store() => new([folder]);
 
     private EngineSetup Setup(FakeServer server, Choose? ask = null, IEngineRequests? page = null, bool yes = false) =>
-        new(Store(), new HttpClient(server), _ => { }, state => { lock (shown) shown.Add(state); })
+        new(Store(), new HttpClient(server), (_, _) => { }, state => { lock (shown) shown.Add(state); })
         {
             Ask = ask is null ? null : (question, options, cancellation) =>
             {
@@ -585,7 +585,7 @@ public sealed class EngineSetupTests : IDisposable
             catch (OperationCanceledException) { terminalCancelled = true; throw; }
             return 0;
         }
-        var setup = new EngineSetup(Store(), new HttpClient(FakeServer.Files(served.Files)), _ => { }, board.Engine) { Ask = Wait, Page = board };
+        var setup = new EngineSetup(Store(), new HttpClient(FakeServer.Files(served.Files)), (_, _) => { }, board.Engine) { Ask = Wait, Page = board };
 
         var readying = setup.ReadyAsync("my-plugin", served.Release, choice, CancellationToken.None);
         await asked.Task;

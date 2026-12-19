@@ -15,13 +15,14 @@ public sealed partial class TerminalTests
     {
         private readonly IAnsiConsole console;
 
-        public Screen(bool inPlace, int width = 100)
+        /// <param name="colours">Whether it shows colours, as a terminal that draws in place can.</param>
+        public Screen(bool inPlace, int width = 100, bool colours = false)
         {
             console = AnsiConsole.Create(new AnsiConsoleSettings
             {
                 Ansi = inPlace ? AnsiSupport.Yes : AnsiSupport.No,
                 Interactive = inPlace ? InteractionSupport.Yes : InteractionSupport.No,
-                ColorSystem = ColorSystemSupport.NoColors,
+                ColorSystem = colours ? ColorSystemSupport.Standard : ColorSystemSupport.NoColors,
                 Out = new AnsiConsoleOutput(Output),
                 // Spectre.Console takes a console in a CI, as GitHub's, for one that can't draw in place or be answered at;
                 // this one is what the test says it is, wherever the tests run.
@@ -79,11 +80,36 @@ public sealed partial class TerminalTests
         while (!shown()) await Task.Delay(10, timeout.Token);
     }
 
-    // The rows written, without the ANSI codes that move the cursor or wipe a row.
-    private static IEnumerable<string> Rows(string text) => Ansi().Replace(text, "").Split('\r', '\n');
+    // The rows written, without the ANSI codes that move the cursor, wipe a row, colour or link.
+    private static IEnumerable<string> Rows(string text) => Ansi().Replace(Link().Replace(text, ""), "").Split('\r', '\n');
 
     [GeneratedRegex(@"\u001b\[[0-9;?]*[A-Za-z]")]
     private static partial Regex Ansi();
+
+    // The start or the end of a link, with what it links to.
+    [GeneratedRegex(@"\u001b\]8;[^;]*;([^\u001b]*)\u001b\\")]
+    private static partial Regex Link();
+
+    // What each link written links to.
+    private static List<string> LinkTargets(string text) => Link().Matches(text).Select(link => link.Groups[1].Value).Where(target => target.Length > 0).ToList();
+
+    // The colour a line's words are written in, on a console that shows colours: the code just before them, unless it only
+    // ends the time's; null for none.
+    private static string? ColourOfWords(Tone tone)
+    {
+        var screen = new Screen(inPlace: true, colours: true);
+        new Terminal(screen, canAsk: false).Line("the words", tone);
+        var words = Regex.Match(screen.Text, @"(\u001b\[[0-9;]*m)?the words");
+        return words.Groups[1].Success && words.Groups[1].Value != "\u001b[0m" ? words.Groups[1].Value : null;
+    }
+
+    // The code a colour is written as on such a console.
+    private static string CodeOf(Color colour)
+    {
+        var screen = new Screen(inPlace: true, colours: true);
+        screen.Write(new Text("x", new Style(colour)));
+        return Regex.Match(screen.Text, @"\u001b\[[0-9;]*m").Value;
+    }
 
     [Fact]
     public void Where_the_output_isnt_a_terminal_progress_comes_now_and_then_and_at_the_end()
@@ -258,6 +284,63 @@ public sealed partial class TerminalTests
 
         var line = Assert.Single(screen.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("first", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_line_is_written_in_its_tones_colour_errors_red_warnings_yellow_good_news_green()
+    {
+        Assert.Equal(CodeOf(Color.Red), ColourOfWords(Tone.Error));
+        Assert.Equal(CodeOf(Color.Yellow), ColourOfWords(Tone.Warning));
+        Assert.Equal(CodeOf(Color.Green), ColourOfWords(Tone.Good));
+        Assert.Null(ColourOfWords(Tone.Plain));
+    }
+
+    [Fact]
+    public void A_web_address_in_a_line_is_a_link_to_it_without_the_sentence_around_it()
+    {
+        var screen = new Screen(inPlace: true, colours: true);
+        var terminal = new Terminal(screen, canAsk: false);
+
+        terminal.Line("The page: http://localhost:8790/, or none.\nThe job: https://taiverns.example/#/pools/a-pool/jobs/a-job", Tone.Good);
+
+        Assert.Equal(["http://localhost:8790/", "https://taiverns.example/#/pools/a-pool/jobs/a-job"], LinkTargets(screen.Text));
+        Assert.Contains(Rows(screen.Text), row => row.EndsWith("The page: http://localhost:8790/, or none.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Where_the_console_shows_no_colours_a_line_comes_without_them_or_links()
+    {
+        var screen = new Screen(inPlace: false);
+        var terminal = new Terminal(screen, canAsk: false);
+
+        terminal.Line("The job failed: https://taiverns.example/#/pools/a-pool", Tone.Error);
+
+        Assert.DoesNotContain('\u001b', screen.Text);
+        Assert.EndsWith("The job failed: https://taiverns.example/#/pools/a-pool" + Environment.NewLine, screen.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_line_another_process_wrote_keeps_its_own_colours_and_links_and_gets_none_more()
+    {
+        var screen = new Screen(inPlace: false);
+        var terminal = new Terminal(screen, canAsk: false);
+        var line = "\u001b[31mfailed\u001b[0m, see http://localhost:8790/";
+
+        terminal.Plain(line);
+
+        Assert.Equal(line + Environment.NewLine, screen.Text);
+    }
+
+    [Fact]
+    public void The_peon_it_watches_writes_in_colour_where_this_console_shows_colours_and_nowhere_else()
+    {
+        var colours = new Terminal(new Screen(inPlace: true, colours: true), canAsk: false);
+        var noColours = new Terminal(new Screen(inPlace: true), canAsk: false);
+        var noTerminal = new Terminal(new Screen(inPlace: false), canAsk: false);
+
+        Assert.Contains(Terminal.StyledVariable, colours.ChildEnvironment.Keys);
+        Assert.Empty(noColours.ChildEnvironment);
+        Assert.Empty(noTerminal.ChildEnvironment);
     }
 
     [Fact]

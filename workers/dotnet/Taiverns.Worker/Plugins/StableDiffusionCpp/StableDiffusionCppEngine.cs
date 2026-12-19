@@ -29,7 +29,7 @@ internal static unsafe class StableDiffusionCppEngine
     private static readonly Lock gate = new();
     private static readonly Lock passGate = new();
     private static (string Folder, LoadedEngine Engine)? loaded;
-    private static Action<string>? log;
+    private static Logger? log;
     private static string? firstError;
     private static DiskReads? reads;
 
@@ -46,7 +46,7 @@ internal static unsafe class StableDiffusionCppEngine
     }
 
     /// <summary>Says a line in the peon's log.</summary>
-    public static void Log(string line) => log?.Invoke(line);
+    public static void Log(string line, Tone tone = Tone.Plain) => log?.Invoke(line, tone);
 
     /// <summary>A pass begins: the engine's errors are kept from now, and its reads of a model's file go to <paramref name="counting"/>.</summary>
     public static void BeginPass(DiskReads counting)
@@ -64,7 +64,7 @@ internal static unsafe class StableDiffusionCppEngine
         lock (passGate) return firstError;
     }
 
-    public static LoadedEngine Load(DirectoryInfo folder, Action<string> logTo)
+    public static LoadedEngine Load(DirectoryInfo folder, Logger logTo)
     {
         lock (gate)
         {
@@ -140,7 +140,7 @@ internal static unsafe class StableDiffusionCppEngine
     {
         try
         {
-            if (level is 3 or 4 && Native.Text(text)?.Trim() is { Length: > 0 } line) log?.Invoke($"stable-diffusion.cpp: {line}");
+            if (level is 3 or 4 && Native.Text(text)?.Trim() is { Length: > 0 } line) log?.Invoke($"stable-diffusion.cpp: {line}", level == 4 ? Tone.Error : Tone.Warning);
         }
         catch { /* ggml calls this from native code: nothing may escape */ }
     }
@@ -158,7 +158,7 @@ internal static unsafe class StableDiffusionCppEngine
                 if (DiskReads.IsRead(line)) reads?.Read();
                 if (level == 4) firstError ??= line;
             }
-            if (level is 3 or 4) log?.Invoke($"stable-diffusion.cpp: {line}");
+            if (level is 3 or 4) log?.Invoke($"stable-diffusion.cpp: {line}", level == 4 ? Tone.Error : Tone.Warning);
         }
         catch { /* the engine calls this from native code: nothing may escape */ }
     }

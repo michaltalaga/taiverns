@@ -17,12 +17,12 @@ namespace Taiverns.Worker.Plugins.StableDiffusionCpp;
 internal sealed class EngineSession : IDisposable
 {
     private readonly Func<bool, IEngineContext> create;
-    private readonly Action<string> log;
+    private readonly Logger log;
     private readonly Lock gate = new();
     private IEngineContext context;
 
     /// <param name="create">Makes a context, reading the weights from disk at every step when asked.</param>
-    public EngineSession(Func<bool, IEngineContext> create, Action<string> log)
+    public EngineSession(Func<bool, IEngineContext> create, Logger log)
     {
         this.create = create;
         this.log = log;
@@ -44,7 +44,7 @@ internal sealed class EngineSession : IDisposable
         }
         catch (GenerationException error) when (IsShortOfGpuMemory(error.Message) && !cancellation.IsCancellationRequested)
         {
-            log($"stable-diffusion-cpp: the GPU couldn't make room for the image ({error.Message}); it is made again with a fresh context.");
+            log($"stable-diffusion-cpp: the GPU couldn't make room for the image ({error.Message}); it is made again with a fresh context.", Tone.Warning);
             lock (gate)
             {
                 context.Dispose();
@@ -54,7 +54,7 @@ internal sealed class EngineSession : IDisposable
         }
         catch (GenerationException error) when (!FromDisk && IsOutOfMemory(error) && !cancellation.IsCancellationRequested)
         {
-            log($"stable-diffusion-cpp: memory ran out with the model in RAM ({error.Message}); the image is made again with the model read from disk at every step, slower, until the model is loaded again.");
+            log($"stable-diffusion-cpp: memory ran out with the model in RAM ({error.Message}); the image is made again with the model read from disk at every step, slower, until the model is loaded again.", Tone.Warning);
             var fromDisk = create(true);
             lock (gate)
             {

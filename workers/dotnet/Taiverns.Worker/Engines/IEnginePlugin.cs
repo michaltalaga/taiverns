@@ -16,7 +16,7 @@ public interface IEnginePlugin : IPlugin
     /// go to <paramref name="log"/>. Throws <see cref="EngineException"/> when the library doesn't load or lacks a function the
     /// plugin calls. Called once per process.
     /// </summary>
-    LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Action<string> log);
+    LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log);
 }
 
 /// <summary>An engine as loaded: the commit it was built from and its version, as it reports them, and the devices it can run on.</summary>

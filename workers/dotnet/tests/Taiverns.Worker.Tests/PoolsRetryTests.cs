@@ -30,7 +30,7 @@ public sealed class PoolsRetryTests : IDisposable
     {
         var options = new WorkerOptions(new Uri("http://server.test/"), "a peon's key", folder) { PoolsRetryDelay = FirstWait, IdlePoolsCheckInterval = usualInterval };
         using var http = new HttpClient(server);
-        var worker = new TaivernsWorker(options, [], new FixedMachineProbe(new Machine([], 16, 8)), http, lines.Enqueue);
+        var worker = new TaivernsWorker(options, [], new FixedMachineProbe(new Machine([], 16, 8)), http, (line, _) => lines.Enqueue(line));
         using var stop = new CancellationTokenSource(Timeout);
         var running = worker.RunAsync(stop.Token);
         while (!done() && !stop.IsCancellationRequested) await Task.Delay(5, CancellationToken.None);

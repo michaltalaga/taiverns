@@ -51,7 +51,7 @@ public sealed class WatchdogTests
             running.SetResult();
             await Task.Delay(Timeout.Infinite, token).ContinueWith(_ => { }, TaskScheduler.Default);
             return Crashed;
-        }, _ => { }, Timing, (_, _) => Task.CompletedTask);
+        }, (_, _) => { }, Timing, (_, _) => Task.CompletedTask);
 
         var watching = watchdog.RunAsync(stop.Token);
         await running.Task;
@@ -76,7 +76,7 @@ public sealed class WatchdogTests
             }
             drained.Add(drain.IsCancellationRequested);
             return 0;
-        }, _ => { }, Timing, (wait, _) =>
+        }, (_, _) => { }, Timing, (wait, _) =>
         {
             waits.Add(wait);
             return Task.CompletedTask;
@@ -101,7 +101,7 @@ public sealed class WatchdogTests
             if (runs > 1) return Task.FromResult(0);
             watchdog.Restart();
             return Task.FromResult(Crashed);
-        }, _ => { }, Timing, (wait, _) =>
+        }, (_, _) => { }, Timing, (wait, _) =>
         {
             waits.Add(wait);
             return Task.CompletedTask;
@@ -127,7 +127,7 @@ public sealed class WatchdogTests
             Runs++;
             now += RunFor(Runs);
             return Task.FromResult(exitCodes[Runs - 1]);
-        }, _ => { }, Timing, (wait, _) =>
+        }, (_, _) => { }, Timing, (wait, _) =>
         {
             Waits.Add(wait);
             now += wait;

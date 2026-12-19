@@ -28,13 +28,13 @@ public sealed unsafe class NvmlGpus : IGpuSource
     private readonly delegate* unmanaged<int> shutdown;
     private readonly List<nint> devices = [];
 
-    public NvmlGpus(Action<string>? log = null)
+    public NvmlGpus(Logger? log = null)
     {
         if (!NativeLibrary.TryLoad(OperatingSystem.IsWindows() ? "nvml.dll" : "libnvidia-ml.so.1", out library)) return;
         try
         {
             var init = (delegate* unmanaged<int>)NativeLibrary.GetExport(library, "nvmlInit_v2");
-            if (init() is var started and not Success) { log?.Invoke($"NVML didn't start (error {started}): no NVIDIA GPUs found."); Close(); return; }
+            if (init() is var started and not Success) { log?.Invoke($"NVML didn't start (error {started}): no NVIDIA GPUs found.", Tone.Warning); Close(); return; }
             shutdown = (delegate* unmanaged<int>)NativeLibrary.GetExport(library, "nvmlShutdown");
             var getCount = (delegate* unmanaged<uint*, int>)NativeLibrary.GetExport(library, "nvmlDeviceGetCount_v2");
             var getHandle = (delegate* unmanaged<uint, nint*, int>)NativeLibrary.GetExport(library, "nvmlDeviceGetHandleByIndex_v2");
@@ -65,7 +65,7 @@ public sealed unsafe class NvmlGpus : IGpuSource
         }
         catch (EntryPointNotFoundException missing)
         {
-            log?.Invoke($"NVML is too old ({missing.Message}): no NVIDIA GPUs found.");
+            log?.Invoke($"NVML is too old ({missing.Message}): no NVIDIA GPUs found.", Tone.Warning);
             Close();
         }
     }

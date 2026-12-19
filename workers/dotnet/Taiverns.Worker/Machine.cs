@@ -42,7 +42,7 @@ public sealed unsafe partial class SystemMachineProbe : IMachineProbe, IDisposab
     private readonly IReadOnlyList<IGpuSource> sources;
     private readonly IReadOnlyList<(IGpuSource Source, Gpu Gpu)> gpus;
 
-    public SystemMachineProbe(Action<string>? log = null)
+    public SystemMachineProbe(Logger? log = null)
     {
         var nvidia = new NvmlGpus(log);
         var vulkan = new VulkanGpus(skipNvidia: nvidia.Gpus.Count > 0, log);
