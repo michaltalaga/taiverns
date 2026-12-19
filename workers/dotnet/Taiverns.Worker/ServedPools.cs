@@ -18,6 +18,17 @@ public static class ServedPools
     public static async Task<IReadOnlyList<string>> ReadAsync(Uri server, string key, HttpClient http, CancellationToken cancellation) =>
         (await new Api(server, "", key, http).SendAsync<KeyPools>(HttpMethod.Get, "/me", null, cancellation)).Pools;
 
+    /// <summary>
+    /// Why the server didn't say which pools the key serves, for a line that goes on to give the error: the peon couldn't reach
+    /// it, as when the network or the name lookup fails; it didn't answer in time; or it answered with an error.
+    /// </summary>
+    public static string Unanswered(Exception error) => error switch
+    {
+        HttpRequestException => "The peon couldn't reach the server",
+        TaskCanceledException => "The server didn't answer in time",
+        _ => "The server answered with an error when asked which tAIverns this peon serves",
+    };
+
     /// <summary>Whether the server refused the key itself, as for one revoked, rather than failing to answer.</summary>
     public static bool IsRefusal(Exception error) => error is TaivernsException { Code: "unauthorized" };
 

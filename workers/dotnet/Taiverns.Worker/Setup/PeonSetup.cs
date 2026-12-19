@@ -190,7 +190,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         catch (Exception error) when (Unanswered(error, cancellation))
         {
             var pools = Picked(known);
-            return (pools, pools.Count > 0 ? null : $"The server didn't say which tAIverns this peon serves: {error.Message}");
+            return (pools, pools.Count > 0 ? null : $"{ServedPools.Unanswered(error)}: {error.Message}");
         }
     }
 

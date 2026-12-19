@@ -300,9 +300,9 @@ public sealed class TaivernsWorker
         {
             // Said each time the wait grows, and no more once it stops growing, until the server answers.
             var wait = RetryWait(retryIn);
-            if (wait != retryIn) log($"The server didn't say which tAIverns this peon serves, so it asks again in {Words.Duration(wait)}: {error.Message}", Tone.Warning);
+            if (wait != retryIn) log($"{ServedPools.Unanswered(error)}; it asks again in {Words.Duration(wait)}: {error.Message}", Tone.Warning);
             retryIn = wait;
-            if (connections.Count == 0) poolsNote = $"The server didn't say which tAIverns this peon serves yet: {error.Message}";
+            if (connections.Count == 0) poolsNote = $"{ServedPools.Unanswered(error)}, so it doesn't know yet which tAIverns it serves: {error.Message}";
             return null;
         }
     }

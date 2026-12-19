@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using Taiverns.Client;
 
 namespace Taiverns.Worker.Tests;
 
@@ -19,11 +20,10 @@ public sealed class PoolsRetryTests : IDisposable
     public void Dispose() => folder.Delete(recursive: true);
 
     /// <summary>A server whose name isn't found for the first <paramref name="unanswered"/> questions, and that then says the key serves no pool.</summary>
-    private FakeServer NotFoundFor(int unanswered) => new(_ =>
-    {
-        if (Interlocked.Increment(ref asked) <= unanswered) throw new HttpRequestException("No such host is known.");
-        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"pools":[]}""", Encoding.UTF8, "application/json") };
-    });
+    private FakeServer NotFoundFor(int unanswered) => FailingFor(unanswered, () => throw new HttpRequestException("No such host is known."));
+
+    /// <summary>A server that fails as <paramref name="failure"/> says for the first <paramref name="unanswered"/> questions, and then says the key serves no pool.</summary>
+    private FakeServer FailingFor(int unanswered, Func<HttpResponseMessage> failure) => new(_ => Interlocked.Increment(ref asked) <= unanswered ? failure() : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"pools":[]}""", Encoding.UTF8, "application/json") });
 
     /// <summary>Runs a peon of <paramref name="server"/> until <paramref name="done"/>, or until the test times out.</summary>
     private async Task RunUntilAsync(FakeServer server, TimeSpan usualInterval, Func<bool> done)
@@ -47,6 +47,23 @@ public sealed class PoolsRetryTests : IDisposable
         Assert.Equal(4, Volatile.Read(ref asked));
         Assert.Equal(3, lines.Count(line => line != ServedPools.None));
         Assert.Equal(ServedPools.None, lines.Last());
+    }
+
+    [Fact]
+    public async Task A_peon_tells_a_server_it_couldnt_reach_from_one_that_answered_with_an_error()
+    {
+        await RunUntilAsync(NotFoundFor(1), TimeSpan.FromMinutes(5), () => lines.Contains(ServedPools.None));
+        var unreached = lines.First();
+        lines.Clear();
+        asked = 0;
+        await RunUntilAsync(FailingFor(1, () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)), TimeSpan.FromMinutes(5), () => lines.Contains(ServedPools.None));
+        var failed = lines.First();
+
+        var unreachedWords = ServedPools.Unanswered(new HttpRequestException());
+        var failedWords = ServedPools.Unanswered(new TaivernsException(HttpStatusCode.ServiceUnavailable, "unavailable", ""));
+        Assert.NotEqual(unreachedWords, failedWords);
+        Assert.StartsWith(unreachedWords, unreached, StringComparison.Ordinal);
+        Assert.StartsWith(failedWords, failed, StringComparison.Ordinal);
     }
 
     [Fact]
