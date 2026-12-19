@@ -205,32 +205,12 @@ public sealed class TrellisCppPluginTests : IDisposable
 {
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("taiverns-trellis-plugin-");
     private readonly DirectoryInfo engine;
-    private readonly List<FakeServer> servers = [];
-    private Func<MeshAsk, Action<string>, CancellationToken, Task<byte[]>> make = (_, _, _) => Task.FromResult(GlbTests.Mesh((4, 6, null)));
+    private readonly List<FakeMeshServer> servers = [];
+    private Func<IMeshAsk, Action<string>, CancellationToken, Task<byte[]>> make = (_, _, _) => Task.FromResult(GlbTests.Mesh((4, 6, null)));
 
     public TrellisCppPluginTests() => engine = folder.CreateSubdirectory("engine");
 
     public void Dispose() => folder.Delete(recursive: true);
-
-    internal sealed class FakeServer(ServerStart start, Func<MeshAsk, Action<string>, CancellationToken, Task<byte[]>> make) : IMeshServer
-    {
-        public ServerStart Start { get; } = start;
-        public List<MeshAsk> Asks { get; } = [];
-        public bool Running { get; set; } = true;
-        public bool Disposed { get; private set; }
-
-        public Task<byte[]> MakeAsync(MeshAsk ask, Action<string> line, CancellationToken cancellation)
-        {
-            Asks.Add(ask);
-            return make(ask, line, cancellation);
-        }
-
-        public void Dispose()
-        {
-            Disposed = true;
-            Running = false;
-        }
-    }
 
     private sealed class Context(DirectoryInfo work, CancellationToken cancellation) : IJobContext
     {
@@ -242,7 +222,7 @@ public sealed class TrellisCppPluginTests : IDisposable
 
     private TrellisCppPlugin Plugin(Gpu? gpu = null) => new((start, _, _) =>
     {
-        servers.Add(new FakeServer(start, (ask, line, cancellation) => make(ask, line, cancellation)));
+        servers.Add(new FakeMeshServer(start, (ask, line, cancellation) => make(ask, line, cancellation)));
         return Task.FromResult<IMeshServer>(servers[^1]);
     }, engine, gpu: gpu);
 
@@ -465,8 +445,8 @@ public sealed class TrellisCppPluginTests : IDisposable
         var unseeded = await plugin.RunAsync(MeshJob(model, null, [picture]), NewContext()).OnlyAsync();
 
         var server = Assert.Single(servers);
-        Assert.Equal([(seed, resolution, true), (unseeded.Seed!.Value, MeshRequest.DefaultResolution, false)], server.Asks.Select(ask => (ask.Seed, ask.Resolution, ask.RemoveBackground)));
-        Assert.All(server.Asks, ask => Assert.Equal(File.ReadAllBytes(picture.FullName), ask.Picture));
+        Assert.Equal([(seed, resolution, true), (unseeded.Seed!.Value, MeshRequest.DefaultResolution, false)], server.Asks.Cast<MeshAsk>().Select(ask => (ask.Seed, ask.Resolution, ask.RemoveBackground)));
+        Assert.All(server.Asks.Cast<MeshAsk>(), ask => Assert.Equal(File.ReadAllBytes(picture.FullName), ask.Picture));
         Assert.Equal(new MeshRequest(unseeded.Seed, MeshRequest.DefaultResolution, false), MeshRequest.Parse(unseeded.Parameters, null, model.Files.Select(file => file.Role).ToHashSet()));
     }
 

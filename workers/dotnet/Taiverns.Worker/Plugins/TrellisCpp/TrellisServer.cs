@@ -9,8 +9,32 @@ using System.Text.RegularExpressions;
 
 namespace Taiverns.Worker.Plugins.TrellisCpp;
 
-/// <summary>One mesh asked of the server: the picture's bytes as the job gave them, the seed, the resolution, and whether the server removes the background.</summary>
-internal sealed record MeshAsk(byte[] Picture, long Seed, int Resolution, bool RemoveBackground);
+/// <summary>One mesh asked of a server of the trellis.cpp family: where it is posted, and the form it sends.</summary>
+internal interface IMeshAsk
+{
+    /// <summary>The server's path the ask is posted to.</summary>
+    string Endpoint { get; }
+
+    /// <summary>The form posted: the pictures and the settings.</summary>
+    MultipartFormDataContent Form();
+}
+
+/// <summary>One mesh asked of trellis.cpp's server: the picture's bytes as the job gave them, the seed, the resolution, and whether the server removes the background.</summary>
+internal sealed record MeshAsk(byte[] Picture, long Seed, int Resolution, bool RemoveBackground) : IMeshAsk
+{
+    public string Endpoint => "generate";
+
+    public MultipartFormDataContent Form()
+    {
+        var form = new MultipartFormDataContent();
+        form.Add(TrellisServer.Picture(Picture), "image", "input.png");
+        form.Add(new StringContent(Seed.ToString(CultureInfo.InvariantCulture)), "seed");
+        form.Add(new StringContent(Resolution.ToString(CultureInfo.InvariantCulture)), "resolution");
+        // Without it the server keeps a picture's own transparency, and removes the background of one without any.
+        if (RemoveBackground) form.Add(new StringContent("birefnet"), "bg_removal");
+        return form;
+    }
+}
 
 /// <summary>
 /// Where a server runs from: the engine's folder, the folder of the model's files under their roles' names, a folder for its
@@ -29,7 +53,7 @@ internal interface IMeshServer : IDisposable
     /// Every line it prints meanwhile goes to <paramref name="line"/>. The server can't be told to stop a mesh: on
     /// cancellation the caller ends the server.
     /// </summary>
-    Task<byte[]> MakeAsync(MeshAsk ask, Action<string> line, CancellationToken cancellation);
+    Task<byte[]> MakeAsync(IMeshAsk ask, Action<string> line, CancellationToken cancellation);
 }
 
 /// <summary>
@@ -49,12 +73,12 @@ internal sealed class MeshServerException(string message, IReadOnlyList<string> 
 }
 
 /// <summary>
-/// trellis.cpp's own server, trellis-server, run beside the peon (CONTEXT.md, decision 53): on a free port of this machine
-/// only, with --require-gpu, so that a GPU that can't be used fails the job rather than leaving it to the CPU for hours. It
-/// reads the model's files from a folder at every mesh, so it holds no GPU memory between jobs, and starts in a second. It
-/// runs on the GPU its build was chosen for, which it is told through its environment (<see cref="Environment"/>).
-/// One mesh is a POST /generate: the picture, the seed, the resolution and, when asked, the server's own removal of the
-/// background; the answer is the GLB. What it prints goes to the peon's log, and its last lines are kept for failures.
+/// trellis.cpp's own server, trellis-server, run beside the peon (CONTEXT.md, decision 53), or a fork's server of the same
+/// name and flags: on a free port of this machine only, with --require-gpu, so that a GPU that can't be used fails the job
+/// rather than leaving it to the CPU for hours. It reads the model's files from a folder at every mesh, so it holds no GPU
+/// memory between jobs, and starts in a second. It runs on the GPU its build was chosen for, which it is told through its
+/// environment (<see cref="Environment"/>). One mesh is a POST of an ask's form to the ask's path (<see cref="IMeshAsk"/>);
+/// the answer is the GLB. What it prints goes to the peon's log, and its last lines are kept for failures.
 /// </summary>
 internal sealed partial class TrellisServer : IMeshServer
 {
@@ -133,7 +157,7 @@ internal sealed partial class TrellisServer : IMeshServer
         }
     }
 
-    public async Task<byte[]> MakeAsync(MeshAsk ask, Action<string> line, CancellationToken cancellation)
+    public async Task<byte[]> MakeAsync(IMeshAsk ask, Action<string> line, CancellationToken cancellation)
     {
         lock (gate)
         {
@@ -142,18 +166,11 @@ internal sealed partial class TrellisServer : IMeshServer
         }
         try
         {
-            using var form = new MultipartFormDataContent();
-            var picture = new ByteArrayContent(ask.Picture);
-            picture.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            form.Add(picture, "image", "input.png");
-            form.Add(new StringContent(ask.Seed.ToString(CultureInfo.InvariantCulture)), "seed");
-            form.Add(new StringContent(ask.Resolution.ToString(CultureInfo.InvariantCulture)), "resolution");
-            // Without it the server keeps a picture's own transparency, and removes the background of one without any.
-            if (ask.RemoveBackground) form.Add(new StringContent("birefnet"), "bg_removal");
+            using var form = ask.Form();
             HttpResponseMessage response;
             try
             {
-                response = await http.PostAsync("generate", form, cancellation);
+                response = await http.PostAsync(ask.Endpoint, form, cancellation);
             }
             catch (Exception error) when (error is HttpRequestException or IOException && !cancellation.IsCancellationRequested)
             {
@@ -203,6 +220,14 @@ internal sealed partial class TrellisServer : IMeshServer
         var match = FlowLine().Match(line.Trim());
         if (!match.Success) return null;
         return (int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>A picture as a part of a form, its bytes as they are.</summary>
+    internal static ByteArrayContent Picture(byte[] bytes)
+    {
+        var picture = new ByteArrayContent(bytes);
+        picture.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        return picture;
     }
 
     /// <summary>What the server said in an answer that isn't a mesh: the error of its JSON, or its text.</summary>
