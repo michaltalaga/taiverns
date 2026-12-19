@@ -59,7 +59,7 @@ public sealed partial class Terminal
         return new(AnsiConsole.Create(new AnsiConsoleSettings
         {
             Ansi = styled ? AnsiSupport.Yes : redirected ? AnsiSupport.No : AnsiSupport.Detect,
-            ColorSystem = styled ? ColorSystemSupport.Standard : ColorSystemSupport.Detect,
+            ColorSystem = styled ? ColorSystemSupport.Standard : redirected ? ColorSystemSupport.NoColors : ColorSystemSupport.Detect,
             Interactive = redirected ? InteractionSupport.No : InteractionSupport.Yes,
             Out = new AnsiConsoleOutput(System.Console.Out),
         }), !System.Console.IsInputRedirected && !redirected);
