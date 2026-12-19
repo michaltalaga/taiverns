@@ -166,7 +166,7 @@ queued ──claim──► leased ──first progress──► running ──�
 |---|---|
 | `id` | the server's |
 | `pool` | the tAIvern it was posted to |
-| `kind` | `image.generate`, `image.edit`, `image.embed`, `image.detect`, `llm.chat`, `mesh.generate`, … |
+| `kind` | `image.generate`, `image.edit`, `image.embed`, `image.detect`, `llm.chat`, `mesh.generate`, `mesh.reconstruct`, … |
 | `todos` | one or more, each with its input, the kind's own JSON as a document by sha256 and size (or none), and its input files, by sha256 |
 | `model` | the model's name, as posted ("my-image-model", or "my-image-model@3" for version 3) |
 | `modelVersion` | the version the name was resolved to when the quest was posted, recorded with its files' hashes and its plugin |
@@ -601,10 +601,15 @@ Each plugin is named after its runtime; the kinds it runs say the task. Each kin
    - **A todo's loot** is one GLB, `mesh.glb`: the mesh with its UVs and PBR textures, in WebP. Its output is `{ "triangles", "vertices", "stages": [{ "stage", "seconds" }] }`, the time of each stage the server went through, and of starting it, where the todo did. Its output document keeps the seed, the resolution and `removeBackground`, to make it again: made again, a todo gives the same model, through to its full mesh, but trellis.cpp simplifies that mesh on the GPU in a way that varies a little from run to run, so the loot's triangles vary a little too.
    - **Progress** is the server's stages as it prints them (`[4/7] shape SLAT flow`), each with its place among them as its message, and in the stages that run a flow, the flow's steps (`6/12`).
    - **Failures:** running out of GPU memory or RAM, as the server's answer or its last lines say, fails the attempt as worth another try, on a peon with more; a server that crashed otherwise fails it as worth one more try, and for good the second time (the rule of two crashes); a mesh the server refused, such as of a picture with nothing in it, fails it for good. Cancelling the quest ends the server, which can't be told to stop a mesh.
-4. **Later:**
+4. **`pixal3d-cpp`** (`mesh.reconstruct`): pixal3d.cpp, a fork of trellis.cpp that runs Pixal3D, makes a textured mesh of four pictures of a subject, all around (CONTEXT.md, decision 76). It runs as `trellis-cpp` does, and shares its code (`MeshServerPlugin`): the same server, `trellis-server`, started, tied to the peon, read and ended the same way, with the same failures and progress.
+   - **Its engine** is the fork's release v0.10.1-desktop-alpha, with every build it publishes, made as trellis.cpp's are, for the same GPUs and systems.
+   - **A model's files** are Pixal3D's GGUF files for four views, each under the role of the file the server reads it as, all needed: `pixal3d_ss_flow_mv`, `pixal3d_shape_flow_512_mv`, `pixal3d_shape_flow_1024_mv` and `pixal3d_tex_flow_1024_mv`, its flows for four views; `pixal3d_naf`, which lifts the pictures' features onto the shape; and `ss_dec`, `shape_dec`, `tex_dec` and `dinov3`.
+   - **A todo** is four pictures, in the order a turntable at eye level sees the subject: front, right, back and left, the subject facing left in the right view. Each must come cut out, with transparency, since the server cuts nothing out of several views, at the same scale in all four, centred, about 85% of the picture's height, as Pixal3D's own views are framed: the server is told so (`mesh_scale` 1), having no cameras to work it out from. Its input: `seed`, as for `trellis-cpp`, and `resolution`, 1024 or 1536, 1024 when not given, which a model version's defaults may give. Fewer or more than four pictures, or one with no transparency, fail the todo as invalid input.
+   - **A todo's loot and output** are `trellis-cpp`'s: one GLB, `mesh.glb`, and the stages' times; its output document keeps the seed and the resolution.
+5. **Later:**
    - `llama-cpp` (`llm.chat`), on llama.cpp: a quest is the conversation so far in and one answer out, with the tokens streamed as progress. Live chat, where someone waits on each reply, and an OpenAI-compatible endpoint are not in the first version (CONTEXT.md, decision 16);
    - `whisper-cpp`, on whisper.cpp;
-   - more 3D (`mesh.generate`): other image-to-3D models, such as those on ONNX Runtime, through `onnx`; and photogrammetry from many photos, with COLMAP and OpenMVS.
+   - more 3D (`mesh.generate`, `mesh.reconstruct`): other image-to-3D models, such as those on ONNX Runtime, through `onnx`; and photogrammetry from many photos, with COLMAP and OpenMVS.
 
 ComfyUI is not a runtime here (CONTEXT.md, decision 5).
 

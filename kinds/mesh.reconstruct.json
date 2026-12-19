@@ -1,0 +1,27 @@
+{
+  "kind": "mesh.reconstruct",
+  "about": "A textured 3D mesh of a subject from four pictures of it, all around, by a multiview image-to-3D model.",
+  "files": "Four pictures, in this order: the subject's front, right, back and left, as a turntable sees it at eye level (in the right view the subject faces left). Each with the subject cut out, with transparency, at the same scale in all four, centred, about 85% of the picture's height.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same seed and settings make the same model again. Random when not given; the result says which was used." },
+      "resolution": { "enum": [1024, 1536], "description": "The detail of the mesh's geometry. The model version's defaults, then 1024, when not given." }
+    },
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "triangles": { "type": "integer" },
+      "vertices": { "type": "integer" },
+      "stages": {
+        "type": "array",
+        "description": "How long each stage took.",
+        "items": { "type": "object", "properties": { "stage": { "type": "string" }, "seconds": { "type": "number" } } }
+      }
+    }
+  },
+  "loot": "One GLB: the mesh with its UVs and PBR textures.",
+  "defaults": "resolution."
+}
