@@ -12,7 +12,7 @@ import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
 import { assign, lineOrder, waitingReason } from "./scheduler";
 import { newSecret, sha256Hex } from "./secrets";
-import { StorageCleanup, type StoreOpener } from "./storage";
+import { earliest, StorageCleanup, type StoreOpener } from "./storage";
 import { storePlace } from "./store-providers";
 
 /** How long the owner has to sign in to an account for the pool's store. */
@@ -590,12 +590,10 @@ export class Board {
             else await this.store.updateJob({ ...job, clientAwayEndsAt: null });
         }
         await this.dispatch();
-        let storage: number | null = null;
         try {
-            storage = await this.storage.sweep();
+            await this.storage.sweepIfDue();
         } finally {
-            const leases = await this.store.nextDue();
-            await this.alarm.wakeAt(leases === null ? storage : storage === null ? leases : Math.min(leases, storage), true);
+            await this.alarm.wakeAt(earliest(await this.store.nextDue(), await this.storage.nextSweep()), true);
         }
     }
 
@@ -617,8 +615,9 @@ export class Board {
         const old = await this.store.getStoreConfig();
         const store: StoreConfigRow = { ...config, connectedAt: this.clock.now() };
         await this.store.putStoreConfig(store);
-        // The board marks the new store as its own when it first wakes to delete, and waits a day from then.
         if (old !== null && storePlace(old) !== storePlace(store)) await this.storage.storeLeft(old);
+        // The board wakes to mark the new store as its own, and waits a day from then before it deletes.
+        await this.storage.wakeBy(this.clock.now());
         return { store, created: old === null };
     }
 

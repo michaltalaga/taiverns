@@ -7,11 +7,13 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { PoolObject } from "../src/pool-object";
 import { SqliteBoardStore } from "../src/sqlite-board-store";
-import { claimPrefix, deleteBatch, fileKey } from "../src/storage";
+import { claimPrefix, deleteBatch, fileKey, retryMs, sweepGapMs } from "../src/storage";
 import type { FakeS3 } from "./fake-s3";
 import { addModel, call, callJson, connectStore, done, expectJson, getJob, type ManualClock, newUser, poolObject, postJob, runAlarm, TestWorker, testPlugin, uploadTo, useManualClock, useStoreFetch, type User } from "./helpers";
 
 const day = 24 * 60 * 60;
+/** A sweep that found nothing due yet comes again no sooner than this, in seconds. */
+const sweepGap = sweepGapMs / 1000;
 
 function bytesOf(text: string): Uint8Array {
     return new TextEncoder().encode(text);
@@ -82,7 +84,8 @@ describe("deleting files", () => {
         await runAlarm(user.pool.id);
         expect(all.map((sha256) => holds(fake, sha256))).toEqual([true, true, true, true]);
 
-        clock.advance(2);
+        // They go at the next sweep, which waits a while for whatever else falls due.
+        clock.advance(sweepGap);
         await runAlarm(user.pool.id);
         expect(all.map((sha256) => holds(fake, sha256))).toEqual([false, false, false, false]);
         for (const sha256 of all) {
@@ -179,7 +182,7 @@ describe("deleting files", () => {
         clock.advance(keepUnusedSeconds - 1);
         await runAlarm(user.pool.id);
         expect(holds(fake, unused.sha256)).toBe(true);
-        clock.advance(2);
+        clock.advance(sweepGap);
         await runAlarm(user.pool.id);
         expect(holds(fake, unused.sha256)).toBe(false);
         expect((await storage(user)).recent[0]).toMatchObject({ sha256: unused.sha256, keptFor: "unused" });
@@ -193,7 +196,7 @@ describe("deleting files", () => {
         clock.advance(120);
         await runAlarm(user.pool.id);
         expect(await head()).toBe(404);
-        clock.time = Date.parse(plan.upload!.expiresAt) + 1;
+        clock.time = Date.parse(plan.upload!.expiresAt) + sweepGapMs;
         await runAlarm(user.pool.id);
         expect(await head()).toBe(410);
     });
@@ -285,6 +288,7 @@ describe("a pool's store, when it can't delete", () => {
 
         await expectJson(200, "DELETE", `/pools/${other.pool.id}/store`, other.key.secret);
         expect(marks(fake)).toHaveLength(1);
+        clock.advance(retryMs / 1000);
         await runAlarm(user.pool.id);
         expect(holds(fake, unused.sha256)).toBe(false);
         expect((await storage(user)).problem).toBeNull();
@@ -302,6 +306,7 @@ describe("a pool's store, when it can't delete", () => {
         expect((await call("HEAD", `/pools/${user.pool.id}/files/${unused.sha256}`, user.client.secret)).status).toBe(200);
 
         await useStoreFetch(user.pool.id, fake.fetch);
+        clock.advance(retryMs / 1000);
         await runAlarm(user.pool.id);
         expect(holds(fake, unused.sha256)).toBe(false);
         expect((await storage(user)).problem).toBeNull();

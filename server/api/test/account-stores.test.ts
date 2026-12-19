@@ -13,6 +13,7 @@ import { BoardError } from "../src/errors";
 import type { PoolObject } from "../src/pool-object";
 import { SqliteBoardStore } from "../src/sqlite-board-store";
 import { StoreProviders } from "../src/store-providers";
+import { againMs } from "../src/storage";
 import { FakeS3 } from "./fake-s3";
 import { FakeGoogleDrive, FakeOneDrive, fakeAccount } from "./fake-accounts";
 import { addMember, adminKey, call, callJson, connectStore, expectJson, newUser, origin, poolObject, runAlarm, sha256Of, signInStore, uploadTo, useManualClock, type User } from "./helpers";
@@ -171,6 +172,7 @@ describe("a pool's store in Google Drive", () => {
         await runAlarm(user.pool.id);
         const kept = () => sha256s.filter((sha256) => account.find(user.pool.id, `files/${sha256}`).length > 0).length;
         expect(kept()).toBe(14 - 12);
+        clock.advance(againMs / 1000);
         await runAlarm(user.pool.id);
         expect(kept()).toBe(0);
     });

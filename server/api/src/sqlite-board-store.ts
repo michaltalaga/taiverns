@@ -148,15 +148,66 @@ create table if not exists storage_state (
     claimed_at integer,
     deleted_files integer not null default 0,
     deleted_bytes integer not null default 0,
-    problem text
+    problem text,
+    sweep_at integer default 0
 );
 `;
+
+/**
+ * Tallies of what the board holds, which the dashboard shows every few seconds: its jobs by state, and each worker's
+ * attempts by how they ended. Triggers keep them as rows change, so that reading them never reads every job and attempt
+ * the board ever held.
+ */
+const tallies = `
+create table if not exists job_counts (
+    state text primary key,
+    jobs integer not null
+);
+create trigger if not exists jobs_counted_on_insert after insert on jobs begin ${countJob("new", 1)} end;
+create trigger if not exists jobs_counted_on_update after update of state, deleted_at on jobs begin ${countJob("old", -1)} ${countJob("new", 1)} end;
+create trigger if not exists jobs_counted_on_delete after delete on jobs begin ${countJob("old", -1)} end;
+create table if not exists worker_tallies (
+    worker_id text primary key,
+    ended integer not null,
+    succeeded integer not null,
+    failed integer not null,
+    lost integer not null,
+    succeeded_ms integer not null
+);
+create trigger if not exists attempts_tallied_on_insert after insert on attempts begin ${tallyAttempt("new", 1)} end;
+create trigger if not exists attempts_tallied_on_update after update of worker_id, leased_at, ended_at, outcome on attempts begin ${tallyAttempt("old", -1)} ${tallyAttempt("new", 1)} end;
+create trigger if not exists attempts_tallied_on_delete after delete on attempts begin ${tallyAttempt("old", -1)} end;
+`;
+
+/** Counts the job, `row` of a trigger, in its state's tally, or takes it out (`sign` -1); a deleted job counts in none. */
+function countJob(row: "new" | "old", sign: 1 | -1): string {
+    return `insert into job_counts (state, jobs) select ${row}.state, ${sign} where ${row}.deleted_at is null
+        on conflict (state) do update set jobs = jobs + excluded.jobs;`;
+}
+
+/** Counts the attempt, `row` of a trigger, in its worker's tally once it ended, or takes it out (`sign` -1). */
+function tallyAttempt(row: "new" | "old", sign: 1 | -1): string {
+    return `insert into worker_tallies (worker_id, ended, succeeded, failed, lost, succeeded_ms)
+        select ${row}.worker_id, ${sign}, ${sign} * (${row}.outcome = 'succeeded'), ${sign} * (${row}.outcome = 'failed'), ${sign} * (${row}.outcome in ('lost', 'timedOut')), ${sign} * (case when ${row}.outcome = 'succeeded' then ${row}.ended_at - ${row}.leased_at else 0 end)
+        where ${row}.outcome is not null
+        on conflict (worker_id) do update set ended = ended + excluded.ended, succeeded = succeeded + excluded.succeeded, failed = failed + excluded.failed, lost = lost + excluded.lost, succeeded_ms = succeeded_ms + excluded.succeeded_ms;`;
+}
+
+/** Fills the tallies, new to the board's storage, from the jobs and attempts it already holds. */
+function fillTallies(sql: SqlStorage): void {
+    sql.exec("insert into job_counts (state, jobs) select state, count(*) from jobs where deleted_at is null group by state");
+    sql.exec(
+        `insert into worker_tallies (worker_id, ended, succeeded, failed, lost, succeeded_ms)
+         select worker_id, count(*), sum(outcome = 'succeeded'), sum(outcome = 'failed'), sum(outcome in ('lost', 'timedOut')), coalesce(sum(case when outcome = 'succeeded' then ended_at - leased_at end), 0)
+         from attempts where outcome is not null group by worker_id`,
+    );
+}
 
 export class SqliteBoardStore extends SqliteTable implements BoardStore {
     /** `now`, when the board's storage is made or updated: the jobs of a board made before files were deleted count from then. */
     constructor(sql: SqlStorage, now: number = Date.now()) {
         super(sql);
-        const namedFiles = sql.exec("select 1 from sqlite_master where type = 'table' and name = 'job_files'").toArray().length > 0;
+        const tables = new Set(sql.exec<{ name: string }>("select name from sqlite_master where type = 'table'").toArray().map((row) => row.name));
         sql.exec(schema);
         // Tables made before models came (DESIGN.md, plan, step 2).
         addMissingColumns(sql, "jobs", { model_version: "text" });
@@ -180,7 +231,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         addMissingColumns(sql, "settings", { keep_inputs_seconds: "integer", keep_outputs_seconds: "integer", keep_model_files_seconds: "integer" });
         addMissingColumns(sql, "models", { removed_at: "integer" });
         addMissingColumns(sql, "model_versions", { removed_at: "integer" });
-        if (!namedFiles) nameJobFiles(sql);
+        if (!tables.has("job_files")) nameJobFiles(sql);
         sql.exec("insert into storage_state (id, since, claim_id) values (1, ?, ?) on conflict (id) do nothing", now, crypto.randomUUID());
         // Tables made before a sign-in kept how it ended.
         addMissingColumns(sql, "store_authorizations", { outcome: "text" });
@@ -190,6 +241,11 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             sql.exec("update file_store set config = json_object('endpoint', endpoint, 'bucket', bucket, 'accessKeyId', access_key_id, 'secretAccessKey', secret_access_key, 'region', region) where config is null");
             dropColumns(sql, "file_store", ["endpoint", "bucket", "access_key_id", "secret_access_key", "region"]);
         }
+        // Tables made before the board kept when it sweeps its store next: the next wake sweeps, and keeps the time from then.
+        addMissingColumns(sql, "storage_state", { sweep_at: "integer default 0" });
+        // Last, once every change above is made: the tallies count what the board holds from here on.
+        sql.exec(tallies);
+        if (!tables.has("job_counts")) fillTallies(sql);
     }
 
     async insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow> {
@@ -308,11 +364,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
     }
 
     async countJobs(): Promise<Partial<Record<JobState, number>>> {
-        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs where deleted_at is null group by state").toArray());
+        return counts(this.sql.exec<{ state: string; count: number }>("select state, jobs as count from job_counts where jobs > 0").toArray());
     }
 
+    /** By the index of ends, which reads only the jobs that ended since: grouped by state, the planner would read every job. */
     async countEndedSince(since: number): Promise<Partial<Record<JobState, number>>> {
-        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs where ended_at >= ? and deleted_at is null group by state", since).toArray());
+        return counts(this.sql.exec<{ state: string; count: number }>("select state, count(*) as count from jobs indexed by jobs_by_end where ended_at >= ? and deleted_at is null group by state", since).toArray());
     }
 
     async insertAttempt(attempt: AttemptRow): Promise<void> {
@@ -347,9 +404,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async workerStats(): Promise<WorkerStatsRow[]> {
         return this.all(
-            `select worker_id, sum(outcome = 'succeeded') as succeeded, sum(outcome = 'failed') as failed, sum(outcome in ('lost', 'timedOut')) as lost,
-             avg(case when outcome = 'succeeded' then ended_at - leased_at end) as average_ms
-             from attempts where outcome is not null group by worker_id`,
+            "select worker_id, succeeded, failed, lost, case when succeeded > 0 then succeeded_ms * 1.0 / succeeded end as average_ms from worker_tallies where ended > 0",
             [],
             (row) => ({ workerId: text(row.worker_id), succeeded: integer(row.succeeded), failed: integer(row.failed), lost: integer(row.lost), averageMs: row.average_ms === null ? null : Math.round(row.average_ms as number) }),
         );
@@ -486,12 +541,13 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             deletedFiles: integer(row.deleted_files),
             deletedBytes: integer(row.deleted_bytes),
             problem: fromNullableJson(row.problem),
+            sweepAt: nullableInteger(row.sweep_at),
         }))!;
     }
 
     async putStorageState(state: StorageStateRow): Promise<void> {
         this.sql.exec(
-            "update storage_state set since = ?, claim_id = ?, claimed_store = ?, claimed_at = ?, deleted_files = ?, deleted_bytes = ?, problem = ? where id = 1",
+            "update storage_state set since = ?, claim_id = ?, claimed_store = ?, claimed_at = ?, deleted_files = ?, deleted_bytes = ?, problem = ?, sweep_at = ? where id = 1",
             state.since,
             state.claimId,
             state.claimedStore,
@@ -499,6 +555,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             state.deletedFiles,
             state.deletedBytes,
             toJson(state.problem),
+            state.sweepAt,
         );
     }
 

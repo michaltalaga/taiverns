@@ -151,6 +151,8 @@ export interface StorageStateRow {
     deletedBytes: number;
     /** Why the board deleted nothing when it last tried; null when it could. */
     problem: StorageProblem | null;
+    /** When the board sweeps its store next; null while nothing will be due. */
+    sweepAt: number | null;
 }
 
 /** How a worker's attempts at the pool's jobs ended, keyed by the worker's id. */

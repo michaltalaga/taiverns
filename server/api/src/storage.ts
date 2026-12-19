@@ -25,6 +25,11 @@ export const deleteBatch = 25;
 export const abortBatch = 10;
 /** A wake that left files due wakes again this soon. */
 export const againMs = 1000;
+/**
+ * A sweep that left nothing due waits at least this long for the next, so that files falling due one after another go
+ * together: each sweep reads every file the pool holds. Something that wants a sweep now, as a deleted job, still gets one.
+ */
+export const sweepGapMs = 60 * 60 * 1000;
 /** A store that refused, or a bucket another pool marked, is tried again this much later. */
 export const retryMs = 60 * 60 * 1000;
 /** The board deletes only once its mark has been in the bucket this long, for any other pool sharing the bucket to have put its own there. */
@@ -91,12 +96,37 @@ export class StorageCleanup {
     /** A pool whose store holds no mark of its own yet, as one made before files were deleted, wakes to put it there, so that another pool sharing the bucket sees it. */
     async wakeIfUnmarked(): Promise<void> {
         const config = await this.store.getStoreConfig();
-        if (config !== null && (await this.store.getStorageState()).claimedStore !== storePlace(config)) await this.alarm.wakeAt(this.clock.now(), false);
+        if (config !== null && (await this.store.getStorageState()).claimedStore !== storePlace(config)) await this.wakeBy(this.clock.now());
     }
 
-    /** Something may be due at `at`: the board wakes then, or before, while the pool has a store. */
+    /** Something may be due at `at`: the board sweeps its store then, or before, while the pool has one. */
     async wakeBy(at: number): Promise<void> {
-        if ((await this.store.getStoreConfig()) !== null) await this.alarm.wakeAt(at, false);
+        if ((await this.store.getStoreConfig()) === null) return;
+        await this.sweepBy(at);
+        await this.alarm.wakeAt(at, false);
+    }
+
+    /** When the board sweeps its store next; null while nothing will be due. */
+    async nextSweep(): Promise<number | null> {
+        return (await this.store.getStorageState()).sweepAt;
+    }
+
+    /**
+     * Sweeps the store if a sweep is due, and keeps when the next is. A wake for anything else, as a lease running out,
+     * reads nothing more. One that fails for a reason the sweep doesn't handle is tried again later, as a refusal is.
+     */
+    async sweepIfDue(): Promise<void> {
+        const now = this.clock.now();
+        const due = await this.nextSweep();
+        if (due === null || due > now) return;
+        // Taken now, so that anything due meanwhile, while the store answers, keeps its own time.
+        await this.putSweepAt(null);
+        let next: number | null = now + retryMs;
+        try {
+            next = await this.sweep();
+        } finally {
+            await this.sweepBy(next);
+        }
     }
 
     /** Waits for the delete of the file's bytes, if one is under way. */
@@ -104,9 +134,10 @@ export class StorageCleanup {
         await this.deleting.get(sha256);
     }
 
-    /** The file, if the pool deleted it from its store in the last year. */
+    /** The file, if the pool deleted it from its store in the last year: whenever the sweep last forgot older ones. */
     async deleted(sha256: Sha256): Promise<DeletedFileRow | null> {
-        return this.store.deletedFile(sha256);
+        const file = await this.store.deletedFile(sha256);
+        return file !== null && file.deletedAt >= this.clock.now() - rememberDeletedMs ? file : null;
     }
 
     /**
@@ -165,7 +196,7 @@ export class StorageCleanup {
         await this.setProblem(null);
         if (more) return now + againMs;
         const [next] = await this.store.listKeptFiles({ times, since: state.since, sha256: null, dueBy: null, limit: 1 });
-        const nextFile = next?.keptUntil == null ? null : Math.max(next.keptUntil, deletesFrom, now + againMs);
+        const nextFile = next?.keptUntil == null ? null : Math.max(next.keptUntil, deletesFrom, now + sweepGapMs);
         return earliest(nextFile, await this.store.nextMultipartExpiry());
     }
 
@@ -240,6 +271,15 @@ export class StorageCleanup {
         };
     }
 
+    /** The next sweep comes by `at`, or sooner if one already was. */
+    private async sweepBy(at: number | null): Promise<void> {
+        await this.putSweepAt(earliest(await this.nextSweep(), at));
+    }
+
+    private async putSweepAt(sweepAt: number | null): Promise<void> {
+        await this.store.putStorageState({ ...(await this.store.getStorageState()), sweepAt });
+    }
+
     private async setProblem(problem: StorageProblem | null): Promise<void> {
         const state = await this.store.getStorageState();
         if (JSON.stringify(state.problem) !== JSON.stringify(problem)) await this.store.putStorageState({ ...state, problem });
@@ -266,7 +306,7 @@ function count(files: readonly KeptFileRow[]): FileCount {
     return { files: files.length, bytes: files.reduce((total, file) => total + file.size, 0) };
 }
 
-function earliest(a: number | null, b: number | null): number | null {
+export function earliest(a: number | null, b: number | null): number | null {
     return a === null ? b : b === null ? a : Math.min(a, b);
 }
 
