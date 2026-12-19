@@ -41,6 +41,12 @@ public sealed record WorkerOptions(Uri Server, string Key, DirectoryInfo Cache)
     /// <summary>How long it waits before asking again once a connection was closed or refused, so that a server that is down isn't asked over and over.</summary>
     public TimeSpan PoolsRecheckDelay { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// How long it waits before asking again when the server didn't answer which pools it serves, as when the network or its
+    /// name lookup fails for a moment: the wait doubles with each question unanswered, up to <see cref="IdlePoolsCheckInterval"/>.
+    /// </summary>
+    public TimeSpan PoolsRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
+
     /// <summary>How often the worker's status goes to its <see cref="IStatusSink"/>, when it has one.</summary>
     public TimeSpan StatusInterval { get; init; } = TimeSpan.FromMilliseconds(500);
 
@@ -104,8 +110,8 @@ public sealed class TaivernsWorker
     private CancellationToken run;
     /// <summary>Whether it has served the pools it learned once yet: before, its status says nothing of serving none.</summary>
     private bool served;
-    /// <summary>Whether the server didn't answer the last question of which pools the worker serves: said once, until it answers.</summary>
-    private bool unanswered;
+    /// <summary>How soon it asks again which pools it serves, while the server doesn't answer (<see cref="WorkerOptions.PoolsRetryDelay"/>); null while it answers.</summary>
+    private TimeSpan? retryIn;
     /// <summary>How many times word of the pools came over a connection: an answer to a question asked before the last word is older than it, and is dropped.</summary>
     private int heard;
     /// <summary>The loops of the connections closed while the worker runs, under <see cref="pooling"/>: waited for when it stops.</summary>
@@ -222,8 +228,9 @@ public sealed class TaivernsWorker
 
     /// <summary>
     /// Serves the pools its key has joined, as the server says them: at the start, when a connection was closed or refused,
-    /// and every so often in case it missed word of a change, more often while it serves none. Word that comes over a
-    /// connection (`pools`) is served at once (<see cref="ServeAsync"/>). Returns once the run stops, with every connection closed.
+    /// every so often in case it missed word of a change, more often while it serves none, and soon again, waiting longer each
+    /// time, while the server doesn't answer. Word that comes over a connection (`pools`) is served at once
+    /// (<see cref="ServeAsync"/>). Returns once the run stops, with every connection closed.
     /// </summary>
     private async Task ServePoolsAsync(CancellationToken stop)
     {
@@ -235,7 +242,7 @@ public sealed class TaivernsWorker
                 if (await AskPoolsAsync(stop) is { } pools && Volatile.Read(ref heard) == before) await ServeAsync(pools);
                 using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 var asked = askPools.Reader.WaitToReadAsync(waiting.Token).AsTask();
-                var due = Task.Delay(connections.Count == 0 ? options.IdlePoolsCheckInterval : options.PoolsCheckInterval, waiting.Token);
+                var due = Task.Delay(NextAsk(), waiting.Token);
                 var woken = await Task.WhenAny(asked, due);
                 await waiting.CancelAsync();
                 stop.ThrowIfCancellationRequested();
@@ -276,23 +283,39 @@ public sealed class TaivernsWorker
         {
             var pools = await ServedPools.ReadAsync(options.Server, options.Key, http, stop);
             poolsNote = null;
-            unanswered = false;
+            retryIn = null;
             return pools;
         }
         catch (Exception refused) when (ServedPools.IsRefusal(refused))
         {
             if (poolsNote != ServedPools.Refused) log(ServedPools.Refused);
             poolsNote = ServedPools.Refused;
-            unanswered = false;
+            retryIn = null;
             return [];
         }
         catch (Exception error) when (error is HttpRequestException or TaivernsException or TaskCanceledException && !stop.IsCancellationRequested)
         {
-            if (!unanswered) log($"The server didn't say which tAIverns this peon serves: {error.Message}");
-            unanswered = true;
+            // Said each time the wait grows, and no more once it stops growing, until the server answers.
+            var wait = RetryWait(retryIn);
+            if (wait != retryIn) log($"The server didn't say which tAIverns this peon serves, so it asks again in {Words.Duration(wait)}: {error.Message}");
+            retryIn = wait;
             if (connections.Count == 0) poolsNote = $"The server didn't say which tAIverns this peon serves yet: {error.Message}";
             return null;
         }
+    }
+
+    /// <summary>How long it waits to ask again after a question unanswered: <see cref="WorkerOptions.PoolsRetryDelay"/> first, then twice the last wait, up to <see cref="WorkerOptions.IdlePoolsCheckInterval"/>.</summary>
+    private TimeSpan RetryWait(TimeSpan? last)
+    {
+        var wait = last is { } before ? before * 2 : options.PoolsRetryDelay;
+        return wait < options.IdlePoolsCheckInterval ? wait : options.IdlePoolsCheckInterval;
+    }
+
+    /// <summary>How long until it asks again which pools it serves: soon while the server doesn't answer; else every so often, more often while it serves none.</summary>
+    private TimeSpan NextAsk()
+    {
+        var interval = connections.Count == 0 ? options.IdlePoolsCheckInterval : options.PoolsCheckInterval;
+        return retryIn is { } soon && soon < interval ? soon : interval;
     }
 
     /// <summary>A connection was closed or refused: the pools may have changed, so the server is asked again, soon.</summary>
