@@ -19,6 +19,18 @@ public interface IEnginePlugin : IPlugin
     LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log);
 }
 
+/// <summary>
+/// An engine plugin that can check a build of its engine where the GPU the engine runs on isn't, as in CI: that everything the
+/// engine needs is in its folder and loads on this system, as it would on its GPU. CI so checks each such plugin's builds, on
+/// each system they are for, when what they are made of changes (DESIGN.md, "CI"), so that what a build lacks on one system
+/// alone is found before a peon is.
+/// </summary>
+public interface IEngineCheckWithoutGpu : IEnginePlugin
+{
+    /// <summary>Checks the build in <paramref name="folder"/>. Throws <see cref="EngineException"/>, saying why, where something the engine needs is missing or doesn't load.</summary>
+    void CheckWithoutGpu(DirectoryInfo folder);
+}
+
 /// <summary>An engine as loaded: the commit it was built from and its version, as it reports them, and the devices it can run on.</summary>
 public sealed record LoadedEngine(string? Commit, string? Version, IReadOnlyList<EngineDevice> Devices);
 

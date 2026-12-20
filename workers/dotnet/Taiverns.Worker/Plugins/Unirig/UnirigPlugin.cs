@@ -14,7 +14,7 @@ namespace Taiverns.Worker.Plugins.Unirig;
 /// run each, on the GPU its build was chosen for; the model's files are its two checkpoints, which UniRig reads at every
 /// step, so nothing stays on the GPU between jobs.
 /// </summary>
-public sealed class UnirigPlugin : IEnginePlugin
+public sealed class UnirigPlugin : IEngineCheckWithoutGpu
 {
     public const string Rig = "mesh.rig";
 
@@ -29,17 +29,18 @@ public sealed class UnirigPlugin : IEnginePlugin
     private const int TailLines = 12;
 
     /// <summary>How long the check of the engine at the peon's start may take: the first import of PyTorch and Blender, uncompiled, is slow.</summary>
-    private static readonly TimeSpan ProbeTime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CheckTime = TimeSpan.FromMinutes(10);
 
     private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64);
 
     /// <summary>
-    /// What the check of the engine imports: every compiled package UniRig needs, so that a library that doesn't load fails the
-    /// peon's start rather than a job; and what it prints on its last line: PyTorch's version and CUDA's, and the GPUs it finds.
+    /// The check of the engine, a Python script the plugin carries: it loads what UniRig's steps load, as on a GPU, so that a
+    /// package that is missing or doesn't load fails the peon's start rather than a job; its last line, after
+    /// <see cref="FoundMark"/>, says PyTorch's version and CUDA's, and the GPUs it finds.
     /// </summary>
-    private const string Probe = "import json, torch, flash_attn, spconv.pytorch, torch_scatter, torch_cluster, open3d, bpy; print('taiverns-probe ' + json.dumps({'torch': torch.__version__, 'cuda': torch.version.cuda, 'gpus': [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]}))";
+    private const string CheckScript = "check.py";
 
-    private const string ProbeMark = "taiverns-probe ";
+    private const string FoundMark = "taiverns-probe ";
 
     private readonly Func<PythonCall, Action<string>, CancellationToken, Task<int>> run;
     private DirectoryInfo? engine;
@@ -105,34 +106,54 @@ public sealed class UnirigPlugin : IEnginePlugin
 
     public string WhyNotOn(Machine machine) => CanRunOn(machine) ? "" : "it needs an NVIDIA GPU: UniRig's code runs on CUDA alone";
 
-    /// <summary>Checks that the folder holds a Python with UniRig and its packages, and that they load and find the GPU.</summary>
+    /// <summary>Checks that the folder holds a Python with UniRig and its packages, that they load, and that PyTorch finds the GPU.</summary>
     public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
+        var found = Check(folder, gpu);
+        if (found.Gpus.Count == 0) throw new EngineException($"PyTorch, built for CUDA {found.Cuda}, finds no GPU{(gpu is null ? "" : $" in the {gpu.Name}")}: its driver may be too old.");
+        engine = folder;
+        this.gpu = gpu;
+        this.log = log;
+        return new LoadedEngine(null, $"PyTorch {found.Torch}", [.. found.Gpus.Select((name, index) => new EngineDevice($"cuda:{index}", name))]);
+    }
+
+    /// <summary>Checks that the folder holds a Python with UniRig and its packages, and that they load as they would on a GPU.</summary>
+    public void CheckWithoutGpu(DirectoryInfo folder) => Check(folder, null);
+
+    /// <summary>
+    /// Runs the check of the engine (<see cref="CheckScript"/>) on <paramref name="gpu"/>, in a folder made as a job's is, with
+    /// no checkpoints: the models are made without their weights. Says what PyTorch found.
+    /// </summary>
+    private Found Check(DirectoryInfo folder, Gpu? gpu)
+    {
         var python = PythonRuntime.Executable(folder);
-        if (!File.Exists(python) || !File.Exists(Path.Combine(folder.FullName, Source, "run.py"))) throw new EngineException($"{folder.FullName} has no Python with UniRig's source beside it: it isn't a build of {Release.Engine}.");
+        var source = new DirectoryInfo(Path.Combine(folder.FullName, Source));
+        var program = Path.Combine(source.FullName, "run.py");
+        if (!File.Exists(python) || !File.Exists(program)) throw new EngineException($"{folder.FullName} has no Python with UniRig's source beside it: it isn't a build of {Release.Engine}.");
         var home = Directory.CreateTempSubdirectory("taiverns-unirig-");
         var said = new Tail(TailLines);
         string? found = null;
         try
         {
-            using var timeout = new CancellationTokenSource(ProbeTime);
-            var exitCode = run(new PythonCall(python, ["-c", Probe], home.FullName, Environment(folder, home, gpu)), line =>
+            var script = Path.Combine(home.FullName, CheckScript);
+            using (var carried = Resource(CheckScript))
+            using (var file = File.Create(script))
+                carried.CopyTo(file);
+            FileInfo NoCheckpoint(string role) => new(Path.Combine(home.FullName, $"{role}.ckpt"));
+            var runFolder = RigRunFolder.Make(source, new DirectoryInfo(Path.Combine(home.FullName, "run")), NoCheckpoint(Skeleton), NoCheckpoint(Skin));
+            using var timeout = new CancellationTokenSource(CheckTime);
+            var exitCode = run(new PythonCall(python, [script, program, string.Join(',', RigSteps.Modules), .. RigSteps.ModelTasks], runFolder.Folder.FullName, Environment(folder, home, gpu)), line =>
             {
-                if (line.StartsWith(ProbeMark, StringComparison.Ordinal)) found = line[ProbeMark.Length..];
+                if (line.StartsWith(FoundMark, StringComparison.Ordinal)) found = line[FoundMark.Length..];
                 else said.Add(line);
             }, timeout.Token).GetAwaiter().GetResult();
             if (exitCode != 0 || found is null) throw new EngineException($"UniRig's packages didn't load (exit code {ChildProcesses.ExitCode(exitCode)}): {said}");
         }
-        catch (OperationCanceledException) { throw new EngineException($"UniRig's packages didn't load within {ProbeTime.TotalMinutes} minutes."); }
+        catch (OperationCanceledException) { throw new EngineException($"UniRig's packages didn't load within {CheckTime.TotalMinutes} minutes."); }
         finally { home.Delete(recursive: true); }
 
         var probe = JsonNode.Parse(found)!;
-        var gpus = probe["gpus"]!.AsArray().Select(name => name!.GetValue<string>()).ToList();
-        if (gpus.Count == 0) throw new EngineException($"PyTorch, built for CUDA {probe["cuda"]?.GetValue<string>()}, finds no GPU{(gpu is null ? "" : $" in the {gpu.Name}")}: its driver may be too old.");
-        engine = folder;
-        this.gpu = gpu;
-        this.log = log;
-        return new LoadedEngine(null, $"PyTorch {probe["torch"]!.GetValue<string>()}", [.. gpus.Select((name, index) => new EngineDevice($"cuda:{index}", name))]);
+        return new Found(probe["torch"]!.GetValue<string>(), probe["cuda"]?.GetValue<string>(), [.. probe["gpus"]!.AsArray().Select(name => name!.GetValue<string>())]);
     }
 
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation)
@@ -243,6 +264,9 @@ public sealed class UnirigPlugin : IEnginePlugin
         if (gpu?.Uuid is { } uuid) environment["CUDA_VISIBLE_DEVICES"] = uuid;
         return environment;
     }
+
+    /// <summary>What the check of the engine found: PyTorch's version, the CUDA it was built for, and the GPUs it finds.</summary>
+    private sealed record Found(string Torch, string? Cuda, IReadOnlyList<string> Gpus);
 
     /// <summary>The model loaded: its files, the folder UniRig runs in, and the folder of what UniRig's Python keeps.</summary>
     private sealed record Loaded(ModelFiles Model, RigRunFolder Run, DirectoryInfo Home);

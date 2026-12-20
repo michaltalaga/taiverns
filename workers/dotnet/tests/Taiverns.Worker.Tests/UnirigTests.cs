@@ -411,6 +411,47 @@ public sealed class UnirigPluginTests : IDisposable
     }
 
     [Fact]
+    public void The_check_runs_in_a_folder_made_as_a_jobs_is_and_makes_each_model_its_steps_make()
+    {
+        PythonCall? probed = null;
+        var made = new List<string>();
+        var plugin = new UnirigPlugin((call, line, _) =>
+        {
+            probed = call;
+            made.AddRange(RigSteps.ModelTasks.Where(task => File.Exists(Path.Combine(call.Folder, task))));
+            Assert.True(File.Exists(call.Arguments[0]));
+            line("""taiverns-probe {"torch": "2.7.0+cu126", "cuda": "12.6", "gpus": ["NVIDIA GeForce RTX"]}""");
+            return Task.FromResult(0);
+        });
+
+        plugin.LoadEngine(engine, null, (_, _) => { });
+
+        Assert.Equal(RigSteps.ModelTasks, made);
+        Assert.Equal(RigSteps.ModelTasks, probed!.Arguments.TakeLast(RigSteps.ModelTasks.Count));
+        Assert.All(RigSteps.Modules, module => Assert.Contains(module, string.Join(" ", probed.Arguments), StringComparison.Ordinal));
+        Assert.False(Directory.Exists(probed.Folder));
+    }
+
+    [Fact]
+    public void Without_a_GPU_the_engine_is_checked_all_the_same_and_fails_only_where_its_packages_dont_load()
+    {
+        var blind = new UnirigPlugin((_, line, _) =>
+        {
+            line("""taiverns-probe {"torch": "2.7.0+cu126", "cuda": "12.6", "gpus": []}""");
+            return Task.FromResult(0);
+        });
+        var failing = new UnirigPlugin((_, line, _) =>
+        {
+            line("ModuleNotFoundError: No module named 'triton'");
+            return Task.FromResult(1);
+        });
+
+        blind.CheckWithoutGpu(engine);
+        Assert.Throws<EngineException>(() => failing.CheckWithoutGpu(engine));
+        Assert.Throws<EngineException>(() => blind.CheckWithoutGpu(folder.CreateSubdirectory("empty")));
+    }
+
+    [Fact]
     public void An_engine_whose_packages_dont_load_or_find_no_GPU_or_that_isnt_UniRigs_doesnt_load()
     {
         var failing = new UnirigPlugin((_, line, _) =>
