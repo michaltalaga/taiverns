@@ -1071,12 +1071,14 @@ Each was met in practice before tAIverns was thought of:
     - **UniRig's code as it is, its configs changed in a copy:** they name its checkpoints by its own paths, and its skeleton model's settings by OPT-350m on Hugging Face, which the plugin carries, so nothing is fetched as it runs; and the skin's voxels are made with Open3D, which UniRig's config offers where pyrender doesn't work, since pyrender needs a PyOpenGL published only as source. PyTorch 2.6 and later load a checkpoint's weights alone unless told what else it may hold, and the skin model's holds its settings in python-box's `Box`, which the plugin allows, and nothing more.
     - **Each of UniRig's steps is a run of Python, a program beside the peon** (decision 7's "some tools are only programs", as in decision 53): Python can't load into the peon's process. Each run ends when its step does, so nothing stays on the GPU between quests. **Weighed:** a server of tAIverns' own in Python, kept up while the model is loaded, which would read each checkpoint once rather than at every step: code of tAIverns' own to keep, for seconds a quest.
     - **Weighed:** other auto-riggers, such as Puppeteer, MagicArticulate and Make-It-Animatable: PyTorch research code too, which would need the same runtime.
+    - **A build is checked as UniRig runs, on each system it is for.** The first Windows build failed on a GPU where the Linux one, checked by hand, didn't: transformers loads flash-attn's Triton kernels once it makes a model, and only where CUDA is, and PyTorch brings Triton on Linux alone (now `triton-windows`, pinned like the rest). The check that loading the engine runs so loads what UniRig's steps load, and makes each model, without its weights, with PyTorch saying a GPU is there; CI runs it on a Linux and a Windows runner whenever the builds, or what installs them, change ("CI" in DESIGN.md). **Weighed:** importing the compiled packages alone, as the check did, which missed it; and a peon with a GPU in CI, which GitHub's runners aren't.
     - **Costs accepted:**
       - some 3.5 GB to download on Windows and 4.5 GB on Linux, and 10 GB installed, against a few hundred MB for a native engine;
       - one build, for NVIDIA cards from Ampere to Hopper: flash-attn is compiled for those, and PyTorch for CUDA 12.6 has no code for Blackwell, until a release for a newer CUDA is pinned;
       - Microsoft's C++ runtime, which PyTorch needs on Windows and doesn't carry, comes from a wheel that redistributes it (`msvc-runtime`), beside the runtime's Python;
       - no module is compiled ahead: Blender's deepest compiled files would pass the 260 characters Windows takes without long paths turned on;
-      - a change to UniRig's configs at another commit fails the model's load, and the pinned commit moves by hand.
+      - a change to UniRig's configs at another commit fails the model's load, and the pinned commit moves by hand;
+      - the check at the peon's start makes both models on the CPU: some seconds, and 1.5 GB of RAM for a moment; CI downloads both builds when they change.
 
 ## Research: what exists (December 2026)
 

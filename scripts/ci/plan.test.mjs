@@ -55,6 +55,12 @@ test(".NET's code runs .NET and the contract tests; each set of tests runs itsel
     assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/JobLoopTests.cs"])), ["contract"]);
 });
 
+test("what installs an engine, and a plugin on a Python runtime, check each system's build too; that check's test runs it and the contract tests", () => {
+    for (const file of ["workers/dotnet/Taiverns.Worker/Engines/EngineStore.cs", "workers/dotnet/Taiverns.Worker/Plugins/Unirig/Packages/windows-x64.json", "workers/dotnet/Taiverns.Worker/Plugins/Unirig/check.py"]) assert.deepEqual(running(planOf([file])), ["dotnet", "contract", "engines"]);
+    assert.deepEqual(running(planOf(["workers/dotnet/Taiverns.Worker/Plugins/TrellisCpp/MeshServerPlugin.cs"])), ["dotnet", "contract"]);
+    assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/EngineCheckTests.cs"])), ["contract", "engines"]);
+});
+
 test("JavaScript and TypeScript are linted wherever they are, and so are the tsconfigs that type them", () => {
     assert.deepEqual(running(planOf(["workers/dotnet/tests/Taiverns.ContractTests/npm-quest-giver.mjs"])), ["contract", "lint"]);
     assert.deepEqual(running(planOf(["server/api/tsconfig.json"])), ["server", "client", "contract", "lint"]);

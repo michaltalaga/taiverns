@@ -41,6 +41,7 @@ jobs:
       client: ${{ steps.plan.outputs.client }}
       dotnet: ${{ steps.plan.outputs.dotnet }}
       contract: ${{ steps.plan.outputs.contract }}
+      engines: ${{ steps.plan.outputs.engines }}
       lint: ${{ steps.plan.outputs.lint }}
     steps:
       - uses: actions/checkout@v7
@@ -190,6 +191,35 @@ jobs:
         if: ${{ !cancelled() }}
         run: dotnet test workers/dotnet/tests/Taiverns.ContractTests -p:ClientTargetFramework=netstandard2.0
 
+  # Each pinned build of a plugin that runs on a Python runtime, for each system, installed as a peon installs it and checked as on a GPU
+  # (IEngineCheckWithoutGpu): what a build lacks on one system alone, as a package that PyTorch brings on Linux and not on Windows, fails
+  # here and not on a peon. What only a GPU runs is left to a peon's own (DESIGN.md, "CI").
+  engines:
+    name: Engines (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.engines == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      # The Linux build takes some 15 GB while it is installed, near all an Ubuntu runner has free: the Android SDK, which nothing here
+      # uses, makes room.
+      - if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android
+      - name: Each engine's build for this system, installed and checked
+        env:
+          TAIVERNS_ENGINE_CHECK: "1"
+        run: dotnet test workers/dotnet/tests/Taiverns.ContractTests --filter "FullyQualifiedName~EngineCheckTests"
+
   # Errors alone fail it: formatting is never checked, since dprint formats each file as it is written (CONTEXT.md, "Conventions").
   lint:
     name: Lint
@@ -212,7 +242,7 @@ jobs:
   # a check was, as by its time running out: that says nothing about main. A new check job is added to `needs`, as it is to live's.
   announce:
     name: Announce the result
-    needs: [plan, shared, server, dashboard, client, dotnet, contract, lint]
+    needs: [plan, shared, server, dashboard, client, dotnet, contract, engines, lint]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -230,7 +260,7 @@ jobs:
   # twice: to `needs`, and to the condition.
   live:
     name: Move live
-    needs: [plan, shared, server, dashboard, client, dotnet, contract, lint]
+    needs: [plan, shared, server, dashboard, client, dotnet, contract, engines, lint]
     # A check either passed, or the plan said it was not needed. Any other way of not running (cancelled, out of time) does not count.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
@@ -240,6 +270,7 @@ jobs:
       && (needs.client.result == 'success' || needs.plan.outputs.client == 'false')
       && (needs.dotnet.result == 'success' || needs.plan.outputs.dotnet == 'false')
       && (needs.contract.result == 'success' || needs.plan.outputs.contract == 'false')
+      && (needs.engines.result == 'success' || needs.plan.outputs.engines == 'false')
       && (needs.lint.result == 'success' || needs.plan.outputs.lint == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
