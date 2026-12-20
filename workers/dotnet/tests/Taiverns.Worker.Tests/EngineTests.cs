@@ -442,6 +442,107 @@ public sealed class EngineStoreTests : IDisposable
         Assert.Equal(installed.FullName, store.Find("my-plugin", after, build)?.FullName);
     }
 
+    /// <summary>A file served as it is, not an archive, which a build keeps at <paramref name="keep"/>.</summary>
+    private static EngineArchive Kept(Dictionary<string, byte[]> files, string name, string text, string keep)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var archive = new EngineArchive(new Uri($"https://engines.example/{name}"), Convert.ToHexStringLower(SHA256.HashData(bytes)), bytes.Length, Keep: keep);
+        files[archive.Url.AbsolutePath] = bytes;
+        return archive;
+    }
+
+    /// <summary>A finishing step that notes what the folder held when it ran, and leaves a file of its own there; or fails, as told.</summary>
+    private sealed class Finishing(bool fails = false) : IEngineFinish
+    {
+        public List<string> Found { get; } = [];
+
+        public async Task FinishAsync(DirectoryInfo folder, CancellationToken cancellation)
+        {
+            Found.AddRange(Directory.EnumerateFiles(folder.FullName, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(folder.FullName, file).Replace('\\', '/')));
+            if (fails) throw new EngineException("the step failed");
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "finished.txt"), "done", cancellation);
+        }
+    }
+
+    private static EngineRelease Finished(IEngineFinish finish, params EngineArchive[] archives) => new("my-engine", "v1", "abc1234", [new("cuda", "CUDA", Engines.Windows, EngineBackend.Cuda, archives, Finish: finish)]);
+
+    [Fact]
+    public async Task A_file_kept_as_it_is_goes_where_its_build_says_and_the_finishing_step_runs_before_the_build_counts_as_complete()
+    {
+        var store = Store();
+        var files = new Dictionary<string, byte[]>();
+        var engine = Served(files, "engine", "engine.dll", "the engine");
+        var kept = Kept(files, "my_package-1.0-py3-none-any.whl", "a wheel", "packages/my_package-1.0-py3-none-any.whl");
+        var finish = new Finishing();
+        var release = Finished(finish, engine.Archive, kept);
+        var build = release.Build(Engines.Windows, "cuda");
+
+        var installed = await InstallAsync(store, build, FakeServer.Files(files), release: release);
+
+        Assert.Equal(["engine.dll", "packages/my_package-1.0-py3-none-any.whl"], finish.Found.Order(StringComparer.Ordinal));
+        Assert.Equal("a wheel", await File.ReadAllTextAsync(Path.Combine(installed.FullName, "packages", "my_package-1.0-py3-none-any.whl")));
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "finished.txt")));
+        Assert.Equal(installed.FullName, store.Find("my-plugin", release, build)?.FullName);
+    }
+
+    [Fact]
+    public async Task Files_alike_kept_in_several_places_are_downloaded_once_and_each_kept()
+    {
+        var files = new Dictionary<string, byte[]>();
+        var release = Finished(new Finishing(), Kept(files, "one/__init__.py", "", "source/one/__init__.py"), Kept(files, "two/__init__.py", "", "source/two/__init__.py"));
+        var build = release.Build(Engines.Windows, "cuda");
+
+        var installed = await InstallAsync(Store(), build, FakeServer.Files(files), release: release);
+
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "source", "one", "__init__.py")));
+        Assert.True(File.Exists(Path.Combine(installed.FullName, "source", "two", "__init__.py")));
+    }
+
+    [Fact]
+    public async Task A_build_whose_finishing_step_fails_is_not_complete()
+    {
+        var store = Store();
+        var files = new Dictionary<string, byte[]>();
+        var release = Finished(new Finishing(fails: true), Served(files, "engine", "engine.dll", "the engine").Archive);
+        var build = release.Build(Engines.Windows, "cuda");
+
+        await Assert.ThrowsAsync<EngineException>(() => InstallAsync(store, build, FakeServer.Files(files), release: release));
+
+        Assert.Null(store.Find("my-plugin", release, build));
+    }
+
+    [Fact]
+    public async Task A_finished_build_that_gained_an_archive_is_downloaded_whole_and_finished_again()
+    {
+        var store = Store();
+        var files = new Dictionary<string, byte[]>();
+        var engine = Served(files, "engine", "engine.dll", "the engine");
+        var gained = Kept(files, "gained.whl", "a wheel it gained", "packages/gained.whl");
+        var before = Finished(new Finishing(), engine.Archive);
+        var finish = new Finishing();
+        var after = Finished(finish, engine.Archive, gained);
+        await InstallAsync(store, before.Build(Engines.Windows, "cuda"), FakeServer.Files(files), release: before);
+        var server = FakeServer.Files(files);
+
+        var installed = await InstallAsync(store, after.Build(Engines.Windows, "cuda"), server, release: after);
+
+        Assert.Equal([engine.Archive.Url, gained.Url], server.Requests.Select(request => request.RequestUri));
+        Assert.Equal(["engine.dll", "packages/gained.whl"], finish.Found.Order(StringComparer.Ordinal));
+        Assert.Equal(installed.FullName, store.Find("my-plugin", after, after.Build(Engines.Windows, "cuda"))?.FullName);
+    }
+
+    [Fact]
+    public async Task A_file_kept_outside_its_builds_folder_is_refused()
+    {
+        var files = new Dictionary<string, byte[]>();
+        var release = Finished(new Finishing(), Kept(files, "escape", "a file", "../outside.txt"));
+        var build = release.Build(Engines.Windows, "cuda");
+
+        await Assert.ThrowsAsync<EngineException>(() => InstallAsync(Store(), build, FakeServer.Files(files), release: release));
+
+        Assert.False(File.Exists(Path.Combine(folder.FullName, "beside", "my-plugin", "outside.txt")));
+    }
+
     [Fact]
     public async Task A_new_release_leaves_the_old_ones_for_the_copies_that_still_load_them()
     {

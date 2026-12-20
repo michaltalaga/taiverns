@@ -34,6 +34,16 @@ internal static class EngineArchives
         }
     }
 
+    /// <summary>Moves a file a build needs as it is (<see cref="EngineArchive.Keep"/>) to <paramref name="path"/> in its folder, or copies it there where it is needed again.</summary>
+    public static void Keep(FileInfo file, string path, DirectoryInfo into, bool copy = false)
+    {
+        var target = Path.GetFullPath(Path.Combine(into.FullName, path.Replace('/', Path.DirectorySeparatorChar)));
+        if (!target.StartsWith(Path.GetFullPath(into.FullName) + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new EngineException($"A build keeps a file outside its folder ({path}): the plugin's list of its files is wrong.");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        if (copy) File.Copy(file.FullName, target, overwrite: true);
+        else File.Move(file.FullName, target, overwrite: true);
+    }
+
     private static void UnpackTar(Stream tar, IReadOnlyList<EngineFiles> take, DirectoryInfo into)
     {
         var links = new List<(string Path, string To)>();

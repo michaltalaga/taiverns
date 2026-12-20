@@ -25,8 +25,10 @@ public sealed record Platform(EngineOs Os, Architecture Architecture)
 /// <summary>
 /// One file of a build, as published: where it is, its sha256 and its size. It is a zip (a NuGet package is one too) or a
 /// tar compressed with gzip. <see cref="Take"/> says which of its files the build needs; null takes the whole archive as it is.
+/// A file the build needs as it is, not unpacked, such as a Python package's wheel or a program's source file, says where it
+/// goes in the build's folder (<see cref="Keep"/>, with / between its folders).
 /// </summary>
-public sealed record EngineArchive(Uri Url, string Sha256, long Size, IReadOnlyList<EngineFiles>? Take = null);
+public sealed record EngineArchive(Uri Url, string Sha256, long Size, IReadOnlyList<EngineFiles>? Take = null, string? Keep = null);
 
 /// <summary>
 /// Some files of an archive, which a build needs from it: those whose path in the archive matches <see cref="Pattern"/>, each
@@ -81,9 +83,10 @@ public sealed record CudaNeeds(int Cuda, Version Capability, IReadOnlyList<Versi
 /// <summary>
 /// One build of an engine's release: its name, as <c>--engine-build</c> takes it and its folder is named; a few words for
 /// people ("CUDA 12"); what it runs on; and the archives it comes in, which are unpacked into one folder. A CUDA build may say
-/// what it needs of the GPU (<see cref="Cuda"/>), where a release has several, for different drivers and cards.
+/// what it needs of the GPU (<see cref="Cuda"/>), where a release has several, for different drivers and cards. A build that
+/// needs more done once its archives are in its folder, as a Python runtime's packages installed, says what (<see cref="Finish"/>).
 /// </summary>
-public sealed record EngineBuild(string Name, string Label, Platform Platform, EngineBackend Backend, IReadOnlyList<EngineArchive> Archives, CudaNeeds? Cuda = null)
+public sealed record EngineBuild(string Name, string Label, Platform Platform, EngineBackend Backend, IReadOnlyList<EngineArchive> Archives, CudaNeeds? Cuda = null, IEngineFinish? Finish = null)
 {
     public long Size => Archives.Sum(archive => archive.Size);
 
@@ -97,6 +100,16 @@ public sealed record EngineBuild(string Name, string Label, Platform Platform, E
         EngineBackend.Vulkan => gpu.Backends.Contains("vulkan"),
         _ => false,
     };
+}
+
+/// <summary>
+/// What a build needs done in its folder once its archives are there, before it counts as complete, such as installing a
+/// Python runtime's packages (<see cref="PythonRuntime"/>). It works in the folder alone, which is moved once it is done.
+/// Throws <see cref="EngineException"/> where it can't be done.
+/// </summary>
+public interface IEngineFinish
+{
+    Task FinishAsync(DirectoryInfo folder, CancellationToken cancellation);
 }
 
 /// <summary>

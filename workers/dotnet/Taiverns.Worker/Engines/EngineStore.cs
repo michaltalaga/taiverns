@@ -60,7 +60,8 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         using var holding = Hold(home);
         var downloads = new DirectoryInfo(Path.Combine(home.FullName, Downloads));
         var folder = FolderOf(root, plugin, release, build);
-        var source = Roots.Select(other => FolderOf(other, plugin, release, build)).FirstOrDefault(other => Held(other, release, build).Count > 0);
+        // A build finished in its folder, as a Python runtime is, is downloaded whole again: its archives aren't all there to add to.
+        var source = build.Finish is not null ? null : Roots.Select(other => FolderOf(other, plugin, release, build)).FirstOrDefault(other => Held(other, release, build).Count > 0);
         var held = source is null ? new HashSet<string>() : Held(source, release, build);
         var inPlace = source is not null && Path.GetFullPath(source.FullName) == Path.GetFullPath(folder.FullName);
         var missing = build.Archives.Where(archive => !held.Contains(archive.Sha256)).ToList();
@@ -92,7 +93,13 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         if (unpacked.Exists) unpacked.Delete(recursive: true);
         unpacked.Create();
         if (source is not null && !inPlace) await Task.Run(() => Move(source, unpacked, copy: true), cancellation);
-        foreach (var (archive, file) in missing.Zip(files)) await Task.Run(() => EngineArchives.Unpack(file, archive.Take, unpacked), cancellation);
+        foreach (var (archive, file, index) in missing.Zip(files).Select((pair, index) => (pair.First, pair.Second, index)))
+        {
+            // Files alike are downloaded once, as they are kept by their sha256: one kept as it is, such as an empty source file, is copied for those after it.
+            if (archive.Keep is { } keep) EngineArchives.Keep(file, keep, unpacked, copy: missing.Skip(index + 1).Any(later => later.Sha256 == archive.Sha256));
+            else await Task.Run(() => EngineArchives.Unpack(file, archive.Take, unpacked), cancellation);
+        }
+        if (build.Finish is { } finish) await finish.FinishAsync(unpacked, cancellation);
         await File.WriteAllTextAsync(Path.Combine(unpacked.FullName, Record), JsonSerializer.Serialize(new BuildRecord(release.Tag, build.Name, build.Archives.Select(archive => archive.Sha256).ToList()), Wire.Json), cancellation);
         if (inPlace)
         {
