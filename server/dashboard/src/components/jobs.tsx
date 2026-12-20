@@ -31,7 +31,6 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
                 </div>
                 <div class="row-meta">
                     <span>from {names.key(job.keyId)}</span>
-                    {peon !== null && <span>· peon {names.key(peon)}</span>}
                     {job.todoCount > 1 && <span>· {job.todoCount} todos</span>}
                     {job.attemptCount > 1 && <span>· try {job.attemptCount} of {job.maxAttempts}</span>}
                 </div>
@@ -45,22 +44,35 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
                 {job.state === "failed" && job.error !== null && <div class="row-note row-note-bad">{job.error.message}</div>}
             </div>
             <div class="row-side">
-                <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
-                <span class="muted small">
-                    {job.endedAt !== null
-                        ? (
-                            <>
-                                {job.state === "succeeded" ? "took" : "ended after"} {between(job.createdAt, job.endedAt, now)}, <Time instant={job.endedAt} now={now} />
-                            </>
-                        )
-                        : (
-                            <>
-                                posted <Time instant={job.createdAt} now={now} />
-                            </>
-                        )}
+                {peon !== null && <RowPeon name={names.key(peon)} running={job.endedAt === null} />}
+                <span class="row-when">
+                    <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
+                    <span class="muted small">
+                        {job.endedAt !== null
+                            ? (
+                                <>
+                                    {job.state === "succeeded" ? "took" : "ended after"} {between(job.createdAt, job.endedAt, now)}, <Time instant={job.endedAt} now={now} />
+                                </>
+                            )
+                            : (
+                                <>
+                                    posted <Time instant={job.createdAt} now={now} />
+                                </>
+                            )}
+                    </span>
                 </span>
             </div>
         </a>
+    );
+}
+
+/** The peon a quest's row names, in its top right corner, where it is found at a glance down a list. */
+function RowPeon({ name, running }: { name: string; running: boolean }) {
+    return (
+        <span class="row-peon" title={running ? `The peon on it: ${name}` : `The peon that ran it: ${name}`}>
+            <span class="row-peon-label">peon</span>
+            <span class="row-peon-name">{name}</span>
+        </span>
     );
 }
 

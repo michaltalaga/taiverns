@@ -49,3 +49,12 @@ export function byPower<T extends Pick<WorkerStatus, "id" | "activity" | "machin
 export function questPeon(job: Pick<JobSummary, "worker" | "lastWorker" | "endedAt">): string | null {
     return job.worker ?? (job.endedAt === null ? null : job.lastWorker);
 }
+
+/**
+ * The peons a tAIvern's history can be shown by, by name: those that have joined it, and those its board has seen, which
+ * may since have left it but still ran its quests.
+ */
+export function historyPeons(keys: readonly Key[], workers: readonly Pick<WorkerStatus, "id">[], poolId: string, nameOf: (id: string) => string): string[] {
+    const ids = new Set([...joinedPeons(keys, poolId).map((key) => key.id), ...workers.map((worker) => worker.id)]);
+    return [...ids].sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.localeCompare(b));
+}

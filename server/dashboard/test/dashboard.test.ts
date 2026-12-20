@@ -7,7 +7,7 @@ import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
-import { byPower, joinedPeons, peonCounts, questPeon } from "../src/peons";
+import { byPower, historyPeons, joinedPeons, peonCounts, questPeon } from "../src/peons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
@@ -488,6 +488,19 @@ describe("a tAIvern's peons", () => {
         expect(offline).not.toBe(none);
         expect(peonsLine({ joined: 2, online: 2, working: 0 })).not.toBe(offline);
         expect(peonsLine({ joined: 3, online: 3, working: 2 })).toContain("2");
+    });
+
+    describe("those its history can be shown by", () => {
+        const nameOf = (id: string) => `peon ${id}`;
+
+        it("are those that have joined it and those its board has seen, each once, by name", () => {
+            expect(historyPeons([peon("b"), peon("c")], [connected("a", "offline"), connected("b")], poolId, nameOf)).toEqual(["a", "b", "c"]);
+        });
+
+        it("leave out quest givers, and peons it has never seen that serve other tAIverns or are revoked", () => {
+            const keys = [peon("elsewhere", { pools: [] }), peon("revoked", { revokedAt: "2026-12-05T12:00:00.000Z" }), peon("quest giver", { role: "client", pool: poolId, pools: null })];
+            expect(historyPeons(keys, [], poolId, nameOf)).toEqual([]);
+        });
     });
 
     describe("the peon a quest's row names", () => {

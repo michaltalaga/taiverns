@@ -1,9 +1,9 @@
-// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, and peons of different machines that
-// take turns at quests: answered in the browser, so that the dashboard's production build is tested alone. Whatever else
-// a page asks for is answered "not found".
+// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, a history of quests
+// that different peons ran, and peons of different machines that take turns at quests: answered in the browser, so that
+// the dashboard's production build is tested alone. Whatever else a page asks for is answered "not found".
 
 import type { Page, Route } from "@playwright/test";
-import type { BoardView, ErrorResponse, Job, JobSummary, Key, Me, Member, Pool, WorkerActivity, WorkerStatus } from "@taiverns/shared";
+import type { BoardView, ErrorResponse, Job, JobPage, JobState, JobSummary, Key, Me, Member, Pool, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
@@ -105,6 +105,35 @@ function board(turn: number): BoardView {
     return { counts: { queued: 0, leased: 0, running: 0, succeeded: 1, failed: 0, cancelled: 0 }, lastDay: { succeeded: 1, failed: 0, cancelled: 0 }, workers, active: [], queued: [], recent: [finished] };
 }
 
+/** A quest of the history, posted and ended a minute apart, `minutes` before the finished one, which `peon` ran. */
+function pastQuest(id: string, minutes: number, peon: Key, state: JobState, tags: string[] = []): JobSummary {
+    const at = (offset: number) => new Date(Date.parse(created) - (minutes - offset) * 60_000).toISOString();
+    const failure = state === "failed" ? { code: "outOfMemory", message: "The GPU ran out of memory.", retryable: false } : null;
+    return { ...finished, id, tags, state, lastWorker: peon.id, error: failure, createdAt: at(0), updatedAt: at(1), endedAt: at(1) };
+}
+
+/** The tAIvern's history, newest first: the finished quest, and those before it, which each of three peons ran. */
+export const history: JobSummary[] = [
+    finished,
+    pastQuest("job-2", 10, machines[0]!.key, "succeeded", ["my-project"]),
+    pastQuest("job-3", 20, machines[1]!.key, "failed"),
+    pastQuest("job-4", 30, peon, "succeeded", ["my-project"]),
+    pastQuest("job-5", 40, machines[0]!.key, "succeeded"),
+];
+
+/** A page of the history, as `GET /pools/{pool}/jobs` lists it: by state, tag and the peon that ran each quest. */
+function jobPage(search: URLSearchParams): JobPage {
+    const states = search.getAll("state");
+    const tags = search.getAll("tag");
+    const worker = search.get("worker");
+    const jobs = history.filter((quest) =>
+        (states.length === 0 || states.includes(quest.state)) &&
+        tags.every((tag) => quest.tags.includes(tag)) &&
+        (worker === null || quest.lastWorker === worker)
+    );
+    return { jobs, next: null };
+}
+
 const answers = new Map<string, unknown>([
     ["/me", me],
     ["/pools", [pool]],
@@ -116,8 +145,10 @@ const answers = new Map<string, unknown>([
 ]);
 
 async function answer(route: Route): Promise<void> {
-    const path = new URL(route.request().url()).pathname;
+    const url = new URL(route.request().url());
+    const path = url.pathname;
     if (path === `/pools/${pool.id}/files/${pictureHash}`) return route.fulfill({ body: picture, contentType: "application/octet-stream" });
+    if (path === `/pools/${pool.id}/jobs`) return route.fulfill({ json: jobPage(url.searchParams) });
     const json = answers.get(path);
     if (json !== undefined) return route.fulfill({ json });
     const notFound: ErrorResponse = { error: { code: "notFound", message: `Nothing at ${path}.` } };
@@ -155,4 +186,12 @@ export async function openBoard(page: Page): Promise<void> {
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
     await page.goto(`/#/pools/${pool.id}`);
+}
+
+/** Signs in and opens the tAIvern's History tab, at a fixed time, so that how long ago each quest ended stays the same. */
+export async function openHistory(page: Page): Promise<void> {
+    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await signIn(page);
+    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
+    await page.goto(`/#/pools/${pool.id}/jobs`);
 }

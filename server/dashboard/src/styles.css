@@ -414,6 +414,40 @@ a.row:hover {
     flex-shrink: 0;
 }
 
+/* A quest's state, and when it was posted or ended, on one line under its peon. */
+.row-when {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+}
+
+/* The peon a quest's row names, in its top right corner. */
+.row-peon {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    max-width: 18rem;
+    padding: 0.1rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.row-peon-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.row-peon-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* A row's buttons, side by side. */
 .account-details {
     max-width: 28rem;
@@ -449,6 +483,17 @@ a.row:hover {
         justify-content: space-between;
         align-items: center;
         text-align: left;
+    }
+
+    .job-row .row-when {
+        justify-content: flex-start;
+        min-width: 0;
+    }
+
+    .job-row .row-peon {
+        order: 1;
+        flex-shrink: 0;
+        max-width: 60%;
     }
 }
 
@@ -776,16 +821,34 @@ h1 .kind {
     border-color: var(--text);
 }
 
-.tag-filter {
+/* The filters by peon and by tag, together, apart from the states. */
+.list-filters {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+}
+
+.peon-filter,
+.tag-filter {
     display: flex;
     align-items: center;
     gap: 0.4rem;
 }
 
+.peon-filter label,
 .tag-filter label {
     font-size: 0.85rem;
     font-weight: 600;
+}
+
+.peon-filter select {
+    font-size: 0.85rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 999px;
+    width: auto;
+    max-width: 12rem;
 }
 
 .tag-filter input {
@@ -796,14 +859,18 @@ h1 .kind {
 }
 
 @media (max-width: 639px) {
+    .list-filters,
+    .peon-filter,
     .tag-filter {
         margin-left: 0;
         width: 100%;
     }
 
+    .peon-filter select,
     .tag-filter input {
         flex: 1;
         width: auto;
+        max-width: none;
         min-width: 0;
     }
 }
