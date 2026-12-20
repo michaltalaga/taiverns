@@ -1,0 +1,28 @@
+# UniRig's packages for Windows on x64, with CUDA 12.6, for Python 3.11: its requirements.txt and README, but pyrender
+# (the plugin voxelises with open3d) and wandb (for training). flash-attn publishes no wheel for Windows: this one is
+# built from its release's source in mjun0812/flash-attention-prebuild-wheels' public CI. msvc-runtime puts Microsoft's C++
+# runtime beside the plugin's Python, which PyTorch needs and doesn't carry, so the machine needs it installed nowhere.
+# Pinned with: node scripts/python-packages.ts <this file> 3.11 x86_64-pc-windows-msvc <windows-x64.json>
+--extra-index-url https://download.pytorch.org/whl/cu126
+--find-links https://data.pyg.org/whl/torch-2.7.0+cu126.html
+torch==2.7.0+cu126
+torchvision==0.22.0+cu126
+spconv-cu126==2.3.8
+torch-scatter==2.1.2+pt27cu126
+torch-cluster==1.6.3+pt27cu126
+numpy==1.26.4
+transformers==4.51.3
+python-box
+einops
+omegaconf
+pytorch_lightning
+lightning
+addict
+timm
+fast-simplification
+bpy==4.2.0
+trimesh
+open3d
+huggingface_hub
+msvc-runtime==14.44.35112
+flash-attn @ https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.4.19/flash_attn-2.8.3+cu126torch2.7-cp311-cp311-win_amd64.whl

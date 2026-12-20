@@ -87,6 +87,7 @@ export const kindWords: Readonly<Record<string, string>> = {
     "llm.chat": "Answer in a conversation",
     "mesh.generate": "Make 3D models",
     "mesh.reconstruct": "Make 3D models from pictures of every side",
+    "mesh.rig": "Rig 3D models with a skeleton, for animation",
     "test.echo": "Echo what it is given, for testing",
 };
 

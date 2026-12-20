@@ -1,0 +1,25 @@
+# UniRig's packages for Linux on x64, with CUDA 12.6, for Python 3.11: its requirements.txt and README, but pyrender
+# (the plugin voxelises with open3d) and wandb (for training). PyTorch's wheels on PyPI are its CUDA 12.6 build, with
+# NVIDIA's libraries as packages of their own; flash-attn's is its release's own.
+# Pinned with: node scripts/python-packages.ts <this file> 3.11 x86_64-manylinux_2_28 <linux-x64.json>
+--find-links https://data.pyg.org/whl/torch-2.7.0+cu126.html
+torch==2.7.0
+torchvision==0.22.0
+spconv-cu126==2.3.8
+torch-scatter==2.1.2+pt27cu126
+torch-cluster==1.6.3+pt27cu126
+numpy==1.26.4
+transformers==4.51.3
+python-box
+einops
+omegaconf
+pytorch_lightning
+lightning
+addict
+timm
+fast-simplification
+bpy==4.2.0
+trimesh
+open3d
+huggingface_hub
+flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl

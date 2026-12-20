@@ -1,0 +1,707 @@
+{
+  "commit": "6793c6640ff01c8fb389f3993434124bb43d2933",
+  "files": [
+    {
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/LICENSE",
+      "sha256": "d6ee0be05753b9078358b9a5a2ff2e343ea94565749ddc44324f346050d9255c",
+      "size": 1124
+    },
+    {
+      "path": "configs/data/quick_inference.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/data/quick_inference.yaml",
+      "sha256": "aa1d931bac26ddf56995f8594424701569bb20ba340d296a3678c34269f28a2f",
+      "size": 435
+    },
+    {
+      "path": "configs/data/rignet.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/data/rignet.yaml",
+      "sha256": "fc002086cb9532d79fe61739c11d2053830883e931885bb79b73204ccfa786cd",
+      "size": 706
+    },
+    {
+      "path": "configs/data/rignet_bs2.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/data/rignet_bs2.yaml",
+      "sha256": "80bb78092e5eae22f233e14a5530967d0e5a407b1fc10fcef008106b69bee5f2",
+      "size": 703
+    },
+    {
+      "path": "configs/model/unirig_ar_350m_1024_81920_float32.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/model/unirig_ar_350m_1024_81920_float32.yaml",
+      "sha256": "5baa90902a4ae8ef64693df612646df149543d410290f5a48b1db0442111f511",
+      "size": 669
+    },
+    {
+      "path": "configs/model/unirig_rignet.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/model/unirig_rignet.yaml",
+      "sha256": "7ec5cfc324ee4556042e0a1967ab09386789b502cba808cf789f4537ff04458c",
+      "size": 608
+    },
+    {
+      "path": "configs/model/unirig_skin.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/model/unirig_skin.yaml",
+      "sha256": "051921aff7cce77ad9ea4305b9db817a15a4e469762f37afc632919b7c9376a5",
+      "size": 1071
+    },
+    {
+      "path": "configs/skeleton/mixamo.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/skeleton/mixamo.yaml",
+      "sha256": "b4627e3342fb4bd396cb9618da42cfa47eb391bf8b15d01ccbfb8377d7d43b5d",
+      "size": 1511
+    },
+    {
+      "path": "configs/skeleton/vroid.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/skeleton/vroid.yaml",
+      "sha256": "3fe3567113fc2e301866f49e761888fde86f39a3ad94266be1c29acca8e4fbe9",
+      "size": 1117
+    },
+    {
+      "path": "configs/system/ar_inference_articulationxl.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/system/ar_inference_articulationxl.yaml",
+      "sha256": "872eeeaea926cf391f6933b28bfbc25b08a7cbd821bbeb5058477690eff26ec6",
+      "size": 284
+    },
+    {
+      "path": "configs/system/ar_train_rignet.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/system/ar_train_rignet.yaml",
+      "sha256": "a259042c66b876dcb82382021180809d71ab42730b60f3986bce189735c4a278",
+      "size": 177
+    },
+    {
+      "path": "configs/system/ar_validate_rignet.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/system/ar_validate_rignet.yaml",
+      "sha256": "e0baa7774f4dc802d86a1864fd4c9fc0186c66b5299b64e6b705af471e116875",
+      "size": 143
+    },
+    {
+      "path": "configs/system/skin.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/system/skin.yaml",
+      "sha256": "1cb56b6c0f8919823e8dda394bfad9488a21bf9e06664106acf1118b01f7ebb3",
+      "size": 89
+    },
+    {
+      "path": "configs/task/quick_inference_skeleton_articulationxl_ar_256.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/task/quick_inference_skeleton_articulationxl_ar_256.yaml",
+      "sha256": "ca2edd281b7999bd4b0de7ac093223f021e74bffe78c4180cda5c4d9a4d71ef1",
+      "size": 731
+    },
+    {
+      "path": "configs/task/quick_inference_unirig_skin.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/task/quick_inference_unirig_skin.yaml",
+      "sha256": "7b8b29bcf1d31331c0b02a74d5d8c3f810818b07ebbdad4f0ee5241d886af6d8",
+      "size": 638
+    },
+    {
+      "path": "configs/task/train_rignet_ar.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/task/train_rignet_ar.yaml",
+      "sha256": "e1566ba671270f360d6c074eeaea008f2f4d68d00a9f6386f5030a9c5b78ecee",
+      "size": 990
+    },
+    {
+      "path": "configs/task/train_rignet_skin.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/task/train_rignet_skin.yaml",
+      "sha256": "f23345636c43edfbdd547fa079add8143d9b0bf13b52fb1ba5a3aad7575e6656",
+      "size": 1144
+    },
+    {
+      "path": "configs/task/validate_rignet.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/task/validate_rignet.yaml",
+      "sha256": "811a22c74175aa1a9c956af346337027758050882e1f84b75f91f667794ed238",
+      "size": 359
+    },
+    {
+      "path": "configs/tokenizer/tokenizer_parts_articulationxl_256.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/tokenizer/tokenizer_parts_articulationxl_256.yaml",
+      "sha256": "20ad7eb9b9dfec8a3d2943e8c28223adbc16da3bdb65bd94aa38d92527f51109",
+      "size": 319
+    },
+    {
+      "path": "configs/tokenizer/tokenizer_rignet.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/tokenizer/tokenizer_rignet.yaml",
+      "sha256": "2b623553429e7204c1d32c6985fd4a4bfbea8435937145141191f246b3308b78",
+      "size": 257
+    },
+    {
+      "path": "configs/transform/inference_ar_transform.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/transform/inference_ar_transform.yaml",
+      "sha256": "223563c3bd57825ea60ecaaff0b2834d906f7415cc181740c0c4b54c47fecea0",
+      "size": 845
+    },
+    {
+      "path": "configs/transform/inference_skin_transform.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/transform/inference_skin_transform.yaml",
+      "sha256": "8806f8244388a50f015edf3f4fcacfb7d1e619790b926a9fa88b05e5f0360319",
+      "size": 904
+    },
+    {
+      "path": "configs/transform/train_rignet_ar_transform.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/transform/train_rignet_ar_transform.yaml",
+      "sha256": "b46711e13e9b57e186a9ba8f481fa1ee80e211bf500514706787a3c6c145488c",
+      "size": 1519
+    },
+    {
+      "path": "configs/transform/train_rignet_skin_transform.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/transform/train_rignet_skin_transform.yaml",
+      "sha256": "5d120cf0a4a35adcb2930419f3a15edebe7858667f694cbd1422c101e3876257",
+      "size": 2296
+    },
+    {
+      "path": "configs/transform/train_rignet_transform.yaml",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/configs/transform/train_rignet_transform.yaml",
+      "sha256": "73678b34029e4311637850b7304dcc6b77fc4ac3c7d1894ac7b613048cf494e7",
+      "size": 644
+    },
+    {
+      "path": "run.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/run.py",
+      "sha256": "31c149f2e97081622001d68b307e0c49803870d0c9e5cc72de1a2b3da8795d4c",
+      "size": 11225
+    },
+    {
+      "path": "src/data/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/data/asset.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/asset.py",
+      "sha256": "f6dadc15a11bc1ee8b06154db9901fc0d20dd7e9ecc3d1d2e024a090bd29a160",
+      "size": 15199
+    },
+    {
+      "path": "src/data/augment.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/augment.py",
+      "sha256": "6baf95727b5adacd457f59abb9fcde0ba6c555c65d2d6903abc3504d424a6901",
+      "size": 27231
+    },
+    {
+      "path": "src/data/datapath.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/datapath.py",
+      "sha256": "ce8d185b0cb764b58ebe5ffcf8d75210dc48d459375255ce06fe91faf9e96e7f",
+      "size": 5766
+    },
+    {
+      "path": "src/data/dataset.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/dataset.py",
+      "sha256": "e0f62b87810a68412b65b28288fe5f95862ba664eb031f01d48fe00f976de308",
+      "size": 10906
+    },
+    {
+      "path": "src/data/exporter.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/exporter.py",
+      "sha256": "447533e8c97428ee7d2ea8b415b89e7c5dd230e555a085ec8a5350f0e6562c50",
+      "size": 18511
+    },
+    {
+      "path": "src/data/extract.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/extract.py",
+      "sha256": "f31041bb2da7286ba431541602b5fe7218b52a4b0cf4272d46029164a0138891",
+      "size": 20260
+    },
+    {
+      "path": "src/data/log.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/log.py",
+      "sha256": "e7e1583353967723248a61a177243af0bbf2780c1b4fbbca42bb16fe61e0cd83",
+      "size": 1421
+    },
+    {
+      "path": "src/data/order.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/order.py",
+      "sha256": "2b8d2c0f43025c7d72284b5e3f3f81883d1378b92e185519facff385b515e63f",
+      "size": 3892
+    },
+    {
+      "path": "src/data/raw_data.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/raw_data.py",
+      "sha256": "336d9d10160e13c5394408e785707b5ba444d17c56297518ac00ba5b0fed518f",
+      "size": 9644
+    },
+    {
+      "path": "src/data/sampler.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/sampler.py",
+      "sha256": "0b4cc15a0b2ac97f3bc360dfa02cc1f4dc154dee0579d2918eb4917b6c99af52",
+      "size": 6621
+    },
+    {
+      "path": "src/data/spec.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/spec.py",
+      "sha256": "fb3de8ad3d88c610e86e57a4b1ba84e0692096228d126af5eaafb1548fd52841",
+      "size": 437
+    },
+    {
+      "path": "src/data/tail.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/tail.py",
+      "sha256": "4b4fdb4dcbbd7f3b1744c159decce99aca23441aa93a675011d615ea8346bfc1",
+      "size": 1418
+    },
+    {
+      "path": "src/data/transform.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/transform.py",
+      "sha256": "52b2d59addaa87c1333032be21d2a5c0fb4c8223eaa8358b3cd037aba3dd255f",
+      "size": 4025
+    },
+    {
+      "path": "src/data/utils.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/utils.py",
+      "sha256": "1d4065da700e434cda3f05142b44bbbdef531c3b9fc21e7cd1b14d4f0267e342",
+      "size": 10158
+    },
+    {
+      "path": "src/data/vertex_group.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/data/vertex_group.py",
+      "sha256": "ec18f28df2d9038e690cfc0de90e36a84d9a378d8582fcaae6e4e59402870b2c",
+      "size": 23056
+    },
+    {
+      "path": "src/inference/download.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/inference/download.py",
+      "sha256": "3dc5bb3736ce2df7386f7a128b632bd31c0abacc5986ac92e2bfbb8a6d1e6ebc",
+      "size": 741
+    },
+    {
+      "path": "src/inference/get_list.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/inference/get_list.py",
+      "sha256": "489975976ae462e91cd4c3ab48888873f4f31dd9ed490eba5bdcb55e0d2bc99c",
+      "size": 704
+    },
+    {
+      "path": "src/inference/merge.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/inference/merge.py",
+      "sha256": "01cfff018d4374525bbaf558f30c93169ef3331708b52dbe815bb6af73d533aa",
+      "size": 20367
+    },
+    {
+      "path": "src/model/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/model/michelangelo/LICENSE",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/LICENSE",
+      "sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b",
+      "size": 35148
+    },
+    {
+      "path": "src/model/michelangelo/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/__init__.py",
+      "sha256": "931bb3c5695212aeabe8c49e7577b0afd62cfe0c78fdb0390029d28e09b209c3",
+      "size": 905
+    },
+    {
+      "path": "src/model/michelangelo/get_model.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/get_model.py",
+      "sha256": "2f55a66280621001aae3be37591ce2efcbf10e2c731f6532d103749d2ce61fcb",
+      "size": 1939
+    },
+    {
+      "path": "src/model/michelangelo/models/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/__init__.py",
+      "sha256": "931bb3c5695212aeabe8c49e7577b0afd62cfe0c78fdb0390029d28e09b209c3",
+      "size": 905
+    },
+    {
+      "path": "src/model/michelangelo/models/modules/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/modules/__init__.py",
+      "sha256": "d4e124033d779a91a9a955f1f49d86b92563e95e46fa935c02c7d6e957cffbc9",
+      "size": 942
+    },
+    {
+      "path": "src/model/michelangelo/models/modules/checkpoint.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/modules/checkpoint.py",
+      "sha256": "a0a0318db53b7198bc1e69b20fe6f94457efd71e5aa93532993df637692d4184",
+      "size": 3940
+    },
+    {
+      "path": "src/model/michelangelo/models/modules/embedder.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/modules/embedder.py",
+      "sha256": "31b30ff08ff08d1e2cf5caf45cbeb1b91d53b350cbe87a2542eef2dbbca571ee",
+      "size": 8293
+    },
+    {
+      "path": "src/model/michelangelo/models/modules/transformer_blocks.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/modules/transformer_blocks.py",
+      "sha256": "10a9cfdb69b80ccc5548ee27d4bea38f1a0cdffc47af8c43f2b152a142c357cb",
+      "size": 10348
+    },
+    {
+      "path": "src/model/michelangelo/models/tsal/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/tsal/__init__.py",
+      "sha256": "559ee2f9435c5af911cba5fb110c2735e160815023314286eece5b43ae574aa8",
+      "size": 906
+    },
+    {
+      "path": "src/model/michelangelo/models/tsal/sal_perceiver.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/tsal/sal_perceiver.py",
+      "sha256": "7ab3c0c5988d46b72d2108f4031b014dfdc676351f09547db4a60cbe6e99dc35",
+      "size": 20973
+    },
+    {
+      "path": "src/model/michelangelo/models/tsal/tsal_base.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/michelangelo/models/tsal/tsal_base.py",
+      "sha256": "0a6808627639d9f3fd89d2dc8244a810fc60bae1437e8a8748ee34c30da198d7",
+      "size": 3918
+    },
+    {
+      "path": "src/model/parse.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/parse.py",
+      "sha256": "97f66d8be535ee42067936cc574c9207cf22e1777844eeacab53286bb805a0bf",
+      "size": 410
+    },
+    {
+      "path": "src/model/parse_encoder.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/parse_encoder.py",
+      "sha256": "3209a1b71084ae6b3a869001e321269a5682428a142fb3c4fb227ca7cdfbdd42",
+      "size": 1109
+    },
+    {
+      "path": "src/model/pointcept/LICENSE",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/LICENSE",
+      "sha256": "bd906826310f67eab6d56709667e1f02a24fcec21321e09430334f6dbddae603",
+      "size": 1065
+    },
+    {
+      "path": "src/model/pointcept/README.md",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/README.md",
+      "sha256": "2512fe1448abf308c60163d1fb32d755c1802877f3e5703f082c59f07de013f2",
+      "size": 63
+    },
+    {
+      "path": "src/model/pointcept/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/model/pointcept/datasets/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/datasets/__init__.py",
+      "sha256": "568f6abecb989211ab23e427b9d879703eebf77c8903cb0ae87cf390c9b3065c",
+      "size": 143
+    },
+    {
+      "path": "src/model/pointcept/datasets/builder.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/datasets/builder.py",
+      "sha256": "48e565524fa83ad4f6d997e1ac826ca57c7880ed59a95df285a49abec00cb68c",
+      "size": 162
+    },
+    {
+      "path": "src/model/pointcept/datasets/dataset_render_16views.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/datasets/dataset_render_16views.py",
+      "sha256": "7de19fd9096d50fb5dafd3d7a17e1063e0c8deebd42052db6acd9f0e7f5f9ecf",
+      "size": 17941
+    },
+    {
+      "path": "src/model/pointcept/datasets/sampart3d_util.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/datasets/sampart3d_util.py",
+      "sha256": "b9cb85f25f2a7ab8e2326b6a27ba32be4e458b71bb10b42452c906db33f83a49",
+      "size": 5360
+    },
+    {
+      "path": "src/model/pointcept/datasets/transform.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/datasets/transform.py",
+      "sha256": "173dc3322df59d5b7e1eb39e06a336cee79dbc7fcdb6a63bf230b7506537b30a",
+      "size": 44458
+    },
+    {
+      "path": "src/model/pointcept/datasets/utils.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/datasets/utils.py",
+      "sha256": "8c5abd59453b13d9844dd9b51fdc88cac2dc4396b880ef194c0a78b06a9f7f54",
+      "size": 1854
+    },
+    {
+      "path": "src/model/pointcept/engines/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/model/pointcept/engines/defaults.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/defaults.py",
+      "sha256": "a4438203d668a046b336b467508e5236526b05bde165f867faee8021361e358e",
+      "size": 5282
+    },
+    {
+      "path": "src/model/pointcept/engines/eval.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/eval.py",
+      "sha256": "a4facfa9659f8e2482640a7c6f5a64d2d5cd0786bfc5c8c01d95eeb519d75316",
+      "size": 17071
+    },
+    {
+      "path": "src/model/pointcept/engines/hooks/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/hooks/__init__.py",
+      "sha256": "ccbf79a136fc0bdba850827b79131510ddb30629b824fe53c6e3647ca3fb478a",
+      "size": 134
+    },
+    {
+      "path": "src/model/pointcept/engines/hooks/builder.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/hooks/builder.py",
+      "sha256": "2b32dd68b3691c37677192c1066652b382419c8a9e8ee4f1830fbb693dbe43a7",
+      "size": 199
+    },
+    {
+      "path": "src/model/pointcept/engines/hooks/default.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/hooks/default.py",
+      "sha256": "2f14f666fcc11f6a62c464d2e85927eca333d9ed9a7164e3a01fae04d6c14f37",
+      "size": 417
+    },
+    {
+      "path": "src/model/pointcept/engines/hooks/evaluator.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/hooks/evaluator.py",
+      "sha256": "3d19203138b00abaf82eb78334f330a3a02b74977727e79b48b7fef439be160a",
+      "size": 27137
+    },
+    {
+      "path": "src/model/pointcept/engines/hooks/misc.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/hooks/misc.py",
+      "sha256": "f45c2452d2c61d891368384411ae7824b834cb22debb617e37be5cc8fbf910c4",
+      "size": 16884
+    },
+    {
+      "path": "src/model/pointcept/engines/launch.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/launch.py",
+      "sha256": "950d1f8fb45f1dc91b1daac6727d0c1acd43f066a04b8a5652f4a3fcb098ed43",
+      "size": 4012
+    },
+    {
+      "path": "src/model/pointcept/engines/train.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/engines/train.py",
+      "sha256": "338f8a8f5be94efe71931e40a6a071869e368ce59630dcf1c45c161585d75945",
+      "size": 21020
+    },
+    {
+      "path": "src/model/pointcept/models/PTv3Object.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/PTv3Object.py",
+      "sha256": "32ea574f3d4fa85ebdb7e74f3549f1637745e6b68739adfc91110bcb07e20ced",
+      "size": 23148
+    },
+    {
+      "path": "src/model/pointcept/models/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/__init__.py",
+      "sha256": "a729391b33046731402d1d8815cdb9efb8cb4ee2a1a2ed65b7caa50aef351ab8",
+      "size": 49
+    },
+    {
+      "path": "src/model/pointcept/models/modules.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/modules.py",
+      "sha256": "36bf644c5aafa3f7bfc3e2a0afb876c1ffb1a92e79ef0ab142a5730412af913c",
+      "size": 2978
+    },
+    {
+      "path": "src/model/pointcept/models/utils/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/__init__.py",
+      "sha256": "0ad96d4ee47bae83b87962e2195e3354c0d6cd4ef1c83de48d750bad668b51a2",
+      "size": 182
+    },
+    {
+      "path": "src/model/pointcept/models/utils/checkpoint.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/checkpoint.py",
+      "sha256": "d75d3b2d225f4b81fa894b8aaff5b831fa17cd32443352b16039f35d886b2f98",
+      "size": 1862
+    },
+    {
+      "path": "src/model/pointcept/models/utils/misc.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/misc.py",
+      "sha256": "26ef0b7d6ffbb7290435a1463593a9ac46b8ae9e70a08a064b110379b221a1bf",
+      "size": 700
+    },
+    {
+      "path": "src/model/pointcept/models/utils/serialization/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/serialization/__init__.py",
+      "sha256": "e6461b37ccb5dcb24725943271259c4f74dac89d27b22becb97e48ce04c8a9b1",
+      "size": 129
+    },
+    {
+      "path": "src/model/pointcept/models/utils/serialization/default.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/serialization/default.py",
+      "sha256": "886b8f3f0bbfaccb96b629fe2021d0bc9a700887c2ff8ec13b347f62ae60d964",
+      "size": 2006
+    },
+    {
+      "path": "src/model/pointcept/models/utils/serialization/hilbert.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/serialization/hilbert.py",
+      "sha256": "60cb8365656312bb49a7a4c45859d35c60d764b613fab53bb0d97178a9c2f25a",
+      "size": 9763
+    },
+    {
+      "path": "src/model/pointcept/models/utils/serialization/z_order.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/serialization/z_order.py",
+      "sha256": "81101b623cf80aedf376202d4b4cb9c5f8e74a320390bd33ee67af662e3e05a4",
+      "size": 3818
+    },
+    {
+      "path": "src/model/pointcept/models/utils/structure.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/models/utils/structure.py",
+      "sha256": "390d3d2c507f6fc19e23d28423b51acda99c07171f2f558ea6cb12e02dcf50e3",
+      "size": 8895
+    },
+    {
+      "path": "src/model/pointcept/utils/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/model/pointcept/utils/cache.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/cache.py",
+      "sha256": "66e4d541a88b3870e871822320bf15c063e49576ea26b842c30a0c8904720397",
+      "size": 1603
+    },
+    {
+      "path": "src/model/pointcept/utils/comm.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/comm.py",
+      "sha256": "67b626983ff57946d89f4a87870b31192b6ab2f3d26ae79354f37352067dbd0c",
+      "size": 5830
+    },
+    {
+      "path": "src/model/pointcept/utils/config.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/config.py",
+      "sha256": "b9c6c5d85f907479815f63015aced452d5e9b89f83eb084f31ae4e5dcd9bb8e5",
+      "size": 26130
+    },
+    {
+      "path": "src/model/pointcept/utils/env.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/env.py",
+      "sha256": "69b90f07d78a5ea08233b136d4956b912399128a8ab14d12ad6c32880a42eb0d",
+      "size": 755
+    },
+    {
+      "path": "src/model/pointcept/utils/events.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/events.py",
+      "sha256": "06c1be61a62356f222da70ea7be67a6d7da35dc034c208299963fd3981ae0fee",
+      "size": 20276
+    },
+    {
+      "path": "src/model/pointcept/utils/logger.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/logger.py",
+      "sha256": "ce02bab027d453b74846bcbee5aa37b969ec9f010f4e870b7936d340c5675399",
+      "size": 5771
+    },
+    {
+      "path": "src/model/pointcept/utils/misc.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/misc.py",
+      "sha256": "d09b5692ef3755a76813ead2f37d1c69e3eb21d7caa3b89ea59640d378d2f079",
+      "size": 5029
+    },
+    {
+      "path": "src/model/pointcept/utils/optimizer.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/optimizer.py",
+      "sha256": "b3a08e030c2a388fa41d4e7b02b22c17cf6ecfbac0d38a0554b0d6b4f94109b5",
+      "size": 2383
+    },
+    {
+      "path": "src/model/pointcept/utils/path.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/path.py",
+      "sha256": "3d57045279660dc0bc62a10f1cd48c8061bea5cec4af07a27fbd673e3abf8db1",
+      "size": 3412
+    },
+    {
+      "path": "src/model/pointcept/utils/registry.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/registry.py",
+      "sha256": "ed38b85057632145f4b7269f40321688ccf80edd8528314712c01b78832c6e4e",
+      "size": 10951
+    },
+    {
+      "path": "src/model/pointcept/utils/scheduler.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/scheduler.py",
+      "sha256": "c671d696749f35635a04a824ef0b14e85f0098cf9c8a1e3744985d5da2750397",
+      "size": 3967
+    },
+    {
+      "path": "src/model/pointcept/utils/timer.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/timer.py",
+      "sha256": "24f617298b5e7949696ee347135a83d93b80eedebf461ce8e185d13996ab543d",
+      "size": 2019
+    },
+    {
+      "path": "src/model/pointcept/utils/visualization.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/pointcept/utils/visualization.py",
+      "sha256": "44bba5ce3954a87fd9cb3a3217c5eff8c81e0c5f3db34a16d68614dd66f2c639",
+      "size": 2516
+    },
+    {
+      "path": "src/model/spec.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/spec.py",
+      "sha256": "63a8266ba1c76c4306892794d99fb3ddec64d0529346a017833fe1cfb06db643",
+      "size": 5261
+    },
+    {
+      "path": "src/model/unirig_ar.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/unirig_ar.py",
+      "sha256": "7148e11a5d2f0c39f49145a98ded9ebf7e33e22b2fe4751cebd8581aa16d6b3a",
+      "size": 8390
+    },
+    {
+      "path": "src/model/unirig_skin.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/model/unirig_skin.py",
+      "sha256": "68bd4134462997d945c7f535a5787d93b10c3b65240de5b4d187624f61bfcf9a",
+      "size": 23520
+    },
+    {
+      "path": "src/system/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/system/ar.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/ar.py",
+      "sha256": "af31d767642449a8a4b92a2a755dec5ef3dc236b1bd67e2958892fef36a988aa",
+      "size": 16381
+    },
+    {
+      "path": "src/system/metrics.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/metrics.py",
+      "sha256": "22898ff5182d5287660d2d397e8d907fda58b99ad851cc8200deb507839d7159",
+      "size": 3111
+    },
+    {
+      "path": "src/system/optimizer.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/optimizer.py",
+      "sha256": "17bc56816aa7b2c6cec7adfed30e162fa5c0555ee5bbd475714c1d6738a2dee8",
+      "size": 441
+    },
+    {
+      "path": "src/system/parse.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/parse.py",
+      "sha256": "15037f78d081dbee72baaa1f738ec917d3df9f3bd0c6f4cd382cfd6a137e58fb",
+      "size": 849
+    },
+    {
+      "path": "src/system/scheduler.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/scheduler.py",
+      "sha256": "093e25635b7c75b3b5ca13fdb8a881a1e2cccf7d87f023a1e4af8627b1dc38fb",
+      "size": 486
+    },
+    {
+      "path": "src/system/skin.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/system/skin.py",
+      "sha256": "463e05ff466394a719a128b979b837270c72e899941a14c7c790df138c0cb1cb",
+      "size": 15713
+    },
+    {
+      "path": "src/tokenizer/__init__.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/tokenizer/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/tokenizer/parse.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/tokenizer/parse.py",
+      "sha256": "b97e54ca4af8c596598816745f82718231dc246f5fde612245ac8ca7ad71639d",
+      "size": 349
+    },
+    {
+      "path": "src/tokenizer/spec.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/tokenizer/spec.py",
+      "sha256": "a4d0b9370cdc9e621a80c77bdeb79f92ef1445d3d1a43fa92e9b7a571e643587",
+      "size": 9793
+    },
+    {
+      "path": "src/tokenizer/tokenizer_part.py",
+      "url": "https://raw.githubusercontent.com/VAST-AI-Research/UniRig/6793c6640ff01c8fb389f3993434124bb43d2933/src/tokenizer/tokenizer_part.py",
+      "sha256": "39271ec8fc659e19461a7804a992b3796a9cca75c6073a065539dd4c030a8627",
+      "size": 13518
+    }
+  ]
+}

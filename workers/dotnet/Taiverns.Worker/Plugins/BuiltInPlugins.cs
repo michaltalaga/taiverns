@@ -2,6 +2,7 @@ using Taiverns.Worker.Plugins.Onnx;
 using Taiverns.Worker.Plugins.Pixal3dCpp;
 using Taiverns.Worker.Plugins.StableDiffusionCpp;
 using Taiverns.Worker.Plugins.TrellisCpp;
+using Taiverns.Worker.Plugins.Unirig;
 
 namespace Taiverns.Worker.Plugins;
 
@@ -11,5 +12,5 @@ namespace Taiverns.Worker.Plugins;
 /// </summary>
 public static class BuiltInPlugins
 {
-    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin(), () => new OnnxPlugin(), () => new TrellisCppPlugin(), () => new Pixal3dCppPlugin()];
+    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin(), () => new OnnxPlugin(), () => new TrellisCppPlugin(), () => new Pixal3dCppPlugin(), () => new UnirigPlugin()];
 }

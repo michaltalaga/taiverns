@@ -97,6 +97,7 @@ Each kind of quest is a plugin built into the peon and a contract in [`kinds/`](
 | `image.detect` | the objects in a picture: their boxes, scores, classes and keypoints | `onnx` |
 | `mesh.generate` | a textured 3D mesh (GLB) of one picture | `trellis-cpp`: trellis.cpp |
 | `mesh.reconstruct` | a textured 3D mesh (GLB) of four pictures of a subject, all around | `pixal3d-cpp`: pixal3d.cpp, a fork of trellis.cpp |
+| `mesh.rig` | a mesh (GLB) rigged for animation: a skeleton made for it, its skin weighted to the bones | `unirig`: [UniRig](https://github.com/VAST-AI-Research/UniRig), on a Python runtime of its own |
 
 A new kind needs a plugin and a contract, never a change to the server. Chat with an LLM on llama.cpp, speech on whisper.cpp and more 3D models are among the plugins planned ([DESIGN.md](DESIGN.md#the-first-plugins)).
 

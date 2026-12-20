@@ -1,0 +1,26 @@
+{
+  "kind": "mesh.rig",
+  "about": "A mesh rigged for animation: a skeleton made for it, and its skin weighted to the bones, by an auto-rigging model.",
+  "files": "One mesh: GLB (a VRM avatar is one too), FBX or OBJ. Any shape: a person, an animal, a creature or an object; a figure in loose clothes, such as a long dress, is rigged with its clothes. Its materials and textures are kept.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same seed makes the same skeleton again. Random when not given; the result says which was used." }
+    },
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "bones": { "type": "integer" },
+      "triangles": { "type": "integer" },
+      "vertices": { "type": "integer" },
+      "stages": {
+        "type": "array",
+        "description": "How long each stage took.",
+        "items": { "type": "object", "properties": { "stage": { "type": "string" }, "seconds": { "type": "number" } } }
+      }
+    }
+  },
+  "loot": "One GLB: the mesh with its skeleton and the weights of its skin, ready to be animated, its materials kept."
+}

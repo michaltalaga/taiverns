@@ -62,6 +62,8 @@
     <EmbeddedResource Include="Page/index.html" LogicalName="Taiverns.Worker.Page.index.html" />
     <!-- The kinds' contracts (CONTEXT.md, decision 58), which taiverns mcp tells an agent of, and the tests hold the plugins to. -->
     <EmbeddedResource Include="../../../kinds/*.json" LogicalName="Taiverns.Worker.Kinds.%(Filename)%(Extension)" />
+    <!-- UniRig's pinned files (UnirigPlugin.PinnedRelease) and the settings of the model its skeleton model is built from. -->
+    <EmbeddedResource Include="Plugins/Unirig/Packages/*.json;Plugins/Unirig/opt-350m.config.json" LogicalName="Taiverns.Worker.Plugins.Unirig.%(Filename)%(Extension)" />
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
