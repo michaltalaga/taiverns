@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { PoolObject } from "../src/pool-object";
 import { dropColumns } from "../src/sqlite";
 import { SqliteBoardStore } from "../src/sqlite-board-store";
-import { addMember, addModel, adminKey, call, callJson, document, done, expectJson, filesOf, getJob, machine, newUser, poolObject, postJob, progressOf, sha256Of, TestWorker, useManualClock } from "./helpers";
+import { addMember, addModel, adminKey, call, callJson, document, done, expectJson, filesOf, getJob, machine, newKey, newUser, poolObject, postJob, progressOf, sha256Of, TestWorker, useManualClock } from "./helpers";
 
 const board = (poolId: string, key: string) => expectJson<BoardView>(200, "GET", `/pools/${poolId}/board`, key);
 
@@ -110,6 +110,7 @@ describe("the dashboard's reads", () => {
         expect(await ranBy()).toEqual([[posted.id, user.worker.id]]);
 
         await runInDurableObject(poolObject(user.pool.id), (_: PoolObject, state: DurableObjectState) => {
+            state.storage.sql.exec("drop index jobs_by_last_worker");
             dropColumns(state.storage.sql, "jobs", ["last_worker_id"]);
             new SqliteBoardStore(state.storage.sql);
         });
@@ -148,6 +149,36 @@ describe("the dashboard's reads", () => {
         const cancelled = await expectJson<JobPage>(200, "GET", `${jobs}?state=cancelled&state=failed`, user.key.secret);
         expect(cancelled.jobs.map((job) => [job.id, job.state, job.lastWorker])).toEqual([[second.id, "cancelled", null]]);
         expect((await callJson<ErrorResponse>("GET", `${jobs}?state=lost`, user.key.secret)).body.error.code).toBe("invalid");
+    });
+
+    it("lists the jobs a worker holds, or ran the last attempt of once they ended, and none it gave back to the queue", async () => {
+        const user = await newUser();
+        await useManualClock(user.pool.id);
+        const jobs = `/pools/${user.pool.id}/jobs`;
+        const other = await newKey(user.account.id, "worker", "another peon", user.pool.id);
+        const [first, second] = [await TestWorker.start(user.pool.id, user.worker.secret), await TestWorker.start(user.pool.id, other.secret)];
+        const ranByFirst = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        await done(user.pool.id, user.worker.secret, (await first.ready())!);
+        const ranBySecond = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        await done(user.pool.id, other.secret, (await second.ready())!);
+        const heldBySecond = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        expect((await second.ready())?.id).toBe(heldBySecond.id);
+        const givenBack = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const offer = (await first.ready())!;
+        expect(offer.id).toBe(givenBack.id);
+        const requeued = await expectJson<Job>(200, "POST", `${jobs}/${offer.id}/failed`, user.worker.secret, { attempt: offer.attempt, error: { message: "Out of memory.", retryable: true } });
+        expect(requeued.state).toBe("queued");
+        await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+
+        const listed = async (search: string) => (await expectJson<JobPage>(200, "GET", `${jobs}?${search}`, user.key.secret)).jobs.map((job) => job.id);
+        expect(await listed(`worker=${user.worker.id}`)).toEqual([ranByFirst.id]);
+        expect(await listed(`worker=${other.id}`)).toEqual([heldBySecond.id, ranBySecond.id]);
+        expect(await listed(`worker=${other.id}&state=succeeded`)).toEqual([ranBySecond.id]);
+        expect(await listed(`worker=${other.id}&limit=1&before=${heldBySecond.id}`)).toEqual([ranBySecond.id]);
+        expect(await listed(`worker=${user.client.id}`)).toEqual([]);
+        expect((await callJson<ErrorResponse>("GET", `${jobs}?worker=`, user.key.secret)).body.error.code).toBe("invalid");
+        first.close();
+        second.close();
     });
 
     it("lets a member's account key read every job of the pool, and cancel only its own account's", async () => {

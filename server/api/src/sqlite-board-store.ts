@@ -249,6 +249,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             sql.exec("alter table jobs add column last_worker_id text");
             sql.exec("update jobs set last_worker_id = (select worker_id from attempts where job_id = jobs.id and number = jobs.attempts) where attempts > 0");
         }
+        sql.exec("create index if not exists jobs_by_last_worker on jobs(last_worker_id, seq)");
         // Last, once every change above is made: the tallies count what the board holds from here on.
         sql.exec(tallies);
         if (!tables.has("job_counts")) fillTallies(sql);
@@ -359,6 +360,11 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         for (const tag of query.tags) {
             conditions.push("exists (select 1 from json_each(jobs.tags) where json_each.value = ?)");
             bindings.push(tag);
+        }
+        // A queued job that a worker gave back keeps that worker as its last, but is no longer its.
+        if (query.workerId !== null) {
+            conditions.push("last_worker_id = ? and state <> 'queued'");
+            bindings.push(query.workerId);
         }
         if (query.accountId !== null) {
             conditions.push("account_id = ?");

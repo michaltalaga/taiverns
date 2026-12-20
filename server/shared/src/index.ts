@@ -704,12 +704,12 @@ export interface BoardView {
 }
 
 /**
- * `GET /pools/{pool}/jobs?state=…&tag=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own
+ * `GET /pools/{pool}/jobs?state=…&tag=…&worker=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own
  * account's, as `GET /pools/{pool}/jobs/{id}` shows them, so that a quest giver that started again finds the jobs it left,
  * to follow or cancel them; with an account key of the pool's, all of them; with an admin's, all of them. `state` may be
  * given several times, such as `state=queued&state=leased&state=running` for those still open; `tag` too, at most
- * `maxTags` times, for the jobs that carry every one of those tags; `before` is the `next` of the page before; `limit`
- * is at most `jobPageLimit`, 50 when left out.
+ * `maxTags` times, for the jobs that carry every one of those tags; `worker`, a worker's key id, for the jobs it holds
+ * now or, once they ended, ran the last attempt of; `before` is the `next` of the page before; `limit` is at most `jobPageLimit`, 50 when left out.
  */
 export interface JobPage {
     jobs: JobSummary[];

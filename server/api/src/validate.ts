@@ -301,11 +301,13 @@ export function parseSetCurrentVersion(body: unknown): number {
     return number(object(body, "the version").version, "version", { integer: true, min: 1 });
 }
 
-/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&tag=…&before=…&limit=…` asks for it. */
+/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&tag=…&worker=…&before=…&limit=…` asks for it. */
 export interface JobListQuery {
     states: JobState[] | null;
     /** The tags the jobs must all carry; empty for any job. */
     tags: string[];
+    /** The worker the jobs must name, by its key's id; null for any job. */
+    worker: string | null;
     before: string | null;
     limit: number;
 }
@@ -318,6 +320,7 @@ export function parseJobListQuery(search: URLSearchParams): JobListQuery {
     return {
         states: states.length === 0 ? null : states,
         tags: [...new Set(array(search.getAll("tag"), "tag", tag, maxTags))],
+        worker: nullable(search.get("worker"), "worker", (value, path) => string(value, path)),
         before: search.get("before"),
         limit: limit === null ? 50 : number(Number(limit), "limit", { integer: true, min: 1, max: jobPageLimit }),
     };

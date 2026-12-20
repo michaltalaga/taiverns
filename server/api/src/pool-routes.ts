@@ -4,7 +4,7 @@
 //   GET  /pools/{pool}/board                account (of a member), admin: the board at a glance, for the dashboard
 //   GET  /pools/{pool}/queue                worker, account (of a member), admin: what the queued jobs need and why they wait, for a peon's setup
 //   POST /pools/{pool}/jobs                 client
-//   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state
+//   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state, tag and worker
 //   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), account (any of the pool's), admin
 //   POST /pools/{pool}/jobs/{id}/cancel     client and account (their own account's jobs), admin
 //   DELETE /pools/{pool}/jobs/{id}          account (its own account's ended jobs, or any of the pool's for its owner), admin: the job goes, with its input and loot
@@ -97,8 +97,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
             return json(posted.job, posted.created ? 201 : 200);
         }
         if (id === undefined && method === "GET") {
-            const query = parseJobListQuery(new URL(request.url).searchParams);
-            return json(await board.listJobs(allow(principal, "client", "account"), query.states, query.tags, query.before, query.limit));
+            return json(await board.listJobs(allow(principal, "client", "account"), parseJobListQuery(new URL(request.url).searchParams)));
         }
         if (id !== undefined) {
             if (action === undefined && method === "GET") return json(await board.getJob(allow(principal, "client", "account"), id));

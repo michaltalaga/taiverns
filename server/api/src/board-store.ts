@@ -168,6 +168,8 @@ export interface JobQuery {
     states: readonly JobState[] | null;
     /** Only jobs that carry every one of these tags; empty for any job. */
     tags: readonly string[];
+    /** Only jobs this worker holds, or ran the last attempt of once they ended; null for any job. */
+    workerId: string | null;
     /** Only jobs this account posted; null for every account's. */
     accountId: string | null;
     /** Only jobs posted before this `seq`; null to start at the newest. */

@@ -17,7 +17,7 @@ import { storePlace } from "./store-providers";
 
 /** How long the owner has to sign in to an account for the pool's store. */
 export const storeAuthorizationMs = 10 * 60 * 1000;
-import type { Failure, NewJob } from "./validate";
+import type { Failure, JobListQuery, NewJob } from "./validate";
 
 export interface Clock {
     /** Milliseconds since the epoch. */
@@ -187,7 +187,7 @@ export class Board {
             workers: statuses,
             active: active.map((job) => summary(job, null)),
             queued: shown.map((job, index) => summary(job, waitingFor(connected, away, job, index + 1))),
-            recent: (await this.store.listJobs({ states: endedStates, tags: [], accountId: null, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
+            recent: (await this.store.listJobs({ states: endedStates, tags: [], workerId: null, accountId: null, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
         };
     }
 
@@ -217,10 +217,11 @@ export class Board {
     /**
      * The jobs the caller may see, newest first, a page at a time: a client key's own account's, so that a quest giver
      * that started again finds what it left; every job of the pool for an account key, whose account belongs to it (the
-     * directory checked); any for an admin. Of those, the jobs in `states`, or in any state for null, and that carry every
-     * one of `tags`. A queued job's place in line is counted among all queued jobs, as `getJob` says it.
+     * directory checked); any for an admin. Of those, the jobs in `states`, or in any state for null, that carry every
+     * one of `tags`, and that `worker` holds, or ran the last attempt of once they ended, for one given. A queued job's
+     * place in line is counted among all queued jobs, as `getJob` says it.
      */
-    async listJobs(principal: Principal, states: readonly JobState[] | null, tags: readonly string[], before: string | null, limit: number): Promise<JobPage> {
+    async listJobs(principal: Principal, { states, tags, worker, before, limit }: JobListQuery): Promise<JobPage> {
         const accountId = principal.admin || principal.role === "account" ? null : principal.accountId;
         let beforeSeq: number | null = null;
         if (before !== null) {
@@ -228,7 +229,7 @@ export class Board {
             if (after === null || (accountId !== null && after.accountId !== accountId)) throw new BoardError("invalid", `before names no job of the pool that this key sees: ${before}.`);
             beforeSeq = after.seq;
         }
-        const jobs = await this.store.listJobs({ states, tags, accountId, beforeSeq, limit: limit + 1 });
+        const jobs = await this.store.listJobs({ states, tags, workerId: worker, accountId, beforeSeq, limit: limit + 1 });
         const page = jobs.slice(0, limit);
         const waiting = page.some((job) => job.state === "queued") ? await this.waitingOf() : new Map<string, Waiting>();
         return { jobs: page.map((job) => summary(job, waiting.get(job.id) ?? null)), next: jobs.length > limit ? page[page.length - 1]!.id : null };
