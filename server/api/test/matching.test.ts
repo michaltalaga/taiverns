@@ -143,6 +143,7 @@ describe("assign", () => {
         state: "queued",
         attempts: 0,
         workerId: null,
+        lastWorkerId: null,
         leaseExpiresAt: null,
         deadlineAt: null,
         progress: null,

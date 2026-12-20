@@ -144,6 +144,7 @@ describe("pools", () => {
         inSecond.send({ type: "decline", jobId: declined.id, attempt: declined.attempt });
         await inSecond.expect("declineAck");
         expect(await getJob(second.id, secondClient.secret, crossed.id)).toMatchObject({ state: "queued", worker: null, attempts: [] });
+        expect((await expectJson<BoardView>(200, "GET", `/pools/${second.id}/board`, user.key.secret)).queued.map((job) => [job.id, job.lastWorker])).toEqual([[crossed.id, null]]);
 
         const offers = await Promise.all([inFirst.heartbeat({ id: taken.id, attempt: 1 }), inSecond.heartbeat(null)]);
         expect(offers.map((ack) => ack.lease?.jobId ?? null)).toEqual([taken.id, null]);

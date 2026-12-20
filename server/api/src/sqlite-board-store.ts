@@ -27,6 +27,7 @@ create table if not exists jobs (
     state text not null,
     attempts integer not null,
     worker_id text,
+    last_worker_id text,
     lease_expires_at integer,
     deadline_at integer,
     progress text,
@@ -243,6 +244,11 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         }
         // Tables made before the board kept when it sweeps its store next: the next wake sweeps, and keeps the time from then.
         addMissingColumns(sql, "storage_state", { sweep_at: "integer default 0" });
+        // Tables made before a job kept who ran its latest attempt: each takes it from its attempts.
+        if (!hasColumn(sql, "jobs", "last_worker_id")) {
+            sql.exec("alter table jobs add column last_worker_id text");
+            sql.exec("update jobs set last_worker_id = (select worker_id from attempts where job_id = jobs.id and number = jobs.attempts) where attempts > 0");
+        }
         // Last, once every change above is made: the tallies count what the board holds from here on.
         sql.exec(tallies);
         if (!tables.has("job_counts")) fillTallies(sql);
@@ -250,8 +256,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow> {
         this.sql.exec(
-            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, last_worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             job.id,
             job.poolId,
             job.accountId,
@@ -271,6 +277,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             job.state,
             job.attempts,
             job.workerId,
+            job.lastWorkerId,
             job.leaseExpiresAt,
             job.deadlineAt,
             toJson(job.progress),
@@ -287,10 +294,11 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async updateJob(job: JobRow): Promise<void> {
         this.sql.exec(
-            "update jobs set state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, deadline_at = ?, client_away_ends_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
+            "update jobs set state = ?, attempts = ?, worker_id = ?, last_worker_id = ?, lease_expires_at = ?, deadline_at = ?, client_away_ends_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
             job.state,
             job.attempts,
             job.workerId,
+            job.lastWorkerId,
             job.leaseExpiresAt,
             job.deadlineAt,
             job.clientAwayEndsAt,
@@ -821,6 +829,7 @@ function toJob(row: Row): JobRow {
         state: text(row.state) as JobRow["state"],
         attempts: integer(row.attempts),
         workerId: nullableText(row.worker_id),
+        lastWorkerId: nullableText(row.last_worker_id),
         leaseExpiresAt: nullableInteger(row.lease_expires_at),
         deadlineAt: nullableInteger(row.deadline_at),
         progress: fromNullableJson(row.progress),

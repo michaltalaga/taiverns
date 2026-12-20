@@ -606,6 +606,8 @@ export interface JobSummary {
     state: JobState;
     /** The worker holding it while it is leased or running. */
     worker: string | null;
+    /** The worker of its latest attempt, which it keeps once that attempt has ended, as after the job has: who ran it. Null before any worker took it. */
+    lastWorker: string | null;
     /** How many attempts have started: the attempt in progress is this one. */
     attemptCount: number;
     maxAttempts: number;

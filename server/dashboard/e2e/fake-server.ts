@@ -1,9 +1,9 @@
-// The server's API, as one tAIvern with one finished quest whose loot is a picture, and peons of different machines that
+// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, and peons of different machines that
 // take turns at quests: answered in the browser, so that the dashboard's production build is tested alone. Whatever else
 // a page asks for is answered "not found".
 
 import type { Page, Route } from "@playwright/test";
-import type { BoardView, ErrorResponse, Job, Key, Me, Member, Pool, WorkerActivity, WorkerStatus } from "@taiverns/shared";
+import type { BoardView, ErrorResponse, Job, JobSummary, Key, Me, Member, Pool, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
@@ -14,7 +14,8 @@ const pictureHash = createHash("sha256").update(picture).digest("hex");
 
 const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-1", public: false, createdAt: created };
 const accountKey: Key = { id: "key-1", accountId: "account-1", role: "account", name: "my password", pool: null, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
-const peon: Key = { id: "key-2", accountId: "account-1", role: "worker", name: "my-peon", pool: null, pools: [pool.id], createdAt: created, revokedAt: null, signedInWith: null };
+/** The peon that ran the finished quest. */
+export const peon: Key = { id: "key-2", accountId: "account-1", role: "worker", name: "my-peon", pool: null, pools: [pool.id], createdAt: created, revokedAt: null, signedInWith: null };
 const questGiver: Key = { id: "key-3", accountId: "account-1", role: "client", name: "my-project", pool: pool.id, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
 const me: Me = { role: "account", admin: false, account: { id: "account-1", name: "my-user", email: "my-user@example.test", role: "user", createdAt: created, deletedAt: null }, key: accountKey, pools: [pool.id] };
 const members: Member[] = [{ accountId: "account-1", name: "my-user", joinedAt: created, deletedAt: null }];
@@ -48,6 +49,10 @@ const job: Job = {
     endedAt: ended,
     keptUntil: { inputs: kept, outputs: kept },
 };
+
+/** The finished quest as a row of the board: its peon no longer holds it, and ran its last try. */
+const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, state, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt } = job;
+const finished: JobSummary = { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, todoCount: job.todos.length, state, worker: null, lastWorker: peon.id, attemptCount: job.attempts.length, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt };
 
 /** A peon's key, and the GPUs (each by its memory) of the machine it runs on. */
 interface Machine {
@@ -97,7 +102,7 @@ function board(turn: number): BoardView {
     const now = activities[turn % activities.length]!;
     const workers = [...machines.map((each, index) => workerStatus(each, now[index]!)), workerStatus(offlineMachine, "offline")];
     workers.sort((a, b) => activityOrder.indexOf(a.activity) - activityOrder.indexOf(b.activity));
-    return { counts: { queued: 0, leased: 0, running: 0, succeeded: 1, failed: 0, cancelled: 0 }, lastDay: { succeeded: 1, failed: 0, cancelled: 0 }, workers, active: [], queued: [], recent: [] };
+    return { counts: { queued: 0, leased: 0, running: 0, succeeded: 1, failed: 0, cancelled: 0 }, lastDay: { succeeded: 1, failed: 0, cancelled: 0 }, workers, active: [], queued: [], recent: [finished] };
 }
 
 const answers = new Map<string, unknown>([
@@ -142,4 +147,12 @@ export async function openPeons(page: Page): Promise<{ takeTurns: () => void }> 
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(turn) }));
     await page.goto(`/#/pools/${pool.id}/workers`);
     return { takeTurns: () => (turn += 1) };
+}
+
+/** Signs in and opens the tAIvern's board, at a fixed time, so that how long ago the quest ended stays the same. */
+export async function openBoard(page: Page): Promise<void> {
+    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await signIn(page);
+    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
+    await page.goto(`/#/pools/${pool.id}`);
 }

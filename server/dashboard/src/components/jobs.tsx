@@ -3,6 +3,7 @@
 import type { JobSummary, Progress } from "@taiverns/shared";
 import type { PoolNames } from "../context";
 import { between } from "../format";
+import { questPeon } from "../peons";
 import { href } from "../router";
 import { jobStates, ordinal, versionLabel, waitingReason } from "../words";
 import { ProgressBar, Status, Time } from "./ui";
@@ -12,6 +13,7 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
     const state = jobStates[job.state];
     const active = job.state === "leased" || job.state === "running";
     const progress = job.progress;
+    const peon = questPeon(job);
     return (
         <a class="row job-row" href={href({ page: "job", poolId, jobId: job.id })}>
             <div class="row-main">
@@ -29,7 +31,7 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
                 </div>
                 <div class="row-meta">
                     <span>from {names.key(job.keyId)}</span>
-                    {job.worker !== null && <span>· peon {names.key(job.worker)}</span>}
+                    {peon !== null && <span>· peon {names.key(peon)}</span>}
                     {job.todoCount > 1 && <span>· {job.todoCount} todos</span>}
                     {job.attemptCount > 1 && <span>· try {job.attemptCount} of {job.maxAttempts}</span>}
                 </div>

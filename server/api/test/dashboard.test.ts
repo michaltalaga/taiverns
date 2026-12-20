@@ -1,8 +1,12 @@
 // What the dashboard reads: who a key is, a pool's members and keys by name, the board at a glance, and pages of jobs.
 
 import type { BoardView, ErrorResponse, Job, JobPage, Key, Me, Member } from "@taiverns/shared";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { addMember, addModel, adminKey, call, callJson, document, done, expectJson, filesOf, getJob, machine, newUser, postJob, progressOf, sha256Of, TestWorker, useManualClock } from "./helpers";
+import type { PoolObject } from "../src/pool-object";
+import { dropColumns } from "../src/sqlite";
+import { SqliteBoardStore } from "../src/sqlite-board-store";
+import { addMember, addModel, adminKey, call, callJson, document, done, expectJson, filesOf, getJob, machine, newUser, poolObject, postJob, progressOf, sha256Of, TestWorker, useManualClock } from "./helpers";
 
 const board = (poolId: string, key: string) => expectJson<BoardView>(200, "GET", `/pools/${poolId}/board`, key);
 
@@ -83,18 +87,34 @@ describe("the dashboard's reads", () => {
         await worker.heartbeat({ id: offer.id, attempt: 1, progress });
         view = await board(user.pool.id, user.key.secret);
         expect([view.workers[0]?.job?.state, view.workers[0]?.job?.progress]).toEqual(["running", progress]);
-        expect(view.active.map((job) => [job.id, job.worker, job.attemptCount])).toEqual([[posted.id, user.worker.id, 1]]);
+        expect(view.active.map((job) => [job.id, job.worker, job.lastWorker, job.attemptCount])).toEqual([[posted.id, user.worker.id, user.worker.id, 1]]);
 
         clock.advance(10);
         await done(user.pool.id, user.worker.secret, offer);
         expect(await worker.ready()).toBeNull();
         view = await board(user.pool.id, user.key.secret);
         expect([view.workers[0]?.activity, view.workers[0]?.readySince, view.workers[0]?.stats]).toEqual(["idle", new Date(clock.time).toISOString(), { succeeded: 1, failed: 0, lost: 0, averageMs: 10_000 }]);
-        expect([view.lastDay, view.recent.map((job) => [job.id, job.state])]).toEqual([{ succeeded: 1, failed: 0, cancelled: 0 }, [[posted.id, "succeeded"]]]);
+        expect([view.lastDay, view.recent.map((job) => [job.id, job.state, job.worker, job.lastWorker])]).toEqual([{ succeeded: 1, failed: 0, cancelled: 0 }, [[posted.id, "succeeded", null, user.worker.id]]]);
 
         worker.close();
         await worker.closed;
         expect((await board(user.pool.id, user.key.secret)).workers.map((status) => status.activity)).toEqual(["offline"]);
+    });
+
+    it("names the worker that ran an ended job, also on a board made before it kept that", async () => {
+        const user = await newUser();
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        await done(user.pool.id, user.worker.secret, (await worker.ready())!);
+        const ranBy = async () => (await board(user.pool.id, user.key.secret)).recent.map((job) => [job.id, job.lastWorker]);
+        expect(await ranBy()).toEqual([[posted.id, user.worker.id]]);
+
+        await runInDurableObject(poolObject(user.pool.id), (_: PoolObject, state: DurableObjectState) => {
+            dropColumns(state.storage.sql, "jobs", ["last_worker_id"]);
+            new SqliteBoardStore(state.storage.sql);
+        });
+        expect(await ranBy()).toEqual([[posted.id, user.worker.id]]);
+        worker.close();
     });
 
     it("shows each GPU's free VRAM from the latest heartbeat, and none where the driver doesn't say", async () => {
@@ -126,7 +146,7 @@ describe("the dashboard's reads", () => {
         const last = await expectJson<JobPage>(200, "GET", `${jobs}?limit=2&before=${page.next}`, user.key.secret);
         expect([last.jobs.map((job) => job.id), last.next]).toEqual([[first.id], null]);
         const cancelled = await expectJson<JobPage>(200, "GET", `${jobs}?state=cancelled&state=failed`, user.key.secret);
-        expect(cancelled.jobs.map((job) => [job.id, job.state])).toEqual([[second.id, "cancelled"]]);
+        expect(cancelled.jobs.map((job) => [job.id, job.state, job.lastWorker])).toEqual([[second.id, "cancelled", null]]);
         expect((await callJson<ErrorResponse>("GET", `${jobs}?state=lost`, user.key.secret)).body.error.code).toBe("invalid");
     });
 

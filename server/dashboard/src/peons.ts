@@ -2,7 +2,7 @@
 // the ones connected now. The board knows only the peons that have connected to it, including those that have left it
 // since, and nothing of a peon that has joined but never connected, so its list alone can't say how many peons a tAIvern has.
 
-import type { Key, WorkerStatus } from "@taiverns/shared";
+import type { JobSummary, Key, WorkerStatus } from "@taiverns/shared";
 
 /** The peons whose keys have joined the tAIvern and aren't revoked, connected or not: those it hands quests to. */
 export function joinedPeons(keys: readonly Key[], poolId: string): Key[] {
@@ -43,4 +43,9 @@ export function byPower<T extends Pick<WorkerStatus, "id" | "activity" | "machin
         nameOf(a.id).localeCompare(nameOf(b.id)) ||
         a.id.localeCompare(b.id)
     );
+}
+
+/** The peon a quest's row names: the one on it now, or, once it has ended, the one that ran its last try. None while it waits, even for another try. */
+export function questPeon(job: Pick<JobSummary, "worker" | "lastWorker" | "endedAt">): string | null {
+    return job.worker ?? (job.endedAt === null ? null : job.lastWorker);
 }

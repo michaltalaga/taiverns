@@ -122,7 +122,7 @@ export class Board {
         const resolved = { model: modelVersion?.name ?? null, modelVersion, requirements: { ...modelVersion?.requirements, ...request.requirements } };
         // Its client is there, and comes to serve its files once it has the job's id: the time it may be away starts now, and stops when it comes.
         const clientAwayEndsAt = (await this.onlyClientHas(inputFiles(request.todos))) ? now + (await this.clientAwaySecondsOf(request)) * 1000 : null;
-        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, clientAwayEndsAt, state: "queued", attempts: 0, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
+        const job = await this.store.insertJob({ id: crypto.randomUUID(), poolId, accountId, keyId, ...request, ...resolved, clientAwayEndsAt, state: "queued", attempts: 0, workerId: null, lastWorkerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, result: null, error: null, createdAt: now, updatedAt: now, endedAt: null });
         await this.store.addJobFiles(job.id, inputFiles(job.todos), "input");
         await this.dispatch();
         if (clientAwayEndsAt !== null) await this.alarm.wakeAt(clientAwayEndsAt, false);
@@ -544,7 +544,8 @@ export class Board {
     /** Puts a job back on the board as it was before its attempt in progress, which is undone rather than counted. */
     private async undoAttempt(job: JobRow): Promise<void> {
         await this.store.deleteAttempt(job.id, job.attempts);
-        const queued: JobRow = { ...job, state: "queued", attempts: job.attempts - 1, workerId: null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
+        const previous = await this.store.getAttempt(job.id, job.attempts - 1);
+        const queued: JobRow = { ...job, state: "queued", attempts: job.attempts - 1, workerId: null, lastWorkerId: previous?.workerId ?? null, leaseExpiresAt: null, deadlineAt: null, progress: null, updatedAt: this.clock.now() };
         await this.store.updateJob(queued);
         await this.notify(queued);
         if (queued.clientAwayEndsAt !== null) await this.alarm.wakeAt(queued.clientAwayEndsAt, false);
@@ -745,7 +746,7 @@ export class Board {
         const attempt = job.attempts + 1;
         // The timeout is each todo's: the attempt has it for every one.
         const deadlineAt = job.timeoutSeconds === null ? null : now + job.timeoutSeconds * 1000 * job.todos.length;
-        const leased: JobRow = { ...job, state: "leased", attempts: attempt, workerId: worker.id, leaseExpiresAt: now + this.settings.leaseMs, deadlineAt, progress: null, updatedAt: now };
+        const leased: JobRow = { ...job, state: "leased", attempts: attempt, workerId: worker.id, lastWorkerId: worker.id, leaseExpiresAt: now + this.settings.leaseMs, deadlineAt, progress: null, updatedAt: now };
         await this.store.updateJob(leased);
         await this.store.insertAttempt({ jobId: job.id, number: attempt, workerId: worker.id, leasedAt: now, endedAt: null, outcome: null, error: null, record: null });
         await this.store.putWorker({ ...worker, readySince: null });
@@ -907,6 +908,7 @@ function summary(job: JobRow, waiting: Waiting | null): JobSummary {
         todoCount: job.todos.length,
         state: job.state,
         worker: job.workerId,
+        lastWorker: job.lastWorkerId,
         attemptCount: job.attempts,
         maxAttempts: job.maxAttempts,
         progress: job.progress,

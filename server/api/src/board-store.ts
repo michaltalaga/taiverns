@@ -45,6 +45,8 @@ export interface JobRow {
     attempts: number;
     /** The worker holding the job while it is leased or running. */
     workerId: string | null;
+    /** The worker of its latest attempt, kept after that attempt ends; null before any worker took it. */
+    lastWorkerId: string | null;
     leaseExpiresAt: number | null;
     /** When the attempt in progress times out, if the job has a timeout: its timeout for each todo, from the offer. */
     deadlineAt: number | null;

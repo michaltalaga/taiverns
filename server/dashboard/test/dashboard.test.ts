@@ -7,7 +7,7 @@ import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
-import { byPower, joinedPeons, peonCounts } from "../src/peons";
+import { byPower, joinedPeons, peonCounts, questPeon } from "../src/peons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
@@ -488,6 +488,23 @@ describe("a tAIvern's peons", () => {
         expect(offline).not.toBe(none);
         expect(peonsLine({ joined: 2, online: 2, working: 0 })).not.toBe(offline);
         expect(peonsLine({ joined: 3, online: 3, working: 2 })).toContain("2");
+    });
+
+    describe("the peon a quest's row names", () => {
+        const ended = "2026-12-04T12:00:00.000Z";
+
+        it("is the one on it now", () => {
+            expect(questPeon({ worker: "now", lastWorker: "now", endedAt: null })).toBe("now");
+        });
+
+        it("is, once it has ended, the one that ran its last try", () => {
+            expect(questPeon({ worker: null, lastWorker: "last", endedAt: ended })).toBe("last");
+        });
+
+        it("is none while it waits for another try, nor for one that ended before any peon took it", () => {
+            expect(questPeon({ worker: null, lastWorker: "lost it", endedAt: null })).toBeNull();
+            expect(questPeon({ worker: null, lastWorker: null, endedAt: ended })).toBeNull();
+        });
     });
 });
 
