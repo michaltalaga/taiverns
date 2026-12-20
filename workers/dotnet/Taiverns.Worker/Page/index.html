@@ -102,7 +102,8 @@ header.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; mar
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
 .card { grid-column: span 4; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
 .card.wide { grid-column: span 8; }
-.card.full, .grid > .full { grid-column: 1 / -1; }
+/* A part of a tab only groups what it draws: what is in it is laid out on the tab's grid. */
+.card.full, .grid > .full, .grid > .part > .full { grid-column: 1 / -1; }
 @media (max-width: 900px) { .card, .card.wide { grid-column: span 6; } }
 @media (max-width: 640px) { .card, .card.wide { grid-column: 1 / -1; } }
 
@@ -184,6 +185,7 @@ td.actions-cell button { font-size: 13px; padding: 5px 10px; }
 .todos { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; gap: 12px; }
 .todo { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); min-width: 0; }
 .todo.now { border-color: var(--active); }
+.hand-todos > .empty { margin-top: 12px; }
 .pictures { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pictures img { display: block; max-width: 100%; height: auto; border-radius: 6px; background: var(--surface-2); }
 .pictures.loot img { width: 100%; }
@@ -283,11 +285,52 @@ function h(tag, props, ...children) {
         else if (name === "style") element.setAttribute("style", value);
         else element.setAttribute(name, value === true ? "" : String(value));
     }
-    for (const child of children.flat(Infinity)) {
-        if (child === null || child === undefined || child === false) continue;
-        element.append(child instanceof Node ? child : document.createTextNode(String(child)));
-    }
+    element.append(...nodesOf(children));
     return element;
+}
+
+// What to draw, as nodes: lists flattened, and what is left out (null, undefined, false) skipped.
+const nodesOf = (children) => children.flat(Infinity)
+    .filter((child) => child !== null && child !== undefined && child !== false)
+    .map((child) => child instanceof Node ? child : document.createTextNode(String(child)));
+
+// Draws again what a part of the page shows: the new nodes are laid over those shown, so that only what changed is touched,
+// and text being selected or copied stays where it is while the page is drawn again, every second. An element of another
+// tag, or that stands for another quest, is put in place of the one shown.
+function morph(parent, children) {
+    let shown = parent.firstChild;
+    for (const wanted of nodesOf(children)) {
+        if (shown === null) parent.append(wanted);
+        else if (sameKind(shown, wanted)) {
+            layOver(shown, wanted);
+            shown = shown.nextSibling;
+        } else {
+            parent.replaceChild(wanted, shown);
+            shown = wanted.nextSibling;
+        }
+    }
+    while (shown !== null) {
+        const next = shown.nextSibling;
+        shown.remove();
+        shown = next;
+    }
+}
+
+const sameKind = (shown, wanted) => shown.nodeName === wanted.nodeName && (shown.nodeType !== Node.ELEMENT_NODE || shown.dataset.job === wanted.dataset.job);
+
+function layOver(shown, wanted) {
+    if (shown.nodeType !== Node.ELEMENT_NODE) {
+        if (shown.data !== wanted.data) shown.data = wanted.data;
+        return;
+    }
+    for (const name of shown.getAttributeNames()) if (!wanted.hasAttribute(name)) shown.removeAttribute(name);
+    for (const name of wanted.getAttributeNames()) if (shown.getAttribute(name) !== wanted.getAttribute(name)) shown.setAttribute(name, wanted.getAttribute(name));
+    morph(shown, [...wanted.childNodes]);
+}
+
+// Sets an element's text where it changed: text that stays is left as it is, a selection in it too.
+function setText(element, text) {
+    if (element.textContent !== text) element.textContent = text;
 }
 
 const pill = (label, tone, extra = "") => h("span", { class: `pill tone-${tone} ${extra}` }, label);
@@ -573,14 +616,14 @@ function drawHand(state) {
         holder.replaceChildren(shown);
         handTodosDrawn = null;
     }
-    shown.querySelector(".hand-now").replaceChildren(...questBody(state, job).flat(Infinity).filter((part) => part !== null));
+    morph(shown.querySelector(".hand-now"), questBody(state, job));
     const view = todoViews.get(key) ?? null;
     const drawn = JSON.stringify([view?.version ?? null, view === null ? null : todoNow(job, view)]);
     if (drawn === handTodosDrawn) return;
     handTodosDrawn = drawn;
-    shown.querySelector(".hand-todos").replaceChildren(view === null
+    morph(shown.querySelector(".hand-todos"), [view === null
         ? h("p", { class: "empty" }, "Its todos show here once its inputs are on this peon.")
-        : h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, handLook(job, view, todo), todo.number === todoNow(job, view)))));
+        : h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, handLook(job, view, todo), todo.number === todoNow(job, view))))]);
 }
 
 // The Quests tab's card of the newest quests ended, each with its todos, the newest open unless closed; drawn again only
@@ -601,7 +644,7 @@ function drawEnded(state) {
         holder.replaceChildren();
         return;
     }
-    holder.replaceChildren(card("Quests ended", "full",
+    morph(holder, [card("Quests ended", "full",
         h("p", { class: "muted small", style: "margin:0 0 12px" }, "The quests this peon took last, with their todos: its page keeps the newest few while it runs."),
         views.map((view, index) => {
             const key = jobKey(view.id, view.attempt);
@@ -615,7 +658,7 @@ function drawEnded(state) {
                     pill(look.label, look.tone)),
                 h("ol", { class: "todos" }, view.todos.map((todo) => todoItem(todo, endedLook(ended, todo), false))),
                 ended === null ? null : h("div", { class: "actions" }, deleteButton(view.id, "Delete from this page")));
-        })));
+        }))]);
 }
 
 // A quest ended, deleted from this page with its todos and pictures, every attempt of it (CONTEXT.md, decision 71). Its
@@ -789,7 +832,7 @@ function drawEngines() {
     const drawn = JSON.stringify([shown, (state.worker?.engines ?? []).filter((load) => load.error), [...requests], [...engineSpeeds.values()].map((speed) => speed.perSecond)]);
     if (drawn === enginesDrawn) return;
     enginesDrawn = drawn;
-    document.getElementById("engines").replaceChildren(...shown.map((engine) => engineCard(state, engine)));
+    morph(document.getElementById("engines"), shown.map((engine) => engineCard(state, engine)));
 }
 
 document.getElementById("engines").addEventListener("click", (event) => {
@@ -1146,19 +1189,19 @@ function drawSetup() {
     const counts = waitingCounts();
     const badge = document.getElementById("quests-count");
     badge.hidden = counts.all === 0;
-    badge.textContent = String(counts.all);
+    setText(badge, String(counts.all));
     badge.className = counts.here > 0 ? "count needs" : "count";
     badge.title = counts.here > 0 ? `${counts.here} of them need something on this peon` : "";
     if (setup === null) {
-        for (const id of ["setup", "quests-waiting"]) document.getElementById(id).replaceChildren(card(id === "setup" ? "Setup" : "Waiting quests", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…")));
+        for (const id of ["setup", "quests-waiting"]) morph(document.getElementById(id), [card(id === "setup" ? "Setup" : "Waiting quests", "full", h("p", { class: "empty" }, setupError ?? "Asking the peon…"))]);
         return;
     }
     const failed = setupError ? [h("div", { class: "card full error", role: "alert" }, setupError)] : [];
-    document.getElementById("quests-waiting").replaceChildren(...failed, ...questsCards());
+    morph(document.getElementById("quests-waiting"), [failed, questsCards()]);
     const cards = [...failed];
     if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("below"));
     cards.push(setupPluginsCard(), ...setup.pools.map(modelsCard));
-    document.getElementById("setup").replaceChildren(...cards);
+    morph(document.getElementById("setup"), cards);
 }
 
 // The buttons of the Setup and Quests tabs: a plugin turned on or off, a model fetched ahead.
@@ -1220,21 +1263,20 @@ function draw() {
     const worker = state.worker;
     const look = headline(state);
     const pillElement = document.getElementById("state");
-    pillElement.textContent = look.label;
+    setText(pillElement, look.label);
     pillElement.className = `pill big tone-${look.tone}`;
     document.title = `Peon: ${look.label}`;
-    document.getElementById("who").textContent = worker !== null
+    setText(document.getElementById("who"), worker !== null
         ? `taiverns worker ${worker.workerVersion}, serving ${worker.pools.length === 0 ? "no tAIvern yet" : worker.pools.map((pool) => poolName(pool.pool)).join(", ")}`
         : state.engines.some((engine) => engine.phase !== "ready") ? "The peon starts once its engine is ready."
-        : "Waiting to hear from the peon…";
+        : "Waiting to hear from the peon…");
     drawEngines();
-    document.getElementById("board").replaceChildren(
-        questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(state), watchdogCard(state), questsCard(state));
+    morph(document.getElementById("board"), [questCard(state), poolsCard(worker), machineCard(worker), modelCard(worker), pluginsCard(state), watchdogCard(state), questsCard(state)]);
     drawHand(state);
     drawEnded(state);
     // How long quests have waited, and since they ended, counts on, on the Quests tab too, which is drawn again only when it changes.
-    for (const element of document.querySelectorAll("[data-since]")) element.textContent = since(element.dataset.since);
-    for (const element of document.querySelectorAll("[data-ago]")) element.textContent = ago(element.dataset.ago);
+    for (const element of document.querySelectorAll("[data-since]")) setText(element, since(element.dataset.since));
+    for (const element of document.querySelectorAll("[data-ago]")) setText(element, ago(element.dataset.ago));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1275,7 +1317,7 @@ function redrawLog() {
 
 function countLines() {
     const shown = logElement.childElementCount;
-    document.getElementById("log-count").textContent = shown === lines.length ? `${lines.length} lines` : `${shown} of ${lines.length} lines`;
+    setText(document.getElementById("log-count"), shown === lines.length ? `${lines.length} lines` : `${shown} of ${lines.length} lines`);
 }
 
 filterElement.addEventListener("input", redrawLog);

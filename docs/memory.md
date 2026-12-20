@@ -10,6 +10,7 @@ Lasting decisions, Michal's preferences and hard-won facts, one line each. Every
 ## Preferences
 
 - Node: always the latest release, pinned in `.nvmrc`.
+- "The panel" can mean the peon's own page (its Now, Quests and Setup tabs), not only the dashboard: check which before changing either.
 
 ## Learned
 
