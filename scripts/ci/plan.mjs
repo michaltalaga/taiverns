@@ -51,6 +51,8 @@ const RULES = [
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
     // What installs an engine, and each plugin that runs on a Python runtime, whose builds the engines job checks on each system.
     [/^workers\/dotnet\/Taiverns\.Worker\/(Engines|Plugins\/Unirig)\//, ["dotnet", "contract", "engines"]],
+    // The peon's page is part of the worker, and the dashboard's end-to-end tests open it in a browser.
+    [/^workers\/dotnet\/Taiverns\.Worker\/Page\/index\.html$/, ["dotnet", "contract", "dashboard"]],
     // The .NET client and the worker are built together, from the solution and the build's settings at the top; the worker carries the
     // kinds' contracts, which its tests hold its plugins to.
     [/^(clients|workers)\/dotnet\/|^Taiverns\.slnx$|^Directory\.Build\.props$|^kinds\/[^/]+\.json$/, ["dotnet", "contract"]],
