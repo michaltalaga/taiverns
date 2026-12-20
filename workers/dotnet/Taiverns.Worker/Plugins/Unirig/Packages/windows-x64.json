@@ -714,6 +714,13 @@
     "size": 758714
   },
   {
+    "name": "triton-windows",
+    "version": "3.3.1.post21",
+    "url": "https://files.pythonhosted.org/packages/c1/2d/9df3b3bdcaee016a6d0fb345eeb9a0b8ade9892c1805fb6306b87474435c/triton_windows-3.3.1.post21-cp311-cp311-win_amd64.whl",
+    "sha256": "abb76630c29e16d15c0e247e9859228f937bf45e96e08285466e1c8f2a76b53d",
+    "size": 41506973
+  },
+  {
     "name": "typing-extensions",
     "version": "4.16.0",
     "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",

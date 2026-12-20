@@ -2,6 +2,8 @@
 # (the plugin voxelises with open3d) and wandb (for training). flash-attn publishes no wheel for Windows: this one is
 # built from its release's source in mjun0812/flash-attention-prebuild-wheels' public CI. msvc-runtime puts Microsoft's C++
 # runtime beside the plugin's Python, which PyTorch needs and doesn't carry, so the machine needs it installed nowhere.
+# triton-windows is Triton built for Windows: transformers loads flash-attn's Triton kernels where CUDA is, and PyTorch
+# brings Triton on Linux alone. Its 3.3 is PyTorch 2.7's.
 # Pinned with: node scripts/python-packages.ts <this file> 3.11 x86_64-pc-windows-msvc <windows-x64.json>
 --extra-index-url https://download.pytorch.org/whl/cu126
 --find-links https://data.pyg.org/whl/torch-2.7.0+cu126.html
@@ -25,4 +27,5 @@ trimesh
 open3d
 huggingface_hub
 msvc-runtime==14.44.35112
+triton-windows==3.3.1.post21
 flash-attn @ https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.4.19/flash_attn-2.8.3+cu126torch2.7-cp311-cp311-win_amd64.whl
