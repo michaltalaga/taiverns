@@ -17,7 +17,7 @@ import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { pairCommand } from "../peon-links";
-import { joinedPeons, peonCounts } from "../peons";
+import { byPower, joinedPeons, peonCounts } from "../peons";
 import { href, type PoolTab } from "../router";
 
 const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
@@ -218,7 +218,7 @@ function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolea
                 </Empty>
             )}
             <div class="worker-grid">
-                {view.workers.map((worker) => <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />)}
+                {byPower(view.workers, (id) => names.key(id)).map((worker) => <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />)}
             </div>
             <PoolPeons pool={pool} owns={owns} joined={joined} seen={seen} names={names} now={now} />
             {owns && <InvitePeon pool={pool} names={names} now={now} />}

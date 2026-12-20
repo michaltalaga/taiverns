@@ -1,4 +1,4 @@
-// A tAIvern's peons as the dashboard counts them: those whose keys have joined it (CONTEXT.md, decision 60), and of those,
+// A tAIvern's peons as the dashboard counts and orders them: those whose keys have joined it (CONTEXT.md, decision 60), and of those,
 // the ones connected now. The board knows only the peons that have connected to it, including those that have left it
 // since, and nothing of a peon that has joined but never connected, so its list alone can't say how many peons a tAIvern has.
 
@@ -24,4 +24,23 @@ export function peonCounts(keys: readonly Key[], workers: readonly Pick<WorkerSt
     const online = workers.filter((worker) => worker.activity !== "offline");
     const joined = new Set([...joinedPeons(keys, poolId).map((key) => key.id), ...online.map((worker) => worker.id)]);
     return { joined: joined.size, online: online.length, working: online.filter((worker) => worker.activity === "working").length };
+}
+
+/** The memory of all a peon's GPUs together: what the dashboard ranks peons by, since it says which models a peon can run. None for one with no GPU, or that hasn't said yet. */
+export function gpuMemoryGb(worker: Pick<WorkerStatus, "machine">): number {
+    return (worker.machine?.gpus ?? []).reduce((total, gpu) => total + gpu.vramTotalGb, 0);
+}
+
+/**
+ * A tAIvern's peons in an order that holds still while they work: connected before offline, then the most GPU memory
+ * first, then by name. The board's own order follows what each peon is doing, which changes from one refresh to the next.
+ */
+export function byPower<T extends Pick<WorkerStatus, "id" | "activity" | "machine">>(workers: readonly T[], nameOf: (id: string) => string): T[] {
+    const offline = (worker: T) => Number(worker.activity === "offline");
+    return [...workers].sort((a, b) =>
+        offline(a) - offline(b) ||
+        gpuMemoryGb(b) - gpuMemoryGb(a) ||
+        nameOf(a.id).localeCompare(nameOf(b.id)) ||
+        a.id.localeCompare(b.id)
+    );
 }

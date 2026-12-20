@@ -1,8 +1,9 @@
-// The server's API, as one tAIvern with one finished quest whose loot is a picture: answered in the browser, so that the
-// dashboard's production build is tested alone. Whatever else a page asks for is answered "not found".
+// The server's API, as one tAIvern with one finished quest whose loot is a picture, and peons of different machines that
+// take turns at quests: answered in the browser, so that the dashboard's production build is tested alone. Whatever else
+// a page asks for is answered "not found".
 
 import type { Page, Route } from "@playwright/test";
-import type { ErrorResponse, Job, Key, Me, Member, Pool } from "@taiverns/shared";
+import type { BoardView, ErrorResponse, Job, Key, Me, Member, Pool, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
@@ -48,12 +49,64 @@ const job: Job = {
     keptUntil: { inputs: kept, outputs: kept },
 };
 
+/** A peon's key, and the GPUs (each by its memory) of the machine it runs on. */
+interface Machine {
+    key: Key;
+    vramGb: number[];
+}
+
+const machine = (id: string, name: string, vramGb: number[]): Machine => ({ key: { ...peon, id, name }, vramGb });
+/** The peons, from the most GPU memory to the least, and one that has gone offline. */
+export const machines: Machine[] = [
+    machine("key-4", "big-peon", [24]),
+    machine("key-5", "twin-peon", [8, 8]),
+    { key: peon, vramGb: [12] },
+    machine("key-6", "laptop-peon", []),
+];
+const offlineMachine = machine("key-7", "old-peon", [48]);
+
+/** What each peon is doing, turn by turn: they take turns at quests, and the board lists them by that. */
+const activities: WorkerActivity[][] = [
+    ["working", "idle", "busy", "idle"],
+    ["idle", "working", "idle", "working"],
+];
+
+function workerStatus({ key, vramGb }: Machine, activity: WorkerActivity): WorkerStatus {
+    return {
+        id: key.id,
+        accountId: key.accountId,
+        activity,
+        version: "1.0.0",
+        plugins: [{ name: "my-plugin", version: "1.2", kinds: ["image.generate"] }],
+        machine: { gpus: vramGb.map((vram) => ({ name: "my-gpu", backends: ["cuda"], vramTotalGb: vram, vramFreeGb: vram / 2 })), ramTotalGb: 32, ramFreeGb: 16 },
+        loadedModel: null,
+        modelsOnDisk: [],
+        filesOnDisk: 0,
+        cache: null,
+        job: null,
+        readySince: activity === "idle" ? created : null,
+        lastSeenAt: ended,
+        stats: { succeeded: 1, failed: 0, lost: 0, averageMs: 60_000 },
+    };
+}
+
+const activityOrder: WorkerActivity[] = ["working", "idle", "busy", "connecting", "offline"];
+
+/** The board at a turn: its peons in the server's own order, by what each is doing. */
+function board(turn: number): BoardView {
+    const now = activities[turn % activities.length]!;
+    const workers = [...machines.map((each, index) => workerStatus(each, now[index]!)), workerStatus(offlineMachine, "offline")];
+    workers.sort((a, b) => activityOrder.indexOf(a.activity) - activityOrder.indexOf(b.activity));
+    return { counts: { queued: 0, leased: 0, running: 0, succeeded: 1, failed: 0, cancelled: 0 }, lastDay: { succeeded: 1, failed: 0, cancelled: 0 }, workers, active: [], queued: [], recent: [] };
+}
+
 const answers = new Map<string, unknown>([
     ["/me", me],
     ["/pools", [pool]],
     [`/pools/${pool.id}`, pool],
     [`/pools/${pool.id}/members`, members],
-    [`/pools/${pool.id}/keys`, [peon, questGiver]],
+    [`/pools/${pool.id}/keys`, [...machines.map((each) => each.key), offlineMachine.key, questGiver]],
+    [`/pools/${pool.id}/join-links`, []],
     [`/pools/${pool.id}/jobs/${job.id}`, job],
 ]);
 
@@ -66,9 +119,27 @@ async function answer(route: Route): Promise<void> {
     return route.fulfill({ status: 404, json: notFound });
 }
 
-/** Signs in, as a browser that kept its password, and opens the quest's page. */
-export async function openQuest(page: Page): Promise<void> {
+/** Signs in, as a browser that kept its password, and answers the API from here on. */
+async function signIn(page: Page): Promise<void> {
     await page.addInitScript(() => localStorage.setItem("taiverns.key", "my-password"));
     for (const pattern of ["**/me", "**/pools", "**/pools/**"]) await page.route(pattern, answer);
+}
+
+/** Signs in and opens the quest's page. */
+export async function openQuest(page: Page): Promise<void> {
+    await signIn(page);
     await page.goto(`/#/pools/${pool.id}/jobs/${job.id}`);
+}
+
+/**
+ * Signs in and opens the tAIvern's Peons tab, at a fixed time, so that how long ago each peon was heard from stays the
+ * same. The board shows the peons at their first turn until `takeTurns` moves them on to the next.
+ */
+export async function openPeons(page: Page): Promise<{ takeTurns: () => void }> {
+    let turn = 0;
+    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await signIn(page);
+    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(turn) }));
+    await page.goto(`/#/pools/${pool.id}/workers`);
+    return { takeTurns: () => (turn += 1) };
 }

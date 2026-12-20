@@ -1,13 +1,13 @@
 // The dashboard's own logic: its addresses, the words it shows, times and sizes, and telling pictures apart. The words
 // themselves are the dashboard's to change: the tests check what goes into them and how they differ, not how they read.
 
-import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Key, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason, type WorkerActivity } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Key, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason, type WorkerActivity, type WorkerStatus } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
-import { joinedPeons, peonCounts } from "../src/peons";
+import { byPower, joinedPeons, peonCounts } from "../src/peons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
@@ -444,6 +444,42 @@ describe("a tAIvern's peons", () => {
 
     it("counts each peon once, and those on a quest among those online", () => {
         expect(peonCounts([peon("a"), peon("b"), peon("c")], [connected("a", "working"), connected("b", "busy"), connected("c", "offline")], poolId)).toEqual({ joined: 3, online: 2, working: 1 });
+    });
+
+    describe("in order of power", () => {
+        type Ranked = Pick<WorkerStatus, "id" | "activity" | "machine" | "lastSeenAt">;
+        const gpu = (vramTotalGb: number) => ({ name: "my-gpu", backends: ["cuda"], vramTotalGb, vramFreeGb: vramTotalGb });
+        const ranked = (id: string, vram: number[], change: Partial<Ranked> = {}): Ranked => ({ id, activity: "idle", machine: { gpus: vram.map(gpu), ramTotalGb: 32, ramFreeGb: 16 }, lastSeenAt: "2026-12-04T12:00:00.000Z", ...change });
+        const nameOf = (id: string) => `peon ${id}`;
+        const order = (workers: Ranked[]) => byPower(workers, nameOf).map((worker) => worker.id);
+
+        it("puts the peon with the most GPU memory first, counting all its GPUs", () => {
+            expect(order([ranked("small", [8]), ranked("two", [12, 12]), ranked("big", [16])])).toEqual(["two", "big", "small"]);
+        });
+
+        it("puts a peon with no GPU, or that hasn't said what its machine is, after those with one", () => {
+            expect(order([ranked("cpu", []), ranked("unknown", [], { machine: null }), ranked("gpu", [4])])[0]).toBe("gpu");
+        });
+
+        it("keeps the same order whatever the peons are doing and whenever they were last heard from", () => {
+            const before = [ranked("a", [8], { activity: "working" }), ranked("b", [24], { activity: "idle", lastSeenAt: "2026-12-04T12:00:01.000Z" }), ranked("c", [8], { activity: "busy" })];
+            const after = [ranked("c", [8], { activity: "working", lastSeenAt: "2026-12-04T12:00:09.000Z" }), ranked("b", [24], { activity: "working" }), ranked("a", [8], { activity: "idle" })];
+            expect(order(after)).toEqual(order(before));
+        });
+
+        it("orders peons with as much GPU memory by name", () => {
+            expect(order([ranked("b", [8]), ranked("a", [8])])).toEqual(["a", "b"]);
+        });
+
+        it("puts the offline peons after the connected ones, however much GPU memory they have", () => {
+            expect(order([ranked("gone", [48], { activity: "offline" }), ranked("here", [8], { activity: "connecting" })])).toEqual(["here", "gone"]);
+        });
+
+        it("leaves the board's own list as it was", () => {
+            const workers = [ranked("small", [8]), ranked("big", [16])];
+            byPower(workers, nameOf);
+            expect(workers.map((worker) => worker.id)).toEqual(["small", "big"]);
+        });
     });
 
     it("says that no peon has joined differently from no peon being online, and how many are on a quest", () => {
