@@ -62,6 +62,8 @@ public static class PythonRuntime
             ["PYTHONUTF8"] = "1",
             ["PYTHONIOENCODING"] = "utf-8",
             ["PYTHONUNBUFFERED"] = "1",
+            // A crash in a library's own code prints where Python was, last, in what the peon keeps of its output.
+            ["PYTHONFAULTHANDLER"] = "1",
             ["PIP_CONFIG_FILE"] = OperatingSystem.IsWindows() ? "nul" : "/dev/null",
             ["PIP_NO_INPUT"] = "1",
             ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1",

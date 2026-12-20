@@ -28,6 +28,9 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
     /// <summary>How many of a step's last lines say why it failed.</summary>
     private const int TailLines = 12;
 
+    /// <summary>How many of the check's last lines say why it failed: a crash's stack, which Python prints, takes more.</summary>
+    private const int CheckTailLines = 40;
+
     /// <summary>How long the check of the engine at the peon's start may take: the first import of PyTorch and Blender, uncompiled, is slow.</summary>
     private static readonly TimeSpan CheckTime = TimeSpan.FromMinutes(10);
 
@@ -131,7 +134,7 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
         var program = Path.Combine(source.FullName, "run.py");
         if (!File.Exists(python) || !File.Exists(program)) throw new EngineException($"{folder.FullName} has no Python with UniRig's source beside it: it isn't a build of {Release.Engine}.");
         var home = Directory.CreateTempSubdirectory("taiverns-unirig-");
-        var said = new Tail(TailLines);
+        var said = new Tail(CheckTailLines);
         string? found = null;
         try
         {

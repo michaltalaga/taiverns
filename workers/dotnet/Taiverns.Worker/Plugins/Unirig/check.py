@@ -5,7 +5,8 @@
 #
 # run in a folder made as a job's is. It runs run.py as far as its definitions, imports the steps' modules and the packages
 # UniRig imports only once it needs them, and makes each model as run.py makes it, on the CPU and without its weights: some
-# libraries load parts of theirs only then. Its last line says PyTorch's version, CUDA's, and the GPUs PyTorch finds.
+# libraries load parts of theirs only then. It says how far it got, and last PyTorch's version, CUDA's, and the GPUs PyTorch
+# finds; then it ends at once, without Python's shutdown: what it checks is what loads, and no step loads all of it together.
 import importlib
 import json
 import os
@@ -25,6 +26,7 @@ run_py, modules, tasks = sys.argv[1], sys.argv[2].split(","), sys.argv[3:]
 run = runpy.run_path(run_py, run_name="taiverns_check")
 for module in modules + LATER:
     importlib.import_module(module)
+print("taiverns-check: UniRig's modules and packages loaded")
 
 load = run["load"]
 for path in tasks:
@@ -34,6 +36,10 @@ for path in tasks:
         settings = load("tokenizer", os.path.join("configs/tokenizer", task.components.tokenizer))
         tokenizer = run["get_tokenizer"](config=run["TokenizerConfig"].parse(config=settings))
     model = run["get_model"](tokenizer=tokenizer, **load("model", os.path.join("configs/model", task.components.model)))
+    print(f"taiverns-check: made {type(model).__name__}")
     del model
 
 print("taiverns-probe " + json.dumps({"torch": torch.__version__, "cuda": torch.version.cuda, "gpus": gpus}))
+sys.stdout.flush()
+sys.stderr.flush()
+os._exit(0)
