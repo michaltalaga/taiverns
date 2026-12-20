@@ -124,6 +124,17 @@ public sealed class GlbTests
     }
 
     [Fact]
+    public void A_skeletons_bones_are_the_joints_of_its_skins_each_counted_once_and_a_mesh_without_a_skin_has_none()
+    {
+        var json = JsonNode.Parse(Encoding.UTF8.GetString(Mesh((3, 3, null)).AsSpan(20)).TrimEnd())!.AsObject();
+        Assert.Equal(0, Glb.Bones(Made(json)));
+
+        json["skins"] = new JsonArray(new JsonObject { ["joints"] = new JsonArray(1, 2, 3) }, new JsonObject { ["joints"] = new JsonArray(2, 3, 4, 5) });
+
+        Assert.Equal(5, Glb.Bones(Made(json)));
+    }
+
+    [Fact]
     public void What_isnt_a_glb_isnt_read()
     {
         Assert.Throws<InvalidDataException>(() => Glb.Count(Encoding.UTF8.GetBytes("""{"error":"no voxels produced"}""")));

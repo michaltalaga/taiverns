@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Worker.Engines;
@@ -175,16 +174,7 @@ public abstract class MeshServerPlugin : IEnginePlugin
     }
 
     /// <summary>The roles of the model's files; a file of a role the plugin doesn't know, or a model without a file the server needs, can't load.</summary>
-    internal static IReadOnlySet<string> RolesOf(ModelFiles model, IReadOnlyList<FileRole> modelRoles)
-    {
-        var known = modelRoles.Select(role => role.Role).ToHashSet();
-        if (model.Files.FirstOrDefault(file => !known.Contains(file.Role)) is { } unknown) throw new PluginException($"{model.Id} has a file of the role {unknown.Role}, which the plugin doesn't know: {string.Join(", ", known)}.", "unknownRole");
-        var roles = model.Files.Select(file => file.Role).ToHashSet();
-        if (roles.Count != model.Files.Count) throw new PluginException($"{model.Id} has two files of one role: the server reads one of each.", "unknownRole");
-        var missing = modelRoles.Where(role => role.Required && !roles.Contains(role.Role)).Select(role => role.Role).ToList();
-        if (missing.Count > 0) throw new PluginException($"{model.Id} lacks files trellis-server needs: {string.Join(", ", missing)}.", "missingRole");
-        return roles;
-    }
+    internal static IReadOnlySet<string> RolesOf(ModelFiles model, IReadOnlyList<FileRole> modelRoles) => FileRoles.Of(model, modelRoles, "trellis-server");
 
     /// <summary>
     /// A failed mesh as the job's failure. Running out of memory, on the GPU or in RAM, may not happen on a peon with more,
@@ -230,48 +220,7 @@ public abstract class MeshServerPlugin : IEnginePlugin
 
     /// <summary>The model loaded: its files, their roles, and the folder the server reads them from.</summary>
     private sealed record Loaded(ModelFiles Model, IReadOnlySet<string> Roles, ModelFolder Folder);
-
-    /// <summary>The time each stage of a mesh took, from the line that begins it to the one that begins the next, or the end.</summary>
-    private sealed class StageClock
-    {
-        private readonly Stopwatch clock = Stopwatch.StartNew();
-        private readonly List<(string Stage, double Seconds)> timed = [];
-        private (string Stage, TimeSpan From)? current;
-
-        public IReadOnlyList<(string Stage, double Seconds)> Timed => timed;
-
-        public void Begin(string stage)
-        {
-            lock (timed)
-            {
-                End();
-                current = (stage, clock.Elapsed);
-            }
-        }
-
-        public void End()
-        {
-            lock (timed)
-            {
-                if (current is { } stage) timed.Add((stage.Stage, (clock.Elapsed - stage.From).TotalSeconds));
-                current = null;
-            }
-        }
-    }
 }
 
 /// <summary>What a server is asked for one todo: the ask, the seed it is made with, and what the record keeps to make the same mesh again.</summary>
 internal sealed record MeshTodo(IMeshAsk Ask, long Seed, JsonObject Parameters);
-
-/// <summary>What engines say when memory runs out, on the GPU or in RAM: CUDA's, HIP's, Vulkan's, ggml's, the C++ library's and Windows'.</summary>
-internal static class OutOfMemory
-{
-    private static readonly string[] Signs =
-    [
-        "out of memory", "outofmemory", "out_of_memory", "cudaerrormemoryallocation", "erroroutofdevicememory", "error_out_of_device_memory", "out_of_host_memory",
-        "failed to allocate", "bad_alloc", "e_outofmemory", "0x8007000e", "alloc_failed", "not enough memory", "insufficient memory", "allocation failed", "unable to allocate",
-        "cudamalloc failed", "exceeds the memory", "out of ram", "outofdevicememory", "memory allocation of size", "exceeds device memory",
-    ];
-
-    public static bool Says(string? text) => text is not null && Signs.Any(sign => text.Contains(sign, StringComparison.OrdinalIgnoreCase));
-}
