@@ -30,6 +30,22 @@ public sealed class ChildProcessesTests
         lock (lines) Assert.Equal(["first", "my value"], lines);
     }
 
+    [Fact]
+    public void A_programs_lines_are_read_as_UTF_8()
+    {
+        const string Block = "\u2588";
+        var lines = new List<string>();
+        var (file, arguments) = OperatingSystem.IsWindows()
+            ? ("powershell.exe", new[] { "-NoProfile", "-Command", "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; [Console]::WriteLine([string][char]0x2588)" })
+            : ("/bin/sh", ["-c", "printf '\\342\\226\\210\\n'"]);
+
+        using var process = ChildProcesses.Start(file, arguments, Path.GetTempPath(), new Dictionary<string, string>(), line => { lock (lines) lines.Add(line.Trim()); });
+
+        Assert.True(process.WaitForExit(30_000), "the program still runs");
+        process.WaitForExit();
+        lock (lines) Assert.Equal([Block], lines);
+    }
+
     [UnixFact]
     public void A_program_beside_the_peon_ends_when_the_peon_s_end_of_its_input_closes_as_it_does_when_the_peon_ends()
     {

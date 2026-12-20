@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Taiverns.Worker;
 
@@ -10,7 +11,8 @@ namespace Taiverns.Worker;
 /// taken. On Windows each is put in a job object of the peon's, which Windows closes when the peon ends, and that ends the
 /// job's processes. Elsewhere each is started by the system's shell (<see cref="Tie"/>), which ends it when its input, a pipe
 /// from the peon that the peon never writes to, closes: the system closes it when the peon ends. Each one's output and errors
-/// are handed on line by line.
+/// are handed on line by line, read as UTF-8, which a runtime's Python is told to write (<c>PythonRuntime</c>): Windows' own
+/// default, its console's old code page, would garble every character past ASCII.
 /// </summary>
 internal static unsafe partial class ChildProcesses
 {
@@ -42,7 +44,7 @@ internal static unsafe partial class ChildProcesses
     public static Process Start(string file, IEnumerable<string> arguments, string folder, IReadOnlyDictionary<string, string> environment, Action<string> line)
     {
         var windows = OperatingSystem.IsWindows();
-        var info = new ProcessStartInfo(windows ? file : "/bin/sh") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = folder };
+        var info = new ProcessStartInfo(windows ? file : "/bin/sh") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = folder };
         if (!windows) foreach (var argument in (string[])["-c", Tie, "taiverns-child", file]) info.ArgumentList.Add(argument);
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         foreach (var (key, value) in environment) info.Environment[key] = value;
