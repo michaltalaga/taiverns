@@ -135,12 +135,14 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
         string? found = null;
         try
         {
-            var script = Path.Combine(home.FullName, CheckScript);
+            FileInfo NoCheckpoint(string role) => new(Path.Combine(home.FullName, $"{role}.ckpt"));
+            var runFolder = RigRunFolder.Make(source, new DirectoryInfo(Path.Combine(home.FullName, "run")), NoCheckpoint(Skeleton), NoCheckpoint(Skin));
+            // In the folder the steps run in, which Python looks in first for modules, as it does for theirs: the home holds
+            // folders named as packages are (matplotlib's settings), which Python would take for those packages.
+            var script = Path.Combine(runFolder.Folder.FullName, CheckScript);
             using (var carried = Resource(CheckScript))
             using (var file = File.Create(script))
                 carried.CopyTo(file);
-            FileInfo NoCheckpoint(string role) => new(Path.Combine(home.FullName, $"{role}.ckpt"));
-            var runFolder = RigRunFolder.Make(source, new DirectoryInfo(Path.Combine(home.FullName, "run")), NoCheckpoint(Skeleton), NoCheckpoint(Skin));
             using var timeout = new CancellationTokenSource(CheckTime);
             var exitCode = run(new PythonCall(python, [script, program, string.Join(',', RigSteps.Modules), .. RigSteps.ModelTasks], runFolder.Folder.FullName, Environment(folder, home, gpu)), line =>
             {

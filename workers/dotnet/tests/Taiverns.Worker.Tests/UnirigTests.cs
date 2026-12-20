@@ -420,6 +420,7 @@ public sealed class UnirigPluginTests : IDisposable
             probed = call;
             made.AddRange(RigSteps.ModelTasks.Where(task => File.Exists(Path.Combine(call.Folder, task))));
             Assert.True(File.Exists(call.Arguments[0]));
+            Assert.Equal(call.Folder, Path.GetDirectoryName(call.Arguments[0]));
             line("""taiverns-probe {"torch": "2.7.0+cu126", "cuda": "12.6", "gpus": ["NVIDIA GeForce RTX"]}""");
             return Task.FromResult(0);
         });
