@@ -602,11 +602,14 @@ public sealed class WatchedPeonTests
             Assert.False(running.IsCompleted, "The peon ended before it said anything.");
             await board.WaitForChangeAsync(board.Version, timeout.Token);
         }
+        var saidBefore = board.LogAfter(0).Count;
         await drain.CancelAsync();
         var exitCode = await running.WaitAsync(timeout.Token);
 
         Assert.Equal(0, exitCode);
         Assert.False(stop.IsCancellationRequested);
+        // What it said as it ended reached its watchdog: its process ends at once, but only once that is out.
+        Assert.True(board.LogAfter(0).Count > saidBefore);
         try { cache.Delete(recursive: true); } catch (IOException) { }
     }
 }

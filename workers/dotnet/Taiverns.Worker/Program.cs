@@ -481,6 +481,12 @@ async Task<int> WorkerAsync(string? joinLink)
     var pageUrl = ownPage?.Url ?? (One(StatusPage.UrlOption) is { } watchdogPageUrl ? new Uri(watchdogPageUrl) : null);
     var worker = new TaivernsWorker(workerOptions with { PageUrl = pageUrl }, running, probe, log: Log, status: status, engines: loads);
     await worker.RunAsync(stop.Token, drain.Token);
+    // The run is over, and nothing of it is at work: once what the peon said is out, its process ends at once, before its
+    // engines free the models they hold (CONTEXT.md, decision 81).
+    if (pipe is not null) await pipe.DisposeAsync();
+    hold?.Dispose();
+    terminal.Close();
+    ProcessEnd.AtOnce(0);
     return 0;
 
     int NothingToRun()
