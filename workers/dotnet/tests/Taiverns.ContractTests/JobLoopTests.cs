@@ -253,6 +253,38 @@ public sealed class JobLoopTests(Server server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_job_posted_to_a_pool_with_a_store_needs_nothing_of_its_quest_giver_once_its_files_are_copied_there()
+    {
+        var (user, pool, client) = await NewPoolAsync("copied to the store", store: true);
+        var bytes = "an input picture copied to the store as its job is posted"u8.ToArray();
+        var posted = await client.PostAsync(TestPlugin.Kind, new { text = "left behind" }, [await TempFileAsync(bytes)], null, Cancellation);
+        foreach (var sha256 in posted.Job.Todos.SelectMany(todo => todo.Files.Prepend(todo.Input!.Sha256))) await StoredAsync(client, sha256);
+        client.Dispose();
+        await StartWorkerAsync(user, pool);
+
+        using var later = await user.NewClientAsync(pool);
+        var job = await later.FindAsync(posted.Id, Cancellation);
+        var loot = Assert.Single((await job.ResultAsync(Cancellation)).Files);
+
+        Assert.Equal(bytes, await DownloadAsync(later, loot));
+        Assert.Equal(new TransferRecord(TransferPath.Store, TransferPath.Store), Assert.Single(job.Job.Attempts).Record!.Transfer);
+    }
+
+    /// <summary>Waits until the pool's store holds the file.</summary>
+    private async Task StoredAsync(TaivernsClient client, string sha256)
+    {
+        while (true)
+        {
+            try
+            {
+                await DownloadAsync(client, sha256);
+                return;
+            }
+            catch (TaivernsException) { await Task.Delay(TimeSpan.FromMilliseconds(100), Cancellation); }
+        }
+    }
+
+    [Fact]
     public async Task The_loot_of_a_quest_giver_that_has_gone_waits_in_the_store()
     {
         var (user, pool, client) = await NewPoolAsync("gone", store: true);

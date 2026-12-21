@@ -11,7 +11,8 @@ namespace Taiverns.Client;
 /// How a job is to be run. Null fields take the server's defaults: no model, no requirements, batch priority, no timeout,
 /// three attempts, the tAIvern's time for a client away. <c>TimeoutSeconds</c>: how long each todo may run; an attempt
 /// may run that long for each of the job's todos. <c>ClientAwaySeconds</c>: how long the job waits for this client once it
-/// has gone, while only this client has the job's input files or documents; the job is then cancelled, with the reason
+/// has gone, while only this client has the job's input files or documents (the pool has no store, or the client went
+/// before they reached it); the job is then cancelled, with the reason
 /// <c>clientAway</c>, rather than wait for ever. From a minute to a week; null for the tAIvern's own setting, or else an hour.
 /// <c>Tags</c>: words to find the job by later, such as the project, task or session it is for, where one key posts for
 /// several: <see cref="TaivernsClient.ListAsync(IEnumerable{JobState}?, IEnumerable{string}?, CancellationToken)"/> gives
@@ -33,9 +34,11 @@ public sealed record UploadedTodo(object? Input = null, IReadOnlyList<string>? F
 /// <remarks>
 /// A job's files, and each todo's input and output, a JSON document, go directly between this client and the worker that
 /// runs it, on .NET 10 and up (DESIGN.md, "Files"): the client keeps a job's input files and documents and follows the
-/// job until it ends, so keep it, and the files, until then. The loot arrives in <see cref="LootFolder"/>. The pool's
-/// store, when its owner connected one, takes them only when no direct path can be made. On .NET Standard they always go
-/// through the store, so the pool needs one for jobs with an input or files.
+/// job until it ends; <see cref="Dispose"/> stops it. The loot arrives in <see cref="LootFolder"/>. When the pool's owner
+/// connected a store, the client also copies each job's input files and documents there as soon as it posts the job: once
+/// they are there, the job needs nothing more of the client, which may go, and its loot waits in the store. With no store,
+/// keep the client, and the files, until the job ends. On .NET Standard they always go through the store, uploaded before
+/// the job is posted, so the pool needs one for jobs with an input or files.
 /// </remarks>
 public sealed class TaivernsClient : IDisposable
 {
@@ -43,6 +46,9 @@ public sealed class TaivernsClient : IDisposable
     private readonly Following following;
     private readonly HttpClient? ownHttp;
     private readonly CancellationTokenSource stopping = new();
+#if NET
+    private readonly StoreCopies copies;
+#endif
 
     /// <summary>The environment variable a client made with no connection string reads one from.</summary>
     public const string ConnectionStringVariable = "TAIVERNS_URL";
@@ -66,6 +72,9 @@ public sealed class TaivernsClient : IDisposable
         ownHttp = http is null ? new HttpClient() : null;
         api = new Api(server, pool, key, http ?? ownHttp!);
         following = new Following(api);
+#if NET
+        copies = new StoreCopies(api, stopping.Token);
+#endif
     }
 
     public Uri Server => api.Server;
@@ -82,9 +91,9 @@ public sealed class TaivernsClient : IDisposable
 
     /// <summary>
     /// Posts a job of one todo: the kind with its input (any value that serializes to the kind's JSON), and its input files.
-    /// On .NET 10 and up the input, a JSON document, and the files stay here, and go to the worker directly (see the remarks
-    /// on <see cref="TaivernsClient"/>); on .NET Standard they are uploaded to the pool's store first, unless it holds them
-    /// already. The server keeps only their hashes (CONTEXT.md, decision 55).
+    /// On .NET 10 and up the input, a JSON document, and the files go to the worker directly, and to the pool's store when it
+    /// has one (see the remarks on <see cref="TaivernsClient"/>); on .NET Standard they are uploaded to the pool's store
+    /// first, unless it holds them already. The server keeps only their hashes (CONTEXT.md, decision 55).
     /// </summary>
     public Task<PostedJob> PostAsync(string kind, object? input = null, IEnumerable<FileInfo>? files = null, JobOptions? options = null, CancellationToken cancellation = default) => PostTodosAsync(kind, [new NewTodo(input, files)], options, cancellation);
 
@@ -154,7 +163,7 @@ public sealed class TaivernsClient : IDisposable
         // Until the job ends, the client serves it: its input files, and its loot.
         if (!job.Ended)
         {
-            var server = new JobServer(following, api, job.Id, inputs, LootFolder, Direct);
+            var server = new JobServer(following, api, copies, job.Id, inputs, LootFolder, Direct);
             _ = Task.Run(() => server.ServeAsync(stopping.Token), CancellationToken.None);
         }
 #endif
@@ -326,7 +335,7 @@ public sealed class TaivernsClient : IDisposable
         public void ConnectFailed(Exception error) => Heard.Push(new(null, null, error));
     }
 
-    /// <summary>Stops serving the jobs this client posted, and lets go of its connections.</summary>
+    /// <summary>Stops serving the jobs this client posted and copying their files to the store, and lets go of its connections.</summary>
     public void Dispose()
     {
         stopping.Cancel();

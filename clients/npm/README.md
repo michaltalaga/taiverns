@@ -45,9 +45,11 @@ taiverns.close(); // once its quests have ended
 
 Files never travel inside JSON: each is named by its sha256. A file can be a path, a `file:` URL, a `Blob`, or a `Uint8Array`. Files on disk are hashed and sent a slice at a time, so a file of tens of GB is never held in memory.
 
-**A quest's files go directly** between this client and the peon that takes it, peer to peer, with no server in between, and so does its JSON: each todo's input, and its output, travel as files, and the server keeps only their hashes. The client follows each quest it posts until the quest ends: it hands the peon the input files, and takes the loot into its loot folder (the `lootFolder` option; a folder under the system's temporary one by default), from which `download` and `readFile` give it. So keep the client, and the input files, until your quests end; `close()` stops it. One client follows all its quests, those it serves and those you read the events of, over one WebSocket to the tAIvern, open while it follows any. When no direct path can be made, the files go through the pool's store, if its owner connected one; otherwise the attempt fails and is tried again.
+**A quest's files go directly** between this client and the peon that takes it, peer to peer, with no server in between, and so does its JSON: each todo's input, and its output, travel as files, and the server keeps only their hashes. The client follows each quest it posts until the quest ends: it hands the peon the input files, and takes the loot into its loot folder (the `lootFolder` option; a folder under the system's temporary one by default), from which `download` and `readFile` give it. So keep the client, and the input files, until your quests end; `close()` stops it. One client follows all its quests, those it serves and those you read the events of, over one WebSocket to the tAIvern, open while it follows any.
 
-A pool with a store also takes files beforehand, for a project that can't stay up:
+**A pool with a store,** if its owner connected one, also gets a copy of each quest's input files and documents as soon as the quest is posted, while the client still hands them over directly. Once they are there, the quest needs nothing more of the client: close it, or let the process end, and a peon still runs the quest, its loot waits in the store, and `find` and `download` collect it later, from any client. The store also carries the files when no direct path can be made; with no store, the attempt then fails and is tried again.
+
+A pool with a store also takes files before a quest is posted:
 
 ```ts
 const sha256 = await taiverns.upload("./photo.webp"); // unless the pool has it already

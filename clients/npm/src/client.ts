@@ -11,6 +11,7 @@ import { copyFile, type DownloadRequest, downloadFile, fetchFile, type FileInput
 import { Following } from "./following";
 import { HuggingFace } from "./hugging-face";
 import { serveJob } from "./serving";
+import { StoreCopies } from "./store-copies";
 import { defaultDirectOptions } from "./transfer";
 import type { TodoFailure, TodoOutput } from "./wire";
 
@@ -43,19 +44,19 @@ export interface JobOptions {
      */
     tags?: string[];
     /**
-     * How long the job waits for this client once it has gone, while only this client has the job's input files: the job
-     * is then cancelled, with the reason `clientAway`, rather than wait for ever. From a minute to a week. Left out, the
-     * tAIvern's own setting, or else an hour.
+     * How long the job waits for this client once it has gone, while only this client has the job's input files (the pool
+     * has no store, or the client went before its files reached it): the job is then cancelled, with the reason
+     * `clientAway`, rather than wait for ever. From a minute to a week. Left out, the tAIvern's own setting, or else an hour.
      */
     clientAwaySeconds?: number;
 }
 
 export interface PostOptions extends JobOptions, CallOptions {
-    /** Input files. They stay here, and go to the worker directly; the client keeps them until the job ends. */
+    /** Input files. They go to the worker directly, and to the pool's store when it has one; the client keeps them until the job ends. */
     files?: FileInput[];
 }
 
-/** One todo of a job to post: the kind's own input, and its input files, which stay here and go to the worker directly. */
+/** One todo of a job to post: the kind's own input, and its input files, which go to the worker directly, and to the pool's store when it has one. */
 export interface NewTodo {
     input?: unknown;
     files?: FileInput[];
@@ -96,14 +97,17 @@ function fromEnvironment(): string {
 
 /**
  * A quest giver. A job's files go directly between it and the worker that runs the job (DESIGN.md, "Files"): the client
- * keeps a job's input files and follows the job until it ends, so keep it, and the files, until then; `close` stops it.
- * The loot arrives in `lootFolder`. The pool's store, when its owner connected one, takes the files only when no direct
- * path can be made. The client follows all its jobs over one WebSocket, open while it follows any (CONTEXT.md, decision 18).
+ * keeps a job's input files and follows the job until it ends; `close` stops it. The loot arrives in `lootFolder`. When
+ * the pool's owner connected a store, the client also copies each job's input files there as soon as it posts the job:
+ * once they are there, the job needs nothing more of the client, which may go, and its loot waits in the store. With no
+ * store, keep the client, and the files, until the job ends. The client follows all its jobs over one WebSocket, open
+ * while it follows any (CONTEXT.md, decision 18).
  */
 export class TaivernsClient {
     private readonly api: Api;
     private readonly following: Following;
     private readonly stopping = new AbortController();
+    private readonly copies: StoreCopies;
 
     /** Where the loot of this client's jobs arrives when it comes directly from the worker, by sha256. */
     readonly lootFolder: string;
@@ -129,6 +133,7 @@ export class TaivernsClient {
         }
         this.api = new Api(new URL(server), pool, key, options.fetch ?? globalThis.fetch.bind(globalThis), options.WebSocket);
         this.following = new Following(this.api);
+        this.copies = new StoreCopies(this.api, this.stopping.signal);
         this.lootFolder = options.lootFolder ?? join(tmpdir(), "taiverns", "loot");
     }
 
@@ -151,8 +156,8 @@ export class TaivernsClient {
     /**
      * Posts a job of several todos, all of the kind and run with one model version: one worker takes them all, and the
      * result has one for each (`PostedJob.results`). A job has at most `maxTodos` todos, with `maxJobFiles` input files
-     * across them: post more as other jobs. Each todo's input goes to the worker as a JSON document, directly like its
-     * files: the client keeps them all until the job ends.
+     * across them: post more as other jobs. Each todo's input goes to the worker as a JSON document, as its files do:
+     * directly, and to the pool's store when it has one. The client keeps them all until the job ends.
      */
     async postTodos(kind: string, todos: readonly NewTodo[], options: JobOptions & CallOptions = {}): Promise<PostedJob> {
         const inputs = new Map<Sha256, Blob>();
@@ -191,7 +196,7 @@ export class TaivernsClient {
         return this.postServed(kind, posted, inputs, options);
     }
 
-    /** Stops serving the jobs this client posted: a worker can no longer get their input files from it, nor hand it their loot. */
+    /** Stops serving the jobs this client posted, and copying their files to the store: a worker can no longer get their input files from it, nor hand it their loot. */
     close(): void {
         this.stopping.abort();
     }
@@ -201,7 +206,7 @@ export class TaivernsClient {
         const request: PostJobRequest = { kind, todos, model, requirements, priority, timeoutSeconds, maxAttempts, idempotencyKey, tags, clientAwaySeconds };
         const job = await this.api.send<Job>("POST", this.api.poolPath("/jobs"), request, options.signal);
         // Until the job ends, the client serves it: its input files, and its loot.
-        if (!hasEnded(job)) void serveJob(this.following, this.api, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
+        if (!hasEnded(job)) void serveJob(this.following, this.api, this.copies, job.id, inputs, this.lootFolder, defaultDirectOptions, this.stopping.signal);
         return new PostedJob(this, job);
     }
 

@@ -243,7 +243,8 @@ describe("posting", () => {
     it("serves the jobs it posts over its one connection, and closes it once it serves and follows nothing", async () => {
         const sockets = new ScriptedSockets([[]], true);
         let posted = 0;
-        const { fetch } = fakeFetch(() => json(jobIn("queued", { id: `job-${++posted}` }), 201));
+        // A pool with no store, which refuses the copies of the jobs' files.
+        const { fetch } = fakeFetch((request) => (request.url.pathname.endsWith("/jobs") ? json(jobIn("queued", { id: `job-${++posted}` }), 201) : json({ error: { code: "noStore", message: "The pool has no store." } }, 409)));
         const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch, WebSocket: sockets.WebSocket });
 
         await client.post("image.edit", { prompt: "a watercolour" }, { files: [new Uint8Array([1, 2, 3])] });
@@ -255,6 +256,49 @@ describe("posting", () => {
 
         expect(sockets.opened).toHaveLength(1);
         await expect.poll(() => sockets.closedByClient).toBe(1);
+    });
+
+    it("copies the job's input document and files to the pool's store once it is posted", async () => {
+        const sockets = new ScriptedSockets([[]], true);
+        const { fetch, seen } = fakeFetch((request) => (request.url.pathname.endsWith("/files") ? json({ sha256: "held", exists: true, upload: null }) : json(jobIn("queued"), 201)));
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch, WebSocket: sockets.WebSocket });
+        const input = { prompt: "a watercolour" };
+        const picture = new Uint8Array([1, 2, 3]);
+
+        await client.post("image.edit", input, { files: [picture] });
+        const asked = () => seen.filter((request) => request.url.pathname === "/pools/my-pool/files").map((request) => (JSON.parse(new TextDecoder().decode(request.body)) as { sha256: string }).sha256);
+        await expect.poll(asked).toHaveLength(2);
+        client.close();
+
+        expect(asked().toSorted()).toEqual([await webCryptoSha256(new TextEncoder().encode(JSON.stringify(input))), await webCryptoSha256(picture)].toSorted());
+        expect(seen[0]!.url.pathname).toBe("/pools/my-pool/jobs");
+    });
+
+    it("uploads a file that two jobs name once, while its upload is on its way", async () => {
+        const sockets = new ScriptedSockets([[]], true);
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let posted = 0;
+        const plan = { sha256: "irrelevant", exists: false, upload: { parts: [{ method: "PUT", url: "http://bucket.test/part/1", headers: {}, offset: 0, length: 3 }], complete: null, expiresAt: "2026-12-08T00:00:00.000Z" } };
+        const { fetch, seen } = fakeFetch(async (request) => {
+            if (request.url.host === "bucket.test") return (await held, new Response(null, { status: 200 }));
+            if (request.url.pathname.endsWith("/files")) return json(plan);
+            return json(jobIn("queued", { id: `job-${++posted}` }), 201);
+        });
+        const client = new TaivernsClient("http://taiverns.test", "my-pool", "my-key", { fetch, WebSocket: sockets.WebSocket });
+        const picture = new Uint8Array([1, 2, 3]);
+        const sent = () => seen.filter((request) => request.url.host === "bucket.test").length;
+
+        await client.postTodos("image.edit", [{ files: [picture] }]);
+        await expect.poll(sent).toBe(1);
+        await client.postTodos("image.edit", [{ files: [picture] }]);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        client.close();
+
+        expect(sent()).toBe(1);
+        expect(seen.filter((request) => request.url.pathname.endsWith("/files"))).toHaveLength(1);
     });
 
     it("throws the server's refusal", async () => {

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Progress } from "@taiverns/shared";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { JobFailedError, TaivernsError } from "../../src/api";
 import { openStates, TaivernsClient } from "../../src/client";
 import { closeClients, newClient, type Peon, newPool, serverUrl, testKind, testPlugin } from "./harness";
@@ -103,6 +103,23 @@ describe("a job", () => {
 
         expect(results.map((todo) => (todo.error === null ? todo.output.input.text : todo.error))).toEqual(["first", "second"]);
         expect(await Promise.all(results.map((todo) => later.readFile(todo.files[0]!)))).toEqual(pictures);
+        expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
+    });
+
+    it("posted to a pool with a store needs nothing of its quest giver once its files are copied there, and its loot waits in the store", async () => {
+        const { user, pool, client } = await newPool("copied to the store", { store: true });
+        const bytes = new TextEncoder().encode("an input picture copied to the store as its job is posted");
+
+        const posted = await client.post(testKind, { text: "left behind" }, { files: [bytes] });
+        const inputs = posted.job.todos.flatMap((todo) => [todo.input!.sha256, ...todo.files]);
+        await vi.waitFor(() => Promise.all(inputs.map((sha256) => client.readFile(sha256))), { timeout: 30_000, interval: 200 });
+        client.close();
+        started(await user.startPeon(pool));
+        const later = await user.newClient(pool);
+        const job = await later.find(posted.id);
+        const result = await job.result();
+
+        expect(await later.readFile(result.files[0]!)).toEqual(bytes);
         expect(job.job.attempts.map((attempt) => attempt.record?.transfer)).toEqual([{ inputs: "store", outputs: "store" }]);
     });
 

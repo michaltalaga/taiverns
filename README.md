@@ -78,7 +78,7 @@ Add a model from its Hugging Face link or from files on your disk: in the dashbo
 
 ### Keep your files to yourself
 
-The server keeps no files. A quest's inputs and loot go straight between the project and the peon, peer to peer over WebRTC, and never through a relay. Where no direct path can be made, or a project can't stay online until its quests end, they go through a store the tAIvern's owner connects: an S3-compatible bucket, such as Cloudflare R2's, or a folder of its own in their OneDrive or Google Drive.
+The server keeps no files. A quest's inputs and loot go straight between the project and the peon, peer to peer over WebRTC, and never through a relay. Where the tAIvern's owner connected a store, the project also copies each quest's inputs there as it posts the quest, so a quest outlives a project that goes to sleep or is closed, and its loot waits there; the store also carries the files where no direct path can be made. The store is an S3-compatible bucket, such as Cloudflare R2's, or a folder of its own in their OneDrive or Google Drive.
 
 ### Replay any quest
 

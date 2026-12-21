@@ -10,9 +10,10 @@ namespace Taiverns.Client;
 /// The client's side of a job's direct transfer (DESIGN.md, "Files"). It follows the job, serving it, on the client's
 /// connection to the pool until the job ends, and answers what the worker holding it asks through the server: a direct
 /// connection, on which it hands over the job's input files and takes its loot into the loot folder; or, when no direct
-/// path is made, the input files put in the pool's store.
+/// path is made, the input files put in the pool's store. Meanwhile it copies the input files to the store, so that the job
+/// outlives the client (<see cref="StoreCopies"/>).
 /// </summary>
-internal sealed class JobServer(Following following, Api api, string jobId, IReadOnlyDictionary<string, FileSource> inputs, DirectoryInfo loot, DirectOptions options) : IFollower
+internal sealed class JobServer(Following following, Api api, StoreCopies copies, string jobId, IReadOnlyDictionary<string, FileSource> inputs, DirectoryInfo loot, DirectOptions options) : IFollower
 {
     private readonly TaskCompletionSource<bool> stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource sessions = new();
@@ -20,12 +21,15 @@ internal sealed class JobServer(Following following, Api api, string jobId, IRea
 
     public bool Serve => true;
 
-    /// <summary>Serves until the job ends or <paramref name="stop"/> is cancelled, following it on the client's connection, which opens again should it drop.</summary>
+    /// <summary>Serves until the job ends or <paramref name="stop"/> is cancelled, following it on the client's connection, which opens again should it drop, and copies its input files to the pool's store meanwhile.</summary>
     public async Task ServeAsync(CancellationToken stop)
     {
         using (stop.Register(() => stopped.TrySetResult(true)))
         using (following.Follow(jobId, this))
+        {
+            _ = copies.CopyAllAsync(inputs, sessions.Token);
             await stopped.Task;
+        }
         // The job has ended, so the loot is in place: what a session still waits for won't come.
         await sessions.CancelAsync();
         Task[] sessionsLeft;
@@ -102,7 +106,7 @@ internal sealed class JobServer(Following following, Api api, string jobId, IRea
         }
     }
 
-    /// <summary>Puts the input files the worker asks for, the todos' input documents among them, in the pool's store, and says whether they went.</summary>
+    /// <summary>Puts the input files the worker asks for, the todos' input documents among them, in the pool's store, or waits for their copies on the way, and says whether they went.</summary>
     private async Task UploadAsync(int attempt, JsonArray? files, CancellationToken cancellation)
     {
         var asked = files?.Select(file => file is JsonValue value && value.TryGetValue<string>(out var sha256) ? sha256 : null).ToList() ?? [];
@@ -111,7 +115,7 @@ internal sealed class JobServer(Following following, Api api, string jobId, IRea
             foreach (var sha256 in asked)
             {
                 if (sha256 is null || !inputs.TryGetValue(sha256, out var file)) throw new TaivernsException(System.Net.HttpStatusCode.NotFound, "notFound", $"{sha256} isn't one of the job's input files.");
-                await api.UploadAsync(file, sha256, cancellation);
+                await copies.CopyAsync(sha256, file).WaitAsync(cancellation);
             }
         }
         catch (Exception error) when (error is TaivernsException or HttpRequestException or IOException)
@@ -119,7 +123,7 @@ internal sealed class JobServer(Following following, Api api, string jobId, IRea
             if (!cancellation.IsCancellationRequested) Signal(attempt, new JsonObject { ["type"] = "notUploaded", ["message"] = error.Message });
             return;
         }
-        Signal(attempt, new JsonObject { ["type"] = "uploaded", ["files"] = new JsonArray(asked.Select(sha256 => (JsonNode?)sha256).ToArray()) });
+        if (!cancellation.IsCancellationRequested) Signal(attempt, new JsonObject { ["type"] = "uploaded", ["files"] = new JsonArray(asked.Select(sha256 => (JsonNode?)sha256).ToArray()) });
     }
 
     private DirectSource? Input(string sha256) => inputs.TryGetValue(sha256, out var file) ? new DirectSource(file.Size, file.Open) : null;
