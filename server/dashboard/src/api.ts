@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobFilters, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobFilters, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStats, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -87,6 +87,8 @@ export const api = {
 
     board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
     jobFilters: (id: string) => call<JobFilters>("GET", `${pool(id)}/job-filters`),
+    /** The tallies of the tAIvern's ended attempts, from the day `since` (`YYYY-MM-DD`, in UTC) on, or of every day for null. */
+    stats: (id: string, since: string | null) => call<PoolStats>("GET", `${pool(id)}/stats${since === null ? "" : `?${new URLSearchParams({ since })}`}`),
     jobs: (id: string, { states, kind, model, tags, worker }: JobFilter, before: string | null, limit = 30) => {
         const search = new URLSearchParams([...states.map((state) => ["state", state]), ...tags.map((tag) => ["tag", tag])]);
         for (const [name, value] of [["kind", kind], ["model", model], ["worker", worker]] as const) if (value !== null) search.set(name, value);

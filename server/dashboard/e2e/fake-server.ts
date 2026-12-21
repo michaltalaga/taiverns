@@ -1,9 +1,10 @@
 // The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, a history of quests
-// that different peons ran, and peons of different machines that take turns at quests: answered in the browser, so that
-// the dashboard's production build is tested alone. Whatever else a page asks for is answered "not found".
+// that different peons ran, peons of different machines that take turns at quests, and the tallies of a month of their
+// runs: answered in the browser, so that the dashboard's production build is tested alone. Whatever else a page asks for
+// is answered "not found".
 
 import type { Page, Route } from "@playwright/test";
-import type { BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, Pool, WorkerActivity, WorkerStatus } from "@taiverns/shared";
+import type { AttemptOutcome, BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, ModelRef, Pool, PoolStats, StatsTally, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
@@ -16,7 +17,7 @@ const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-
 const accountKey: Key = { id: "key-1", accountId: "account-1", role: "account", name: "my password", pool: null, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
 /** The peon that ran the finished quest. */
 export const peon: Key = { id: "key-2", accountId: "account-1", role: "worker", name: "my-peon", pool: null, pools: [pool.id], createdAt: created, revokedAt: null, signedInWith: null };
-const questGiver: Key = { id: "key-3", accountId: "account-1", role: "client", name: "my-project", pool: pool.id, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
+export const questGiver: Key = { id: "key-3", accountId: "account-1", role: "client", name: "my-project", pool: pool.id, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
 const me: Me = { role: "account", admin: false, account: { id: "account-1", name: "my-user", email: "my-user@example.test", role: "user", createdAt: created, deletedAt: null }, key: accountKey, pools: [pool.id] };
 const members: Member[] = [{ accountId: "account-1", name: "my-user", joinedAt: created, deletedAt: null }];
 
@@ -146,12 +147,54 @@ function jobFilters(): JobFilters {
     return { kinds: each(history.map((quest) => quest.kind)), models: each(history.map((quest) => quest.model)), tags: each(history.flatMap((quest) => quest.tags)) };
 }
 
+/** The day the tests run on, as the stats count days: the finished quest's. */
+export const today = ended.slice(0, 10);
+
+const imageModel: ModelRef = { name: "my-image-model", version: 2 };
+const meshModel: ModelRef = { name: "my-mesh-model", version: 1 };
+
+/** Runs that ended alike on the day `daysAgo` before today: of a kind and model, by a peon (by its name), from the quest giver unless another is named. */
+function tally(daysAgo: number, kind: string, model: ModelRef | null, peonName: string, outcome: AttemptOutcome, attempts: number, todos: number, ms: number, keyId = questGiver.id): StatsTally {
+    const day = new Date(Date.parse(`${today}T00:00:00Z`) - daysAgo * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const worker = [...machines, offlineMachine].find((each) => each.key.name === peonName)!.key.id;
+    return { day, kind, model, keyId, worker, outcome, attempts, todos, ms };
+}
+
+/**
+ * The tAIvern's runs: a week of pictures made and edited, and meshes, on three peons, from two quest givers, some failed,
+ * lost or cancelled; and runs long before, on a peon gone offline, which only all time shows. On each peon, a picture
+ * made takes its own time: 20 s on big-peon, 30 s on twin-peon, 45 s on my-peon.
+ */
+export const tallies: StatsTally[] = [
+    tally(0, "image.generate", imageModel, "big-peon", "succeeded", 6, 6, 6 * 20_000),
+    tally(0, "image.generate", imageModel, "my-peon", "succeeded", 2, 4, 2 * 45_000),
+    tally(0, "image.edit", imageModel, "big-peon", "succeeded", 3, 3, 3 * 12_000, "key-8"),
+    tally(1, "image.generate", imageModel, "twin-peon", "succeeded", 4, 4, 4 * 30_000),
+    tally(1, "image.generate", imageModel, "twin-peon", "failed", 1, 1, 8_000),
+    tally(2, "mesh.generate", meshModel, "big-peon", "succeeded", 2, 2, 2 * 180_000),
+    tally(2, "mesh.generate", meshModel, "my-peon", "lost", 1, 1, 61_000),
+    tally(3, "image.generate", imageModel, "big-peon", "succeeded", 5, 10, 5 * 20_000),
+    tally(4, "image.generate", imageModel, "my-peon", "succeeded", 1, 1, 45_000),
+    tally(4, "image.generate", imageModel, "my-peon", "cancelled", 1, 1, 10_000),
+    tally(6, "image.edit", imageModel, "big-peon", "succeeded", 2, 2, 2 * 12_000, "key-8"),
+    tally(12, "test.echo", null, "twin-peon", "succeeded", 3, 3, 3 * 1_000),
+    tally(60, "image.generate", imageModel, "old-peon", "succeeded", 4, 4, 4 * 15_000),
+];
+
+/** The tallies from the day `since` on, or all of them, as `GET /pools/{pool}/stats` answers. */
+function stats(since: string | null): PoolStats {
+    return { tallies: tallies.filter((each) => since === null || each.day >= since) };
+}
+
+/** Another quest giver, which edits pictures. */
+const otherQuestGiver: Key = { ...questGiver, id: "key-8", name: "my-editor" };
+
 const answers = new Map<string, unknown>([
     ["/me", me],
     ["/pools", [pool]],
     [`/pools/${pool.id}`, pool],
     [`/pools/${pool.id}/members`, members],
-    [`/pools/${pool.id}/keys`, [...machines.map((each) => each.key), offlineMachine.key, questGiver]],
+    [`/pools/${pool.id}/keys`, [...machines.map((each) => each.key), offlineMachine.key, questGiver, otherQuestGiver]],
     [`/pools/${pool.id}/join-links`, []],
     [`/pools/${pool.id}/jobs/${job.id}`, job],
 ]);
@@ -162,6 +205,7 @@ async function answer(route: Route): Promise<void> {
     if (path === `/pools/${pool.id}/files/${pictureHash}`) return route.fulfill({ body: picture, contentType: "application/octet-stream" });
     if (path === `/pools/${pool.id}/jobs`) return route.fulfill({ json: jobPage(url.searchParams) });
     if (path === `/pools/${pool.id}/job-filters`) return route.fulfill({ json: jobFilters() });
+    if (path === `/pools/${pool.id}/stats`) return route.fulfill({ json: stats(url.searchParams.get("since")) });
     const json = answers.get(path);
     if (json !== undefined) return route.fulfill({ json });
     const notFound: ErrorResponse = { error: { code: "notFound", message: `Nothing at ${path}.` } };
@@ -207,4 +251,12 @@ export async function openHistory(page: Page): Promise<void> {
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
     await page.goto(`/#/pools/${pool.id}/jobs`);
+}
+
+/** Signs in and opens the tAIvern's Stats tab, on the finished quest's day. */
+export async function openStats(page: Page): Promise<void> {
+    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await signIn(page);
+    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
+    await page.goto(`/#/pools/${pool.id}/stats`);
 }

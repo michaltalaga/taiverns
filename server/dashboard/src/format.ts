@@ -28,6 +28,14 @@ export function duration(milliseconds: number): string {
     return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
 }
 
+/** From this long on, `roughDuration` leaves out the seconds. */
+const secondsShownBelowMs = 10 * 60 * 1000;
+
+/** As `duration`, but to the minute from ten minutes on: "42 s", "3 min 5 s", "16 min", "2 h 5 min". */
+export function roughDuration(milliseconds: number): string {
+    return milliseconds < secondsShownBelowMs ? duration(milliseconds) : duration(Math.round(milliseconds / 60_000) * 60_000);
+}
+
 /** The time between two instants, or from one until now. */
 export function between(from: string, to: string | null, now: number): string {
     return duration((to === null ? now : Date.parse(to)) - Date.parse(from));

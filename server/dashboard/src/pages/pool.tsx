@@ -1,4 +1,4 @@
-// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
+// A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its stats, its members and, for its
 // owner, where its files are stored, a key for each new quest giver, and invitations for peons.
 
 import type { BoardView, CreatedKey, Key, Pool } from "@taiverns/shared";
@@ -13,6 +13,7 @@ import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
 import { InvitePeon } from "./peons";
 import { SettingsTab } from "./settings";
+import { StatsTab } from "./stats";
 import { StorageTab } from "./storage";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago } from "../format";
@@ -26,6 +27,7 @@ const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
     { tab: "workers", label: "Peons" },
     { tab: "models", label: "Models" },
     { tab: "jobs", label: "History" },
+    { tab: "stats", label: "Stats" },
     { tab: "members", label: "Members" },
     { tab: "storage", label: "Storage", ownerOnly: true },
     { tab: "settings", label: "Settings", ownerOnly: true },
@@ -81,7 +83,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                 ))}
             </nav>
             {created !== null && <CreatedNotice created={created} poolName={pool.data.name} onDone={() => setCreated(null)} />}
-            {view === null && tab !== "jobs" && tab !== "members" && tab !== "models" && tab !== "storage" && tab !== "settings"
+            {view === null && tab !== "jobs" && tab !== "stats" && tab !== "members" && tab !== "models" && tab !== "storage" && tab !== "settings"
                 ? (
                     board.error === null ? <Loading /> : <ErrorNote error={board.error} />
                 )
@@ -91,6 +93,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                         {tab === "workers" && view !== null && <WorkersTab pool={pool.data} owns={owns} view={view} names={names} now={now} />}
                         {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
                         {tab === "jobs" && <HistoryTab poolId={poolId} names={names} workers={view?.workers ?? []} now={now} />}
+                        {tab === "stats" && <StatsTab poolId={poolId} names={names} now={now} />}
                         {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
                         {tab === "storage" && <StorageTab pool={pool.data} />}
                         {tab === "settings" && <SettingsTab pool={pool.data} />}

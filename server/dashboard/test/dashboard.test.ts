@@ -4,7 +4,7 @@
 import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Key, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason, type WorkerActivity, type WorkerStatus } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
-import { ago, between, bytes, duration, nearlyFull, share } from "../src/format";
+import { ago, between, bytes, duration, nearlyFull, roughDuration, share } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { byPower, historyPeons, joinedPeons, peonCounts, questPeon } from "../src/peons";
@@ -22,6 +22,7 @@ describe("addresses", () => {
         { page: "pool", poolId: "pool-1", tab: "workers" },
         { page: "pool", poolId: "pool-1", tab: "models" },
         { page: "pool", poolId: "pool-1", tab: "jobs" },
+        { page: "pool", poolId: "pool-1", tab: "stats" },
         { page: "pool", poolId: "pool-1", tab: "members" },
         { page: "pool", poolId: "pool-1", tab: "storage" },
         { page: "pool", poolId: "pool-1", tab: "settings" },
@@ -567,6 +568,13 @@ describe("times and sizes", () => {
         expect(duration(121_000).startsWith(duration(120_000))).toBe(true);
         expect(between(before(90), before(0), now)).toBe(duration(90_000));
         expect(between(before(30), null, now)).toBe(duration(30_000));
+    });
+
+    it("says how long roughly, to the minute from ten minutes on", () => {
+        for (const milliseconds of [850, 42_000, 92_000, 599_000]) expect(roughDuration(milliseconds)).toBe(duration(milliseconds));
+        expect(roughDuration(16 * 60_000 + 17_000)).toBe(duration(16 * 60_000));
+        expect(roughDuration(16 * 60_000 + 31_000)).toBe(duration(17 * 60_000));
+        expect(roughDuration(2 * 3_600_000 + 5 * 60_000 + 20_000)).toBe(duration(2 * 3_600_000 + 5 * 60_000));
     });
 
     it("says how big, in powers of 1000", () => {
