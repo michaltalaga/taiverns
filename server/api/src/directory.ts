@@ -9,11 +9,13 @@ import type { AccountRow, DirectoryStore, JoinLinkRow, KeyRow, PairingRow, PoolR
 import { BoardError } from "./errors";
 import { newSecret, sha256Hex } from "./secrets";
 
-/** Reaches the pools' boards, to drop the connections of keys that may no longer act in them, workers' and quest givers', and to tell a worker which pools it serves. */
+/** Reaches the pools' boards, to drop the connections of keys that may no longer act in them, workers' and quest givers', to tell a worker which pools it serves, and to move one worker's runs to another. */
 export interface PoolBoards {
     closeConnections(poolId: string, keyIds: string[], reason: string): Promise<void>;
     /** The pools the worker key serves now, for its connection to the pool's board, which it leaves if the pool isn't among them (CONTEXT.md, decision 60). */
     workerPools(poolId: string, keyId: string, pools: string[]): Promise<void>;
+    /** What the worker of one key ran in the pool goes to the worker of another. */
+    moveRuns(poolId: string, fromKeyId: string, toKeyId: string): Promise<void>;
 }
 
 export type Authorization = { principal: Principal; refusal: null } | { principal: null; refusal: { code: ErrorCode; message: string } };
@@ -254,13 +256,34 @@ export class Directory {
         return Promise.all((await this.store.listKeys(accountId)).map((key) => this.keyView(key)));
     }
 
-    /** Revokes a key. A worker key's connections to its pools are closed, and a client key's to its pool. */
-    async revokeKey(principal: Principal, accountId: string, keyId: string): Promise<Key> {
+    /**
+     * Revokes a key. A worker key's connections to its pools are closed, and a client key's to its pool. With `runsTo`,
+     * another worker key of the account, what the revoked key's worker ran goes to that one's (CONTEXT.md, decision 83):
+     * once its connections are closed, so that it holds no job, and for a key revoked before too, so that a move that
+     * failed half way ends when it is asked for again.
+     */
+    async revokeKey(principal: Principal, accountId: string, keyId: string, runsTo: string | null = null): Promise<Key> {
         await this.actFor(principal, accountId);
         const key = await this.store.getKey(keyId);
         if (key === null || key.accountId !== accountId) throw new BoardError("notFound", `Account ${accountId} has no key ${keyId}.`);
+        if (runsTo !== null) {
+            if (key.role !== "worker") throw new BoardError("invalid", "Only a peon key has runs to move to another.");
+            if (runsTo === key.id || (await this.replaceableKey(accountId, runsTo)) === null) throw new BoardError("notFound", `Account ${accountId} has no other peon key ${runsTo} to move the runs to.`);
+        }
+        const revoked = await this.endKey(key);
+        if (runsTo !== null) await this.moveRuns(key, runsTo);
+        return revoked;
+    }
+
+    /** A worker key's runs go to another's, in every pool their account belongs to: those it left hold runs of its too. */
+    private async moveRuns(key: KeyRow, runsTo: string): Promise<void> {
+        for (const { poolId } of await this.store.listMemberships(key.accountId)) await this.boards.moveRuns(poolId, key.id, runsTo);
+    }
+
+    /** Ends a key, unless it was revoked already, and closes its connections. */
+    private async endKey(key: KeyRow): Promise<Key> {
         if (key.revokedAt !== null) return this.keyView(key);
-        if (key.role === "account") await this.keepAnAdmin(accountId, key.id);
+        if (key.role === "account") await this.keepAnAdmin(key.accountId, key.id);
         const revoked = { ...key, revokedAt: this.clock.now() };
         await this.store.updateKey(revoked);
         if (key.role === "worker") { for (const poolId of await this.store.listWorkerPools(key.id)) await this.boards.closeConnections(poolId, [key.id], "The key was revoked."); }

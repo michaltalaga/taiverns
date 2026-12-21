@@ -160,7 +160,11 @@ export interface SetAccountRoleRequest {
     role: AccountRole;
 }
 
-/** A key, without its secret. `GET /accounts/{id}/keys`; `DELETE /accounts/{id}/keys/{keyId}` revokes one. A worker key's id is also its worker's id. */
+/**
+ * A key, without its secret. `GET /accounts/{id}/keys`; `DELETE /accounts/{id}/keys/{keyId}` revokes one, and with
+ * `?runsTo={keyId}`, another worker key of the account, gives it what the revoked one's worker ran. A worker key's id is
+ * also its worker's id.
+ */
 export interface Key {
     id: string;
     accountId: string;

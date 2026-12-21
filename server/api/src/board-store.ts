@@ -330,6 +330,8 @@ export interface BoardStore {
     listReadyWorkers(): Promise<WorkerRow[]>;
     /** Every worker that has connected to the pool. */
     listWorkers(): Promise<WorkerRow[]>;
+    /** Every attempt of worker `from`, ended or not, becomes worker `to`'s, with its tallies, and `from` is forgotten. */
+    moveRuns(from: string, to: string): Promise<void>;
 
     putFile(file: FileRow): Promise<void>;
     /** Of these hashes, the ones the pool doesn't hold. */

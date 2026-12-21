@@ -576,6 +576,13 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         return this.all("select * from workers order by id", [], toWorker);
     }
 
+    /** Reads every attempt the board holds, which no index finds by worker: a peon is deleted too seldom to keep one. The triggers move the tallies. */
+    async moveRuns(from: string, to: string): Promise<void> {
+        this.sql.exec("update attempts set worker_id = ? where worker_id = ?", to, from);
+        this.sql.exec("update jobs set last_worker_id = ? where last_worker_id = ?", to, from);
+        this.sql.exec("delete from workers where id = ?", from);
+    }
+
     async putFile(file: FileRow): Promise<void> {
         // Uploaded again, as when its store lacked it, it came again: its own day starts again (listKeptFiles).
         this.sql.exec("insert into files (sha256, size, added_at) values (?, ?, ?) on conflict (sha256) do update set size = excluded.size, added_at = excluded.added_at", file.sha256, file.size, file.addedAt);

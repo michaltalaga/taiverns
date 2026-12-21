@@ -515,6 +515,11 @@ export class Board {
         if (!serves) await this.closeConnections([workerId], "The peon's key left the pool.");
     }
 
+    /** What a worker whose key was revoked ran here goes to another worker's name, its quests and its stats, and the board forgets it (CONTEXT.md, decision 83). */
+    async moveRuns(from: string, to: string): Promise<void> {
+        await this.store.moveRuns(from, to);
+    }
+
     private async register(worker: WorkerRow, message: Extract<WorkerMessage, { type: "register" }>): Promise<void> {
         // A worker that speaks another version of the protocol would fail every job it took: it stays unregistered, and is offered none.
         if (message.protocol !== workerProtocol) {

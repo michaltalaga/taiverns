@@ -19,7 +19,7 @@
 //   POST   /accounts/{id}/restore                 admin
 //   POST   /accounts/{id}/keys                    admin, or the account's own account key
 //   GET    /accounts/{id}/keys                    admin, or the account's own account key
-//   DELETE /accounts/{id}/keys/{keyId}            admin, or the account's own account key
+//   DELETE /accounts/{id}/keys/{keyId}            admin, or the account's own account key; with ?runsTo={keyId}, what a worker key's worker ran goes to another of the account's
 //   POST   /pools                                 account key (opens it for its account), admin (may name another owner)
 //   GET    /pools                                 any key: the pools its account belongs to and the public ones; all for an admin
 //   GET    /pools/{pool}                          any key of a member, or any key for a public pool
@@ -68,6 +68,7 @@ export class DirectoryObject extends DurableObject<Env> {
         const boards: PoolBoards = {
             closeConnections: (poolId, keyIds, reason) => env.POOLS.get(env.POOLS.idFromName(poolId)).closeConnections(keyIds, reason),
             workerPools: (poolId, keyId, pools) => env.POOLS.get(env.POOLS.idFromName(poolId)).workerPools(keyId, pools, pools.includes(poolId)),
+            moveRuns: (poolId, fromKeyId, toKeyId) => env.POOLS.get(env.POOLS.idFromName(poolId)).moveRuns(fromKeyId, toKeyId),
         };
         this.directory = new Directory(new SqliteDirectoryStore(ctx.storage.sql), { now: () => this.clock.now() }, boards);
         this.signIns = new SignInProviders(env, (request) => this.fetcher(request), () => this.clock.now());
@@ -187,7 +188,7 @@ export class DirectoryObject extends DurableObject<Env> {
             if (id !== undefined && part === "keys") {
                 if (partId === undefined && method === "POST") return json(await this.directory.createKey(principal, id, parseCreateKey(await readJson(request))), 201);
                 if (partId === undefined && method === "GET") return json(await this.directory.listKeys(principal, id));
-                if (partId !== undefined && method === "DELETE") return json(await this.directory.revokeKey(principal, id, partId));
+                if (partId !== undefined && method === "DELETE") return json(await this.directory.revokeKey(principal, id, partId, new URL(request.url).searchParams.get("runsTo")));
             }
         }
 
