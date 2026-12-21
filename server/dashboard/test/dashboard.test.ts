@@ -8,6 +8,7 @@ import { ago, between, bytes, duration, nearlyFull, share } from "../src/format"
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { byPower, historyPeons, joinedPeons, peonCounts, questPeon } from "../src/peons";
+import { kindIcon } from "../src/kind-icons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
@@ -518,6 +519,26 @@ describe("a tAIvern's peons", () => {
             expect(questPeon({ worker: null, lastWorker: "lost it", endedAt: null })).toBeNull();
             expect(questPeon({ worker: null, lastWorker: null, endedAt: ended })).toBeNull();
         });
+    });
+});
+
+describe("a kind's icon", () => {
+    it("is the kind's own, where it has one, and tells kinds of one family apart", () => {
+        const [generate, edit] = [kindIcon("image.generate"), kindIcon("image.edit")];
+        expect(generate.name).not.toBe(edit.name);
+        expect([generate.family, edit.family]).toEqual(["image", "image"]);
+        expect(kindIcon("mesh.reconstruct").name).not.toBe(kindIcon("mesh.generate").name);
+    });
+
+    it("is its family's for a new kind of a known family, coloured as the family", () => {
+        expect(kindIcon("image.upscale")).toEqual({ name: kindIcon("image.something-else").name, family: "image" });
+        expect(kindIcon("image.upscale").name).not.toBe(kindIcon("mesh.upscale").name);
+    });
+
+    it("is the plain one, of no family, for a kind of no known family, even one named like a property of an object", () => {
+        const plain = kindIcon("test.echo");
+        expect(plain.family).toBeNull();
+        for (const kind of ["toString", "constructor.name", "__proto__.x"]) expect(kindIcon(kind)).toEqual(plain);
     });
 });
 

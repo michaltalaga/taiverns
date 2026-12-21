@@ -6,6 +6,7 @@ import { between } from "../format";
 import { questPeon } from "../peons";
 import { href } from "../router";
 import { jobStates, ordinal, versionLabel, waitingReason } from "../words";
+import { KindIcon } from "./kind-icon";
 import { ProgressBar, Status, Time } from "./ui";
 
 /** `tag`: the tag the list is filtered by, marked where the quest has it. */
@@ -19,6 +20,7 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
             <div class="row-main">
                 <div class="row-title">
                     {job.waiting !== null && <span class="place" title={`${ordinal(job.waiting.position)} in line`}>#{job.waiting.position}</span>}
+                    <KindIcon kind={job.kind} />
                     <span class="kind">{job.kind}</span>
                     {job.model !== null && <span class="model">{modelLabel(job)}</span>}
                     {job.priority.class === "interactive" && <span class="tag">interactive</span>}

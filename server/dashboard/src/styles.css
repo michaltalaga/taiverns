@@ -20,6 +20,9 @@
     --bad-bg: #fbe5e2;
     --quiet: #6b6054;
     --quiet-bg: #eee8df;
+    --kind-image: #1b66a6;
+    --kind-mesh: #7b46a8;
+    --kind-llm: #237a3e;
     --shadow: 0 1px 2px rgb(60 40 20 / 0.06), 0 2px 8px rgb(60 40 20 / 0.05);
     --radius: 12px;
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
@@ -46,6 +49,9 @@
         --bad-bg: #3d1d1a;
         --quiet: #a39788;
         --quiet-bg: #2c261f;
+        --kind-image: #6cb4ee;
+        --kind-mesh: #c39ae8;
+        --kind-llm: #6ccb88;
         --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
     }
 }
@@ -508,6 +514,35 @@ a.row:hover {
     font-weight: 600;
 }
 
+/* A quest's kind as an icon, on a tint of its family's colour, so that kinds are told apart at a glance. */
+.kind-icon {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: 7px;
+    color: var(--kind-colour, var(--quiet));
+    background: color-mix(in srgb, var(--kind-colour, var(--quiet)) 13%, var(--surface));
+}
+
+.kind-icon svg {
+    width: 1.05rem;
+    height: 1.05rem;
+}
+
+.kind-icon-image {
+    --kind-colour: var(--kind-image);
+}
+
+.kind-icon-mesh {
+    --kind-colour: var(--kind-mesh);
+}
+
+.kind-icon-llm {
+    --kind-colour: var(--kind-llm);
+}
+
 h1 .kind {
     font-size: 0.9em;
 }
@@ -821,72 +856,33 @@ h1 .kind {
     border-color: var(--text);
 }
 
-/* The filters by peon and by tag, together, apart from the states. */
+/* The lists a history is narrowed by, under its states: by peon, kind, model and tag. */
 .list-filters {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem 1rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 0.5rem 1rem;
+    margin: -0.4rem 0 0.9rem;
 }
 
-.peon-filter,
-.tag-filter {
+.list-filter {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.5rem;
+    min-width: 0;
 }
 
-.peon-filter label,
-.tag-filter label {
+.list-filter label {
     font-size: 0.85rem;
     font-weight: 600;
+    min-width: 3.2rem;
 }
 
-.peon-filter select {
+.list-filter select {
+    flex: 1;
+    min-width: 0;
     font-size: 0.85rem;
     padding: 0.3rem 0.75rem;
     border-radius: 999px;
-    width: auto;
-    max-width: 12rem;
-}
-
-.tag-filter input {
-    font-size: 0.85rem;
-    padding: 0.3rem 0.75rem;
-    border-radius: 999px;
-    width: 11rem;
-}
-
-@media (max-width: 639px) {
-    .list-filters,
-    .peon-filter,
-    .tag-filter {
-        margin-left: 0;
-        width: 100%;
-    }
-
-    .peon-filter select,
-    .tag-filter input {
-        flex: 1;
-        width: auto;
-        max-width: none;
-        min-width: 0;
-    }
-}
-
-/* What the list is filtered by, and the way back to all of it. */
-.filter-note {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin: -0.25rem 0 0.75rem;
-    font-size: 0.9rem;
-}
-
-.filter-note .tag {
-    margin: 0;
 }
 
 /* The tag a list is filtered by, wherever a row shows it. */

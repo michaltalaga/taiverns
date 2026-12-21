@@ -7,6 +7,7 @@ import { href } from "../router";
 import { activities, versionLabel } from "../words";
 import { modelLabel, progressText } from "./jobs";
 import { MemoryBar, ProgressBar, Status, Time, UsageBar } from "./ui";
+import { KindIcon } from "./kind-icon";
 
 export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatus; poolId: string; names: PoolNames; now: number }) {
     const activity = activities[worker.activity];
@@ -28,6 +29,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
             {worker.job !== null && (
                 <a class="worker-job" href={href({ page: "job", poolId, jobId: worker.job.id })}>
                     <div class="worker-job-title">
+                        <KindIcon kind={worker.job.kind} />
                         <span class="kind">{worker.job.kind}</span>
                         {worker.job.model !== null && <span class="model">{modelLabel(worker.job)}</span>}
                     </div>

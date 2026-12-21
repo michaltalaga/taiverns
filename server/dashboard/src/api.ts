@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobFilters, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -40,9 +40,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 const pool = (id: string) => `/pools/${encodeURIComponent(id)}`;
 
-/** Which of a tAIvern's quests a page of its history holds: in any of `states` (all for none), with every one of `tags`, and run by the peon `worker` (any for null). */
+/**
+ * Which of a tAIvern's quests a page of its history holds: in any of `states` (all for none), of `kind` and with `model`,
+ * with every one of `tags`, and run by the peon `worker`; any kind, model or peon for null.
+ */
 export interface JobFilter {
     states: readonly JobState[];
+    kind: string | null;
+    model: string | null;
     tags: readonly string[];
     worker: string | null;
 }
@@ -81,9 +86,10 @@ export const api = {
     approvePairing: (code: string, pools: string[]) => call<Pairing>("POST", "/pairings/approve", { code, pools }),
 
     board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
-    jobs: (id: string, { states, tags, worker }: JobFilter, before: string | null, limit = 30) => {
+    jobFilters: (id: string) => call<JobFilters>("GET", `${pool(id)}/job-filters`),
+    jobs: (id: string, { states, kind, model, tags, worker }: JobFilter, before: string | null, limit = 30) => {
         const search = new URLSearchParams([...states.map((state) => ["state", state]), ...tags.map((tag) => ["tag", tag])]);
-        if (worker !== null) search.set("worker", worker);
+        for (const [name, value] of [["kind", kind], ["model", model], ["worker", worker]] as const) if (value !== null) search.set(name, value);
         if (before !== null) search.set("before", before);
         search.set("limit", String(limit));
         return call<JobPage>("GET", `${pool(id)}/jobs?${search}`);

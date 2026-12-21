@@ -1,13 +1,14 @@
 // A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its members and, for its
 // owner, where its files are stored, a key for each new quest giver, and invitations for peons.
 
-import { type BoardView, type CreatedKey, type JobPage, type JobState, type Key, maxTagLength, type Pool, type WorkerStatus } from "@taiverns/shared";
+import type { BoardView, CreatedKey, Key, Pool } from "@taiverns/shared";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { JobRow } from "../components/jobs";
 import { Chip, Copy, Day, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, Tile } from "../components/ui";
 import { WorkerCard } from "../components/workers";
+import { HistoryTab } from "./history";
 import { CreatedNotice, NewKey } from "./keys";
 import { ModelsTab } from "./models";
 import { InvitePeon } from "./peons";
@@ -17,7 +18,7 @@ import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { pairCommand } from "../peon-links";
-import { byPower, historyPeons, joinedPeons, peonCounts } from "../peons";
+import { byPower, joinedPeons, peonCounts } from "../peons";
 import { href, type PoolTab } from "../router";
 
 const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
@@ -295,149 +296,6 @@ function PoolPeons({ pool, owns, joined, seen, names, now }: { pool: Pool; owns:
             <ErrorNote error={add.error} />
         </Section>
     );
-}
-
-const filters: { label: string; states: JobState[] }[] = [
-    { label: "All", states: [] },
-    { label: "Waiting", states: ["queued"] },
-    { label: "In progress", states: ["leased", "running"] },
-    { label: "Done", states: ["succeeded"] },
-    { label: "Failed", states: ["failed"] },
-    { label: "Cancelled", states: ["cancelled"] },
-];
-
-function HistoryTab({ poolId, names, workers, now }: { poolId: string; names: PoolNames; workers: readonly WorkerStatus[]; now: number }) {
-    const [filter, setFilter] = useState(0);
-    // The tag typed, and the one the list shows the quests of, once Enter or Show is pressed: none while it is empty.
-    const [typed, setTyped] = useState("");
-    const [tag, setTag] = useState("");
-    // The peon the list shows the quests of, by its key's id: any while it is empty.
-    const [peon, setPeon] = useState("");
-    const [before, setBefore] = useState<string[]>([]);
-    const jobFilter = { states: filters[filter]!.states, tags: tag === "" ? [] : [tag], worker: peon === "" ? null : peon };
-    const pages = useLoad(
-        async () => {
-            const loaded = [await api.jobs(poolId, jobFilter, null)];
-            for (const cursor of before) loaded.push(await api.jobs(poolId, jobFilter, cursor));
-            return loaded;
-        },
-        [poolId, filter, tag, peon, before.length],
-        before.length === 0 ? 5_000 : null,
-    );
-    const showTag = (value: string) => {
-        setTag(value);
-        setBefore([]);
-    };
-    const peons = historyPeons(names.keys, workers, poolId, (id) => names.key(id));
-    // What was shown stays while older pages load, so that the list doesn't blank out and lose its place.
-    const [shown, setShown] = useState<{ filter: number; tag: string; peon: string; pages: JobPage[] } | null>(null);
-    useEffect(() => {
-        if (pages.data !== null) setShown({ filter, tag, peon, pages: pages.data });
-    }, [pages.data]);
-    const current = pages.data ?? (shown?.filter === filter && shown.tag === tag && shown.peon === peon ? shown.pages : null);
-    const jobs = (current ?? []).flatMap((page) => page.jobs);
-    const next = current?.[current.length - 1]?.next ?? null;
-    return (
-        <>
-            <div class="filters" role="group" aria-label="Show">
-                {filters.map((entry, index) => (
-                    <button
-                        key={entry.label}
-                        type="button"
-                        class={index === filter ? "filter filter-current" : "filter"}
-                        aria-pressed={index === filter}
-                        onClick={() => {
-                            setFilter(index);
-                            setBefore([]);
-                        }}
-                    >
-                        {entry.label}
-                    </button>
-                ))}
-                <div class="list-filters">
-                    <div class="peon-filter">
-                        <label for="history-peon">Peon</label>
-                        <select
-                            id="history-peon"
-                            value={peon}
-                            onChange={(event) => {
-                                setPeon((event.target as HTMLSelectElement).value);
-                                setBefore([]);
-                            }}
-                        >
-                            <option value="">Any peon</option>
-                            {peons.map((id) => (
-                                <option key={id} value={id}>
-                                    {names.key(id)}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
-                    <form
-                        class="tag-filter"
-                        role="search"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            showTag(typed);
-                        }}
-                    >
-                        <label for="history-tag">Tag</label>
-                        <input
-                            id="history-tag"
-                            type="search"
-                            value={typed}
-                            maxLength={maxTagLength}
-                            autoComplete="off"
-                            spellcheck={false}
-                            onInput={(event) => {
-                                const value = (event.target as HTMLInputElement).value;
-                                setTyped(value);
-                                if (value === "") showTag("");
-                            }}
-                        />
-                        <button type="submit" class="button button-small" disabled={typed === tag}>
-                            Show
-                        </button>
-                    </form>
-                </div>
-            </div>
-            {tag !== "" && (
-                <p class="filter-note" role="status">
-                    Only the quests tagged <span class="tag tag-own tag-match">{tag}</span>
-                    <button
-                        type="button"
-                        class="button button-small"
-                        onClick={() => {
-                            setTyped("");
-                            showTag("");
-                        }}
-                    >
-                        Clear
-                    </button>
-                </p>
-            )}
-            <ErrorNote error={pages.error} />
-            {current === null && pages.error === null && <Loading />}
-            {current !== null && jobs.length === 0 && <Empty title={noQuests(filter === 0 ? null : filters[filter]!.label, tag, peon === "" ? null : names.key(peon))} />}
-            <div class="list">
-                {jobs.map((job) => <JobRow key={job.id} job={job} poolId={poolId} names={names} now={now} tag={tag === "" ? null : tag} />)}
-            </div>
-            {next !== null && (
-                <div class="toolbar">
-                    <button type="button" class="button" disabled={pages.data === null} onClick={() => setBefore([...before, next])}>
-                        Show older
-                    </button>
-                </div>
-            )}
-        </>
-    );
-}
-
-/** What an empty history says: that there is no quest yet, or none of those it is filtered to: by state, tag and peon. */
-function noQuests(state: string | null, tag: string, peon: string | null): string {
-    if (state === null && tag === "" && peon === null) return "No quests yet.";
-    const which = [state === null ? "" : `${state.toLowerCase()} `, "quests", tag === "" ? "" : ` tagged “${tag}”`, peon === null ? "" : ` run by ${peon}`];
-    return `No ${which.join("")}.`;
 }
 
 /** What a member brings to the tAIvern: their peons and their quest givers, by the keys of theirs that aren't revoked. */
