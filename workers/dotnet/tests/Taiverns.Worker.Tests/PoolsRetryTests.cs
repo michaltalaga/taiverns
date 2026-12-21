@@ -67,6 +67,38 @@ public sealed class PoolsRetryTests : IDisposable
     }
 
     [Fact]
+    public async Task A_peon_drained_as_its_question_to_a_server_it_cant_reach_fails_ends_without_an_error()
+    {
+        var options = new WorkerOptions(new Uri("http://server.test/"), "a peon's key", folder) { PoolsRetryDelay = FirstWait };
+        using var drain = new CancellationTokenSource();
+        using var http = new DrainedAsItFails(drain);
+        var worker = new TaivernsWorker(options, [], new FixedMachineProbe(new Machine([], 16, 8)), http, (line, _) => lines.Enqueue(line));
+
+        await worker.RunAsync(CancellationToken.None, drain.Token).WaitAsync(Timeout);
+
+        Assert.Equal(1, http.Asked);
+        Assert.DoesNotContain(lines, line => line.StartsWith(ServedPools.Unanswered(new HttpRequestException()), StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A server that can't be reached, whose every question fails only once the peon was asked to drain: as a request does
+    /// when word of the cancel reaches it after its own error.
+    /// </summary>
+    private sealed class DrainedAsItFails(CancellationTokenSource drain) : HttpClient
+    {
+        private int asked;
+
+        public int Asked => Volatile.Read(ref asked);
+
+        public override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref asked);
+            drain.Cancel();
+            return Task.FromException<HttpResponseMessage>(new HttpRequestException("Connection refused"));
+        }
+    }
+
+    [Fact]
     public async Task A_peon_says_it_asks_again_while_its_wait_grows_and_no_more_once_the_wait_is_its_usual_interval()
     {
         // Waits of 10, 20 and 40 ms, then 40 ms each time: three lines, however many questions go unanswered.

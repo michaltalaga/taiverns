@@ -296,8 +296,11 @@ public sealed class TaivernsWorker
             retryIn = null;
             return [];
         }
-        catch (Exception error) when (error is HttpRequestException or TaivernsException or TaskCanceledException && !stop.IsCancellationRequested)
+        catch (Exception error) when (error is HttpRequestException or TaivernsException or TaskCanceledException)
         {
+            // A question that failed as the run ended, as when it drains while the server can't be reached, ends it as a cancel
+            // does: the request's own error can come before word of the cancel reaches it.
+            stop.ThrowIfCancellationRequested();
             // Said each time the wait grows, and no more once it stops growing, until the server answers.
             var wait = RetryWait(retryIn);
             if (wait != retryIn) log($"{ServedPools.Unanswered(error)}; it asks again in {Words.Duration(wait)}: {error.Message}", Tone.Warning);
