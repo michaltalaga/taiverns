@@ -67,6 +67,13 @@ export function when(instant: string): string {
     return new Date(instant).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+/** The time of day, in the reader's own zone and language, after its day unless that is the day of `sameDayAs`. */
+export function timeOfDay(instant: string, sameDayAs: number): string {
+    const date = new Date(instant);
+    const time = date.toLocaleTimeString(undefined, { timeStyle: "medium" });
+    return date.toDateString() === new Date(sameDayAs).toDateString() ? time : `${day(instant)}, ${time}`;
+}
+
 /** The day alone, in the reader's own zone and language: when something happened, where the time of day doesn't matter. */
 export function day(instant: string): string {
     return new Date(instant).toLocaleDateString(undefined, { dateStyle: "medium" });

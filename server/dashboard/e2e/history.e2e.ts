@@ -3,7 +3,8 @@
 
 import type { JobSummary } from "@taiverns/shared";
 import { expect, type Page, test } from "@playwright/test";
-import { history, machines, openHistory, questGiver } from "./fake-server";
+import { duration } from "../src/format";
+import { history, machines, now, openHistory, questGiver } from "./fake-server";
 
 const rows = (page: Page) => page.locator(".job-row");
 const list = (page: Page, label: string) => page.getByLabel(label, { exact: true });
@@ -88,4 +89,20 @@ test("narrows the list by state, peon, kind, model and tag together, and says wh
     await expect(rows(page)).toHaveCount(0);
     await expect(page.locator(".empty")).toBeVisible();
     await expect(page.locator(".list-filters")).toHaveScreenshot("history-filters.png");
+});
+
+test("shows when each quest was posted and when it ended, and how long its peon worked on it, its wait in line left out", async ({ page }) => {
+    await openHistory(page);
+    await expect(rows(page)).toHaveCount(history.length);
+    for (const [index, quest] of history.entries()) {
+        const row = rows(page).nth(index);
+        const shownTimes = await row.locator(".row-times time").evaluateAll((times) => times.map((time) => time.getAttribute("datetime")));
+        expect(shownTimes).toEqual(quest.endedAt === null ? [quest.createdAt] : [quest.createdAt, quest.endedAt]);
+        const processed = Date.parse(quest.endedAt ?? new Date(now).toISOString()) - Date.parse(quest.startedAt!);
+        await expect(row.locator(".processing")).toContainText(duration(processed));
+        if (quest.endedAt !== null) await expect(row.locator(".processing")).not.toContainText(duration(Date.parse(quest.endedAt) - Date.parse(quest.createdAt)));
+    }
+    // Times stay readable on a phone: each part of a row in its place, none over another.
+    await page.setViewportSize({ width: 390, height: 1400 });
+    await expect(page.locator(".list")).toHaveScreenshot("history-phone.png");
 });

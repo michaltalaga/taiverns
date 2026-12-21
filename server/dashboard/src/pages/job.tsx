@@ -129,6 +129,11 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                         <Time instant={quest.createdAt} now={now} /> <span class="muted">· {when(quest.createdAt)}</span>
                     </Fact>
                     {ended && <Fact label="Ended">{when(quest.endedAt!)}, {between(quest.createdAt, quest.endedAt, now)} after it was posted</Fact>}
+                    {quest.startedAt !== null && (
+                        <Fact label="Processing">
+                            <ProcessingTime quest={quest} now={now} />
+                        </Fact>
+                    )}
                     <Fact label="Priority">
                         {quest.priority.class}
                         {quest.priority.value !== 0 && `, ${quest.priority.value}`}
@@ -251,7 +256,33 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
     );
 }
 
-/** Each todo's input: its JSON document and its files; many todos' side by side. */
+/**
+ * How long the peon on the quest's latest try has worked on it, from when it took it to the quest's end, or so far; and
+ * how that try's time went, by phase, once its peon has recorded it.
+ */
+function ProcessingTime({ quest, now }: { quest: Job; now: number }) {
+    const latest = quest.attempts.at(-1);
+    const phases = Object.entries(latest?.record?.timings ?? {});
+    return (
+        <>
+            <span title="From when its peon took it: the time it waited in line left out">
+                {between(quest.startedAt!, quest.endedAt, now)}
+                {quest.endedAt === null && " so far"}
+                {quest.attempts.length > 1 && latest !== undefined && <>, on its {ordinal(latest.number)} try</>}
+            </span>
+            {phases.length > 0 && (
+                <span class="phases">
+                    {phases.map(([phase, milliseconds]) => (
+                        <span key={phase} class="tag">
+                            {phase} {duration(milliseconds)}
+                        </span>
+                    ))}
+                </span>
+            )}
+        </>
+    );
+}
+
 /** Until when the tAIvern's store keeps an ended quest's input or loot, unless another quest or a model still needs it, or since when it may be gone. */
 function KeptUntil({ at, now, what }: { at: string; now: number; what: "input" | "loot" }) {
     return (

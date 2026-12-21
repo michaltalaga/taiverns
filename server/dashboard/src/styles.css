@@ -437,10 +437,11 @@ a.row:hover {
 .job-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     grid-template-areas:
         "icon main peon"
-        "icon main when";
+        "icon main when"
+        "icon main times";
     align-items: start;
     gap: 0.2rem 0.75rem;
 }
@@ -473,6 +474,28 @@ a.row:hover {
 .job-row .row-when {
     grid-area: when;
     justify-self: end;
+}
+
+.job-row .row-times {
+    grid-area: times;
+    justify-self: end;
+}
+
+/* When it was posted and when it ended, each whole: a line too narrow for both breaks between them. */
+.row-times {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 0.3em;
+}
+
+.row-times > span {
+    white-space: nowrap;
+}
+
+.row-times > span + span::before {
+    content: "·";
+    margin-right: 0.3em;
 }
 
 .row-when {
@@ -560,14 +583,26 @@ a.row:hover {
     opacity: 0.6;
 }
 
-/* On a phone the state and time go under all the rest, and the peon keeps its corner. */
+/* On a phone the state and times go under all the rest, and the peon keeps its corner. */
 @media (max-width: 520px) {
     .job-row {
-        grid-template-rows: auto auto;
+        grid-template-rows: auto auto auto;
         grid-template-areas:
             "icon main peon"
-            "icon when when";
+            "icon when when"
+            "icon times times";
         row-gap: 0.5rem;
+    }
+
+    .job-row .row-times {
+        justify-self: start;
+        flex-direction: column;
+        align-items: flex-start;
+        margin-top: -0.35rem;
+    }
+
+    .job-row .row-times > span + span::before {
+        content: none;
     }
 
     .job-row .pill-peon {
@@ -1239,6 +1274,12 @@ h1 .kind-icon {
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+/* How a try's time went, by phase, under how long it took. */
+.fact .phases {
+    display: block;
+    margin-top: 0.2rem;
 }
 
 @media (max-width: 420px) {

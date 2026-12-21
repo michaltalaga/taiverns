@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import { ago, day, nearlyFull, share, when } from "../format";
+import { ago, day, nearlyFull, share, timeOfDay, when } from "../format";
 import type { Tone } from "../words";
 
 export function Chip({ tone, title, children }: { tone: Tone; title?: string; children: ComponentChildren }) {
@@ -27,6 +27,15 @@ export function Time({ instant, now }: { instant: string; now: number }) {
     return (
         <time dateTime={instant} title={when(instant)}>
             {ago(instant, now)}
+        </time>
+    );
+}
+
+/** When something happened, by the clock: its time of day, after its day unless that is the day of `sameDayAs`, and the whole date on hover. */
+export function ClockTime({ instant, sameDayAs }: { instant: string; sameDayAs: number }) {
+    return (
+        <time dateTime={instant} title={when(instant)}>
+            {timeOfDay(instant, sameDayAs)}
         </time>
     );
 }

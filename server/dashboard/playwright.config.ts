@@ -13,7 +13,8 @@ export default defineConfig({
     testMatch: "*.e2e.ts",
     forbidOnly: !!process.env.CI,
     reporter: process.env.CI ? [["github"], ["list"]] : "list",
-    use: { ...devices["Desktop Chrome"], baseURL: origin, trace: "off" },
+    // Times of day and dates read alike on every machine.
+    use: { ...devices["Desktop Chrome"], baseURL: origin, trace: "off", locale: "en-US", timezoneId: "UTC" },
     expect: { toHaveScreenshot: { maxDiffPixelRatio: screenshotTolerance } },
     webServer: { command: `npm run build && npx vite preview --host 127.0.0.1 --port ${port} --strictPort`, url: origin, reuseExistingServer: !process.env.CI },
 });

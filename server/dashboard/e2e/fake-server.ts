@@ -9,7 +9,11 @@ import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
 const created = "2026-12-01T12:00:00.000Z";
+/** When its peon took the finished quest, after it waited in line: it was processed from here until it ended. */
+const started = "2026-12-01T12:00:15.000Z";
 const ended = "2026-12-01T12:01:00.000Z";
+/** The time the pages are opened at: a minute after the finished quest ended. */
+export const now = Date.parse(ended) + 60_000;
 const kept = "2099-01-01T00:00:00.000Z";
 const pictureHash = createHash("sha256").update(picture).digest("hex");
 
@@ -22,7 +26,8 @@ export const questGiver: Key = { id: "key-3", accountId: "account-1", role: "cli
 const me: Me = { role: "account", admin: false, account: { id: "account-1", name: "my-user", email: "my-user@example.test", role: "user", createdAt: created, deletedAt: null }, key: accountKey, pools: [pool.id] };
 const members: Member[] = [{ accountId: "account-1", name: "my-user", joinedAt: created, deletedAt: null }];
 
-const job: Job = {
+/** The finished quest, whose loot is a picture. */
+export const job: Job = {
     id: "job-1",
     pool: pool.id,
     accountId: "account-1",
@@ -45,16 +50,17 @@ const job: Job = {
     result: { todos: [{ output: null, files: [pictureHash], error: null }] },
     error: null,
     waiting: null,
-    attempts: [{ number: 1, worker: peon.id, leasedAt: created, endedAt: ended, outcome: "succeeded", error: null, record: null }],
+    attempts: [{ number: 1, worker: peon.id, leasedAt: started, endedAt: ended, outcome: "succeeded", error: null, record: { plugin: "my-plugin", pluginVersion: "1.2", workerVersion: "1.0.0", model: null, timings: { download: 2_000, load: 18_000, run: 22_000, upload: 3_000 }, transfer: null } }],
     createdAt: created,
     updatedAt: ended,
+    startedAt: started,
     endedAt: ended,
     keptUntil: { inputs: kept, outputs: kept },
 };
 
 /** The finished quest as a row of the board: its peon no longer holds it, and ran its last try. */
-const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, state, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt } = job;
-const finished: JobSummary = { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, todoCount: job.todos.length, state, worker: null, lastWorker: peon.id, attemptCount: job.attempts.length, maxAttempts, progress, error, waiting, createdAt, updatedAt, endedAt };
+const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, state, maxAttempts, progress, error, waiting, createdAt, updatedAt, startedAt, endedAt } = job;
+const finished: JobSummary = { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, todoCount: job.todos.length, state, worker: null, lastWorker: peon.id, attemptCount: job.attempts.length, maxAttempts, progress, error, waiting, createdAt, updatedAt, startedAt, endedAt };
 
 /** A peon's key, and the GPUs (each by its memory) of the machine it runs on. */
 interface Machine {
@@ -101,30 +107,30 @@ const activityOrder: WorkerActivity[] = ["working", "idle", "busy", "connecting"
 
 /** The board at a turn: its peons in the server's own order, by what each is doing. */
 function board(turn: number): BoardView {
-    const now = activities[turn % activities.length]!;
-    const workers = [...machines.map((each, index) => workerStatus(each, now[index]!)), workerStatus(offlineMachine, "offline")];
+    const doing = activities[turn % activities.length]!;
+    const workers = [...machines.map((each, index) => workerStatus(each, doing[index]!)), workerStatus(offlineMachine, "offline")];
     workers.sort((a, b) => activityOrder.indexOf(a.activity) - activityOrder.indexOf(b.activity));
     return { counts: { queued: 0, leased: 0, running: 0, succeeded: 1, failed: 0, cancelled: 0 }, lastDay: { succeeded: 1, failed: 0, cancelled: 0 }, workers, active: [], queued: [], recent: [finished] };
 }
 
-/** A quest of the history, posted and ended a minute apart, `minutes` before the finished one, which `peon` ran. */
-function pastQuest(id: string, minutes: number, peon: Key, state: JobState, change: Partial<JobSummary> = {}): JobSummary {
+/** A quest of the history, posted and ended a minute apart, `minutes` before the finished one, which `peon` took after it waited `waitedSeconds` in line. */
+function pastQuest(id: string, minutes: number, peon: Key, state: JobState, waitedSeconds: number, change: Partial<JobSummary> = {}): JobSummary {
     const at = (offset: number) => new Date(Date.parse(created) - (minutes - offset) * 60_000).toISOString();
     const failure = state === "failed" ? { code: "outOfMemory", message: "The GPU ran out of memory.", retryable: false } : null;
-    return { ...finished, id, state, lastWorker: peon.id, error: failure, createdAt: at(0), updatedAt: at(1), endedAt: at(1), ...change };
+    return { ...finished, id, state, lastWorker: peon.id, error: failure, createdAt: at(0), updatedAt: at(1), startedAt: at(waitedSeconds / 60), endedAt: at(1), ...change };
 }
 
-/** A quest a peon is on now, posted a minute after the finished one ended, and its progress. */
-const inProgress: JobSummary = { ...finished, id: "job-0", kind: "mesh.generate", state: "running", worker: machines[1]!.key.id, lastWorker: machines[1]!.key.id, progress: { step: 12, steps: 30, stage: "sample", message: null, preview: null, todo: null, todos: null }, createdAt: ended, updatedAt: ended, endedAt: null };
+/** A quest a peon is on now, posted a minute after the finished one ended and taken 20 s later, and its progress. */
+const inProgress: JobSummary = { ...finished, id: "job-0", kind: "mesh.generate", state: "running", worker: machines[1]!.key.id, lastWorker: machines[1]!.key.id, progress: { step: 12, steps: 30, stage: "sample", message: null, preview: null, todo: null, todos: null }, createdAt: ended, updatedAt: ended, startedAt: new Date(Date.parse(ended) + 20_000).toISOString(), endedAt: null };
 
 /** The tAIvern's history, newest first: a quest in progress, the finished one, and those before it, of several kinds, which each of three peons ran. */
 export const history: JobSummary[] = [
     inProgress,
     finished,
-    pastQuest("job-2", 10, machines[0]!.key, "succeeded", { kind: "image.edit", model: "my-image-model", modelVersion: 2, tags: ["landing-page"] }),
-    pastQuest("job-3", 20, machines[1]!.key, "failed", { kind: "mesh.reconstruct", model: "my-mesh-model", modelVersion: 1 }),
-    pastQuest("job-4", 30, peon, "succeeded", { model: "my-image-model", modelVersion: 1, tags: ["landing-page"] }),
-    pastQuest("job-5", 40, machines[0]!.key, "succeeded", { kind: "mesh.rig", tags: ["game-assets"] }),
+    pastQuest("job-2", 10, machines[0]!.key, "succeeded", 48, { kind: "image.edit", model: "my-image-model", modelVersion: 2, tags: ["landing-page"] }),
+    pastQuest("job-3", 20, machines[1]!.key, "failed", 30, { kind: "mesh.reconstruct", model: "my-mesh-model", modelVersion: 1 }),
+    pastQuest("job-4", 30, peon, "succeeded", 15, { model: "my-image-model", modelVersion: 1, tags: ["landing-page"] }),
+    pastQuest("job-5", 40, machines[0]!.key, "succeeded", 5, { kind: "mesh.rig", tags: ["game-assets"] }),
 ];
 
 /** A page of the history, as `GET /pools/{pool}/jobs` lists it: by state, kind, model, tag and the peon that ran each quest. */
@@ -219,8 +225,9 @@ async function signIn(page: Page): Promise<void> {
     for (const pattern of ["**/me", "**/pools", "**/pools/**"]) await page.route(pattern, answer);
 }
 
-/** Signs in and opens the quest's page. */
+/** Signs in and opens the quest's page, at a fixed time, so that how long ago it was posted stays the same. */
 export async function openQuest(page: Page): Promise<void> {
+    await page.clock.setFixedTime(new Date(now));
     await signIn(page);
     await page.goto(`/#/pools/${pool.id}/jobs/${job.id}`);
 }
@@ -231,7 +238,7 @@ export async function openQuest(page: Page): Promise<void> {
  */
 export async function openPeons(page: Page): Promise<{ takeTurns: () => void }> {
     let turn = 0;
-    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await page.clock.setFixedTime(new Date(now));
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(turn) }));
     await page.goto(`/#/pools/${pool.id}/workers`);
@@ -240,7 +247,7 @@ export async function openPeons(page: Page): Promise<{ takeTurns: () => void }> 
 
 /** Signs in and opens the tAIvern's board, at a fixed time, so that how long ago the quest ended stays the same. */
 export async function openBoard(page: Page): Promise<void> {
-    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await page.clock.setFixedTime(new Date(now));
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
     await page.goto(`/#/pools/${pool.id}`);
@@ -248,7 +255,7 @@ export async function openBoard(page: Page): Promise<void> {
 
 /** Signs in and opens the tAIvern's History tab, at a fixed time, so that how long ago each quest ended stays the same. */
 export async function openHistory(page: Page): Promise<void> {
-    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await page.clock.setFixedTime(new Date(now));
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
     await page.goto(`/#/pools/${pool.id}/jobs`);
@@ -256,7 +263,7 @@ export async function openHistory(page: Page): Promise<void> {
 
 /** Signs in and opens the tAIvern's Stats tab, on the finished quest's day. */
 export async function openStats(page: Page): Promise<void> {
-    await page.clock.setFixedTime(new Date(Date.parse(ended) + 60_000));
+    await page.clock.setFixedTime(new Date(now));
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
     await page.goto(`/#/pools/${pool.id}/stats`);
@@ -272,7 +279,6 @@ export const pairingCode = "BCDF-GHJK";
  */
 export async function openPairing(page: Page, machine: string): Promise<{ approvals: ApprovePairingRequest[] }> {
     const approvals: ApprovePairingRequest[] = [];
-    const now = Date.parse(ended) + 60_000;
     const waiting: Pairing = { machine, from: "192.0.2.1 · Warsaw, PL", createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 15 * 60_000).toISOString(), pools: null, replaces: null };
     await page.clock.setFixedTime(new Date(now));
     await signIn(page);

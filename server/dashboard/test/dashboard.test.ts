@@ -4,7 +4,7 @@
 import { clientAwayMaxSeconds, clientAwayMinSeconds, connectionString, type CreatedKey, type KeepTimes, type KeptFor, keepInputsDefaultSeconds, keepMaxSeconds, keepModelFilesDefaultSeconds, keepOutputsDefaultSeconds, keepOutputsMinSeconds, keepUnusedSeconds, type JoinLink, type Key, type Me, parseConnectionString, type PoolSettings, type Requirements, type Role, type WaitingReason, type WorkerActivity, type WorkerStatus } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
-import { ago, between, bytes, duration, nearlyFull, roughDuration, share } from "../src/format";
+import { ago, between, bytes, duration, nearlyFull, roughDuration, share, timeOfDay } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { byPower, historyPeons, joinedPeons, pairedAgain, peonCounts, questPeon, replaceablePeons } from "../src/peons";
@@ -592,6 +592,15 @@ describe("times and sizes", () => {
         expect(duration(121_000).startsWith(duration(120_000))).toBe(true);
         expect(between(before(90), before(0), now)).toBe(duration(90_000));
         expect(between(before(30), null, now)).toBe(duration(30_000));
+    });
+
+    it("says when by the clock, with the day only where it isn't the day given", () => {
+        const at = before(3600);
+        const sameDay = timeOfDay(at, now);
+        const otherDay = timeOfDay(at, now + 3 * 86_400_000);
+        expect(otherDay).not.toBe(sameDay);
+        expect(otherDay.endsWith(sameDay)).toBe(true);
+        expect(timeOfDay(before(3601), now)).not.toBe(sameDay);
     });
 
     it("says how long roughly, to the minute from ten minutes on", () => {

@@ -1,5 +1,6 @@
 // A quest as a row of the board: its kind's icon at the left, two lines tall; what it is and who posted it, then its tags
-// and counts; and in its top right corner the peon on it or that ran it, with its state and time under that.
+// and counts; and in its top right corner the peon on it or that ran it, with its state and how long the peon has worked
+// on it under that, and under those when it was posted and when it ended.
 
 import type { JobSummary, Progress } from "@taiverns/shared";
 import type { PoolNames } from "../context";
@@ -9,7 +10,7 @@ import { href } from "../router";
 import { jobStates, ordinal, versionLabel, waitingReason } from "../words";
 import { KindIcon } from "./kind-icon";
 import { NestedPeonLink } from "./peon-link";
-import { ProgressBar, Status, Time } from "./ui";
+import { ClockTime, ProgressBar, Status } from "./ui";
 
 /** `tag`: the tag the list is filtered by, marked where the quest has it. */
 export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job: JobSummary; poolId: string; names: PoolNames; now: number; tag?: string | null }) {
@@ -54,22 +55,30 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
                 {peon !== null && <PeonPill poolId={poolId} peonId={peon} name={names.key(peon)} running={job.endedAt === null} />}
                 <span class="row-when">
                     <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
-                    <span class="muted small">
-                        {job.endedAt !== null
-                            ? (
-                                <>
-                                    {job.state === "succeeded" ? "took" : "ended after"} {between(job.createdAt, job.endedAt, now)}, <Time instant={job.endedAt} now={now} />
-                                </>
-                            )
-                            : (
-                                <>
-                                    posted <Time instant={job.createdAt} now={now} />
-                                </>
-                            )}
+                    {job.startedAt !== null && <Processing startedAt={job.startedAt} endedAt={job.endedAt} now={now} />}
+                </span>
+                <span class="row-times muted small">
+                    <span>
+                        posted <ClockTime instant={job.createdAt} sameDayAs={now} />
                     </span>
+                    {job.endedAt !== null && (
+                        <span>
+                            ended <ClockTime instant={job.endedAt} sameDayAs={Date.parse(job.createdAt)} />
+                        </span>
+                    )}
                 </span>
             </div>
         </a>
+    );
+}
+
+/** How long the peon on a quest's latest try has worked on it, from when it took the quest: not the time it waited in line. */
+function Processing({ startedAt, endedAt, now }: { startedAt: string; endedAt: string | null; now: number }) {
+    return (
+        <span class="processing muted small" title="How long its peon worked on it, from when it took it: the time it waited in line left out">
+            processing {between(startedAt, endedAt, now)}
+            {endedAt === null && " so far"}
+        </span>
     );
 }
 
