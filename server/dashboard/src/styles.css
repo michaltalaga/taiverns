@@ -430,19 +430,31 @@ a.row:hover {
 }
 
 /*
- * A quest's row: what it is on the left; in its top right corner, level with its title, the peon on it or that ran it;
- * under that, its state and when it was posted or ended. However tall the left grows, with progress or an error, the
- * corner stays where it is.
+ * A quest's row: its kind's icon at the far left, as tall as two lines; what it is; in its top right corner, level with
+ * its title, the peon on it or that ran it; under that, its state and when it was posted or ended. However tall the
+ * middle grows, with progress or an error, the icon and the corner stay where they are.
  */
 .job-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: auto 1fr;
     grid-template-areas:
-        "main peon"
-        "main when";
+        "icon main peon"
+        "icon main when";
     align-items: start;
     gap: 0.2rem 0.75rem;
+}
+
+.job-row > .kind-icon {
+    grid-area: icon;
+    width: 3.1rem;
+    height: 3.1rem;
+    border-radius: 11px;
+}
+
+.job-row > .kind-icon svg {
+    width: 2rem;
+    height: 2rem;
 }
 
 .job-row .row-main {
@@ -453,7 +465,7 @@ a.row:hover {
     display: contents;
 }
 
-.job-row .peon-pill {
+.job-row .pill-peon {
     grid-area: peon;
     justify-self: end;
 }
@@ -471,24 +483,34 @@ a.row:hover {
     gap: 0.25rem 0.6rem;
 }
 
-/* The peon of a quest: in its row, as tall as the row's title line, which its kind's icon sets. */
-.peon-pill {
-    display: flex;
+/* A quest's peon or quest giver by name: in its row, as tall as each other, on the row's title line. */
+.pill {
+    display: inline-flex;
     align-items: center;
     max-width: 18rem;
     min-height: 1.6rem;
     padding: 0 0.65rem;
     border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     font-size: 0.85rem;
-    font-weight: 600;
     white-space: nowrap;
 }
 
-.peon-pill-name {
+.pill-name {
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.pill-peon {
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    font-weight: 600;
+}
+
+.pill-giver {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-weight: 500;
 }
 
 /* A row's buttons, side by side. */
@@ -520,12 +542,12 @@ a.row:hover {
     .job-row {
         grid-template-rows: auto auto;
         grid-template-areas:
-            "main peon"
-            "when when";
+            "icon main peon"
+            "icon when when";
         row-gap: 0.5rem;
     }
 
-    .job-row .peon-pill {
+    .job-row .pill-peon {
         max-width: 9rem;
     }
 

@@ -1,4 +1,5 @@
-// A quest as a row of the board.
+// A quest as a row of the board: its kind's icon at the left, two lines tall; what it is and who posted it, then its tags
+// and counts; and in its top right corner the peon on it or that ran it, with its state and time under that.
 
 import type { JobSummary, Progress } from "@taiverns/shared";
 import type { PoolNames } from "../context";
@@ -15,27 +16,30 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
     const active = job.state === "leased" || job.state === "running";
     const progress = job.progress;
     const peon = questPeon(job);
+    const counts = [job.todoCount > 1 && `${job.todoCount} todos`, job.attemptCount > 1 && `try ${job.attemptCount} of ${job.maxAttempts}`].filter(Boolean).join(" · ");
+    const tagged = job.priority.class === "interactive" || job.priority.value !== 0 || job.tags.length > 0;
     return (
         <a class="row job-row" href={href({ page: "job", poolId, jobId: job.id })}>
+            <KindIcon kind={job.kind} />
             <div class="row-main">
                 <div class="row-title">
                     {job.waiting !== null && <span class="place" title={`${ordinal(job.waiting.position)} in line`}>#{job.waiting.position}</span>}
-                    <KindIcon kind={job.kind} />
                     <span class="kind">{job.kind}</span>
                     {job.model !== null && <span class="model">{modelLabel(job)}</span>}
-                    {job.priority.class === "interactive" && <span class="tag">interactive</span>}
-                    {job.priority.value !== 0 && <span class="tag">priority {job.priority.value}</span>}
-                    {job.tags.map((tag) => (
-                        <span key={tag} class={tag === filtered ? "tag tag-own tag-match" : "tag tag-own"} title="A tag its quest giver gave it">
-                            {tag}
-                        </span>
-                    ))}
+                    <Pill name={names.key(job.keyId)} title="The quest giver that posted it" tone="giver" />
                 </div>
-                <div class="row-meta">
-                    <span>from {names.key(job.keyId)}</span>
-                    {job.todoCount > 1 && <span>· {job.todoCount} todos</span>}
-                    {job.attemptCount > 1 && <span>· try {job.attemptCount} of {job.maxAttempts}</span>}
-                </div>
+                {(tagged || counts !== "") && (
+                    <div class="row-meta">
+                        {job.priority.class === "interactive" && <span class="tag">interactive</span>}
+                        {job.priority.value !== 0 && <span class="tag">priority {job.priority.value}</span>}
+                        {job.tags.map((tag) => (
+                            <span key={tag} class={tag === filtered ? "tag tag-own tag-match" : "tag tag-own"} title="A tag its quest giver gave it">
+                                {tag}
+                            </span>
+                        ))}
+                        {counts !== "" && <span>{counts}</span>}
+                    </div>
+                )}
                 {job.waiting !== null && <div class={`row-note ${job.waiting.reason === "busy" ? "" : "row-note-warning"}`}>{waitingReason(job.waiting.reason, job.kind, job.requirements, modelLabel(job))}</div>}
                 {active && (
                     <div class="row-progress">
@@ -70,9 +74,14 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
 
 /** The peon on a quest, or that ran it, by name alone: in a quest's row, its top right corner, where it is found at a glance down a list. */
 export function PeonPill({ name, running }: { name: string; running: boolean }) {
+    return <Pill name={name} title={running ? `The peon on it: ${name}` : `The peon that ran it: ${name}`} tone="peon" />;
+}
+
+/** A name in a pill, which its place and colour say the role of: a quest's peon, or its quest giver. */
+function Pill({ name, title, tone }: { name: string; title: string; tone: "peon" | "giver" }) {
     return (
-        <span class="peon-pill" title={running ? `The peon on it: ${name}` : `The peon that ran it: ${name}`}>
-            <span class="peon-pill-name">{name}</span>
+        <span class={`pill pill-${tone}`} title={title}>
+            <span class="pill-name">{name}</span>
         </span>
     );
 }

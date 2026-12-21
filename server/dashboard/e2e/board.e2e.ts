@@ -11,6 +11,6 @@ test("a finished quest names the peon that ran it, and opens to its page", async
     await expect(finished).toHaveScreenshot("finished-quest.png");
 
     await finished.click();
-    await expect(page.locator(".page-header .peon-pill")).toHaveText(peon.name);
+    await expect(page.locator(".page-header .pill-peon")).toHaveText(peon.name);
     await expect(page.locator(".attempt")).toContainText(peon.name);
 });

@@ -17,6 +17,7 @@ const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-
 const accountKey: Key = { id: "key-1", accountId: "account-1", role: "account", name: "my password", pool: null, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
 /** The peon that ran the finished quest. */
 export const peon: Key = { id: "key-2", accountId: "account-1", role: "worker", name: "my-peon", pool: null, pools: [pool.id], createdAt: created, revokedAt: null, signedInWith: null };
+/** The quest giver that posted every quest. */
 export const questGiver: Key = { id: "key-3", accountId: "account-1", role: "client", name: "my-project", pool: pool.id, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
 const me: Me = { role: "account", admin: false, account: { id: "account-1", name: "my-user", email: "my-user@example.test", role: "user", createdAt: created, deletedAt: null }, key: accountKey, pools: [pool.id] };
 const members: Member[] = [{ accountId: "account-1", name: "my-user", joinedAt: created, deletedAt: null }];
@@ -120,10 +121,10 @@ const inProgress: JobSummary = { ...finished, id: "job-0", kind: "mesh.generate"
 export const history: JobSummary[] = [
     inProgress,
     finished,
-    pastQuest("job-2", 10, machines[0]!.key, "succeeded", { kind: "image.edit", model: "my-image-model", modelVersion: 2, tags: ["my-project"] }),
+    pastQuest("job-2", 10, machines[0]!.key, "succeeded", { kind: "image.edit", model: "my-image-model", modelVersion: 2, tags: ["landing-page"] }),
     pastQuest("job-3", 20, machines[1]!.key, "failed", { kind: "mesh.reconstruct", model: "my-mesh-model", modelVersion: 1 }),
-    pastQuest("job-4", 30, peon, "succeeded", { model: "my-image-model", modelVersion: 1, tags: ["my-project"] }),
-    pastQuest("job-5", 40, machines[0]!.key, "succeeded", { kind: "mesh.rig", tags: ["another-project"] }),
+    pastQuest("job-4", 30, peon, "succeeded", { model: "my-image-model", modelVersion: 1, tags: ["landing-page"] }),
+    pastQuest("job-5", 40, machines[0]!.key, "succeeded", { kind: "mesh.rig", tags: ["game-assets"] }),
 ];
 
 /** A page of the history, as `GET /pools/{pool}/jobs` lists it: by state, kind, model, tag and the peon that ran each quest. */
