@@ -13,6 +13,10 @@
     -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
   </ItemGroup>
+  <!-- The client's StoreCopies is for net10.0 and up, as the direct transfer is: a client built for .NET Standard has neither. -->
+  <ItemGroup Condition="'$(ClientTargetFramework)' == 'netstandard2.0'">
+    <Compile Remove="StoreCopiesTests.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../Taiverns.TestPlugin/Taiverns.TestPlugin.csproj" />
