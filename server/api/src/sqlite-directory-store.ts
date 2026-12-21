@@ -63,7 +63,8 @@ create table if not exists pairings (
     expires_at integer not null,
     approved_at integer,
     account_id text references accounts(id),
-    pool_ids text
+    pool_ids text,
+    replaces_key_id text references keys(id)
 );
 create index if not exists pairings_by_address on pairings(address);
 create table if not exists worker_pools (
@@ -99,6 +100,7 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
         sql.exec("update accounts set role = 'admin' where id in (select account_id from keys where role = 'admin')");
         sql.exec("update keys set role = 'account' where role = 'admin'");
         addMissingColumns(sql, "keys", { sign_in_provider: "text" });
+        addMissingColumns(sql, "pairings", { replaces_key_id: "text" });
         // The account keys made by signing in with a provider before keys said which: named for it by the server then.
         if (signInProvidersAreNew) { for (const provider of signInProviders) sql.exec("update keys set sign_in_provider = ? where role = 'account' and name = ?", provider, signInKeyName(provider)); }
     }
@@ -128,7 +130,7 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
     }
 
     async updateKey(key: KeyRow): Promise<void> {
-        this.sql.exec("update keys set name = ?, revoked_at = ? where id = ?", key.name, key.revokedAt, key.id);
+        this.sql.exec("update keys set name = ?, hash = ?, revoked_at = ? where id = ?", key.name, key.hash, key.revokedAt, key.id);
     }
 
     async getKey(id: string): Promise<KeyRow | null> {
@@ -228,7 +230,7 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
 
     async insertPairing(pairing: PairingRow): Promise<void> {
         this.sql.exec(
-            "insert into pairings (id, code_hash, secret_hash, machine, address, seen_from, created_at, expires_at, approved_at, account_id, pool_ids) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "insert into pairings (id, code_hash, secret_hash, machine, address, seen_from, created_at, expires_at, approved_at, account_id, pool_ids, replaces_key_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             pairing.id,
             pairing.codeHash,
             pairing.secretHash,
@@ -240,6 +242,7 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
             pairing.approvedAt,
             pairing.accountId,
             toJson(pairing.poolIds),
+            pairing.replacesKeyId,
         );
     }
 
@@ -251,8 +254,8 @@ export class SqliteDirectoryStore extends SqliteTable implements DirectoryStore 
         return this.first("select * from pairings where code_hash = ?", [codeHash], toPairing);
     }
 
-    async approvePairing(id: string, approvedAt: number, accountId: string, poolIds: string[]): Promise<boolean> {
-        return this.sql.exec("update pairings set approved_at = ?, account_id = ?, pool_ids = ? where id = ? and approved_at is null", approvedAt, accountId, toJson(poolIds), id).rowsWritten > 0;
+    async approvePairing(id: string, approvedAt: number, accountId: string, poolIds: string[], replacesKeyId: string | null): Promise<boolean> {
+        return this.sql.exec("update pairings set approved_at = ?, account_id = ?, pool_ids = ?, replaces_key_id = ? where id = ? and approved_at is null", approvedAt, accountId, toJson(poolIds), replacesKeyId, id).rowsWritten > 0;
     }
 
     async deletePairing(id: string): Promise<boolean> {
@@ -316,6 +319,7 @@ function toPairing(row: Row): PairingRow {
         approvedAt: nullableInteger(row.approved_at),
         accountId: nullableText(row.account_id),
         poolIds: fromNullableJson<string[]>(row.pool_ids),
+        replacesKeyId: nullableText(row.replaces_key_id),
     };
 }
 

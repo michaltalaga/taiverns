@@ -206,11 +206,18 @@ export function parseFindPairing(body: unknown): FindPairingRequest {
     return { code: string(object(body, "the pairing").code, "code", 50) };
 }
 
+/** A new peon, with the pools it serves; or a peon that takes another's place, whose pools it keeps. */
 export function parseApprovePairing(body: unknown): ApprovePairingRequest {
     const fields = object(body, "the approval");
-    const pools = array(fields.pools, "pools", (value, path) => string(value, path), 100);
-    if (pools.length === 0) throw new BoardError("invalid", "pools must name at least one pool for the peon to serve.");
-    return { code: string(fields.code, "code", 50), pools: [...new Set(pools)] };
+    const code = string(fields.code, "code", 50);
+    const pools = [...new Set(optional(fields.pools, "pools", [], (value, path) => array(value, path, (item, itemPath) => string(item, itemPath), 100)))];
+    const replaces = nullable(fields.replaces, "replaces", (value, path) => string(value, path));
+    if (replaces === null) {
+        if (pools.length === 0) throw new BoardError("invalid", "pools must name at least one pool for the peon to serve.");
+        return { code, pools };
+    }
+    if (pools.length > 0) throw new BoardError("invalid", "A peon that takes another's place serves that one's pools: give no pools with replaces.");
+    return { code, replaces };
 }
 
 export function parseUpload(body: unknown): UploadRequest {

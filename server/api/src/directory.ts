@@ -455,32 +455,51 @@ export class Directory {
             codeHash = await sha256Hex(code);
         } while ((await this.store.getPairingByCode(codeHash)) !== null);
         const secret = newSecret("pairing_");
-        const pairing: PairingRow = { id: crypto.randomUUID(), codeHash, secretHash: await sha256Hex(secret), machine: request.machine, address: seen.address, from: seen.from, createdAt: now, expiresAt: now + pairingSeconds * 1000, approvedAt: null, accountId: null, poolIds: null };
+        const pairing: PairingRow = { id: crypto.randomUUID(), codeHash, secretHash: await sha256Hex(secret), machine: request.machine, address: seen.address, from: seen.from, createdAt: now, expiresAt: now + pairingSeconds * 1000, approvedAt: null, accountId: null, poolIds: null, replacesKeyId: null };
         await this.store.insertPairing(pairing);
         return { id: pairing.id, code: shownCode(code), secret, expiresAt: instant(pairing.expiresAt) };
     }
 
     /**
-     * The machine asks, with its secret, whether it was approved. Approved, it gets its key, made now and given once,
-     * and the pairing is gone. A pairing whose approver was deleted as a user since has expired.
+     * The machine asks, with its secret, whether it was approved. Approved, it gets its key, given once, and the pairing
+     * is gone: a new key, made now, or the key whose place it takes, with a new secret. A pairing whose approver was
+     * deleted as a user since, or whose key to replace was revoked since, has expired.
      */
     async pairingStatus(pairingId: string, secret: string | null): Promise<PairingStatus> {
         const pairing = await this.store.getPairing(pairingId);
         const unknown = new BoardError("notFound", "There is no such pairing: it was never asked for, or its key was given already.");
         if (pairing === null || secret === null || (await sha256Hex(secret)) !== pairing.secretHash) throw unknown;
         if (pairing.approvedAt === null && pairing.expiresAt > this.clock.now()) return { state: "waiting", expiresAt: instant(pairing.expiresAt) };
-        if (pairing.approvedAt === null || (await this.deleted(pairing.accountId!))) {
+        const replaced = pairing.replacesKeyId === null ? null : await this.replaceableKey(pairing.accountId!, pairing.replacesKeyId);
+        if (pairing.approvedAt === null || (await this.deleted(pairing.accountId!)) || (pairing.replacesKeyId !== null && replaced === null)) {
             await this.store.deletePairing(pairing.id);
             return { state: "expired" };
         }
-        const { row, secret: keySecret } = await this.newWorkerKey(pairing.accountId!, pairing.machine);
         if (!(await this.store.deletePairing(pairing.id))) throw unknown;
+        return { state: "approved", ...(replaced === null ? await this.newPairedKey(pairing) : await this.renewWorkerKey(replaced)) };
+    }
+
+    /** A paired machine's new key, which joins the pools picked that the approver still belongs to. */
+    private async newPairedKey(pairing: PairingRow): Promise<WorkerKey> {
+        const { row, secret } = await this.newWorkerKey(pairing.accountId!, pairing.machine);
         await this.store.insertKey(row);
-        // The pools picked that the approver still belongs to, which the key joins.
         const pools: string[] = [];
         for (const poolId of pairing.poolIds!) if (await this.inOpenPool(poolId, row.accountId)) pools.push(poolId);
         for (const poolId of pools) await this.store.joinPool(row.id, poolId, row.createdAt);
-        return { state: "approved", key: { ...(await this.keyView(row)), secret: keySecret }, pools };
+        return { key: { ...(await this.keyView(row)), secret }, pools };
+    }
+
+    /**
+     * The key gets a new secret, for a paired machine that takes its place, and keeps its id, name and pools, and with
+     * them its peon's history. The secret it had stops working: the peon that held it is closed out of its pools.
+     */
+    private async renewWorkerKey(key: KeyRow): Promise<WorkerKey> {
+        const secret = newSecret("taiverns_");
+        const renewed = { ...key, hash: await sha256Hex(secret) };
+        await this.store.updateKey(renewed);
+        for (const poolId of await this.store.listWorkerPools(key.id)) await this.boards.closeConnections(poolId, [key.id], "The peon's key was given to another machine.");
+        const view = await this.keyView(renewed);
+        return { key: { ...view, secret }, pools: view.pools ?? [] };
     }
 
     /** What a user sees of the machine that shows a code, before approving it. */
@@ -489,15 +508,21 @@ export class Directory {
         return pairingView(await this.pairingByCode(request.code));
     }
 
-    /** A user approves the machine that shows a code: its key goes into their account, to serve pools the account belongs to. */
+    /**
+     * A user approves the machine that shows a code: its key goes into their account, to serve pools the account belongs
+     * to; or it takes the place of one of their peons, as a machine paired again does, and gets that peon's key.
+     */
     async approvePairing(principal: Principal, request: ApprovePairingRequest): Promise<Pairing> {
         const { accountId } = allow(principal, "account");
-        for (const poolId of request.pools) {
+        const pools = request.pools ?? [];
+        for (const poolId of pools) {
             if (!(await this.inOpenPool(poolId, accountId))) throw new BoardError("notFound", `You belong to no pool ${poolId}: a peon is paired to serve your tAIverns.`);
         }
+        const replaces = request.replaces ?? null;
+        if (replaces !== null && (await this.replaceableKey(accountId, replaces)) === null) throw new BoardError("notFound", `You have no peon key ${replaces} that a machine could take the place of.`);
         const pairing = await this.pairingByCode(request.code);
-        const approved = { ...pairing, approvedAt: this.clock.now(), accountId, poolIds: request.pools };
-        if (!(await this.store.approvePairing(pairing.id, approved.approvedAt, accountId, request.pools))) throw new BoardError("conflict", "That machine was approved already.");
+        const approved = { ...pairing, approvedAt: this.clock.now(), accountId, poolIds: pools, replacesKeyId: replaces };
+        if (!(await this.store.approvePairing(pairing.id, approved.approvedAt, accountId, pools, replaces))) throw new BoardError("conflict", "That machine was approved already.");
         return pairingView(approved);
     }
 
@@ -625,6 +650,12 @@ export class Directory {
         return { row: { id: crypto.randomUUID(), accountId, role: "worker", name: machine, poolId: null, hash: await sha256Hex(secret), createdAt: this.clock.now(), revokedAt: null, signInProvider: null }, secret };
     }
 
+    /** One of the account's worker keys, not revoked, whose place a paired machine may take; null if the key is none of those. */
+    private async replaceableKey(accountId: string, keyId: string): Promise<KeyRow | null> {
+        const key = await this.store.getKey(keyId);
+        return key !== null && key.accountId === accountId && key.role === "worker" && key.revokedAt === null ? key : null;
+    }
+
     /** A pairing that waits, by the code a user entered; an expired one is no pairing. */
     private async pairingByCode(code: string): Promise<PairingRow> {
         const pairing = await this.store.getPairingByCode(await sha256Hex(normalCode(code)));
@@ -659,7 +690,7 @@ function joinLinkView(link: JoinLinkRow): JoinLink {
 }
 
 function pairingView(pairing: PairingRow): Pairing {
-    return { machine: pairing.machine, from: pairing.from, createdAt: instant(pairing.createdAt), expiresAt: instant(pairing.expiresAt), pools: pairing.poolIds };
+    return { machine: pairing.machine, from: pairing.from, createdAt: instant(pairing.createdAt), expiresAt: instant(pairing.expiresAt), pools: pairing.poolIds, replaces: pairing.replacesKeyId };
 }
 
 /** How long a user has to sign in with a provider, from the dashboard's button to the key. */

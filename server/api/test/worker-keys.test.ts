@@ -1,14 +1,15 @@
 // How a machine gets a worker key of its own, with no key copied to it: a one-time join link, or pairing (CONTEXT.md,
 // decision 38).
 
-import type { CreatedJoinLink, ErrorResponse, JoinLink, NewPairing, Pairing, PairingStatus, WorkerKey } from "@taiverns/shared";
-import { joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
+import type { CreatedJoinLink, ErrorResponse, JoinLink, Key, NewPairing, Pairing, PairingStatus, WorkerKey } from "@taiverns/shared";
+import { closeCodes, joinLinkSeconds, pairingSeconds } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { DirectoryObject } from "../src/directory-object";
 import { pairingsPerAddress } from "../src/directory";
-import { addMember, adminKey, call, callJson, expectJson, ManualClock, newPool, newUser, TestWorker, type User } from "./helpers";
+import { SqliteDirectoryStore } from "../src/sqlite-directory-store";
+import { addMember, adminKey, call, callJson, expectJson, joinPool, ManualClock, newKey, newPool, newUser, TestWorker, type User } from "./helpers";
 
 /** The directory's clock, moved by hand. */
 async function useDirectoryClock(): Promise<ManualClock> {
@@ -155,6 +156,66 @@ describe("pairing", () => {
         expect((await call("POST", "/pairings/approve", owner.key.secret, { code: pairing.code, pools: [owner.pool.id] })).status).toBe(404);
         expect((await status(pairing)).body).toEqual({ state: "expired" });
         expect((await status(pairing)).status).toBe(404);
+    });
+
+    it("puts the machine in place of one of the approver's peons, whose key keeps its id, name and pools with a new secret, while the old one stops working", async () => {
+        const owner = await newUser("the owner");
+        const second = await newPool(owner.key.secret, "a second pool");
+        await joinPool(owner, second.id, owner.worker.id);
+        const old = await TestWorker.start(owner.pool.id, owner.worker.secret);
+        const pairing = await pair("the same machine, at the server's new address");
+
+        const approved = await expectJson<Pairing>(200, "POST", "/pairings/approve", owner.key.secret, { code: pairing.code, replaces: owner.worker.id });
+        expect(approved.replaces).toBe(owner.worker.id);
+        const given = (await status(pairing)).body as Extract<PairingStatus, { state: "approved" }>;
+        expect([given.state, given.key.id, given.key.name, given.pools]).toEqual(["approved", owner.worker.id, owner.worker.name, [owner.pool.id, second.id]]);
+        expect(given.key.secret).not.toBe(owner.worker.secret);
+
+        expect((await old.closed).code).toBe(closeCodes.removed);
+        expect(await connects(owner.pool.id, owner.worker.secret)).toBe(false);
+        for (const poolId of given.pools) expect(await connects(poolId, given.key.secret)).toBe(true);
+        const keys = await expectJson<Key[]>(200, "GET", `/accounts/${owner.account.id}/keys`, owner.key.secret);
+        expect(keys.filter((key) => key.role === "worker").map((key) => key.id)).toEqual([owner.worker.id]);
+    });
+
+    it("puts a machine only in place of a peon key of the approver's own that isn't revoked, and with no pools of its own", async () => {
+        const owner = await newUser("the owner");
+        const other = await newUser("another user");
+        const revoked = await newKey(owner.account.id, "worker", "a revoked peon", owner.pool.id);
+        await expectJson<Key>(200, "DELETE", `/accounts/${owner.account.id}/keys/${revoked.id}`, owner.key.secret);
+        const pairing = await pair("a machine");
+        const approve = (approval: object) => call("POST", "/pairings/approve", owner.key.secret, { code: pairing.code, ...approval });
+
+        for (const key of [other.worker, owner.client, owner.key, revoked]) expect([key.name, (await approve({ replaces: key.id })).status]).toEqual([key.name, 404]);
+        expect((await approve({ replaces: owner.worker.id, pools: [owner.pool.id] })).status).toBe(400);
+        expect((await approve({})).status).toBe(400);
+        expect((await status(pairing)).body).toEqual({ state: "waiting", expiresAt: pairing.expiresAt });
+    });
+
+    it("expires when the peon whose place the machine was to take is revoked before the machine gets its key", async () => {
+        const owner = await newUser("the owner");
+        const pairing = await pair("a machine");
+        await expectJson<Pairing>(200, "POST", "/pairings/approve", owner.key.secret, { code: pairing.code, replaces: owner.worker.id });
+        await expectJson<Key>(200, "DELETE", `/accounts/${owner.account.id}/keys/${owner.worker.id}`, owner.key.secret);
+
+        expect((await status(pairing)).body).toEqual({ state: "expired" });
+        expect(await connects(owner.pool.id, owner.worker.secret)).toBe(false);
+    });
+
+    it("waits on in a directory made before a machine could take a peon's place, and can then take one", async () => {
+        const owner = await newUser("the owner");
+        const pairing = await pair("a machine");
+        await runInDurableObject(env.DIRECTORY.get(env.DIRECTORY.idFromName("directory")), (_: DirectoryObject, state: DurableObjectState) => {
+            const sql = state.storage.sql;
+            sql.exec("alter table pairings rename to newer_pairings");
+            sql.exec("create table pairings (id text primary key, code_hash text not null unique, secret_hash text not null, machine text not null, address text, seen_from text, created_at integer not null, expires_at integer not null, approved_at integer, account_id text references accounts(id), pool_ids text)");
+            sql.exec("insert into pairings select id, code_hash, secret_hash, machine, address, seen_from, created_at, expires_at, approved_at, account_id, pool_ids from newer_pairings");
+            sql.exec("drop table newer_pairings");
+            new SqliteDirectoryStore(sql);
+        });
+
+        await expectJson<Pairing>(200, "POST", "/pairings/approve", owner.key.secret, { code: pairing.code, replaces: owner.worker.id });
+        expect(((await status(pairing)).body as Extract<PairingStatus, { state: "approved" }>).key.id).toBe(owner.worker.id);
     });
 
     it("lets only so many machines wait from one address, and gives each its own code", async () => {

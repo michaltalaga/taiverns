@@ -77,6 +77,8 @@ export interface PairingRow {
     approvedAt: number | null;
     accountId: string | null;
     poolIds: string[] | null;
+    /** The worker key whose place it was approved to take, which gets a new secret when the machine next asks; null for a new key. */
+    replacesKeyId: string | null;
 }
 
 /** A user signing in with a provider (CONTEXT.md, decision 67): from the browser's way there to the key it ends with. */
@@ -102,6 +104,7 @@ export interface DirectoryStore {
     listAccounts(): Promise<AccountRow[]>;
 
     insertKey(key: KeyRow): Promise<void>;
+    /** Changes its name, its hash (a new secret, in place of the old) and when it was revoked. */
     updateKey(key: KeyRow): Promise<void>;
     getKey(id: string): Promise<KeyRow | null>;
     getKeyByHash(hash: string): Promise<KeyRow | null>;
@@ -144,7 +147,7 @@ export interface DirectoryStore {
     getPairing(id: string): Promise<PairingRow | null>;
     getPairingByCode(codeHash: string): Promise<PairingRow | null>;
     /** Records an approval, unless the pairing already has one; says whether it recorded it. */
-    approvePairing(id: string, approvedAt: number, accountId: string, poolIds: string[]): Promise<boolean>;
+    approvePairing(id: string, approvedAt: number, accountId: string, poolIds: string[], replacesKeyId: string | null): Promise<boolean>;
     /** Deletes a pairing; says whether there was one to delete. */
     deletePairing(id: string): Promise<boolean>;
     deleteExpiredPairings(before: number): Promise<void>;

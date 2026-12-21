@@ -321,16 +321,27 @@ export interface Pairing {
     expiresAt: Instant;
     /** The pools it was approved for; null while it waits. */
     pools: string[] | null;
+    /** The worker key whose place it was approved to take; null while it waits, and for a new peon. */
+    replaces: string | null;
 }
 
 export interface FindPairingRequest {
     code: string;
 }
 
-/** `POST /pairings/approve`, with an account key: the worker's key goes into the key's account, to serve these pools, which the account belongs to. */
+/**
+ * `POST /pairings/approve`, with an account key: the worker's key goes into the key's account, to serve these pools, which
+ * the account belongs to; or the machine takes the place of one of the account's peons, as when it is paired again.
+ */
 export interface ApprovePairingRequest {
     code: string;
-    pools: string[];
+    /** The pools a new peon serves. None when it replaces one, whose pools it keeps. */
+    pools?: string[];
+    /**
+     * One of the account's worker keys, whose place the machine takes: the key keeps its id, name and pools, and the
+     * machine gets a new secret for it, while the secret it had stops working. None for a new peon.
+     */
+    replaces?: string;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

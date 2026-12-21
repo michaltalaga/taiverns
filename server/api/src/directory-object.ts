@@ -37,7 +37,7 @@
 //   POST   /pairings                              no key: a machine asks to be paired, and gets a code to show
 //   GET    /pairings/{id}                         the pairing's secret, not a key: waiting, approved with the worker key (once), or expired
 //   POST   /pairings/find                         account key: the machine that shows a code
-//   POST   /pairings/approve                      account key: its worker key goes into the account, for pools it belongs to
+//   POST   /pairings/approve                      account key: its worker key goes into the account, for pools it belongs to, or is one of the account's peon keys, renewed
 
 import type { BeginSignInResponse, SignInOptions, SignInProvider } from "@taiverns/shared";
 import { signInProviders } from "@taiverns/shared";
