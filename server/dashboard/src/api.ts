@@ -83,7 +83,8 @@ export const api = {
     revokeJoinLink: (id: string, linkId: string) => call<JoinLink>("DELETE", `${pool(id)}/join-links/${encodeURIComponent(linkId)}`),
     /** The code goes in the body, never in an address, which a server or proxy might log. */
     findPairing: (code: string) => call<Pairing>("POST", "/pairings/find", { code }),
-    approvePairing: (code: string, pools: string[]) => call<Pairing>("POST", "/pairings/approve", { code, pools }),
+    /** A new peon, for the pools picked; or the machine takes the place of one of the user's peons, keeping its pools. */
+    approvePairing: (code: string, approval: { pools: string[] } | { replaces: string }) => call<Pairing>("POST", "/pairings/approve", { code, ...approval }),
 
     board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
     jobFilters: (id: string) => call<JobFilters>("GET", `${pool(id)}/job-filters`),

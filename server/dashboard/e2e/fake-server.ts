@@ -4,7 +4,7 @@
 // is answered "not found".
 
 import type { Page, Route } from "@playwright/test";
-import type { AttemptOutcome, BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, ModelRef, Pool, PoolStats, StatsTally, WorkerActivity, WorkerStatus } from "@taiverns/shared";
+import type { ApprovePairingRequest, AttemptOutcome, BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, ModelRef, Pairing, Pool, PoolStats, StatsTally, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
@@ -260,4 +260,29 @@ export async function openStats(page: Page): Promise<void> {
     await signIn(page);
     await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(0) }));
     await page.goto(`/#/pools/${pool.id}/stats`);
+}
+
+/** The code a machine waiting to be paired shows. */
+export const pairingCode = "BCDF-GHJK";
+
+/**
+ * Signs in and opens the page that approves a peon's pairing, at a fixed time, where a machine named `machine` waits
+ * with `pairingCode`, and the user's keys are their peons' and quest giver's. Answers each approval as the server does,
+ * and keeps what was asked, for the test to check.
+ */
+export async function openPairing(page: Page, machine: string): Promise<{ approvals: ApprovePairingRequest[] }> {
+    const approvals: ApprovePairingRequest[] = [];
+    const now = Date.parse(ended) + 60_000;
+    const waiting: Pairing = { machine, from: "192.0.2.1 · Warsaw, PL", createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 15 * 60_000).toISOString(), pools: null, replaces: null };
+    await page.clock.setFixedTime(new Date(now));
+    await signIn(page);
+    await page.route(`**/accounts/${me.account.id}/keys`, (route) => route.fulfill({ json: [accountKey, ...machines.map((each) => each.key), offlineMachine.key, questGiver] }));
+    await page.route("**/pairings/find", (route) => route.fulfill({ json: waiting }));
+    await page.route("**/pairings/approve", (route) => {
+        const approval = route.request().postDataJSON() as ApprovePairingRequest;
+        approvals.push(approval);
+        return route.fulfill({ json: { ...waiting, pools: approval.pools ?? [], replaces: approval.replaces ?? null } });
+    });
+    await page.goto("/#/pair");
+    return { approvals };
 }

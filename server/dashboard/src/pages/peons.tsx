@@ -2,7 +2,7 @@
 // owner invites one with a join link, a user approves a peon's pairing code, and a join link opened in a browser says
 // what to do with it.
 
-import type { CreatedJoinLink, JoinLink, Pairing, Pool } from "@taiverns/shared";
+import type { CreatedJoinLink, JoinLink, Key, Pairing, Pool } from "@taiverns/shared";
 import { useState } from "preact/hooks";
 import { api } from "../api";
 import { GetTaiverns, PEON_TABS, useWayChoice, wayOf } from "../components/get-taiverns";
@@ -11,6 +11,7 @@ import { type PoolNames, reaches, useMe } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { joinCommand, joinLink, joinLinkState, pairCommand, type PeonWay, terminalOf } from "../peon-links";
+import { pairedAgain, replaceablePeons } from "../peons";
 import { href } from "../router";
 import { Logo } from "./sign-in";
 
@@ -123,26 +124,34 @@ function JoinLinkRow({ link, names, now, busy, onRevoke }: { link: JoinLink; nam
     );
 }
 
-/** A user approves a peon that shows a pairing code: its key goes into their account, for the tAIverns they pick. */
+/**
+ * A user approves a peon that shows a pairing code: its key goes into their account, for the tAIverns they pick; or, for
+ * one of their peons paired again, it takes that peon's place and keeps its tAIverns and history.
+ */
 export function PairPage() {
     const me = useMe();
     const now = useNow();
     const pools = useLoad(() => api.pools(), [me.pools.join(",")]);
+    const keys = useLoad(() => (me.role === "account" ? api.keys(me.account.id) : Promise.resolve([])), [me.role, me.account.id]);
     const theirs = (pools.data ?? []).filter((pool) => me.role === "account" && reaches(me, pool.id));
+    const peons = replaceablePeons(keys.data ?? []);
     const [code, setCode] = useState("");
     const [found, setFound] = useState<{ code: string; pairing: Pairing } | null>(null);
     const [picked, setPicked] = useState<string[]>([]);
-    const [approved, setApproved] = useState<Pairing | null>(null);
+    const [replaced, setReplaced] = useState<Key | null>(null);
+    const [approved, setApproved] = useState<{ pairing: Pairing; replaced: Key | null } | null>(null);
     const find = useAction(async () => {
         const pairing = await api.findPairing(code);
         setFound({ code, pairing });
         setPicked(theirs.length === 1 ? [theirs[0]!.id] : []);
+        setReplaced(pairedAgain(peons, pairing.machine));
         setApproved(null);
     });
     const approve = useAction(async (pairing: { code: string }) => {
-        setApproved(await api.approvePairing(pairing.code, picked));
+        setApproved({ pairing: await api.approvePairing(pairing.code, replaced === null ? { pools: picked } : { replaces: replaced.id }), replaced });
         setFound(null);
         setCode("");
+        await keys.refresh();
     });
     const header = (
         <PageHeader title="Pair a peon">
@@ -162,18 +171,11 @@ export function PairPage() {
         );
     }
     const poolName = (id: string) => (pools.data ?? []).find((pool) => pool.id === id)?.name ?? id;
+    const serves = (ids: readonly string[]) => (ids.length === 0 ? "no tAIvern yet" : ids.map(poolName).join(", "));
     return (
         <main class="page">
             {header}
-            {approved !== null && (
-                <div class="card callout callout-good" role="status">
-                    <h2>{approved.machine} is your peon</h2>
-                    <p>
-                        It gets its key the next time it asks, within seconds, and serves {(approved.pools ?? []).map(poolName).join(", ")}. Its key is on <a href={href({ page: "keys" })}>your keys</a>, where you can revoke it.
-                    </p>
-                    {approved.pools?.[0] !== undefined && <a href={href({ page: "pool", poolId: approved.pools[0], tab: "workers" })}>See it among {poolName(approved.pools[0])}'s peons ›</a>}
-                </div>
-            )}
+            {approved !== null && <Approved pairing={approved.pairing} replaced={approved.replaced} serves={serves} poolName={poolName} />}
             {found === null
                 ? (
                     <form
@@ -202,9 +204,30 @@ export function PairPage() {
                             <Fact label="Code expires">{ago(found.pairing.expiresAt, now)}</Fact>
                         </Facts>
                         <p>
-                            <strong>Approve only a peon you started yourself, just now.</strong> Approving gives this machine a peon key in your account: it takes the quests of the tAIverns you pick, and sees what they hold. If someone sent you this code, don't approve it.
+                            <strong>Approve only a peon you started yourself, just now.</strong> Approving gives this machine a peon key in your account: it takes the quests of the tAIverns it serves, and sees what they hold. If someone sent you this code, don't approve it.
                         </p>
-                        {pools.data === null ? <Loading /> : theirs.length === 0
+                        {peons.length > 0 && (
+                            <fieldset class="choices">
+                                <legend>Which peon it is</legend>
+                                <label class="check">
+                                    <input type="radio" name="replaces" checked={replaced === null} onChange={() => setReplaced(null)} />
+                                    <span>A new peon</span>
+                                </label>
+                                {peons.map((peon) => (
+                                    <label key={peon.id} class="check">
+                                        <input type="radio" name="replaces" checked={replaced?.id === peon.id} onChange={() => setReplaced(peon)} />
+                                        <span>
+                                            {peon.name}
+                                            <span class="muted small"> · serves {serves(peon.pools ?? [])}</span>
+                                        </span>
+                                    </label>
+                                ))}
+                                <p class="muted small">
+                                    Pick one of your peons for the same machine paired again, as after a reinstall or at the server's new address: it keeps that peon's name, tAIverns and history, and the key that peon had stops working.
+                                </p>
+                            </fieldset>
+                        )}
+                        {replaced !== null ? null : pools.data === null ? <Loading /> : theirs.length === 0
                             ? (
                                 <p>
                                     You belong to no tAIvern yet, so there is nothing for it to serve: <a href="#/">open one</a> first.
@@ -225,9 +248,10 @@ export function PairPage() {
                                     <p class="muted small">Add it to others, or remove it, later on each tAIvern's Peons tab: it follows without being started again.</p>
                                 </fieldset>
                             )}
+                        <ErrorNote error={keys.error} />
                         <ErrorNote error={approve.error} />
                         <div class="form-actions">
-                            <button type="button" class="button button-primary" disabled={approve.busy || picked.length === 0} onClick={() => void approve.run(found)}>
+                            <button type="button" class="button button-primary" disabled={approve.busy || (replaced === null && picked.length === 0)} onClick={() => void approve.run(found)}>
                                 Approve
                             </button>
                             <button
@@ -244,6 +268,33 @@ export function PairPage() {
                     </div>
                 )}
         </main>
+    );
+}
+
+/** What approving did: a new peon, and the tAIverns it serves; or one of the user's peons, paired again on its machine. */
+function Approved({ pairing, replaced, serves, poolName }: { pairing: Pairing; replaced: Key | null; serves: (ids: readonly string[]) => string; poolName: (id: string) => string }) {
+    const firstPool = replaced === null ? pairing.pools?.[0] : replaced.pools?.[0];
+    return (
+        <div class="card callout callout-good" role="status">
+            {replaced === null
+                ? (
+                    <>
+                        <h2>{pairing.machine} is your peon</h2>
+                        <p>
+                            It gets its key the next time it asks, within seconds, and serves {serves(pairing.pools ?? [])}. Its key is on <a href={href({ page: "keys" })}>your keys</a>, where you can revoke it.
+                        </p>
+                    </>
+                )
+                : (
+                    <>
+                        <h2>{replaced.name} is paired again</h2>
+                        <p>
+                            {pairing.machine} gets its key the next time it asks, within seconds, and serves {serves(replaced.pools ?? [])} as before, with its history. The key it had before stops working.
+                        </p>
+                    </>
+                )}
+            {firstPool !== undefined && <a href={href({ page: "pool", poolId: firstPool, tab: "workers" })}>See it among {poolName(firstPool)}'s peons ›</a>}
+        </div>
     );
 }
 

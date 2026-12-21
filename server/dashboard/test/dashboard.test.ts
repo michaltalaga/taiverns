@@ -7,7 +7,7 @@ import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, roughDuration, share } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
-import { byPower, historyPeons, joinedPeons, peonCounts, questPeon } from "../src/peons";
+import { byPower, historyPeons, joinedPeons, pairedAgain, peonCounts, questPeon, replaceablePeons } from "../src/peons";
 import { kindIcon } from "../src/kind-icons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
@@ -510,6 +510,22 @@ describe("a tAIvern's peons", () => {
         it("leave out quest givers, and peons it has never seen that serve other tAIverns or are revoked", () => {
             const keys = [peon("elsewhere", { pools: [] }), peon("revoked", { revokedAt: "2026-12-05T12:00:00.000Z" }), peon("quest giver", { role: "client", pool: poolId, pools: null })];
             expect(historyPeons(keys, [], poolId, nameOf)).toEqual([]);
+        });
+    });
+
+    describe("a machine that asks to be paired", () => {
+        it("may take the place of the user's peons that aren't revoked, wherever they serve, and of no quest giver", () => {
+            const keys = [peon("a"), peon("elsewhere", { pools: [] }), peon("revoked", { revokedAt: "2026-12-05T12:00:00.000Z" }), peon("quest giver", { role: "client", pool: poolId, pools: null })];
+            expect(replaceablePeons(keys).map((key) => key.id)).toEqual(["a", "elsewhere"]);
+        });
+
+        it("is most likely the one peon named as it is, in any case", () => {
+            expect(pairedAgain([peon("a", { name: "GAMING-PC" }), peon("b", { name: "laptop" })], "gaming-pc")?.id).toBe("a");
+        });
+
+        it("is no peon in particular where none is named as it is, or two are", () => {
+            expect(pairedAgain([peon("a", { name: "laptop" })], "GAMING-PC")).toBeNull();
+            expect(pairedAgain([peon("native", { name: "GAMING-PC" }), peon("docker", { name: "GAMING-PC" })], "GAMING-PC")).toBeNull();
         });
     });
 

@@ -1586,7 +1586,8 @@ a.row:focus-visible,
     outline-offset: -2px;
 }
 
-.form label.check {
+.form label.check,
+.pairing label.check {
     display: flex;
     gap: 0.55rem;
     align-items: flex-start;

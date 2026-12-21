@@ -58,3 +58,18 @@ export function historyPeons(keys: readonly Key[], workers: readonly Pick<Worker
     const ids = new Set([...joinedPeons(keys, poolId).map((key) => key.id), ...workers.map((worker) => worker.id)]);
     return [...ids].sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.localeCompare(b));
 }
+
+/** The user's peons that a machine paired again may take the place of: their peon keys that aren't revoked. */
+export function replaceablePeons(keys: readonly Key[]): Key[] {
+    return keys.filter((key) => key.role === "worker" && key.revokedAt === null);
+}
+
+/**
+ * The peon a machine that asks to be paired most likely is: the only one of the user's peons named as the machine is,
+ * since a peon is named after its machine. None where none is, or where two are, as a machine's own peon and its peon in
+ * Docker may be.
+ */
+export function pairedAgain(peons: readonly Key[], machine: string): Key | null {
+    const named = peons.filter((key) => key.name.toLowerCase() === machine.toLowerCase());
+    return named.length === 1 ? named[0]! : null;
+}
