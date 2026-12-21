@@ -8,6 +8,7 @@ import { activities, versionLabel } from "../words";
 import { modelLabel, progressText } from "./jobs";
 import { MemoryBar, ProgressBar, Status, Time, UsageBar } from "./ui";
 import { KindIcon } from "./kind-icon";
+import { PeonLink } from "./peon-link";
 
 export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatus; poolId: string; names: PoolNames; now: number }) {
     const activity = activities[worker.activity];
@@ -18,7 +19,9 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
         <article class={`card worker ${online ? "" : "worker-offline"}`}>
             <header class="worker-header">
                 <div>
-                    <h3>{names.key(worker.id)}</h3>
+                    <h3>
+                        <PeonLink poolId={poolId} peonId={worker.id}>{names.key(worker.id)}</PeonLink>
+                    </h3>
                     <div class="muted small">
                         {names.account(worker.accountId)}'s peon{worker.version !== null && ` · version ${worker.version}`}
                     </div>

@@ -8,6 +8,7 @@ import { questPeon } from "../peons";
 import { href } from "../router";
 import { jobStates, ordinal, versionLabel, waitingReason } from "../words";
 import { KindIcon } from "./kind-icon";
+import { NestedPeonLink } from "./peon-link";
 import { ProgressBar, Status, Time } from "./ui";
 
 /** `tag`: the tag the list is filtered by, marked where the quest has it. */
@@ -50,7 +51,7 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
                 {job.state === "failed" && job.error !== null && <div class="row-note row-note-bad">{job.error.message}</div>}
             </div>
             <div class="row-side">
-                {peon !== null && <PeonPill name={names.key(peon)} running={job.endedAt === null} />}
+                {peon !== null && <PeonPill poolId={poolId} peonId={peon} name={names.key(peon)} running={job.endedAt === null} />}
                 <span class="row-when">
                     <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
                     <span class="muted small">
@@ -72,9 +73,16 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
     );
 }
 
-/** The peon on a quest, or that ran it, by name alone: in a quest's row, its top right corner, where it is found at a glance down a list. */
-export function PeonPill({ name, running }: { name: string; running: boolean }) {
-    return <Pill name={name} title={running ? `The peon on it: ${name}` : `The peon that ran it: ${name}`} tone="peon" />;
+/**
+ * The peon on a quest, or that ran it, by name alone: in a quest's row, its top right corner, where it is found at a glance
+ * down a list; a click opens the peon's stats.
+ */
+export function PeonPill({ poolId, peonId, name, running }: { poolId: string; peonId: string; name: string; running: boolean }) {
+    return (
+        <NestedPeonLink poolId={poolId} peonId={peonId} class="pill pill-peon" title={`${running ? "The peon on it" : "The peon that ran it"}: ${name}. Click for its stats.`}>
+            <span class="pill-name">{name}</span>
+        </NestedPeonLink>
+    );
 }
 
 /** A name in a pill, which its place and colour say the role of: a quest's peon, or its quest giver. */

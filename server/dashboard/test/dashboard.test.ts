@@ -12,7 +12,7 @@ import { kindIcon } from "../src/kind-icons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
-import { href, opens, parseRoute, type Route, shown } from "../src/router";
+import { href, opens, parseRoute, peonStats, type Route, shown } from "../src/router";
 import { keptAfter, keptForWords, ordinal, peonsLine, requirements, roles, versionLabel, waitingReason } from "../src/words";
 
 describe("addresses", () => {
@@ -23,6 +23,8 @@ describe("addresses", () => {
         { page: "pool", poolId: "pool-1", tab: "models" },
         { page: "pool", poolId: "pool-1", tab: "jobs" },
         { page: "pool", poolId: "pool-1", tab: "stats" },
+        { page: "pool", poolId: "pool-1", tab: "stats", only: { worker: "key-2" } },
+        { page: "pool", poolId: "pool-1", tab: "stats", only: { kind: "image.generate", model: "my-model v2", worker: "key/2", keyId: "key-3" } },
         { page: "pool", poolId: "pool-1", tab: "members" },
         { page: "pool", poolId: "pool-1", tab: "storage" },
         { page: "pool", poolId: "pool-1", tab: "settings" },
@@ -50,11 +52,17 @@ describe("addresses", () => {
         expect(new Set(routes.map(href)).size).toBe(routes.length);
     });
 
+    it("opens a peon's stats as its tAIvern's Stats tab, narrowed to it", () => {
+        expect(parseRoute(peonStats("pool-1", "key-2"))).toEqual({ page: "pool", poolId: "pool-1", tab: "stats", only: { worker: "key-2" } });
+    });
+
     it("reads an address a person typed or bookmarked", () => {
         expect(parseRoute("")).toEqual({ page: "home" });
         expect(parseRoute("#/pools/pool-1/cellar")).toEqual({ page: "notFound" });
         expect(parseRoute("#/pools/a%20pool")).toEqual({ page: "pool", poolId: "a pool", tab: "board" });
         expect(parseRoute("#/pools/pool-1/jobs/job-7")).toEqual({ page: "job", poolId: "pool-1", jobId: "job-7" });
+        expect(parseRoute("#/pools/pool-1/stats/client/key-3/worker/key-2")).toEqual({ page: "pool", poolId: "pool-1", tab: "stats", only: { keyId: "key-3", worker: "key-2" } });
+        for (const wrong of ["#/pools/pool-1/stats/worker", "#/pools/pool-1/stats/cellar/key-2", "#/pools/pool-1/stats/worker/key-2/worker/key-3", "#/pools/pool-1/jobs/job-7/worker/key-2"]) expect([wrong, parseRoute(wrong)]).toEqual([wrong, { page: "notFound" }]);
     });
 
     it("shows an admin every page", () => {

@@ -124,7 +124,7 @@ function Page({ route, onMeChanged }: { route: Route; onMeChanged: () => Promise
         case "home":
             return <Home onPoolsChanged={onMeChanged} />;
         case "pool":
-            return <PoolPage poolId={route.poolId} tab={route.tab} />;
+            return <PoolPage poolId={route.poolId} tab={route.tab} only={route.only} />;
         case "job":
             return <JobPage poolId={route.poolId} jobId={route.jobId} />;
         case "keys":

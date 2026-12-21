@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { JobRow } from "../components/jobs";
 import { Chip, Copy, Day, Empty, ErrorNote, Loading, NotFound, PageHeader, Section, Tile } from "../components/ui";
+import { PeonLink } from "../components/peon-link";
 import { WorkerCard } from "../components/workers";
 import { HistoryTab } from "./history";
 import { CreatedNotice, NewKey } from "./keys";
@@ -21,6 +22,7 @@ import { useAction, useLoad, useNow } from "../hooks";
 import { pairCommand } from "../peon-links";
 import { byPower, joinedPeons, peonCounts } from "../peons";
 import { href, type PoolTab } from "../router";
+import type { StatsFilter } from "../stats";
 
 const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
     { tab: "board", label: "Board" },
@@ -33,7 +35,11 @@ const tabs: { tab: PoolTab; label: string; ownerOnly?: boolean }[] = [
     { tab: "settings", label: "Settings", ownerOnly: true },
 ];
 
-export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
+/** A Stats tab narrowed to nothing. */
+const everything: StatsFilter = {};
+
+/** `only`: what the Stats tab is narrowed to, by its address. */
+export function PoolPage({ poolId, tab, only = everything }: { poolId: string; tab: PoolTab; only?: StatsFilter }) {
     const me = useMe();
     const pool = useLoad(() => api.pool(poolId), [poolId], 60_000);
     const board = useLoad(() => api.board(poolId), [poolId], 3_000);
@@ -93,7 +99,7 @@ export function PoolPage({ poolId, tab }: { poolId: string; tab: PoolTab }) {
                         {tab === "workers" && view !== null && <WorkersTab pool={pool.data} owns={owns} view={view} names={names} now={now} />}
                         {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
                         {tab === "jobs" && <HistoryTab poolId={poolId} names={names} workers={view?.workers ?? []} now={now} />}
-                        {tab === "stats" && <StatsTab poolId={poolId} names={names} now={now} />}
+                        {tab === "stats" && <StatsTab poolId={poolId} only={only} names={names} now={now} />}
                         {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
                         {tab === "storage" && <StorageTab pool={pool.data} />}
                         {tab === "settings" && <SettingsTab pool={pool.data} />}
@@ -257,7 +263,7 @@ function PoolPeons({ pool, owns, joined, seen, names, now }: { pool: Pool; owns:
                         <div key={key.id} class="row">
                             <div class="row-main">
                                 <div class="row-title">
-                                    {key.name}
+                                    <PeonLink poolId={pool.id} peonId={key.id}>{key.name}</PeonLink>
                                     {seen.has(key.id) ? <Chip tone="good">Connected</Chip> : <Chip tone="quiet">Not connected</Chip>}
                                 </div>
                                 <div class="row-meta">

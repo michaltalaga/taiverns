@@ -1085,6 +1085,7 @@ Each was met in practice before tAIverns was thought of:
     - **By the day, in UTC:** the spans are days, and an hour's tallies would be up to 24 times the rows. A day starts at midnight UTC, not in the reader's zone.
     - **What is counted is an attempt, a run, from the offer to its end,** as each peon's average already was: a quest tried again counts once for each try. A run's phases (the record's timings) and how long a quest waited before a peon took it are not tallied.
     - **A deleted quest's runs stay counted,** as its peon's counts keep them (decision 71): they are work its peon did.
+    - **A peon's name opens its stats,** wherever the dashboard shows it, which the maintainer asked for next: the tab narrowed to the peon, whose address holds what it is narrowed to, so that the browser's back widens it again. In a quest's row, itself a link to the quest, the name opens the peon's stats in its place.
     - **Read by the tAIvern's members and admins,** as its board is; the dashboard reads the tallies once when the tab opens or the span changes, and adds them up, narrows and compares them itself.
 
 ## Research: what exists (December 2026)

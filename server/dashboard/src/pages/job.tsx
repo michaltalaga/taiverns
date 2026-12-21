@@ -8,6 +8,7 @@ import { api } from "../api";
 import { DocumentView, FileList, FileView } from "../components/files";
 import { modelLabel, PeonPill, progressText } from "../components/jobs";
 import { KindIcon } from "../components/kind-icon";
+import { PeonLink } from "../components/peon-link";
 import { Chip, Empty, ErrorNote, Fact, Facts, IdLine, Loading, PageHeader, ProgressBar, Section, Status, Time } from "../components/ui";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { between, duration, when } from "../format";
@@ -59,7 +60,7 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                         <span class="kind">{quest.kind}</span>
                     </>
                 }
-                corner={peon === null ? undefined : <PeonPill name={names.key(peon)} running={!ended} />}
+                corner={peon === null ? undefined : <PeonPill poolId={poolId} peonId={peon} name={names.key(peon)} running={!ended} />}
             >
                 {kindWords[quest.kind] !== undefined && <p class="lead">{kindWords[quest.kind]}</p>}
                 <div class="chips">
@@ -88,7 +89,11 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
                 <Section title="Progress">
                     <div class="card">
                         <p>
-                            Peon <strong>{names.key(quest.worker!)}</strong> is on it{quest.attempts.length > 1 && <>, the {ordinal(quest.attempts.length)} try of {quest.maxAttempts}</>}.
+                            Peon{" "}
+                            <strong>
+                                <PeonLink poolId={poolId} peonId={quest.worker!}>{names.key(quest.worker!)}</PeonLink>
+                            </strong>{" "}
+                            is on it{quest.attempts.length > 1 && <>, the {ordinal(quest.attempts.length)} try of {quest.maxAttempts}</>}.
                         </p>
                         <ProgressBar step={quest.progress?.step ?? null} steps={quest.progress?.steps ?? null} label="Progress" />
                         <p class="muted small">{progressText(quest)}</p>
@@ -196,7 +201,9 @@ function AttemptItem({ attempt, quest, names, now }: { attempt: Attempt; quest: 
         <li class="card attempt">
             <header>
                 <strong>Try {attempt.number}</strong>
-                <span>by {names.key(attempt.worker)}</span>
+                <span>
+                    by <PeonLink poolId={quest.pool} peonId={attempt.worker}>{names.key(attempt.worker)}</PeonLink>
+                </span>
                 {outcome === null ? <Status tone="active" label="Under way" pulse /> : <Status tone={outcome.tone} label={outcome.label} />}
             </header>
             <p class="muted small">

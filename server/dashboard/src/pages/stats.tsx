@@ -1,7 +1,8 @@
 // A tAIvern's Stats tab: what its peons ran over the last days, or all time, and how long it took: added up, day by day,
 // broken down by kind, model, peon or quest giver, and two of them compared, such as each kind's time on each peon. A
-// click on a row narrows everything to it. The numbers are the board's tallies (CONTEXT.md, decision 78), read once
-// when the tab opens or the span changes.
+// click on a row narrows everything to it, and what it is narrowed to is in the address, so that a peon's name elsewhere
+// links to its stats. The numbers are the board's tallies (CONTEXT.md, decision 78), read once when the tab opens or the
+// span changes.
 
 import type { StatsTally } from "@taiverns/shared";
 import { useMemo, useState } from "preact/hooks";
@@ -11,6 +12,7 @@ import { Empty, ErrorNote, Loading, Section, Tile } from "../components/ui";
 import type { PoolNames } from "../context";
 import { duration, roughDuration } from "../format";
 import { useLoad } from "../hooks";
+import { href } from "../router";
 import { addUp, averageMs, averageTodoMs, breakDown, byDay, crossTab, type DayTotals, dayOf, firstDay, narrow, type StatsDimension, statsDimensions, type StatsFilter, type StatsRange, statsRanges, type Totals } from "../stats";
 
 const dimensionLabels: Record<StatsDimension, string> = { kind: "Kind", model: "Model", worker: "Peon", keyId: "Quest giver" };
@@ -41,23 +43,23 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 /** "12 s", or a dash where there is nothing to take an average of. */
 const time = (ms: number | null) => (ms === null ? "–" : duration(ms));
 
-export function StatsTab({ poolId, names, now }: { poolId: string; names: PoolNames; now: number }) {
+/** `only`: what the tab is narrowed to, by its address; a click narrows it further, or widens it, by going to another. */
+export function StatsTab({ poolId, only, names, now }: { poolId: string; only: StatsFilter; names: PoolNames; now: number }) {
     const [range, setRange] = useState<StatsRange>(defaultRange);
-    const [filter, setFilter] = useState<StatsFilter>({});
-    const [groupBy, setGroupBy] = useState<StatsDimension>("kind");
+    const [chosenGroupBy, setGroupBy] = useState<StatsDimension>("kind");
+    // The breakdown moves on to what it isn't narrowed by yet, since it would show one row.
+    const groupBy = only[chosenGroupBy] === undefined ? chosenGroupBy : (statsDimensions.find((each) => only[each] === undefined) ?? chosenGroupBy);
     const today = dayOf(now);
     const since = firstDay(range, today);
     const loaded = useLoad(() => api.stats(poolId, since), [poolId, since]);
-    const tallies = useMemo(() => narrow(loaded.data?.tallies ?? [], filter), [loaded.data, filter]);
-    const narrowTo = (dimension: StatsDimension, value: string) => {
-        const narrowed = { ...filter, [dimension]: value };
-        setFilter(narrowed);
-        // The breakdown moves on to what it isn't narrowed by yet, since it would show one row.
-        setGroupBy(statsDimensions.find((each) => narrowed[each] === undefined) ?? groupBy);
+    const tallies = useMemo(() => narrow(loaded.data?.tallies ?? [], only), [loaded.data, only]);
+    const show = (filter: StatsFilter) => {
+        window.location.hash = href({ page: "pool", poolId, tab: "stats", only: filter });
     };
+    const narrowTo = (dimension: StatsDimension, value: string) => show({ ...only, [dimension]: value });
     const widen = (dimension: StatsDimension) => {
-        const { [dimension]: _, ...rest } = filter;
-        setFilter(rest);
+        const { [dimension]: _, ...rest } = only;
+        show(rest);
     };
     return (
         <div class="stats">
@@ -68,18 +70,18 @@ export function StatsTab({ poolId, names, now }: { poolId: string; names: PoolNa
                     </button>
                 ))}
             </div>
-            {Object.keys(filter).length > 0 && (
+            {Object.keys(only).length > 0 && (
                 <p class="filter-note" role="status">
                     Only
-                    {statsDimensions.filter((dimension) => filter[dimension] !== undefined).map((dimension) => (
+                    {statsDimensions.filter((dimension) => only[dimension] !== undefined).map((dimension) => (
                         <span key={dimension} class="stats-narrowed">
-                            <span class="muted">{dimensionLabels[dimension]}</span> {nameOf(dimension, filter[dimension]!, names)}
+                            <span class="muted">{dimensionLabels[dimension]}</span> {nameOf(dimension, only[dimension]!, names)}
                             <button type="button" class="stats-widen" aria-label={`Show every ${dimensionLabels[dimension].toLowerCase()}`} onClick={() => widen(dimension)}>
                                 ×
                             </button>
                         </span>
                     ))}
-                    <button type="button" class="button button-small" onClick={() => setFilter({})}>
+                    <button type="button" class="button button-small" onClick={() => show({})}>
                         Clear
                     </button>
                 </p>
@@ -88,14 +90,14 @@ export function StatsTab({ poolId, names, now }: { poolId: string; names: PoolNa
             {loaded.data === null && loaded.error === null && <Loading />}
             {loaded.data !== null && tallies.length === 0 && (
                 <Empty title={range.days === null ? "No quest has ended here yet." : `No quest ended here in the last ${range.days} days.`}>
-                    {Object.keys(filter).length > 0 && <p>Clear what the stats are narrowed to, to see the rest.</p>}
+                    {Object.keys(only).length > 0 && <p>Clear what the stats are narrowed to, to see the rest.</p>}
                 </Empty>
             )}
             {tallies.length > 0 && (
                 <>
                     <Summary totals={addUp(tallies)} />
                     <DayChart days={byDay(tallies, since ?? tallies.reduce((first, tally) => (tally.day < first ? tally.day : first), today), today)} />
-                    <BreakdownTable tallies={tallies} groupBy={groupBy} onGroupBy={setGroupBy} filter={filter} names={names} onNarrow={narrowTo} />
+                    <BreakdownTable tallies={tallies} groupBy={groupBy} onGroupBy={setGroupBy} filter={only} names={names} onNarrow={narrowTo} />
                     <Comparison tallies={tallies} names={names} />
                     <p class="muted small stats-note">
                         A run is one peon's try at a quest, from when it was offered to when it ended: a quest tried again counts once for each try. Days are counted in UTC.
