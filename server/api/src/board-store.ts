@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AccountStoreKind, AttemptOutcome, CacheUse, Json, JobError, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
+import type { AccountStoreKind, AttemptOutcome, CacheUse, Json, JobError, JobFilters, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
 import type { S3Credentials } from "./presign";
 
 export interface JobRow {
@@ -166,6 +166,10 @@ export interface WorkerStatsRow extends WorkerStats {
 export interface JobQuery {
     /** Only jobs in these states; null for all. */
     states: readonly JobState[] | null;
+    /** Only jobs of this kind; null for any. */
+    kind: string | null;
+    /** Only jobs run with this model, by its name; null for any. */
+    model: string | null;
     /** Only jobs that carry every one of these tags; empty for any job. */
     tags: readonly string[];
     /** Only jobs this worker holds, or ran the last attempt of once they ended; null for any job. */
@@ -296,6 +300,8 @@ export interface BoardStore {
     listActiveJobs(): Promise<JobRow[]>;
     /** Jobs that aren't deleted, newest first. */
     listJobs(query: JobQuery): Promise<JobRow[]>;
+    /** The kinds, models and tags of the jobs that aren't deleted, each once, in order. */
+    listJobFilters(): Promise<JobFilters>;
     /** How many jobs that aren't deleted are in each state; a state with none may be missing. */
     countJobs(): Promise<Partial<Record<JobState, number>>>;
     /** How many jobs that aren't deleted ended at or after `since`, by their state; a state with none may be missing. */

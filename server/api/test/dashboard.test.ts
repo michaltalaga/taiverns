@@ -1,6 +1,6 @@
 // What the dashboard reads: who a key is, a pool's members and keys by name, the board at a glance, and pages of jobs.
 
-import type { BoardView, ErrorResponse, Job, JobPage, Key, Me, Member } from "@taiverns/shared";
+import type { BoardView, ErrorResponse, Job, JobFilters, JobPage, Key, Me, Member } from "@taiverns/shared";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { PoolObject } from "../src/pool-object";
@@ -179,6 +179,49 @@ describe("the dashboard's reads", () => {
         expect((await callJson<ErrorResponse>("GET", `${jobs}?worker=`, user.key.secret)).body.error.code).toBe("invalid");
         first.close();
         second.close();
+    });
+
+    it("lists the pool's jobs by kind and by model, whatever its version", async () => {
+        const user = await newUser();
+        const jobs = `/pools/${user.pool.id}/jobs`;
+        const model = await addModel(user.pool.id, user.key.secret, "my-image-model");
+        const echo = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const other = await postJob(user.pool.id, user.client.secret, { kind: "test.other" });
+        const first = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: model.name });
+        await addModel(user.pool.id, user.key.secret, model.name, { defaults: { steps: 4 } });
+        const second = await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: model.name });
+
+        const listed = async (search: string) => (await expectJson<JobPage>(200, "GET", `${jobs}?${search}`, user.key.secret)).jobs.map((job) => job.id);
+        expect(await listed("kind=test.echo")).toEqual([second.id, first.id, echo.id]);
+        expect(await listed("kind=test.other")).toEqual([other.id]);
+        expect(await listed(`model=${model.name}`)).toEqual([second.id, first.id]);
+        expect(await listed(`model=${model.name}&kind=test.other`)).toEqual([]);
+        expect(await listed("model=my-other-model")).toEqual([]);
+        for (const search of ["kind=", "model="]) expect((await callJson<ErrorResponse>("GET", `${jobs}?${search}`, user.key.secret)).body.error.code).toBe("invalid");
+    });
+
+    it("names the kinds, models and tags of the pool's jobs, each once, until only deleted jobs have them", async () => {
+        const user = await newUser();
+        const filters = `/pools/${user.pool.id}/job-filters`;
+        const model = await addModel(user.pool.id, user.key.secret, "my-image-model");
+        await postJob(user.pool.id, user.client.secret, { kind: "test.echo", model: model.name, tags: ["project b", "project a"] });
+        const deleted = await postJob(user.pool.id, user.client.secret, { kind: "test.other", tags: ["project a", "project c"] });
+        await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const named = () => expectJson<JobFilters>(200, "GET", filters, user.key.secret);
+        expect(await named()).toEqual({ kinds: ["test.echo", "test.other"], models: [model.name], tags: ["project a", "project b", "project c"] });
+
+        await expectJson<Job>(200, "POST", `/pools/${user.pool.id}/jobs/${deleted.id}/cancel`, user.client.secret);
+        await expectJson<Job>(200, "DELETE", `/pools/${user.pool.id}/jobs/${deleted.id}`, user.key.secret);
+        const after = await named();
+        expect(after).toEqual({ kinds: ["test.echo"], models: [model.name], tags: ["project a", "project b"] });
+
+        await runInDurableObject(poolObject(user.pool.id), (_: PoolObject, state: DurableObjectState) => {
+            for (const trigger of ["job_filter_values_on_insert", "job_filter_values_on_update", "job_filter_values_on_delete"]) state.storage.sql.exec(`drop trigger ${trigger}`);
+            state.storage.sql.exec("drop table job_filter_values");
+            new SqliteBoardStore(state.storage.sql);
+        });
+        expect(await named()).toEqual(after);
+        expect((await callJson<ErrorResponse>("GET", filters, user.client.secret)).status).toBe(403);
     });
 
     it("lets a member's account key read every job of the pool, and cancel only its own account's", async () => {

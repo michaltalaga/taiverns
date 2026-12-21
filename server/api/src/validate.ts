@@ -301,9 +301,13 @@ export function parseSetCurrentVersion(body: unknown): number {
     return number(object(body, "the version").version, "version", { integer: true, min: 1 });
 }
 
-/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&tag=…&worker=…&before=…&limit=…` asks for it. */
+/** A page of jobs, as `GET /pools/{pool}/jobs?state=…&kind=…&model=…&tag=…&worker=…&before=…&limit=…` asks for it. */
 export interface JobListQuery {
     states: JobState[] | null;
+    /** The kind the jobs must be of; null for any job. */
+    kind: string | null;
+    /** The model the jobs must run with, by its name; null for any job. */
+    model: string | null;
     /** The tags the jobs must all carry; empty for any job. */
     tags: string[];
     /** The worker the jobs must name, by its key's id; null for any job. */
@@ -319,6 +323,8 @@ export function parseJobListQuery(search: URLSearchParams): JobListQuery {
     const limit = search.get("limit");
     return {
         states: states.length === 0 ? null : states,
+        kind: nullable(search.get("kind"), "kind", (value, path) => string(value, path)),
+        model: nullable(search.get("model"), "model", (value, path) => string(value, path)),
         tags: [...new Set(array(search.getAll("tag"), "tag", tag, maxTags))],
         worker: nullable(search.get("worker"), "worker", (value, path) => string(value, path)),
         before: search.get("before"),

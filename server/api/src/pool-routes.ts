@@ -4,7 +4,8 @@
 //   GET  /pools/{pool}/board                account (of a member), admin: the board at a glance, for the dashboard
 //   GET  /pools/{pool}/queue                worker, account (of a member), admin: what the queued jobs need and why they wait, for a peon's setup
 //   POST /pools/{pool}/jobs                 client
-//   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state, tag and worker
+//   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state, kind, model, tag and worker
+//   GET  /pools/{pool}/job-filters          account (of a member), admin: the kinds, models and tags of its jobs, to list them by
 //   GET  /pools/{pool}/jobs/{id}            client (its own account's jobs), account (any of the pool's), admin
 //   POST /pools/{pool}/jobs/{id}/cancel     client and account (their own account's jobs), admin
 //   DELETE /pools/{pool}/jobs/{id}          account (its own account's ended jobs, or any of the pool's for its owner), admin: the job goes, with its input and loot
@@ -84,6 +85,11 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     if (collection === "board" && id === undefined && method === "GET") {
         allow(principal, "account");
         return json(await board.boardView());
+    }
+
+    if (collection === "job-filters" && id === undefined && method === "GET") {
+        allow(principal, "account");
+        return json(await board.jobFilters());
     }
 
     if (collection === "queue" && id === undefined && method === "GET") {

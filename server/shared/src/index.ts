@@ -704,10 +704,22 @@ export interface BoardView {
 }
 
 /**
- * `GET /pools/{pool}/jobs?state=…&tag=…&worker=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own
+ * `GET /pools/{pool}/job-filters`, with an account key of the pool's or an admin's: the values its jobs were posted with,
+ * each once and in order, to list its jobs by (`JobPage`). A value only deleted jobs had is no longer listed.
+ */
+export interface JobFilters {
+    kinds: string[];
+    /** The models' names, whatever their versions. */
+    models: string[];
+    tags: string[];
+}
+
+/**
+ * `GET /pools/{pool}/jobs?state=…&kind=…&model=…&tag=…&worker=…&before=…&limit=…`: jobs of the pool, newest first. With a client key, its own
  * account's, as `GET /pools/{pool}/jobs/{id}` shows them, so that a quest giver that started again finds the jobs it left,
  * to follow or cancel them; with an account key of the pool's, all of them; with an admin's, all of them. `state` may be
- * given several times, such as `state=queued&state=leased&state=running` for those still open; `tag` too, at most
+ * given several times, such as `state=queued&state=leased&state=running` for those still open; `kind` for the jobs of
+ * that kind, and `model` for those run with that model, by its name, whatever its version; `tag` several times, at most
  * `maxTags` times, for the jobs that carry every one of those tags; `worker`, a worker's key id, for the jobs it holds
  * now or, once they ended, ran the last attempt of; `before` is the `next` of the page before; `limit` is at most `jobPageLimit`, 50 when left out.
  */

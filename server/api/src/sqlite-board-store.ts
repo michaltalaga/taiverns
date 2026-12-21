@@ -1,7 +1,7 @@
 // A pool's board's storage in its Durable Object's SQLite database. The calls are synchronous; the methods are async
 // only to fit the BoardStore interface.
 
-import type { AccountStoreKind, JobState, KeptFor, Sha256 } from "@taiverns/shared";
+import type { AccountStoreKind, JobFilters, JobState, KeptFor, Sha256 } from "@taiverns/shared";
 import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreAuthorizationRow, StoreConfigRow, StoreSignIn, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, hasColumn, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
@@ -178,6 +178,15 @@ create table if not exists worker_tallies (
 create trigger if not exists attempts_tallied_on_insert after insert on attempts begin ${tallyAttempt("new", 1)} end;
 create trigger if not exists attempts_tallied_on_update after update of worker_id, leased_at, ended_at, outcome on attempts begin ${tallyAttempt("old", -1)} ${tallyAttempt("new", 1)} end;
 create trigger if not exists attempts_tallied_on_delete after delete on attempts begin ${tallyAttempt("old", -1)} end;
+create table if not exists job_filter_values (
+    field text not null,
+    value text not null,
+    jobs integer not null,
+    primary key (field, value)
+);
+create trigger if not exists job_filter_values_on_insert after insert on jobs begin ${countFilterValues("new", 1)} end;
+create trigger if not exists job_filter_values_on_update after update of kind, model, tags, deleted_at on jobs begin ${countFilterValues("old", -1)} ${countFilterValues("new", 1)} end;
+create trigger if not exists job_filter_values_on_delete after delete on jobs begin ${countFilterValues("old", -1)} end;
 `;
 
 /** Counts the job, `row` of a trigger, in its state's tally, or takes it out (`sign` -1); a deleted job counts in none. */
@@ -186,12 +195,31 @@ function countJob(row: "new" | "old", sign: 1 | -1): string {
         on conflict (state) do update set jobs = jobs + excluded.jobs;`;
 }
 
+/** Counts the job's kind, model and tags, `row` of a trigger, each in its own tally, or takes them out (`sign` -1); a deleted job counts in none. */
+function countFilterValues(row: "new" | "old", sign: 1 | -1): string {
+    return `insert into job_filter_values (field, value, jobs)
+        select 'kind', ${row}.kind, ${sign} where ${row}.deleted_at is null
+        union all select 'model', ${row}.model, ${sign} where ${row}.deleted_at is null and ${row}.model is not null
+        union all select 'tag', json_each.value, ${sign} from json_each(${row}.tags) where ${row}.deleted_at is null
+        on conflict (field, value) do update set jobs = jobs + excluded.jobs;`;
+}
+
 /** Counts the attempt, `row` of a trigger, in its worker's tally once it ended, or takes it out (`sign` -1). */
 function tallyAttempt(row: "new" | "old", sign: 1 | -1): string {
     return `insert into worker_tallies (worker_id, ended, succeeded, failed, lost, succeeded_ms)
         select ${row}.worker_id, ${sign}, ${sign} * (${row}.outcome = 'succeeded'), ${sign} * (${row}.outcome = 'failed'), ${sign} * (${row}.outcome in ('lost', 'timedOut')), ${sign} * (case when ${row}.outcome = 'succeeded' then ${row}.ended_at - ${row}.leased_at else 0 end)
         where ${row}.outcome is not null
         on conflict (worker_id) do update set ended = ended + excluded.ended, succeeded = succeeded + excluded.succeeded, failed = failed + excluded.failed, lost = lost + excluded.lost, succeeded_ms = succeeded_ms + excluded.succeeded_ms;`;
+}
+
+/** Fills the tallies of the jobs' kinds, models and tags, new to the board's storage, from the jobs it already holds. */
+function fillFilterValues(sql: SqlStorage): void {
+    sql.exec(
+        `insert into job_filter_values (field, value, jobs)
+         select 'kind', kind, count(*) from jobs where deleted_at is null group by kind
+         union all select 'model', model, count(*) from jobs where deleted_at is null and model is not null group by model
+         union all select 'tag', json_each.value, count(*) from jobs, json_each(jobs.tags) where deleted_at is null group by json_each.value`,
+    );
 }
 
 /** Fills the tallies, new to the board's storage, from the jobs and attempts it already holds. */
@@ -250,9 +278,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             sql.exec("update jobs set last_worker_id = (select worker_id from attempts where job_id = jobs.id and number = jobs.attempts) where attempts > 0");
         }
         sql.exec("create index if not exists jobs_by_last_worker on jobs(last_worker_id, seq)");
+        sql.exec("create index if not exists jobs_by_kind on jobs(kind, seq)");
+        sql.exec("create index if not exists jobs_by_model on jobs(model, seq)");
         // Last, once every change above is made: the tallies count what the board holds from here on.
         sql.exec(tallies);
         if (!tables.has("job_counts")) fillTallies(sql);
+        if (!tables.has("job_filter_values")) fillFilterValues(sql);
     }
 
     async insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow> {
@@ -357,6 +388,14 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             conditions.push(`state in (${query.states.map(() => "?").join(", ") || "null"})`);
             bindings.push(...query.states);
         }
+        if (query.kind !== null) {
+            conditions.push("kind = ?");
+            bindings.push(query.kind);
+        }
+        if (query.model !== null) {
+            conditions.push("model = ?");
+            bindings.push(query.model);
+        }
         for (const tag of query.tags) {
             conditions.push("exists (select 1 from json_each(jobs.tags) where json_each.value = ?)");
             bindings.push(tag);
@@ -375,6 +414,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             bindings.push(query.beforeSeq);
         }
         return this.all(`select * from jobs where ${conditions.join(" and ")} order by seq desc limit ?`, [...bindings, query.limit], toJob);
+    }
+
+    async listJobFilters(): Promise<JobFilters> {
+        const rows = this.sql.exec<{ field: string; value: string }>("select field, value from job_filter_values where jobs > 0 order by field, value").toArray();
+        const of = (field: string) => rows.filter((row) => row.field === field).map((row) => row.value);
+        return { kinds: of("kind"), models: of("model"), tags: of("tag") };
     }
 
     async countJobs(): Promise<Partial<Record<JobState, number>>> {
