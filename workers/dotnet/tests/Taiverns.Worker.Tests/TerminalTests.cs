@@ -308,6 +308,18 @@ public sealed partial class TerminalTests
     }
 
     [Fact]
+    public void A_link_has_no_underline_of_its_own_which_would_hide_the_terminals_mark_under_the_mouse()
+    {
+        var screen = new Screen(inPlace: true, colours: true);
+        var terminal = new Terminal(screen, canAsk: false);
+
+        terminal.Line("The page: http://localhost:8790/");
+
+        Assert.Single(LinkTargets(screen.Text));
+        Assert.DoesNotContain(Regex.Matches(screen.Text, @"\u001b\[([0-9;]*)m"), code => code.Groups[1].Value.Split(';').Contains("4"));
+    }
+
+    [Fact]
     public void Where_the_console_shows_no_colours_a_line_comes_without_them_or_links()
     {
         var screen = new Screen(inPlace: false);

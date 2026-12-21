@@ -101,11 +101,13 @@ public sealed partial class Terminal
         .Select((row, index) => (timed ? [index == 0 ? new Segment($"{DateTimeOffset.Now:HH:mm:ss} ", TimeStyle) : new Segment(Indent)] : new List<Segment>()).Concat(Linked(row, tone)).ToList())
         .ToList();
 
-    // A row's text in its tone's colour, each web address in it a link, underlined, in the tone's colour or the links' own.
+    // A row's text in its tone's colour, each web address in it a link, in the tone's colour or the links' own. A link isn't
+    // underlined here: the terminal marks it, and marks it again under the mouse (Windows Terminal's dashed underline turns
+    // solid, and the address shows beside it), which an underline of the link's own would hide.
     private static IEnumerable<Segment> Linked(string row, Tone tone)
     {
         var style = StyleOf(tone);
-        var linkStyle = new Style(tone == Tone.Plain ? LinkColour : style.Foreground, decoration: Decoration.Underline);
+        var linkStyle = new Style(tone == Tone.Plain ? LinkColour : style.Foreground);
         var from = 0;
         foreach (Match address in WebAddress().Matches(row))
         {
