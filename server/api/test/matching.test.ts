@@ -144,6 +144,7 @@ describe("assign", () => {
         attempts: 0,
         workerId: null,
         lastWorkerId: null,
+        startedAt: null,
         leaseExpiresAt: null,
         deadlineAt: null,
         progress: null,

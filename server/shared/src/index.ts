@@ -585,6 +585,12 @@ export interface Job {
     attempts: Attempt[];
     createdAt: Instant;
     updatedAt: Instant;
+    /**
+     * When the peon on it took it, for its latest try, kept once it has ended: its processing time runs from here to
+     * `endedAt`, and the time before it is the wait in line. Null while it is queued, also for another try, and for a job
+     * that ended while queued.
+     */
+    startedAt: Instant | null;
     endedAt: Instant | null;
     /**
      * Until when the pool's store keeps the job's files, once it has ended: its inputs (input documents and files) and its
@@ -628,6 +634,12 @@ export interface JobSummary {
     waiting: Waiting | null;
     createdAt: Instant;
     updatedAt: Instant;
+    /**
+     * When the peon on it took it, for its latest try, kept once it has ended: its processing time runs from here to
+     * `endedAt`, and the time before it is the wait in line. Null while it is queued, also for another try, and for a job
+     * that ended while queued.
+     */
+    startedAt: Instant | null;
     endedAt: Instant | null;
 }
 

@@ -118,6 +118,68 @@ describe("the dashboard's reads", () => {
         worker.close();
     });
 
+    it("keeps when a job's latest try started, once it has ended too, and none while it waits for another try", async () => {
+        const user = await newUser();
+        const clock = await useManualClock(user.pool.id);
+        const jobs = `/pools/${user.pool.id}/jobs`;
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
+        const posted = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const after = (seconds: number) => new Date(Date.parse(posted.createdAt) + seconds * 1000).toISOString();
+        const times = async () => {
+            const [listed] = (await expectJson<JobPage>(200, "GET", jobs, user.key.secret)).jobs;
+            const job = await getJob(user.pool.id, user.client.secret, posted.id);
+            return [listed?.startedAt, listed?.endedAt, job.startedAt, job.endedAt];
+        };
+        expect(await times()).toEqual([null, null, null, null]);
+
+        clock.advance(5);
+        const first = (await worker.ready())!;
+        expect(await times()).toEqual([after(5), null, after(5), null]);
+        clock.advance(5);
+        await expectJson<Job>(200, "POST", `${jobs}/${first.id}/failed`, user.worker.secret, { attempt: first.attempt, error: { message: "Out of memory.", retryable: true } });
+        expect(await times()).toEqual([null, null, null, null]);
+
+        clock.advance(5);
+        const second = (await worker.ready())!;
+        clock.advance(10);
+        await done(user.pool.id, user.worker.secret, second);
+        expect(await times()).toEqual([after(15), after(25), after(15), after(25)]);
+        worker.close();
+    });
+
+    it("keeps no start for a job cancelled while it waited for another try, also on a board made before it kept starts", async () => {
+        const user = await newUser();
+        const clock = await useManualClock(user.pool.id);
+        const jobs = `/pools/${user.pool.id}/jobs`;
+        const worker = await TestWorker.start(user.pool.id, user.worker.secret);
+        const ran = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        clock.advance(5);
+        await done(user.pool.id, user.worker.secret, (await worker.ready())!);
+        const retried = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const offer = (await worker.ready())!;
+        await expectJson<Job>(200, "POST", `${jobs}/${offer.id}/failed`, user.worker.secret, { attempt: offer.attempt, error: { message: "Out of memory.", retryable: true } });
+        await expectJson<Job>(200, "POST", `${jobs}/${retried.id}/cancel`, user.client.secret);
+        const cancelledRunning = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        clock.advance(5);
+        expect((await worker.ready())?.id).toBe(cancelledRunning.id);
+        await expectJson<Job>(200, "POST", `${jobs}/${cancelledRunning.id}/cancel`, user.client.secret);
+        await worker.expect("cancel");
+        const running = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        clock.advance(5);
+        expect((await worker.ready())?.id).toBe(running.id);
+        const neverTaken = await postJob(user.pool.id, user.client.secret, { kind: "test.echo" });
+        const starts = async () => Object.fromEntries((await expectJson<JobPage>(200, "GET", jobs, user.key.secret)).jobs.map((job) => [job.id, job.startedAt]));
+        const kept = await starts();
+        expect([kept[ran.id], kept[retried.id], kept[cancelledRunning.id], kept[running.id], kept[neverTaken.id]].map((start) => start !== null)).toEqual([true, false, true, true, false]);
+
+        await runInDurableObject(poolObject(user.pool.id), (_: PoolObject, state: DurableObjectState) => {
+            dropColumns(state.storage.sql, "jobs", ["started_at"]);
+            new SqliteBoardStore(state.storage.sql);
+        });
+        expect(await starts()).toEqual(kept);
+        worker.close();
+    });
+
     it("shows each GPU's free VRAM from the latest heartbeat, and none where the driver doesn't say", async () => {
         const user = await newUser();
         const [known, unknown] = [{ ...machine.gpus[0]!, vramFreeGb: 6 }, { ...machine.gpus[0]!, name: "a GPU that doesn't say", vramFreeGb: null }];

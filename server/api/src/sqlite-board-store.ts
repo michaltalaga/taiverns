@@ -29,6 +29,7 @@ create table if not exists jobs (
     attempts integer not null,
     worker_id text,
     last_worker_id text,
+    started_at integer,
     lease_expires_at integer,
     deadline_at integer,
     progress text,
@@ -339,6 +340,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             sql.exec("update jobs set last_worker_id = (select worker_id from attempts where job_id = jobs.id and number = jobs.attempts) where attempts > 0");
         }
         sql.exec("create index if not exists jobs_by_last_worker on jobs(last_worker_id, seq)");
+        // Tables made before a job kept when its latest attempt started: each takes it from its attempts, unless it ended queued.
+        if (!hasColumn(sql, "jobs", "started_at")) {
+            sql.exec("alter table jobs add column started_at integer");
+            sql.exec(`update jobs set started_at = (select leased_at from attempts where job_id = jobs.id and number = jobs.attempts)
+                where attempts > 0 and state <> 'queued' and not (state = 'cancelled' and (select outcome from attempts where job_id = jobs.id and number = jobs.attempts) is not 'cancelled')`);
+        }
         sql.exec("create index if not exists jobs_by_kind on jobs(kind, seq)");
         sql.exec("create index if not exists jobs_by_model on jobs(model, seq)");
         // Last, once every change above is made: the tallies count what the board holds from here on.
@@ -350,8 +357,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow> {
         this.sql.exec(
-            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, last_worker_id, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `insert into jobs (id, pool_id, account_id, key_id, kind, todos, model, model_version, requirements, priority, timeout_seconds, max_attempts, idempotency_key, tags, client_away_seconds, client_away_ends_at, state, attempts, worker_id, last_worker_id, started_at, lease_expires_at, deadline_at, progress, result, error, created_at, updated_at, ended_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             job.id,
             job.poolId,
             job.accountId,
@@ -372,6 +379,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             job.attempts,
             job.workerId,
             job.lastWorkerId,
+            job.startedAt,
             job.leaseExpiresAt,
             job.deadlineAt,
             toJson(job.progress),
@@ -388,11 +396,12 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async updateJob(job: JobRow): Promise<void> {
         this.sql.exec(
-            "update jobs set state = ?, attempts = ?, worker_id = ?, last_worker_id = ?, lease_expires_at = ?, deadline_at = ?, client_away_ends_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
+            "update jobs set state = ?, attempts = ?, worker_id = ?, last_worker_id = ?, started_at = ?, lease_expires_at = ?, deadline_at = ?, client_away_ends_at = ?, progress = ?, result = ?, error = ?, updated_at = ?, ended_at = ? where id = ?",
             job.state,
             job.attempts,
             job.workerId,
             job.lastWorkerId,
+            job.startedAt,
             job.leaseExpiresAt,
             job.deadlineAt,
             job.clientAwayEndsAt,
@@ -947,6 +956,7 @@ function toJob(row: Row): JobRow {
         attempts: integer(row.attempts),
         workerId: nullableText(row.worker_id),
         lastWorkerId: nullableText(row.last_worker_id),
+        startedAt: nullableInteger(row.started_at),
         leaseExpiresAt: nullableInteger(row.lease_expires_at),
         deadlineAt: nullableInteger(row.deadline_at),
         progress: fromNullableJson(row.progress),
