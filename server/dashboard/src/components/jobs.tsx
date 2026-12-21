@@ -46,7 +46,7 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
                 {job.state === "failed" && job.error !== null && <div class="row-note row-note-bad">{job.error.message}</div>}
             </div>
             <div class="row-side">
-                {peon !== null && <RowPeon name={names.key(peon)} running={job.endedAt === null} />}
+                {peon !== null && <PeonPill name={names.key(peon)} running={job.endedAt === null} />}
                 <span class="row-when">
                     <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />
                     <span class="muted small">
@@ -68,12 +68,11 @@ export function JobRow({ job, poolId, names, now, tag: filtered = null }: { job:
     );
 }
 
-/** The peon a quest's row names, in its top right corner, where it is found at a glance down a list. */
-function RowPeon({ name, running }: { name: string; running: boolean }) {
+/** The peon on a quest, or that ran it, by name alone: in a quest's row, its top right corner, where it is found at a glance down a list. */
+export function PeonPill({ name, running }: { name: string; running: boolean }) {
     return (
-        <span class="row-peon" title={running ? `The peon on it: ${name}` : `The peon that ran it: ${name}`}>
-            <span class="row-peon-label">peon</span>
-            <span class="row-peon-name">{name}</span>
+        <span class="peon-pill" title={running ? `The peon on it: ${name}` : `The peon that ran it: ${name}`}>
+            <span class="peon-pill-name">{name}</span>
         </span>
     );
 }

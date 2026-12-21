@@ -14,14 +14,15 @@ const peonId = (name: string) => machines.find((machine) => machine.key.name ===
 
 const shownIds = async (page: Page) => (await rows(page).evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).hash))).map((hash) => hash.split("/").pop());
 
-test("names the peon of each quest in the top right corner of its row, and shows its kind by an icon", async ({ page }) => {
+test("names the peon of each quest in the top right corner of its row, level with its title, and shows its kind by an icon", async ({ page }) => {
     await openHistory(page);
     await expect(rows(page)).toHaveCount(history.length);
     for (const row of await rows(page).all()) {
-        const [rowBox, peonBox] = [await row.boundingBox(), await row.locator(".row-peon").boundingBox()];
-        // The peon is at the row's right edge, in its upper half, where nothing else of the row is.
-        expect(rowBox!.x + rowBox!.width - (peonBox!.x + peonBox!.width)).toBeLessThan(24);
-        expect(peonBox!.y - rowBox!.y).toBeLessThan(rowBox!.height / 2);
+        const [rowBox, titleBox, peonBox] = await Promise.all([row.boundingBox(), row.locator(".row-title").boundingBox(), row.locator(".peon-pill").boundingBox()]);
+        // The peon is in the row's corner, as close to its right edge as its title is to its left, and as high as its
+        // title, however tall the row is, with a quest's progress or its error under the title.
+        expect(rowBox!.x + rowBox!.width - (peonBox!.x + peonBox!.width)).toBeCloseTo(titleBox!.x - rowBox!.x, 0);
+        expect(peonBox!.y + peonBox!.height / 2).toBeCloseTo(titleBox!.y + titleBox!.height / 2, 0);
     }
     // Quests of different kinds have different icons, and quests of one kind the same.
     const icons = await rows(page).locator(".kind-icon svg").evaluateAll((svgs) => svgs.map((svg) => svg.innerHTML));
@@ -36,7 +37,7 @@ test("shows the quests of the peon chosen, and all of them again for any peon", 
 
     await list(page, "Peon").selectOption({ label: "big-peon" });
     await expect.poll(() => shownIds(page)).toEqual(which((quest) => quest.lastWorker === peonId("big-peon")));
-    await expect(rows(page).locator(".row-peon-name")).toHaveText(which((quest) => quest.lastWorker === peonId("big-peon")).map(() => "big-peon"));
+    await expect(rows(page).locator(".peon-pill-name")).toHaveText(which((quest) => quest.lastWorker === peonId("big-peon")).map(() => "big-peon"));
 
     await list(page, "Peon").selectOption({ label: "my-peon" });
     await expect.poll(() => shownIds(page)).toEqual(which((quest) => quest.lastWorker === peonId("my-peon")));

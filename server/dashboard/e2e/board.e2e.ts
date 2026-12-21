@@ -1,4 +1,4 @@
-// A tAIvern's board: a quest that has ended names the peon that ran it, and opens the quest's page, which names it too.
+// A tAIvern's board: a quest that has ended names the peon that ran it, and opens the quest's page, which names it at its top too.
 
 import { expect, test } from "@playwright/test";
 import { openBoard, peon } from "./fake-server";
@@ -11,5 +11,6 @@ test("a finished quest names the peon that ran it, and opens to its page", async
     await expect(finished).toHaveScreenshot("finished-quest.png");
 
     await finished.click();
+    await expect(page.locator(".page-header .peon-pill")).toHaveText(peon.name);
     await expect(page.locator(".attempt")).toContainText(peon.name);
 });

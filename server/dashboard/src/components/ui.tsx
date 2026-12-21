@@ -217,7 +217,8 @@ export function Fact({ label, children }: { label: string; children: ComponentCh
 }
 
 /** A page's top: what it is, and the way back. */
-export function PageHeader({ back, title, children }: { back?: { href: string; label: string }; title: ComponentChildren; children?: ComponentChildren }) {
+/** A page's way back, its title, and what goes under it; `corner`, what goes level with the title, at the right. */
+export function PageHeader({ back, title, corner, children }: { back?: { href: string; label: string }; title: ComponentChildren; corner?: ComponentChildren; children?: ComponentChildren }) {
     return (
         <header class="page-header">
             {back !== undefined && (
@@ -225,7 +226,12 @@ export function PageHeader({ back, title, children }: { back?: { href: string; l
                     ‹ {back.label}
                 </a>
             )}
-            <h1>{title}</h1>
+            {corner === undefined ? <h1>{title}</h1> : (
+                <div class="page-title">
+                    <h1>{title}</h1>
+                    {corner}
+                </div>
+            )}
             {children}
         </header>
     );

@@ -6,11 +6,13 @@
 import type { Attempt, Job, JobResult, Todo } from "@taiverns/shared";
 import { api } from "../api";
 import { DocumentView, FileList, FileView } from "../components/files";
-import { modelLabel, progressText } from "../components/jobs";
+import { modelLabel, PeonPill, progressText } from "../components/jobs";
+import { KindIcon } from "../components/kind-icon";
 import { Chip, Empty, ErrorNote, Fact, Facts, IdLine, Loading, PageHeader, ProgressBar, Section, Status, Time } from "../components/ui";
 import { type PoolNames, useMe, usePoolNames } from "../context";
 import { between, duration, when } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
+import { questPeon } from "../peons";
 import { href } from "../router";
 import { jobStates, kindWords, ordinal, outcomes, requirements, waitingReason } from "../words";
 
@@ -46,9 +48,19 @@ export function JobPage({ poolId, jobId }: { poolId: string; jobId: string }) {
     const mayCancel = !ended && (me.admin || quest.accountId === me.account.id);
     const mayDelete = ended && (me.admin || quest.accountId === me.account.id || pool.data?.ownerAccountId === me.account.id);
     const needs = requirements(quest.requirements);
+    const peon = questPeon({ worker: quest.worker, lastWorker: quest.attempts.at(-1)?.worker ?? null, endedAt: quest.endedAt });
     return (
         <main class="page">
-            <PageHeader back={back} title={<span class="kind">{quest.kind}</span>}>
+            <PageHeader
+                back={back}
+                title={
+                    <>
+                        <KindIcon kind={quest.kind} />
+                        <span class="kind">{quest.kind}</span>
+                    </>
+                }
+                corner={peon === null ? undefined : <PeonPill name={names.key(peon)} running={!ended} />}
+            >
                 {kindWords[quest.kind] !== undefined && <p class="lead">{kindWords[quest.kind]}</p>}
                 <div class="chips">
                     <Status tone={state.tone} label={state.label} title={state.meaning} pulse={active} />

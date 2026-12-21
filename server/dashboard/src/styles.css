@@ -279,6 +279,15 @@ a.top-name[aria-current="page"] {
     margin-top: 0.5rem;
 }
 
+/* A page's title, and what goes level with it in its top right corner, such as a quest's peon. */
+.page-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+}
+
 .back {
     display: inline-block;
     margin-bottom: 0.4rem;
@@ -420,7 +429,40 @@ a.row:hover {
     flex-shrink: 0;
 }
 
-/* A quest's state, and when it was posted or ended, on one line under its peon. */
+/*
+ * A quest's row: what it is on the left; in its top right corner, level with its title, the peon on it or that ran it;
+ * under that, its state and when it was posted or ended. However tall the left grows, with progress or an error, the
+ * corner stays where it is.
+ */
+.job-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+        "main peon"
+        "main when";
+    align-items: start;
+    gap: 0.2rem 0.75rem;
+}
+
+.job-row .row-main {
+    grid-area: main;
+}
+
+.job-row .row-side {
+    display: contents;
+}
+
+.job-row .peon-pill {
+    grid-area: peon;
+    justify-self: end;
+}
+
+.job-row .row-when {
+    grid-area: when;
+    justify-self: end;
+}
+
 .row-when {
     display: flex;
     align-items: baseline;
@@ -429,27 +471,22 @@ a.row:hover {
     gap: 0.25rem 0.6rem;
 }
 
-/* The peon a quest's row names, in its top right corner. */
-.row-peon {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.35rem;
+/* The peon of a quest: in its row, as tall as the row's title line, which its kind's icon sets. */
+.peon-pill {
+    display: flex;
+    align-items: center;
     max-width: 18rem;
-    padding: 0.1rem 0.6rem;
+    min-height: 1.6rem;
+    padding: 0 0.65rem;
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
     background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     font-size: 0.85rem;
+    font-weight: 600;
     white-space: nowrap;
 }
 
-.row-peon-label {
-    color: var(--muted);
-    font-size: 0.75rem;
-}
-
-.row-peon-name {
-    font-weight: 600;
+.peon-pill-name {
     overflow: hidden;
     text-overflow: ellipsis;
 }
@@ -478,28 +515,23 @@ a.row:hover {
     opacity: 0.6;
 }
 
+/* On a phone the state and time go under all the rest, and the peon keeps its corner. */
 @media (max-width: 520px) {
     .job-row {
-        flex-direction: column;
-        align-items: stretch;
+        grid-template-rows: auto auto;
+        grid-template-areas:
+            "main peon"
+            "when when";
+        row-gap: 0.5rem;
     }
 
-    .job-row .row-side {
-        flex-direction: row;
-        justify-content: space-between;
-        align-items: center;
-        text-align: left;
+    .job-row .peon-pill {
+        max-width: 9rem;
     }
 
     .job-row .row-when {
-        justify-content: flex-start;
-        min-width: 0;
-    }
-
-    .job-row .row-peon {
-        order: 1;
-        flex-shrink: 0;
-        max-width: 60%;
+        justify-self: stretch;
+        justify-content: space-between;
     }
 }
 
@@ -545,6 +577,11 @@ a.row:hover {
 
 h1 .kind {
     font-size: 0.9em;
+}
+
+h1 .kind-icon {
+    vertical-align: middle;
+    margin-right: 0.5rem;
 }
 
 .model {

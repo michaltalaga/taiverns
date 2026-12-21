@@ -112,8 +112,12 @@ function pastQuest(id: string, minutes: number, peon: Key, state: JobState, chan
     return { ...finished, id, state, lastWorker: peon.id, error: failure, createdAt: at(0), updatedAt: at(1), endedAt: at(1), ...change };
 }
 
-/** The tAIvern's history, newest first: the finished quest, and those before it, of several kinds, which each of three peons ran. */
+/** A quest a peon is on now, posted a minute after the finished one ended, and its progress. */
+const inProgress: JobSummary = { ...finished, id: "job-0", kind: "mesh.generate", state: "running", worker: machines[1]!.key.id, lastWorker: machines[1]!.key.id, progress: { step: 12, steps: 30, stage: "sample", message: null, preview: null, todo: null, todos: null }, createdAt: ended, updatedAt: ended, endedAt: null };
+
+/** The tAIvern's history, newest first: a quest in progress, the finished one, and those before it, of several kinds, which each of three peons ran. */
 export const history: JobSummary[] = [
+    inProgress,
     finished,
     pastQuest("job-2", 10, machines[0]!.key, "succeeded", { kind: "image.edit", model: "my-image-model", modelVersion: 2, tags: ["my-project"] }),
     pastQuest("job-3", 20, machines[1]!.key, "failed", { kind: "mesh.reconstruct", model: "my-mesh-model", modelVersion: 1 }),
