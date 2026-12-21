@@ -7,7 +7,7 @@ var scenario = args[1];
 var workerArgs = args.Skip(2).ToList();
 Native.FreeConsole();
 Native.AllocConsole();
-var home = Path.Combine(Path.GetTempPath(), "taiverns-probe-home");
+var home = Environment.GetEnvironmentVariable("PROBE_HOME") ?? Path.Combine(Path.GetTempPath(), "taiverns-probe-home");
 Directory.CreateDirectory(home);
 var clock = Stopwatch.StartNew();
 var lines = new List<string>();
@@ -39,30 +39,32 @@ var sse = scenario.Contains("page") ? Task.Run(async () =>
     catch (Exception error) { Add("PROBE: event stream: " + error.GetType().Name + " " + error.Message); }
 }) : Task.CompletedTask;
 await Task.Delay(5000);
-var before = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)).Select(p => p.Id).ToList();
+// Only the processes this probe started: another peon from the same program may run beside it.
+var launched = DateTime.Now - clock.Elapsed - TimeSpan.FromSeconds(1);
+var before = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)).Where(p => { try { return p.StartTime >= launched; } catch (Exception) { return false; } }).Select(p => p.Id).ToList();
 Add($"PROBE: processes before: {string.Join(", ", before)}");
 Native.SetConsoleCtrlHandler(0, true);
 Add("PROBE: ==== CTRL+C ====");
 var sent = clock.Elapsed;
 Native.GenerateConsoleCtrlEvent(0, 0);
-var exited = worker.WaitForExit(60_000);
-var took = clock.Elapsed - sent;
-Add(exited ? $"PROBE: the worker ended after {took.TotalSeconds:0.000} s, exit code {worker.ExitCode}" : "PROBE: the worker did not end within 60 s");
-foreach (var id in before)
+// Each process's end, timed on its own: the first is the one started, the others the peon it started.
+var watched = before.Select(id => { try { return Process.GetProcessById(id); } catch (ArgumentException) { return null; } }).OfType<Process>().ToList();
+var ends = new Dictionary<int, double>();
+var waiting = Stopwatch.StartNew();
+while (ends.Count < watched.Count && waiting.Elapsed < TimeSpan.FromSeconds(60))
 {
-    try
-    {
-        using var p = Process.GetProcessById(id);
-        var waited = Stopwatch.StartNew();
-        p.WaitForExit(30_000);
-        Add($"PROBE: process {id} {(p.HasExited ? "ended" : "still runs")} ({(clock.Elapsed - sent).TotalSeconds:0.000} s after Ctrl+C)");
-    }
-    catch (ArgumentException) { Add($"PROBE: process {id} already gone"); }
+    foreach (var p in watched.Where(p => !ends.ContainsKey(p.Id)))
+        if (p.HasExited) { ends[p.Id] = (clock.Elapsed - sent).TotalSeconds; Add($"PROBE: process {p.Id}{(p.Id == worker.Id ? " (the one started)" : "")} ended {ends[p.Id]:0.000} s after Ctrl+C"); }
+    await Task.Delay(10);
 }
+var exited = worker.WaitForExit(0);
+var took = clock.Elapsed - sent;
+foreach (var p in watched.Where(p => !ends.ContainsKey(p.Id))) Add($"PROBE: process {p.Id} still runs 60 s after Ctrl+C");
 if (!exited) worker.Kill(entireProcessTree: true);
 await Task.Delay(500);
 lock (lines) foreach (var line in lines) Console.WriteLine(line);
-Console.WriteLine($"RESULT {scenario}: {took.TotalSeconds:0.000} s");
+Console.WriteLine($"RESULT {scenario}: {(exited ? $"{ends.GetValueOrDefault(worker.Id):0.000} s" : "did not end within 60 s")}");
+File.WriteAllLines(Path.Combine(Path.GetTempPath(), $"taiverns-ctrlc-{scenario}.txt"), lines);
 
 static class Native
 {
