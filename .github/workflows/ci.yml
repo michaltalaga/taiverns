@@ -62,9 +62,9 @@ jobs:
             *) base= ;;
           esac
           if [ -n "$base" ] && git fetch --quiet --depth=1 origin "$base"; then echo "commit=$base" >> "$GITHUB_OUTPUT"; fi
-      # The plan's own tests take a second, and need no packages.
-      - name: The plan's tests
-        run: node --test scripts/ci/*.test.mjs
+      # The tests of CI's own scripts (the plan, the versions, the release notes) take a second, and need no packages.
+      - name: CI's scripts' tests
+        run: node --test "scripts/ci/*.test.mjs" "scripts/ci/*.test.ts"
       - name: What to check
         id: plan
         env:

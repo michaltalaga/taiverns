@@ -4,7 +4,7 @@ Lasting decisions, Michal's preferences and hard-won facts, one line each. Every
 
 ## Decisions
 
-- Claude runs in GitHub Actions only to fix failing Dependabot PRs, to fix CI that fails on `main` (once per broken commit, pushing its fix to `main` like any session), and for the weekly docs cleanup; never on anyone else's PR: those runs hold secrets and a write token.
+- Claude runs in GitHub Actions only to fix failing Dependabot PRs, to fix CI that fails on `main` (once per broken commit, pushing its fix to `main` like any session), for the weekly docs cleanup, and to write each release's notes (with no tools); never on anyone else's PR: those runs hold secrets and a write token.
 - Docs cleanup reaches `main` through a pull request that Michal reviews, because it deletes text. All other work merges straight into `main`.
 
 ## Preferences

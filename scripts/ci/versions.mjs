@@ -52,16 +52,27 @@ function releaseOf(tag, side) {
     return null;
 }
 
-const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] ?? 0) - (b[2] ?? 0);
+/** Orders versions, [major, minor] or [major, minor, patch]: below 0 where a is older than b, above where newer. */
+export const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] ?? 0) - (b[2] ?? 0);
+
+/** A side's releases among the tags: each one's tag, its version as [major, minor, patch], and the commit it is. */
+export function releasesOf(side, tags) {
+    return [...tags].map(([tag, at]) => ({ tag, version: releaseOf(tag, side), at })).filter(release => release.version !== null);
+}
+
+/** The newest of some releases, or null for none. */
+export function newestOf(releases) {
+    return releases.reduce((newest, release) => (newest === null || compare(release.version, newest.version) > 0 ? release : newest), null);
+}
 
 /**
  * The version to release `commit` as on one side, or null where there is nothing to: it is out already, or nothing the side publishes
  * changed since its last release. `changedSince(commit)` gives the paths that changed between that commit and the one to release.
  */
 export function versionFor(side, series, tags, commit, changedSince) {
-    const releases = [...tags].map(([tag, at]) => ({ version: releaseOf(tag, side), at })).filter(release => release.version !== null);
+    const releases = releasesOf(side, tags);
     if (releases.some(release => release.at === commit)) return null;
-    const last = releases.reduce((newest, release) => (newest === null || compare(release.version, newest.version) > 0 ? release : newest), null);
+    const last = newestOf(releases);
     if (last !== null) {
         if (compare(series, last.version.slice(0, 2)) < 0) throw new Error(`${side.versionFile} says ${series.join(".")}, but ${last.version.join(".")} is out already.`);
         if (!changedSince(last.at).some(side.publishes)) return null;

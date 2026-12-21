@@ -38,9 +38,9 @@ jobs:
           browser: "true"
           fresh: "true"
       # Each runs whether or not the one before passed.
-      - name: The plan's tests
+      - name: CI's scripts' tests
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
-        run: node --test scripts/ci/*.test.mjs
+        run: node --test "scripts/ci/*.test.mjs" "scripts/ci/*.test.ts"
       - name: Lint
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
         run: npm run lint -- --format=github

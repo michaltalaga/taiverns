@@ -8,8 +8,10 @@ name: Release
 # checks nothing again: CI checked what each change could break, and full.yml checks everything every night. Each side's tag is made
 # first, npm-v1.2.3 or dotnet-v1.2.3. Then @taiverns/client
 # goes to npm; the NuGet packages go to nuget.org; the Docker image, made from the Linux executables, to GitHub's registry; and the worker's
-# executables, one per OS and CPU, to the tag's release on GitHub, which is made last, once everything is out. Only .NET makes a release on
-# GitHub, so that the latest release always holds the executables, which the dashboard links to.
+# executables, one per OS and CPU, to the tag's release on GitHub, which is made last, once everything is out. npm's version gets a release
+# on GitHub too, once it is on npm, which is never marked latest, so that the latest release always holds the executables, which the
+# dashboard links to. Each release's notes say what changed for its users, as Claude tells it from the side's commits since its last release
+# (scripts/ci/release-notes.ts; CONTEXT.md, decision 82).
 #
 # Publishing is trusted: nuget.org and npm take GitHub's word for which repository and workflow this is, and hand it a key that lasts
 # minutes, and GitHub's registry takes the run's own token. No key to any of them is kept here. What the maintainer sets up once, on
@@ -344,10 +346,23 @@ jobs:
     needs: [versions, nuget, executables, image]
     if: needs.versions.outputs.dotnet != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      # The whole history and the tags, for the notes. The run's token stays out of the checkout, where nothing installed could read it.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.versions.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The notes
+        id: notes
+        uses: ./.github/actions/release-notes
+        with:
+          side: dotnet
+          commit: ${{ needs.versions.outputs.commit }}
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       - uses: actions/download-artifact@v8
         with:
           pattern: worker-*
@@ -363,10 +378,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: dotnet-v${{ needs.versions.outputs.dotnet }}
+          NOTES: ${{ steps.notes.outputs.file }}
         run: |
           if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
             gh release upload "$TAG" release/* --repo "$REPO" --clobber
           else
-            gh release create "$TAG" release/* --repo "$REPO" --verify-tag --title "$TAG" --generate-notes --latest
+            gh release create "$TAG" release/* --repo "$REPO" --verify-tag --title "$TAG" --notes-file "$NOTES" --latest
           fi
+          echo "Released $TAG: https://github.com/$REPO/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # npm's version on GitHub, for its notes alone: the package is on npm. Never marked latest, which stays .NET's, with the executables.
+  npm-release:
+    name: GitHub release of the npm package
+    needs: [versions, npm]
+    if: needs.versions.outputs.npm != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.versions.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The notes
+        id: notes
+        uses: ./.github/actions/release-notes
+        with:
+          side: npm
+          commit: ${{ needs.versions.outputs.commit }}
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: npm-v${{ needs.versions.outputs.npm }}
+          NOTES: ${{ steps.notes.outputs.file }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "$TAG has its release already." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" --notes-file "$NOTES" --latest=false
           echo "Released $TAG: https://github.com/$REPO/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"

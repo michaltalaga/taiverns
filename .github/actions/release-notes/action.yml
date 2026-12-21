@@ -1,0 +1,45 @@
+name: Release notes
+description: >-
+  The notes of one side's release, in Markdown, in a file: what changed for its users since its last release, written by Claude from the
+  commits that changed what the side publishes (scripts/ci/release-notes.ts). Needs the repository checked out at the commit released, with
+  its whole history and its tags. It never fails for Claude's sake: where Claude can't be installed or reached, the notes only link to the
+  commits, and the run says why.
+
+inputs:
+  side:
+    description: The side released, npm or dotnet.
+    required: true
+  commit:
+    description: The commit released, whole.
+    required: true
+  claude-token:
+    description: The Actions secret CLAUDE_CODE_OAUTH_TOKEN.
+    required: true
+
+outputs:
+  file:
+    description: The notes' file.
+    value: ${{ steps.notes.outputs.file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+    - name: Claude Code
+      shell: bash
+      run: npm install --global @anthropic-ai/claude-code || echo "::warning::Claude Code didn't install, so the release notes only link to the commits."
+    # Only this step holds Claude's token. Claude gets no tools: it reads the commits' messages and answers, nothing more.
+    - name: The notes
+      id: notes
+      shell: bash
+      env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-token }}
+        SIDE: ${{ inputs.side }}
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        file="$RUNNER_TEMP/release-notes-$SIDE.md"
+        node scripts/ci/release-notes.ts "$SIDE" "$COMMIT" > "$file"
+        { echo "### Release notes"; echo; cat "$file"; } >> "$GITHUB_STEP_SUMMARY"
+        echo "file=$file" >> "$GITHUB_OUTPUT"

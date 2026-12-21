@@ -1106,6 +1106,14 @@ Each was met in practice before tAIverns was thought of:
     - **Not where the input is a terminal, but on Windows:** on Linux and macOS, a program that read keys from a terminal puts its settings back only as it ends as usual, so a peon started there by hand keeps the usual end. The watched peon's input is its watchdog's pipe, so it always ends at once.
     - **Weighed:** unloading each model before the end: the same work the libraries do, in the same time. A shorter wait in the watchdog: the peon would still be killed, only sooner, and a peon with no watchdog would still wait. Leaving it: a restart for a change of plugins waits on it too, with no limit, since the watchdog waits for a drained peon as long as its quest takes.
 
+82. **Each release's notes on GitHub say what changed for the people who run peons or post quests, in a few short bullets, one for each change they would notice, that Claude writes from the side's commits since its last release; and npm's versions get a release on GitHub too, for their notes, never marked latest** (DESIGN.md, "CI"). A release said only "Full Changelog" and a link, and npm's versions had no release on GitHub at all. The maintainer asked for short release notes in English with each version, written from what a user sees, not technical details, which stay in the commits: a model or plugin newly supported, a bug fixed, such as Ctrl+C on Windows, in a line, with no set number of bullets.
+    - **What Claude reads:** the messages of the commits that changed what the side publishes, as `scripts/ci/versions.mjs` decides it, Dependabot's left out, and the instructions in `scripts/ci/release-notes.md`. It runs with no tools, so it can do nothing but answer.
+    - **Never in the way:** where Claude can't be installed or reached, the notes only link to the commits, and the release goes out as before.
+    - **Weighed:**
+      - The commits' subject lines alone: free, but many are about tests, CI or how something was done, and nothing but the files changed tells them apart; the maintainer found that useless.
+      - A line for the notes written by each session with its change: the best wording, but every session would have to remember it, and parallel sessions would write to one file.
+      - A changelog file in the repository: CI would have to push to `main`; the releases page on GitHub already lists every version.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.
