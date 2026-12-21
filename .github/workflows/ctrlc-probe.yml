@@ -29,3 +29,6 @@ jobs:
       - name: No watchdog, page open, single file
         if: ${{ !cancelled() }}
         run: dotnet run .github/ctrlc-probe/probe.cs -- publish/Taiverns.Worker.exe peon-page-single --no-watchdog --key k --server http://127.0.0.1:9 --plugin onnx --yes
+      - name: Watched peon, its input closed
+        if: ${{ !cancelled() }}
+        run: dotnet run .github/ctrlc-probe/stdin.cs -- publish/Taiverns.Worker.exe --key k --server http://127.0.0.1:9 --plugin onnx
