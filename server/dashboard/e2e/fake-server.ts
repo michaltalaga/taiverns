@@ -234,15 +234,34 @@ export async function openQuest(page: Page): Promise<void> {
 
 /**
  * Signs in and opens the tAIvern's Peons tab, at a fixed time, so that how long ago each peon was heard from stays the
- * same. The board shows the peons at their first turn until `takeTurns` moves them on to the next.
+ * same. The board shows the peons at their first turn until `takeTurns` moves them on to the next. The offline peon is
+ * the user's own, by its machine's name, unless `offline` says otherwise. Removed from the tAIvern or its key revoked, it
+ * leaves the tAIvern's keys as on the server, while the board still knows it; `runsTo` keeps where each revocation sent
+ * its runs, for the test to check.
  */
-export async function openPeons(page: Page): Promise<{ takeTurns: () => void }> {
+export async function openPeons(page: Page, offline: Partial<Pick<Key, "accountId" | "name">> = {}): Promise<{ takeTurns: () => void; offlineKey: () => Key; runsTo: (string | null)[] }> {
     let turn = 0;
+    let offlineKey: Key = { ...offlineMachine.key, ...offline };
+    const runsTo: (string | null)[] = [];
+    const shown = () => {
+        const view = board(turn);
+        return { ...view, workers: view.workers.map((worker) => (worker.id === offlineKey.id ? { ...worker, accountId: offlineKey.accountId } : worker)) };
+    };
+    const changeKey = (route: Route, change: Partial<Key>) => {
+        offlineKey = { ...offlineKey, ...change };
+        return route.fulfill({ json: offlineKey });
+    };
     await page.clock.setFixedTime(new Date(now));
     await signIn(page);
-    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: board(turn) }));
+    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: shown() }));
+    await page.route(`**/pools/${pool.id}/keys`, (route) => route.fulfill({ json: [...machines.map((each) => each.key), offlineKey, questGiver] }));
+    await page.route(`**/pools/${pool.id}/keys/${offlineKey.id}`, (route) => changeKey(route, { pools: [] }));
+    await page.route(`**/accounts/${offlineKey.accountId}/keys/${offlineKey.id}*`, (route) => {
+        runsTo.push(new URL(route.request().url()).searchParams.get("runsTo"));
+        return changeKey(route, { revokedAt: new Date(now).toISOString() });
+    });
     await page.goto(`/#/pools/${pool.id}/workers`);
-    return { takeTurns: () => (turn += 1) };
+    return { takeTurns: () => (turn += 1), offlineKey: () => offlineKey, runsTo };
 }
 
 /** Signs in and opens the tAIvern's board, at a fixed time, so that how long ago the quest ended stays the same. */

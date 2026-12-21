@@ -7,6 +7,7 @@ import { href } from "../router";
 import { activities, versionLabel } from "../words";
 import { modelLabel, progressText } from "./jobs";
 import { MemoryBar, ProgressBar, Status, Time, UsageBar } from "./ui";
+import { DeletePeon } from "./delete-peon";
 import { KindIcon } from "./kind-icon";
 import { PeonLink } from "./peon-link";
 
@@ -117,6 +118,7 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                     </dd>
                 </div>
             </dl>
+            {!online && <DeletePeon worker={worker} poolId={poolId} names={names} />}
         </article>
     );
 }

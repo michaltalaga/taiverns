@@ -7,7 +7,7 @@ import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, roughDuration, share, timeOfDay } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
-import { byPower, historyPeons, joinedPeons, pairedAgain, peonCounts, questPeon, replaceablePeons } from "../src/peons";
+import { byPower, historyPeons, joinedPeons, pairedAgain, peonCounts, peonsToMoveTo, questPeon, replaceablePeons, servingPeons } from "../src/peons";
 import { kindIcon } from "../src/kind-icons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
@@ -456,6 +456,12 @@ describe("a tAIvern's peons", () => {
         expect(peonCounts([peon("a"), peon("b"), peon("c")], [connected("a", "working"), connected("b", "busy"), connected("c", "offline")], poolId)).toEqual({ joined: 3, online: 2, working: 1 });
     });
 
+    it("shows those that have joined it, and a connected one before the list of keys does, but none that left it or was deleted", () => {
+        const keys = [peon("joined"), peon("left", { pools: [] }), peon("deleted", { revokedAt: "2026-12-05T12:00:00.000Z" })];
+        const workers = [connected("joined", "offline"), connected("left", "offline"), connected("deleted", "offline"), connected("new")];
+        expect(servingPeons(keys, workers, poolId).map((worker) => worker.id)).toEqual(["joined", "new"]);
+    });
+
     describe("in order of power", () => {
         type Ranked = Pick<WorkerStatus, "id" | "activity" | "machine" | "lastSeenAt">;
         const gpu = (vramTotalGb: number) => ({ name: "my-gpu", backends: ["cuda"], vramTotalGb, vramFreeGb: vramTotalGb });
@@ -527,6 +533,11 @@ describe("a tAIvern's peons", () => {
             expect(pairedAgain([peon("a", { name: "laptop" })], "GAMING-PC")).toBeNull();
             expect(pairedAgain([peon("native", { name: "GAMING-PC" }), peon("docker", { name: "GAMING-PC" })], "GAMING-PC")).toBeNull();
         });
+    });
+
+    it("lets what a deleted peon ran move to its user's others that have joined it, and to no one else's", () => {
+        const keys = [peon("deleted"), peon("other"), peon("another user's", { accountId: "account-2" }), peon("elsewhere", { pools: [] }), peon("revoked", { revokedAt: "2026-12-05T12:00:00.000Z" })];
+        expect(peonsToMoveTo(keys, { id: "deleted", accountId: "account-1" }, poolId).map((key) => key.id)).toEqual(["other"]);
     });
 
     describe("the peon a quest's row names", () => {

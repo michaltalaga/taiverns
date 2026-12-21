@@ -1162,6 +1162,21 @@ h1 .kind-icon {
     opacity: 0.7;
 }
 
+/* A card that asks whether to delete its peon is as readable as any other. */
+.worker-offline:has(.delete-peon) {
+    opacity: 1;
+}
+
+.delete-peon {
+    margin: 0;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border);
+}
+
+.delete-peon p {
+    margin: 0;
+}
+
 .worker-header {
     display: flex;
     justify-content: space-between;

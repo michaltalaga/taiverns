@@ -1114,6 +1114,12 @@ Each was met in practice before tAIverns was thought of:
       - A line for the notes written by each session with its change: the best wording, but every session would have to remember it, and parallel sessions would write to one file.
       - A changelog file in the repository: CI would have to push to `main`; the releases page on GitHub already lists every version.
 
+83. **An offline peon can be deleted from its card, by its user: its key is revoked, and the quests it ran stay under its name, with their stats, or move to another of the user's peons** (DESIGN.md, "The server"). A peon that would never come back stayed on the Peons tab, offline, even once it was removed from the tAIvern or its key revoked. The maintainer had such a peon left from pairing one machine twice, before decision 80, and asked to delete it, ideally with its quests moved to a peon they choose.
+    - **Deleting is revoking.** The key's record stays, revoked, on the Keys page, since the quests that didn't move are named by it. The Peons tab shows only the peons that have joined the tAIvern, so that one removed from it goes from there too.
+    - **Moving takes everything the peon ran,** in every tAIvern its user belongs to: each attempt becomes the other peon's, and the tallies follow. The page picks the peon with the same name, where exactly one has it, as decision 80 does. It can't be undone, since nothing then tells the two peons' quests apart.
+    - **Only between one user's peons,** so that nobody's quests or stats go to someone else's name.
+    - **Weighed:** a one-off change to the maintainer's own data, since pairing a machine twice needn't leave two peons any more: it would need a way into the live boards that nothing else has, and a second peon is still one click away when pairing.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

@@ -168,6 +168,8 @@ export const api = {
     keys: (accountId: string) => call<Key[]>("GET", `/accounts/${encodeURIComponent(accountId)}/keys`),
     createKey: (accountId: string, key: CreateKeyRequest) => call<CreatedKey>("POST", `/accounts/${encodeURIComponent(accountId)}/keys`, key),
     revokeKey: (accountId: string, keyId: string) => call<Key>("DELETE", `/accounts/${encodeURIComponent(accountId)}/keys/${encodeURIComponent(keyId)}`),
+    /** Revokes a peon's key; what the peon ran goes to another of the account's peons, `runsTo`, or stays under its name for null. */
+    deletePeon: (accountId: string, keyId: string, runsTo: string | null) => call<Key>("DELETE", `/accounts/${encodeURIComponent(accountId)}/keys/${encodeURIComponent(keyId)}${runsTo === null ? "" : `?${new URLSearchParams({ runsTo })}`}`),
 
     accounts: () => call<Account[]>("GET", "/accounts"),
     createAccount: (name: string, email: string, role: AccountRole) => call<Account>("POST", "/accounts", { name, email, role }),

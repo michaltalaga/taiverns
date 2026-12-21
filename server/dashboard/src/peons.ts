@@ -9,6 +9,15 @@ export function joinedPeons(keys: readonly Key[], poolId: string): Key[] {
     return keys.filter((key) => key.role === "worker" && key.revokedAt === null && (key.pools ?? []).includes(poolId));
 }
 
+/**
+ * The board's workers that serve the tAIvern: those that have joined it, and any connected one, before the list of keys
+ * shows that it joined. Left out are those that have left it or were deleted, which the board keeps for its quests' history.
+ */
+export function servingPeons<T extends Pick<WorkerStatus, "id" | "activity">>(keys: readonly Key[], workers: readonly T[], poolId: string): T[] {
+    const joined = new Set(joinedPeons(keys, poolId).map((key) => key.id));
+    return workers.filter((worker) => worker.activity !== "offline" || joined.has(worker.id));
+}
+
 /** How many peons have joined a tAIvern, how many of them are connected, and how many are on one of its quests. */
 export interface PeonCounts {
     joined: number;
@@ -59,14 +68,19 @@ export function historyPeons(keys: readonly Key[], workers: readonly Pick<Worker
     return [...ids].sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.localeCompare(b));
 }
 
+/** The peons that what a deleted peon ran may move to: its user's others that have joined the tAIvern. */
+export function peonsToMoveTo(keys: readonly Key[], deleted: Pick<WorkerStatus, "id" | "accountId">, poolId: string): Key[] {
+    return joinedPeons(keys, poolId).filter((key) => key.accountId === deleted.accountId && key.id !== deleted.id);
+}
+
 /** The user's peons that a machine paired again may take the place of: their peon keys that aren't revoked. */
 export function replaceablePeons(keys: readonly Key[]): Key[] {
     return keys.filter((key) => key.role === "worker" && key.revokedAt === null);
 }
 
 /**
- * The peon a machine that asks to be paired most likely is: the only one of the user's peons named as the machine is,
- * since a peon is named after its machine. None where none is, or where two are, as a machine's own peon and its peon in
+ * The peon a machine that asks to be paired, or that a deleted peon ran on, most likely is: the only one of the user's
+ * peons named as the machine is, since a peon is named after its machine. None where none is, or where two are, as a machine's own peon and its peon in
  * Docker may be.
  */
 export function pairedAgain(peons: readonly Key[], machine: string): Key | null {

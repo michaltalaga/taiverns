@@ -1,7 +1,7 @@
 // A tAIvern: its board (what waits, what runs, what just ended), its peons, its history, its stats, its members and, for its
 // owner, where its files are stored, a key for each new quest giver, and invitations for peons.
 
-import type { BoardView, CreatedKey, Key, Pool } from "@taiverns/shared";
+import type { BoardView, CreatedKey, Key, Pool, WorkerStatus } from "@taiverns/shared";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
@@ -20,7 +20,7 @@ import { type PoolNames, useMe, usePoolNames } from "../context";
 import { ago } from "../format";
 import { useAction, useLoad, useNow } from "../hooks";
 import { pairCommand } from "../peon-links";
-import { byPower, joinedPeons, peonCounts } from "../peons";
+import { byPower, joinedPeons, peonCounts, servingPeons } from "../peons";
 import { href, type PoolTab } from "../router";
 import type { StatsFilter } from "../stats";
 
@@ -71,6 +71,7 @@ export function PoolPage({ poolId, tab, only = everything }: { poolId: string; t
         )
         : null;
     const view = board.data;
+    const serving = view === null ? null : servingPeons(names.keys, view.workers, poolId);
     return (
         <main class="page">
             <PageHeader back={{ href: "#/", label: "tAIverns" }} title={pool.data.name}>
@@ -96,8 +97,8 @@ export function PoolPage({ poolId, tab, only = everything }: { poolId: string; t
                 : (
                     <>
                         {tab === "board" && view !== null && <BoardTab poolId={poolId} view={view} names={names} now={now} newQuestGiver={newQuestGiver} />}
-                        {tab === "workers" && view !== null && <WorkersTab pool={pool.data} owns={owns} view={view} names={names} now={now} />}
-                        {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={view?.workers ?? null} names={names} now={now} />}
+                        {tab === "workers" && serving !== null && <WorkersTab pool={pool.data} owns={owns} workers={serving} names={names} now={now} />}
+                        {tab === "models" && <ModelsTab poolId={poolId} owns={owns} workers={serving} names={names} now={now} />}
                         {tab === "jobs" && <HistoryTab poolId={poolId} names={names} workers={view?.workers ?? []} now={now} />}
                         {tab === "stats" && <StatsTab poolId={poolId} only={only} names={names} now={now} />}
                         {tab === "members" && <MembersTab pool={pool.data} names={names} now={now} newQuestGiver={newQuestGiver} />}
@@ -202,14 +203,14 @@ function oldest(view: BoardView): string {
     return view.queued.reduce((earliest, job) => (job.createdAt < earliest ? job.createdAt : earliest), view.queued[0]!.createdAt);
 }
 
-function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolean; view: BoardView; names: PoolNames; now: number }) {
+function WorkersTab({ pool, owns, workers, names, now }: { pool: Pool; owns: boolean; workers: WorkerStatus[]; names: PoolNames; now: number }) {
     const poolId = pool.id;
-    const seen = new Set(view.workers.map((worker) => worker.id));
+    const online = new Set(workers.filter((worker) => worker.activity !== "offline").map((worker) => worker.id));
     const joined = joinedPeons(names.keys, poolId);
     return (
         <>
             <p class="lead small">Peons are the programs that run quests, on machines with a GPU. Each runs one quest at a time, and takes the quest whose model it already has, when it can.</p>
-            {view.workers.length === 0 && joined.length === 0 && (
+            {workers.length === 0 && joined.length === 0 && (
                 <Empty title="No peon has joined this tAIvern yet.">
                     {owns
                         ? (
@@ -228,9 +229,9 @@ function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolea
                 </Empty>
             )}
             <div class="worker-grid">
-                {byPower(view.workers, (id) => names.key(id)).map((worker) => <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />)}
+                {byPower(workers, (id) => names.key(id)).map((worker) => <WorkerCard key={worker.id} worker={worker} poolId={poolId} names={names} now={now} />)}
             </div>
-            <PoolPeons pool={pool} owns={owns} joined={joined} seen={seen} names={names} now={now} />
+            <PoolPeons pool={pool} owns={owns} joined={joined} online={online} names={names} now={now} />
             {owns && <InvitePeon pool={pool} names={names} now={now} />}
         </>
     );
@@ -240,7 +241,7 @@ function WorkersTab({ pool, owns, view, names, now }: { pool: Pool; owns: boolea
  * The peons that serve the tAIvern, whose keys have joined it, each removed by its own user or the tAIvern's owner; and
  * the user's own peons that don't serve it yet, to add. A peon follows at once, with no new command (CONTEXT.md, decision 60).
  */
-function PoolPeons({ pool, owns, joined, seen, names, now }: { pool: Pool; owns: boolean; joined: Key[]; seen: Set<string>; names: PoolNames; now: number }) {
+function PoolPeons({ pool, owns, joined, online, names, now }: { pool: Pool; owns: boolean; joined: Key[]; online: Set<string>; names: PoolNames; now: number }) {
     const me = useMe();
     const yours = me.role === "account" ? names.keys.filter((key) => key.role === "worker" && key.revokedAt === null && key.accountId === me.account.id && !(key.pools ?? []).includes(pool.id)) : [];
     const [adding, setAdding] = useState("");
@@ -264,7 +265,7 @@ function PoolPeons({ pool, owns, joined, seen, names, now }: { pool: Pool; owns:
                             <div class="row-main">
                                 <div class="row-title">
                                     <PeonLink poolId={pool.id} peonId={key.id}>{key.name}</PeonLink>
-                                    {seen.has(key.id) ? <Chip tone="good">Connected</Chip> : <Chip tone="quiet">Not connected</Chip>}
+                                    {online.has(key.id) ? <Chip tone="good">Connected</Chip> : <Chip tone="quiet">Not connected</Chip>}
                                 </div>
                                 <div class="row-meta">
                                     {names.account(key.accountId)}'s · made {ago(key.createdAt, now)}
