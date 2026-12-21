@@ -57,7 +57,7 @@ while (ends.Count < watched.Count && waiting.Elapsed < TimeSpan.FromSeconds(60))
         if (p.HasExited) { ends[p.Id] = (clock.Elapsed - sent).TotalSeconds; Add($"PROBE: process {p.Id}{(p.Id == worker.Id ? " (the one started)" : "")} ended {ends[p.Id]:0.000} s after Ctrl+C"); }
     await Task.Delay(10);
 }
-var exited = worker.WaitForExit(0);
+var exited = ends.ContainsKey(worker.Id);
 var took = clock.Elapsed - sent;
 foreach (var p in watched.Where(p => !ends.ContainsKey(p.Id))) Add($"PROBE: process {p.Id} still runs 60 s after Ctrl+C");
 if (!exited) worker.Kill(entireProcessTree: true);
