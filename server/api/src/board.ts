@@ -4,10 +4,11 @@
 // The pool's Durable Object (pool-object.ts) supplies them. Who may call it was settled before: the directory
 // authorized the key for the pool.
 
-import type { AccountStoreKind, Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobFilters, JobPage, JobResult, JobState, JobSummary, Model, ModelVersion, PoolStorage, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
+import type { AccountStoreKind, Attempt, AttemptOutcome, BoardView, CancelReason, ClientEvent, Job, JobError, JobEvent, JobFilters, JobPage, JobResult, JobState, JobSummary, Model, ModelVersion, PoolStats, PoolStorage, QueueView, RunRecord, ServerMessage, Sha256, Signal, Todo, Waiting, WorkerActivity, WorkerMessage, WorkerStatus } from "@taiverns/shared";
 import { clientAwayDefaultSeconds, queuedShown, recentShown, workerProtocol } from "@taiverns/shared";
 import type { Principal } from "./auth";
 import type { AttemptRow, BoardStore, JobRow, ModelVersionRow, SettingsRow, StoreAuthorizationRow, StoreConfig, StoreConfigRow, StoreSignIn, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import { dayText } from "./days";
 import { BoardError } from "./errors";
 import { ModelCatalog, modelsOf, offeredModel, versionView } from "./models";
 import { assign, lineOrder, waitingReason } from "./scheduler";
@@ -189,6 +190,11 @@ export class Board {
             queued: shown.map((job, index) => summary(job, waitingFor(connected, away, job, index + 1))),
             recent: (await this.store.listJobs({ states: endedStates, kind: null, model: null, tags: [], workerId: null, accountId: null, beforeSeq: null, limit: recentShown })).map((job) => summary(job, null)),
         };
+    }
+
+    /** The pool's ended attempts, tallied by day and alike, from the day `sinceDay` on, or every day for null: what its Stats tab shows (CONTEXT.md, decision 78). */
+    async statsView(sinceDay: number | null): Promise<PoolStats> {
+        return { tallies: (await this.store.attemptTallies(sinceDay)).map((tally) => ({ ...tally, day: dayText(tally.day) })) };
     }
 
     /** What the queued jobs need, for the pool's peons: the first in line, each with why it waits, and the model versions they run with. */

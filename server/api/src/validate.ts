@@ -2,6 +2,7 @@
 
 import type { AccountRole, AccountStoreKind, AddMemberRequest, ApprovePairingRequest, AuthorizeStoreRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
 import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems, verifierMinLength } from "@taiverns/shared";
+import { dayNumber } from "./days";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
 
@@ -330,6 +331,15 @@ export function parseJobListQuery(search: URLSearchParams): JobListQuery {
         before: search.get("before"),
         limit: limit === null ? 50 : number(Number(limit), "limit", { integer: true, min: 1, max: jobPageLimit }),
     };
+}
+
+/** `GET /pools/{pool}/stats?since=YYYY-MM-DD`: the first day to tally, counted since the epoch in UTC; null for every day. */
+export function parseStatsQuery(search: URLSearchParams): { sinceDay: number | null } {
+    const since = search.get("since");
+    if (since === null) return { sinceDay: null };
+    const day = dayNumber(since);
+    if (day === null) throw new BoardError("invalid", `since must be a day, as YYYY-MM-DD: ${since}.`);
+    return { sinceDay: day };
 }
 
 export function parseWorkerMessage(text: string): WorkerMessage {

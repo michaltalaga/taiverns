@@ -5,7 +5,7 @@
 // writes land together; a PostgreSQL store would run each board operation in one transaction, one at a time per pool.
 // Instants are milliseconds since the epoch.
 
-import type { AccountStoreKind, AttemptOutcome, CacheUse, Json, JobError, JobFilters, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
+import type { AccountStoreKind, AttemptOutcome, CacheUse, Json, JobError, JobFilters, JobResult, JobState, KeepTimes, KeptFor, Machine, ModelFile, Plugin, Priority, Progress, Requirements, RunRecord, Sha256, StatsTally, StorageProblem, Todo, WorkerStats } from "@taiverns/shared";
 import type { S3Credentials } from "./presign";
 
 export interface JobRow {
@@ -162,6 +162,11 @@ export interface WorkerStatsRow extends WorkerStats {
     workerId: string;
 }
 
+/** The attempts that ended on one day alike (`StatsTally`), the day counted since the epoch, in UTC. */
+export interface AttemptTallyRow extends Omit<StatsTally, "day"> {
+    day: number;
+}
+
 /** A page of the pool's jobs, newest first. */
 export interface JobQuery {
     /** Only jobs in these states; null for all. */
@@ -314,6 +319,8 @@ export interface BoardStore {
     listAttempts(jobId: string): Promise<AttemptRow[]>;
     /** How each worker's ended attempts ended; a worker with none may be missing. */
     workerStats(): Promise<WorkerStatsRow[]>;
+    /** The ended attempts, tallied by day and alike (`AttemptTallyRow`), from the day `sinceDay` on, or every day for null. */
+    attemptTallies(sinceDay: number | null): Promise<AttemptTallyRow[]>;
 
     putWorker(worker: WorkerRow): Promise<void>;
     getWorker(id: string): Promise<WorkerRow | null>;

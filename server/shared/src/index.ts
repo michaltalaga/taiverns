@@ -761,6 +761,34 @@ export const queuedShown = 50;
 export const recentShown = 5;
 export const jobPageLimit = 100;
 
+/**
+ * `GET /pools/{pool}/stats?since=…`, with an account key of the pool's or an admin's: how the pool's attempts ended,
+ * tallied as they end (CONTEXT.md, decision 78), for its Stats tab. `since`, a day as `YYYY-MM-DD` in UTC, leaves out
+ * the days before it. The attempts of a deleted job stay counted, as work its worker did.
+ */
+export interface PoolStats {
+    tallies: StatsTally[];
+}
+
+/** The attempts that ended on one day alike: at jobs of one kind, model version and quest giver, by one worker, ended the same way. */
+export interface StatsTally {
+    /** The day they ended, as `YYYY-MM-DD` in UTC. */
+    day: string;
+    kind: string;
+    /** The model version their jobs ran with; null for jobs with no model. */
+    model: ModelRef | null;
+    /** The key that posted their jobs: the quest giver. */
+    keyId: string;
+    /** The worker that ran them: its key's id. */
+    worker: string;
+    outcome: AttemptOutcome;
+    attempts: number;
+    /** Their jobs' todos, together. */
+    todos: number;
+    /** Their time together, each from the offer to its end, in milliseconds. */
+    ms: number;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Following jobs (CONTEXT.md, decision 18). A client (a quest giver) opens one WebSocket to its pool, `GET /pools/{pool}/events`,
 // with its client key, and follows all the jobs it wants over it: it says which (`follow`), and each job it follows

@@ -27,6 +27,9 @@ export { PoolObject } from "./pool-object";
 
 const accountStoreKinds: readonly string[] = ["onedrive", "googleDrive"] satisfies AccountStoreKind[];
 
+/** What of a pool its board answers, once the directory has authorized the key for the pool. */
+const boardCollections: ReadonlySet<string> = new Set(["jobs", "events", "workers", "board", "job-filters", "stats", "queue", "models", "store", "settings", "storage"]);
+
 export default {
     async fetch(request, env): Promise<Response> {
         const directory = env.DIRECTORY.get(env.DIRECTORY.idFromName("directory"));
@@ -46,7 +49,7 @@ export default {
             return handleFiles(request, poolId, sha256 ?? null, rest, { store: storeOf(pool, stores), directory, pool, overrides: uploadOverrides(env), now: () => new Date() });
         }
 
-        if (collection === "jobs" || collection === "events" || collection === "workers" || collection === "board" || collection === "job-filters" || collection === "queue" || collection === "models" || collection === "store" || collection === "settings" || collection === "storage") {
+        if (collection !== undefined && boardCollections.has(collection)) {
             const authorization = await directory.authorize(bearer(request), poolId);
             if (authorization.principal === null) return errorResponse(authorization.refusal.code, authorization.refusal.message);
             const headers = new Headers(request.headers);

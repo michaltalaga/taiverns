@@ -85,6 +85,8 @@ async function frequentReads(history: number): Promise<Record<string, number>> {
     reads.alarm = await rowsRead(user.pool.id, () => runAlarm(user.pool.id));
     reads.heartbeat = await rowsRead(user.pool.id, () => worker.heartbeat({ id: running.id, attempt: running.attempt }));
     reads.board = await rowsRead(user.pool.id, () => board(user));
+    // Not frequent, but the stats read their tallies, never the attempts they count.
+    reads.stats = await rowsRead(user.pool.id, () => expectJson(200, "GET", `/pools/${user.pool.id}/stats`, user.key.secret));
     reads.posted = await rowsRead(user.pool.id, () => postJob(user.pool.id, user.client.secret, { kind: "test.echo" }));
     reads.done = await rowsRead(user.pool.id, () => done(user.pool.id, user.worker.secret, running));
     reads.offered = await rowsRead(user.pool.id, () => worker.ready());

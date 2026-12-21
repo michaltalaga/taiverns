@@ -2,7 +2,8 @@
 // only to fit the BoardStore interface.
 
 import type { AccountStoreKind, JobFilters, JobState, KeptFor, Sha256 } from "@taiverns/shared";
-import type { AttemptRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreAuthorizationRow, StoreConfigRow, StoreSignIn, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import type { AttemptRow, AttemptTallyRow, BoardStore, DeletedFileRow, FileRow, JobFileRole, JobQuery, JobRow, KeptFileQuery, KeptFileRow, ModelRow, ModelVersionRow, SettingsRow, StorageStateRow, StoreAuthorizationRow, StoreConfigRow, StoreSignIn, UploadRow, WorkerRow, WorkerStatsRow } from "./board-store";
+import { dayMs } from "./days";
 import { addMissingColumns, dropColumns, fromJson, fromNullableJson, hasColumn, integer, nullableInteger, nullableText, type Row, SqliteTable, text, toJson } from "./sqlite";
 
 const schema = `
@@ -155,6 +156,30 @@ create table if not exists storage_state (
 `;
 
 /**
+ * What an attempt is tallied by for the pool's stats (`StatsTally`): the day it ended, its job's kind, model version and
+ * quest giver, its worker and how it ended; then what it adds up. A job with no model is tallied under the model '' and
+ * version 0, since a null in a primary key conflicts with no other.
+ */
+const tallyByDay = {
+    key: ["day", "kind", "model", "model_version", "key_id", "worker_id", "outcome"],
+    sums: ["attempts", "todos", "ms"],
+    /** The attempt's values, `attempt` of a trigger or the table, for the key's columns and then the sums' (`sign` times). */
+    values: (attempt: string, sign: 1 | -1) => [
+        `${attempt}.ended_at / ${dayMs}`,
+        "jobs.kind",
+        "coalesce(jobs.model, '')",
+        "coalesce(json_extract(jobs.model_version, '$.version'), 0)",
+        "jobs.key_id",
+        `${attempt}.worker_id`,
+        `${attempt}.outcome`,
+        `${sign}`,
+        `${sign} * json_array_length(jobs.todos)`,
+        `${sign} * (${attempt}.ended_at - ${attempt}.leased_at)`,
+    ],
+};
+const tallyByDayColumns = [...tallyByDay.key, ...tallyByDay.sums].join(", ");
+
+/**
  * Tallies of what the board holds, which the dashboard shows every few seconds: its jobs by state, and each worker's
  * attempts by how they ended. Triggers keep them as rows change, so that reading them never reads every job and attempt
  * the board ever held.
@@ -187,6 +212,22 @@ create table if not exists job_filter_values (
 create trigger if not exists job_filter_values_on_insert after insert on jobs begin ${countFilterValues("new", 1)} end;
 create trigger if not exists job_filter_values_on_update after update of kind, model, tags, deleted_at on jobs begin ${countFilterValues("old", -1)} ${countFilterValues("new", 1)} end;
 create trigger if not exists job_filter_values_on_delete after delete on jobs begin ${countFilterValues("old", -1)} end;
+create table if not exists attempt_tallies (
+    day integer not null,
+    kind text not null,
+    model text not null,
+    model_version integer not null,
+    key_id text not null,
+    worker_id text not null,
+    outcome text not null,
+    attempts integer not null,
+    todos integer not null,
+    ms integer not null,
+    primary key (day, kind, model, model_version, key_id, worker_id, outcome)
+);
+create trigger if not exists attempts_tallied_by_day_on_insert after insert on attempts begin ${tallyAttemptByDay("new", 1)} end;
+create trigger if not exists attempts_tallied_by_day_on_update after update of worker_id, leased_at, ended_at, outcome on attempts begin ${tallyAttemptByDay("old", -1)} ${tallyAttemptByDay("new", 1)} end;
+create trigger if not exists attempts_tallied_by_day_on_delete after delete on attempts begin ${tallyAttemptByDay("old", -1)} end;
 `;
 
 /** Counts the job, `row` of a trigger, in its state's tally, or takes it out (`sign` -1); a deleted job counts in none. */
@@ -219,6 +260,26 @@ function fillFilterValues(sql: SqlStorage): void {
          select 'kind', kind, count(*) from jobs where deleted_at is null group by kind
          union all select 'model', model, count(*) from jobs where deleted_at is null and model is not null group by model
          union all select 'tag', json_each.value, count(*) from jobs, json_each(jobs.tags) where deleted_at is null group by json_each.value`,
+    );
+}
+
+/** Counts the attempt, `row` of a trigger, in its day's tally for the pool's stats once it ended, or takes it out (`sign` -1). */
+function tallyAttemptByDay(row: "new" | "old", sign: 1 | -1): string {
+    const sums = tallyByDay.sums.map((column) => `${column} = ${column} + excluded.${column}`).join(", ");
+    return `insert into attempt_tallies (${tallyByDayColumns})
+        select ${tallyByDay.values(row, sign).join(", ")} from jobs where jobs.id = ${row}.job_id and ${row}.outcome is not null and ${row}.ended_at is not null
+        on conflict (${tallyByDay.key.join(", ")}) do update set ${sums};`;
+}
+
+/** Fills the tallies for the pool's stats, new to the board's storage, from the attempts it already holds. */
+function fillTalliesByDay(sql: SqlStorage): void {
+    const values = tallyByDay.values("attempts", 1);
+    const keys = values.slice(0, tallyByDay.key.length);
+    const sums = values.slice(tallyByDay.key.length).map((value) => `sum(${value})`);
+    sql.exec(
+        `insert into attempt_tallies (${tallyByDayColumns})
+         select ${[...keys, ...sums].join(", ")} from attempts join jobs on jobs.id = attempts.job_id where attempts.outcome is not null and attempts.ended_at is not null
+         group by ${keys.map((_, index) => index + 1).join(", ")}`,
     );
 }
 
@@ -284,6 +345,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         sql.exec(tallies);
         if (!tables.has("job_counts")) fillTallies(sql);
         if (!tables.has("job_filter_values")) fillFilterValues(sql);
+        if (!tables.has("attempt_tallies")) fillTalliesByDay(sql);
     }
 
     async insertJob(job: Omit<JobRow, "seq" | "deletedAt">): Promise<JobRow> {
@@ -467,6 +529,10 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             [],
             (row) => ({ workerId: text(row.worker_id), succeeded: integer(row.succeeded), failed: integer(row.failed), lost: integer(row.lost), averageMs: row.average_ms === null ? null : Math.round(row.average_ms as number) }),
         );
+    }
+
+    async attemptTallies(sinceDay: number | null): Promise<AttemptTallyRow[]> {
+        return this.all("select * from attempt_tallies where day >= ? and attempts <> 0 order by day", [sinceDay ?? 0], toAttemptTally);
     }
 
     async putWorker(worker: WorkerRow): Promise<void> {
@@ -903,6 +969,21 @@ function toAttempt(row: Row): AttemptRow {
         outcome: nullableText(row.outcome) as AttemptRow["outcome"],
         error: fromNullableJson(row.error),
         record: fromNullableJson(row.record),
+    };
+}
+
+function toAttemptTally(row: Row): AttemptTallyRow {
+    const model = text(row.model);
+    return {
+        day: integer(row.day),
+        kind: text(row.kind),
+        model: model === "" ? null : { name: model, version: integer(row.model_version) },
+        keyId: text(row.key_id),
+        worker: text(row.worker_id),
+        outcome: text(row.outcome) as AttemptTallyRow["outcome"],
+        attempts: integer(row.attempts),
+        todos: integer(row.todos),
+        ms: integer(row.ms),
     };
 }
 

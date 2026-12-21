@@ -2,6 +2,7 @@
 // for the pool with the directory, and passes the request on with the principal in a header.
 //
 //   GET  /pools/{pool}/board                account (of a member), admin: the board at a glance, for the dashboard
+//   GET  /pools/{pool}/stats                account (of a member), admin: its ended attempts, tallied by day, kind, model version, quest giver, worker and outcome
 //   GET  /pools/{pool}/queue                worker, account (of a member), admin: what the queued jobs need and why they wait, for a peon's setup
 //   POST /pools/{pool}/jobs                 client
 //   GET  /pools/{pool}/jobs                 client (its own account's jobs), account (of a member: any of the pool's), admin: a page of them, newest first, by state, kind, model, tag and worker
@@ -38,7 +39,7 @@ import type { SettingsRow } from "./board-store";
 import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { S3Credentials } from "./presign";
 import { storeView } from "./store-providers";
-import { parseAddModelVersion, parseAuthorizeStore, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseUpdateSettings, readJson } from "./validate";
+import { parseAddModelVersion, parseAuthorizeStore, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseStatsQuery, parseUpdateSettings, readJson } from "./validate";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's, over which it follows jobs, serving the files of some. */
 export interface WebSocketAcceptor {
@@ -90,6 +91,11 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     if (collection === "job-filters" && id === undefined && method === "GET") {
         allow(principal, "account");
         return json(await board.jobFilters());
+    }
+
+    if (collection === "stats" && id === undefined && method === "GET") {
+        allow(principal, "account");
+        return json(await board.statsView(parseStatsQuery(new URL(request.url).searchParams).sinceDay));
     }
 
     if (collection === "queue" && id === undefined && method === "GET") {

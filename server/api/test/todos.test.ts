@@ -170,6 +170,9 @@ describe("a board from before todos", () => {
         const pool = env.POOLS.get(env.POOLS.idFromName("a pool from before todos"));
         const { jobs, attempts } = await runInDurableObject(pool, async (_, state) => {
             const sql = state.storage.sql;
+            // A board from before todos kept no tallies.
+            for (const { name } of sql.exec<{ name: string }>("select name from sqlite_master where type = 'trigger'").toArray()) sql.exec(`drop trigger ${name}`);
+            for (const table of ["job_counts", "worker_tallies", "job_filter_values", "attempt_tallies"]) sql.exec(`drop table ${table}`);
             sql.exec("drop table jobs");
             sql.exec(`create table jobs (seq integer primary key autoincrement, id text not null unique, pool_id text not null, account_id text not null, key_id text not null, kind text not null, input text not null, files text not null,
                 model text, model_version text, requirements text not null, priority text not null, timeout_seconds integer, max_attempts integer not null, idempotency_key text, client_away_seconds integer, client_away_ends_at integer, state text not null,
