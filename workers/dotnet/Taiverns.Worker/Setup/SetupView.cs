@@ -27,9 +27,10 @@ public enum SetupApplies
 
 /// <summary>
 /// A plugin built in: whether it is turned on (<see cref="On"/>, as saved), whether the running peon runs it (null where that
-/// isn't known), whether it can run on this machine at all, and its engine, for a plugin with one.
+/// isn't known), whether it can run on this machine at all, and its engine, for a plugin with one. <see cref="Revision"/> stands
+/// for how it is chosen now, for a change to say what it was made from (<see cref="PluginChoices.RevisionOf"/>).
 /// </summary>
-public sealed record PluginView(string Name, string Version, IReadOnlyList<string> Kinds, bool On, bool? Running, bool CanRun, string? Why, EngineView? Engine);
+public sealed record PluginView(string Name, string Version, IReadOnlyList<string> Kinds, bool On, bool? Running, bool CanRun, string? Why, EngineView? Engine, string Revision = "");
 
 /// <summary>
 /// A plugin's engine on this machine: the release the plugin is written for, the build chosen and why (null where none fits,
@@ -101,7 +102,7 @@ public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine
         var name = PluginNames.Of(plugin);
         var engine = engines.GetValueOrDefault(name);
         var (canRun, why) = CanRun(plugin, engine);
-        return new PluginView(name, plugin.Version, plugin.Kinds, choices.IsOn(name), running?.Contains(name), canRun, why, engine);
+        return new PluginView(name, plugin.Version, plugin.Kinds, choices.IsOn(name), running?.Contains(name), canRun, why, engine, choices.RevisionOf(name));
     }
 
     /// <summary>Whether the plugin can run here: it says the machine will do, and, with an engine, a build of it fits the machine or the person gave their own.</summary>

@@ -77,12 +77,13 @@ public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int
     /// <c>--watched</c>, which makes it stop when its input closes), so it also stops if the watchdog itself is killed; a
     /// child that hasn't stopped after <paramref name="grace"/> is killed. <paramref name="drain"/> writes <see cref="DrainLine"/>
     /// to its input, which asks it to end once its job is done. Given a <paramref name="status"/> sink, the watchdog opens a
-    /// <see cref="StatusPipe"/>, names it to the child, and hands the sink what the child says on it. Given an
+    /// <see cref="StatusPipe"/>, names it to the child, and hands the sink what the child says on it; what the child asks there
+    /// for the page open on the dashboard, <paramref name="page"/> answers. Given an
     /// <paramref name="output"/>, the child's output and errors go to it line by line, rather than to the console the two
     /// share, so that the watchdog can write them around a progress it draws in place. <paramref name="environment"/> adds to the
     /// child's environment.
     /// </summary>
-    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null, CancellationToken drain = default, Action<string>? output = null, IReadOnlyDictionary<string, string>? environment = null)
+    public static async Task<int> RunProcessAsync(string fileName, IEnumerable<string> arguments, TimeSpan grace, CancellationToken stop, IStatusSink? status = null, CancellationToken drain = default, Action<string>? output = null, IReadOnlyDictionary<string, string>? environment = null, IPageAnswers? page = null)
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardInput = true, RedirectStandardOutput = output is not null, RedirectStandardError = output is not null, UseShellExecute = false };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
@@ -90,7 +91,7 @@ public sealed class Watchdog(Func<CancellationToken, CancellationToken, Task<int
         using var pipe = status is null ? null : new StatusPipeListener();
         if (pipe is not null) foreach (var argument in new[] { StatusPipe.Option, pipe.Name }) start.ArgumentList.Add(argument);
         using var listening = new CancellationTokenSource();
-        var reading = pipe?.ReadAsync(status!, listening.Token) ?? Task.CompletedTask;
+        var reading = pipe?.ReadAsync(status!, listening.Token, page) ?? Task.CompletedTask;
         using var child = Process.Start(start) ?? throw new InvalidOperationException($"{fileName} didn't start.");
         var relaying = output is null ? Task.CompletedTask : Task.WhenAll(RelayAsync(child.StandardOutput, output), RelayAsync(child.StandardError, output));
         var input = new object();

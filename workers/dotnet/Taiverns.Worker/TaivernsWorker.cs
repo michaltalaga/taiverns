@@ -101,6 +101,8 @@ public sealed class TaivernsWorker
     private readonly Logger log;
     private readonly IStatusSink? status;
     private readonly IReadOnlyList<EngineLoad> engines;
+    /// <summary>Answers what the worker's user asks of its page on the dashboard; null for a worker with no page.</summary>
+    private readonly RemotePage? page;
     private readonly Lock pooling = new();
     /// <summary>The connection to each pool served, and what stops it, under <see cref="pooling"/>.</summary>
     private readonly Dictionary<string, Serving> serving = [];
@@ -132,7 +134,8 @@ public sealed class TaivernsWorker
     private IReadOnlyList<string> declared = [];
 
     /// <param name="engines">The plugins' engines as loaded, or not, before the worker starts, for its status.</param>
-    public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Logger? log = null, IStatusSink? status = null, IReadOnlyList<EngineLoad>? engines = null)
+    /// <param name="page">Answers what the worker's page asks, for when its user opens it on the dashboard (CONTEXT.md, decision 84); null for none.</param>
+    public TaivernsWorker(WorkerOptions options, IEnumerable<IPlugin> plugins, IMachineProbe? probe = null, HttpClient? http = null, Logger? log = null, IStatusSink? status = null, IReadOnlyList<EngineLoad>? engines = null, IPageAnswers? page = null)
     {
         this.options = options;
         this.probe = probe ?? new SystemMachineProbe();
@@ -142,6 +145,7 @@ public sealed class TaivernsWorker
         this.log = log ?? ((_, _) => { });
         this.status = status;
         this.engines = engines ?? [];
+        this.page = page is null ? null : new RemotePage(page);
         cache = CacheIn(options.Cache, options.CacheBudgetBytes, options.ModelFolders, this.log);
     }
 
@@ -412,7 +416,7 @@ public sealed class TaivernsWorker
     }
 
     /// <summary>What the worker is doing now: its connections, its job and how far it is, the model it holds, and its machine's free memory.</summary>
-    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines, connections.Count == 0 ? poolsNote ?? (served ? ServedPools.None : null) : null);
+    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines, connections.Count == 0 ? poolsNote ?? (served ? ServedPools.None : null) : null, FilesInUse());
 
     private async Task SendStatusAsync(IStatusSink sink, CancellationToken stop)
     {
@@ -558,10 +562,13 @@ public sealed class TaivernsWorker
     {
         var files = cache.Files();
         declared = files;
-        return new(Protocol, Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels);
+        return new(Protocol, Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels, page is not null);
     }
 
     private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();
+
+    /// <summary>The model files it needs now: those of the model loaded, and of the job in hand's.</summary>
+    private List<string> FilesInUse() => LoadedFiles().Concat(current?.Offer.Model?.Files.Select(file => file.Sha256) ?? []).Distinct().ToList();
 
     private List<string> LoadedFiles() => loaded?.Model.Files.Select(file => file.Sha256).ToList() ?? [];
 
@@ -944,6 +951,10 @@ public sealed class TaivernsWorker
                                     break;
                                 case ClientAwayMessage away:
                                     worker.Heard(this, away.JobId, away.Attempt, away);
+                                    break;
+                                case PageRequestMessage asked when worker.page is { } page && Status.WorkerId is { } workerId:
+                                    // Beside the loop, which goes on hearing the server: an answer may take a while.
+                                    _ = Task.Run(() => page.AnswerAsync(Api, workerId, asked, stop), CancellationToken.None);
                                     break;
                                 case PoolsMessage pools:
                                     await worker.HeardPoolsAsync(pools.Pools);

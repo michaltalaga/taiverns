@@ -37,6 +37,8 @@
 // watchdog, so that it outlives the peon's crashes. It listens on localhost, unless --ui-address, or TAIVERNS_UI_ADDRESS,
 // gives another address: 0.0.0.0 in the Docker image, whose port the host forwards to its own localhost. The peon tells it
 // what it does over a pipe the watchdog names to it with --status-pipe. Under --no-watchdog the peon serves its page itself.
+// Its user opens the same page on the dashboard too (CONTEXT.md, decision 84): what it asks there comes over the peon's
+// connection to the server, and the watchdog answers it over that pipe, or, under --no-watchdog, the peon itself.
 // A plugin with a native engine needs it on the machine before the peon starts (CONTEXT.md, decision 41). The worker
 // chooses the build of the release the plugin names for the GPUs it finds, says which and why and how big it is, and
 // downloads it once someone says yes: at the command line, which always asks, on the peon's page, or with --yes. The
@@ -100,6 +102,7 @@ var usage = $"""
     taiverns worker plugins and models show the plugins, their engines, the tAIverns' models, and what their waiting quests
     need that this peon lacks; taiverns worker model fetch fills the cache with a model ahead of its quests.
     The peon's page is at http://localhost:<ui port>, 8790 unless --ui-port gives another; --no-ui turns it off.
+    Its user opens the same page on the dashboard, from the peon's card.
     --ui-address, or TAIVERNS_UI_ADDRESS, gives it another address to listen on than localhost, such as 0.0.0.0 in a
     container whose port is published to the host's localhost: it answers only requests addressed to localhost.
     A model is downloaded once someone says yes too: the peon takes a quest whose model isn't in the cache once it is
@@ -352,7 +355,7 @@ async Task<int> WorkerAsync(string? joinLink)
     }
     // The page's setup view and its changes, in the process that serves the page.
     PeonSetup SetupOf(Machine machine, HttpClient http) => new(builtIn, machine, EngineStore.Default, choicesFile, identity, TaivernsWorker.CacheIn(workerOptions.Cache, workerOptions.CacheBudgetBytes, workerOptions.ModelFolders, Log), http, urlAuthorization) { DownloadsModels = yes };
-    PageSetup PageSetupOf(PeonSetup setup, StatusBoard board, SetupApplies applies, HttpClient http) => new(setup, board, () => RunningOf(board), applies, EngineSetupOf(board, null, http), Log, stop.Token) { Progress = FetchProgress() };
+    PageSetup PageSetupOf(PeonSetup setup, StatusBoard board, SetupApplies applies, HttpClient http) => new(setup, board, () => RunningOf(board), applies, EngineSetupOf(board, board, null, http), Log, stop.Token) { Progress = FetchProgress() };
 
     // Shows on the terminal how each model fetched ahead comes, by its name and version, as the page does; one that fails
     // leaves no progress behind, and the log says why.
@@ -384,15 +387,16 @@ async Task<int> WorkerAsync(string? joinLink)
         var self = Path.GetFileNameWithoutExtension(host) == "dotnet" ? [typeof(TaivernsWorker).Assembly.Location] : Array.Empty<string>();
 #pragma warning restore IL3000
         Log($"taiverns worker {TaivernsWorker.Version}: the watchdog starts the peon, and starts it again if it crashes.", Tone.Good);
-        var board = noUi ? null : new StatusBoard(watched: true);
+        var board = new StatusBoard(watched: true);
         status = board;
         Machine machine;
         using (var gpus = new SystemMachineProbe(Log)) machine = gpus.Describe();
         using var http = new HttpClient();
         var setup = SetupOf(machine, http);
-        // The page's setup, which also fetches the models asked for at the terminal: with no page, on a board shown nowhere.
-        var pageSetup = PageSetupOf(setup, board ?? new StatusBoard(watched: true), SetupApplies.OnceIdle, http);
-        await using var watchdogPage = board is null ? null : await OpenPageAsync(board, pageSetup);
+        // The page's setup, which also fetches the models asked for at the terminal. With --no-ui it is open on the dashboard alone.
+        var pageSetup = PageSetupOf(setup, board, SetupApplies.OnceIdle, http);
+        var pageApi = new PageApi(board, pageSetup);
+        await using var watchdogPage = noUi ? null : await OpenPageAsync(board, pageSetup);
         Introduce(machine);
         try { choices ??= await ChooseAsync(setup, board, watchdogPage?.Url, http); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
@@ -406,17 +410,17 @@ async Task<int> WorkerAsync(string? joinLink)
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
         var peon = new Watchdog(async (token, drain) =>
         {
-            board?.PeonStarted();
+            board.PeonStarted();
             // The child gets the options, not the join link, which works once: it finds the key the watchdog saved. It gets
             // the plugins whose engines are ready, and each engine's build, as planned when it starts.
             // What the peon writes comes through the watchdog, so that a download of the watchdog's stays drawn in place under it.
             // It writes in colour where the watchdog's console shows colours.
-            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan), watchdogPage?.Url), TimeSpan.FromSeconds(10), token, board, drain, terminal.Plain, terminal.ChildEnvironment);
-            board?.PeonExited(exitCode);
+            var exitCode = await Watchdog.RunProcessAsync(host, ChildArguments(self, Volatile.Read(ref plan), watchdogPage?.Url), TimeSpan.FromSeconds(10), token, board, drain, terminal.Plain, terminal.ChildEnvironment, pageApi);
+            board.PeonExited(exitCode);
             return exitCode;
         }, Log, wait: (delay, token) =>
         {
-            board?.Restarting(delay);
+            board.Restarting(delay);
             return Task.Delay(delay, token);
         });
         // The watchdog follows the plugins kept: a change made on the page, or with taiverns worker plugin on|off, starts the
@@ -436,17 +440,17 @@ async Task<int> WorkerAsync(string? joinLink)
     using var drain = new CancellationTokenSource();
     if (watched) Watchdog.HearWatchdog(stop, drain);
 
-    // Watched, the peon tells its watchdog over the pipe it names; on its own, it serves its page itself.
+    // Watched, the peon tells its watchdog over the pipe it names, which answers for its page; on its own, it answers itself.
     await using var pipe = One(StatusPipe.Option) is { } pipeName ? await ConnectPipeAsync(pipeName, stop.Token) : null;
-    var ownBoard = pipe is null && !watched && !noUi ? new StatusBoard(watched: false) : null;
+    var ownBoard = watched ? null : new StatusBoard(watched: false);
     ownBoard?.PeonStarted();
     status = (IStatusSink?)pipe ?? ownBoard;
     using var probe = new SystemMachineProbe(Log);
     var found = probe.Describe();
     using var ownHttp = new HttpClient();
     var ownSetup = watched ? null : SetupOf(found, ownHttp);
-    var ownPageSetup = ownSetup is null ? null : PageSetupOf(ownSetup, ownBoard ?? new StatusBoard(watched: false), SetupApplies.NextStart, ownHttp);
-    await using var ownPage = ownBoard is null ? null : await OpenPageAsync(ownBoard, ownPageSetup);
+    var ownPageSetup = ownSetup is null ? null : PageSetupOf(ownSetup, ownBoard!, SetupApplies.NextStart, ownHttp);
+    await using var ownPage = ownBoard is null || noUi ? null : await OpenPageAsync(ownBoard, ownPageSetup);
 
     // Watched, the watchdog has said who the peon is, chosen its plugins and got their engines; the peon only finds them.
     if (!watched)
@@ -479,7 +483,9 @@ async Task<int> WorkerAsync(string? joinLink)
     }
     // The log links each job to the peon's page: its own, or, watched, its watchdog's.
     var pageUrl = ownPage?.Url ?? (One(StatusPage.UrlOption) is { } watchdogPageUrl ? new Uri(watchdogPageUrl) : null);
-    var worker = new TaivernsWorker(workerOptions with { PageUrl = pageUrl }, running, probe, log: Log, status: status, engines: loads);
+    // On the dashboard, the page is answered as here: by the watchdog, over the pipe, or by the peon's own board.
+    var pageAnswers = pipe ?? (ownBoard is null ? null : (IPageAnswers)new PageApi(ownBoard, ownPageSetup));
+    var worker = new TaivernsWorker(workerOptions with { PageUrl = pageUrl }, running, probe, log: Log, status: status, engines: loads, page: pageAnswers);
     await worker.RunAsync(stop.Token, drain.Token);
     // The run is over, and nothing of it is at work: once what the peon said is out, its process ends at once, before its
     // engines free the models they hold (CONTEXT.md, decision 81).
@@ -515,7 +521,7 @@ async Task<int> WorkerAsync(string? joinLink)
             Log("No plugin built into this worker can run on this machine.");
             return null;
         }
-        var engineSetup = EngineSetupOf(board, pageUrl, http);
+        var engineSetup = EngineSetupOf(board, AskedAtStart(board), pageUrl, http);
         if (yes)
         {
             Log($"No plugins were turned on yet: turning on {string.Join(", ", candidates.Select(plugin => plugin.Name))}, as --yes says.");
@@ -744,8 +750,12 @@ async Task<int> WorkerAsync(string? joinLink)
         .Concat(plan.Where(planned => planned.Engine is not null).SelectMany(planned => planned.Engine!.Build is { } build ? new[] { "--engine-build", $"{PluginNames.Of(planned.Plugin)}={build.Name}" } : ["--engine", $"{PluginNames.Of(planned.Plugin)}={planned.Engine.Folder.FullName}"]))
         .Concat(noUi ? ["--no-ui"] : []).Concat(yes ? ["--yes"] : []).Concat(pageUrl is null ? [] : [StatusPage.UrlOption, pageUrl.AbsoluteUri]).Append("--watched").ToList();
 
-    // Gets engines ready, showing how it goes on the board, if there is one, and the terminal.
-    EngineSetup EngineSetupOf(StatusBoard? board, Uri? pageUrl, HttpClient http)
+    // Before the peon runs, only its page on this machine can say yes to a download: the dashboard reaches it once it is connected.
+    IEngineRequests? AskedAtStart(StatusBoard? board) => noUi ? null : board;
+
+    // Gets engines ready, showing how it goes on the board, if there is one, and the terminal; the page can say yes to a
+    // download where one is given.
+    EngineSetup EngineSetupOf(StatusBoard? board, IEngineRequests? page, Uri? pageUrl, HttpClient http)
     {
         // Each plugin's engine has a pace of its own: two can come at once.
         var paces = new ConcurrentDictionary<string, Pace>();
@@ -762,7 +772,7 @@ async Task<int> WorkerAsync(string? joinLink)
         })
         {
             Ask = terminal.CanAsk ? terminal.ChooseAsync : null,
-            Page = board,
+            Page = page,
             PageUrl = pageUrl,
             Yes = yes,
         };
@@ -776,7 +786,7 @@ async Task<int> WorkerAsync(string? joinLink)
         var ready = new Dictionary<IEnginePlugin, ReadyEngine>();
         var store = EngineStore.Default;
         using var http = new HttpClient();
-        var setup = EngineSetupOf(board, pageUrl, http);
+        var setup = EngineSetupOf(board, AskedAtStart(board), pageUrl, http);
         try
         {
             foreach (var plugin in turnedOn.OfType<IEnginePlugin>())

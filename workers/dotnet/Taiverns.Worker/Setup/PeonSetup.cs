@@ -21,6 +21,8 @@ public enum SetupProblem
     Refused,
     /// <summary>The same change is being made already.</summary>
     Busy,
+    /// <summary>What it changes was changed elsewhere since the page that asks for it showed it.</summary>
+    Stale,
 }
 
 /// <summary>
@@ -227,13 +229,15 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     /// Turns a plugin on: with an engine, once its build is on the machine, which <paramref name="setup"/> gets ready, asking
     /// for a yes unless <paramref name="approved"/>; a build of the person's own in <paramref name="ownEngine"/>, as given.
     /// The build is saved where it isn't the one chosen for the machine. Returns false where the engine didn't come, and the
-    /// plugin stays off. One change of a plugin at a time.
+    /// plugin stays off. One change of a plugin at a time, and, given the <paramref name="revision"/> of the choice it was made
+    /// from, only where that is still the plugin's.
     /// </summary>
-    public async Task<bool> TurnOnAsync(string name, string? build, string? ownEngine, EngineSetup setup, bool approved, CancellationToken cancellation)
+    public async Task<bool> TurnOnAsync(string name, string? build, string? ownEngine, EngineSetup setup, bool approved, CancellationToken cancellation, string? revision = null)
     {
         if (Plugin(name) is not { } plugin) throw new SetupException($"No plugin is built in by the name {name}: built in are {string.Join(", ", plugins.Select(PluginNames.Of))}.", SetupProblem.NotFound);
         if (!plugin.CanRunOn(machine)) throw new SetupException($"{name} can't run on this machine: {plugin.WhyNotOn(machine)}.", SetupProblem.Refused);
         using var held = Hold($"plugin {name}", $"{name} is being turned on or off already.");
+        ThrowIfStale(name, revision);
         var chosen = new ChosenPlugin(name);
         if (plugin is IEnginePlugin engine)
         {
@@ -254,11 +258,18 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         return true;
     }
 
-    /// <summary>Turns a plugin off. Its engine stays on the machine.</summary>
-    public void TurnOff(string name)
+    /// <summary>Throws <see cref="SetupException"/> where a plugin is no longer chosen as it was at <paramref name="revision"/>; null for any.</summary>
+    private void ThrowIfStale(string name, string? revision)
+    {
+        if (revision is not null && (Saved() ?? PluginChoices.None).RevisionOf(name) != revision) throw new SetupException($"{name} was changed elsewhere since this page showed it: see how it is now, and choose again.", SetupProblem.Stale);
+    }
+
+    /// <summary>Turns a plugin off; given a <paramref name="revision"/>, as <see cref="TurnOnAsync"/> takes it. Its engine stays on the machine.</summary>
+    public void TurnOff(string name, string? revision = null)
     {
         if (Plugin(name) is null) throw new SetupException($"No plugin is built in by the name {name}.", SetupProblem.NotFound);
         using var held = Hold($"plugin {name}", $"{name} is being turned on or off already.");
+        ThrowIfStale(name, revision);
         lock (gate) (Saved() ?? PluginChoices.None).Without(name).Save(choicesFile);
     }
 
@@ -277,14 +288,15 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     /// <summary>
     /// Fills the cache with a model version's files ahead of its quests, from their own url or the tAIvern's files, as the peon
     /// would when it takes one; the peon tells the tAIverns once they are there. <paramref name="progress"/> hears how many of
-    /// the version's bytes are in the cache. One fetch of a version at a time.
+    /// the version's bytes are in the cache. One fetch of a version at a time. <paramref name="inUse"/> gives the files the peon
+    /// needs now, which are never evicted to make room: where the version doesn't fit beside them, the fetch fails.
     /// </summary>
-    public async Task FetchAsync(string pool, ModelVersion version, Action<long> progress, CancellationToken cancellation)
+    public async Task FetchAsync(string pool, ModelVersion version, Action<long> progress, CancellationToken cancellation, Func<IReadOnlyList<string>>? inUse = null)
     {
         if (identity is null) throw new SetupException("This machine isn't a peon of any tAIvern yet.", SetupProblem.NotFound);
         using var held = Hold($"model {pool}/{version.Name}@{version.Version}", $"{version.Name}@{version.Version} is being fetched already.");
         var api = new Api(identity.Server, pool, identity.Key, http);
-        await ModelFetcher.FetchAsync(cache, version, file => file.Url is { } url ? UrlRequest(new Uri(url)) : api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1")), http, progress, cancellation);
+        await ModelFetcher.FetchAsync(cache, version, file => file.Url is { } url ? UrlRequest(new Uri(url)) : api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1")), http, progress, cancellation, inUse);
         Forget();
     }
 
@@ -317,22 +329,23 @@ public static class ModelFetcher
     /// <summary>
     /// Downloads the version's files the cache lacks, each from <paramref name="request"/>, keeping the version's other files
     /// when room is made, and, when the version names its files, makes its folder of them under those names, as a job would.
-    /// <paramref name="progress"/> hears how many of the version's bytes are in the cache.
+    /// <paramref name="progress"/> hears how many of the version's bytes are in the cache. <paramref name="inUse"/>, asked again
+    /// before each file, gives more files to keep.
     /// </summary>
-    public static async Task FetchAsync(ModelCache cache, ModelVersion version, Func<Client.ModelFile, HttpRequestMessage> request, HttpClient http, Action<long> progress, CancellationToken cancellation)
+    public static async Task FetchAsync(ModelCache cache, ModelVersion version, Func<Client.ModelFile, HttpRequestMessage> request, HttpClient http, Action<long> progress, CancellationToken cancellation, Func<IReadOnlyList<string>>? inUse = null)
     {
         var files = version.Files.DistinctBy(file => file.Sha256).ToList();
-        var keep = files.Select(file => file.Sha256).ToHashSet();
+        HashSet<string> Keep() => files.Select(file => file.Sha256).Concat(inUse?.Invoke() ?? []).ToHashSet();
         var done = 0L;
         var paths = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
         foreach (var file in files)
         {
             var before = done;
             progress(before + cache.BytesOf(file.Sha256, file.Size));
-            paths[file.Sha256] = (await cache.EnsureAsync(file.Sha256, file.Size, () => request(file), http, keep, cancellation, progress: bytes => progress(before + bytes))).File;
+            paths[file.Sha256] = (await cache.EnsureAsync(file.Sha256, file.Size, () => request(file), http, Keep(), cancellation, progress: bytes => progress(before + bytes))).File;
             done += file.Size;
             progress(done);
         }
-        if (version.Files.All(file => file.Path is not null)) await cache.LayOutAsync(version.Files.Select(file => new NamedFile(file.Path!, file.Sha256, file.Size, paths[file.Sha256])).ToList(), keep, cancellation);
+        if (version.Files.All(file => file.Path is not null)) await cache.LayOutAsync(version.Files.Select(file => new NamedFile(file.Path!, file.Sha256, file.Size, paths[file.Sha256])).ToList(), Keep(), cancellation);
     }
 }

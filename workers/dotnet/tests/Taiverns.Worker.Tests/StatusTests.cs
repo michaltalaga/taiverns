@@ -353,6 +353,61 @@ public sealed class StatusPipeTests
         Assert.Equal(picture.Png, Assert.Single(heard.Pictures).Png);
     }
 
+    /// <summary>Answers each request with its own path, one that names a test's gate only once the test opens it.</summary>
+    private sealed class EchoPage : IPageAnswers
+    {
+        public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<PageAnswer> AnswerAsync(PageRequest request, CancellationToken cancellation)
+        {
+            if (request.Path == "gate") await Gate.Task.WaitAsync(cancellation);
+            return PageAnswer.Text(200, $"{request.Method} {request.Path} {request.Body?.GetRawText()}");
+        }
+    }
+
+    [Fact]
+    public async Task What_the_page_asks_through_the_peon_the_watchdog_answers_each_beside_the_others()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener = new StatusPipeListener();
+        var page = new EchoPage();
+        var heard = new RecordingSink();
+        var reading = listener.ReadAsync(heard, timeout.Token, page);
+        static string Said(PageAnswer answer) => System.Text.Encoding.UTF8.GetString(answer.Body);
+
+        await using (var peon = await StatusPipe.ConnectAsync(listener.Name, timeout.Token))
+        {
+            var held = peon.AnswerAsync(new PageRequest("GET", "gate"), timeout.Token);
+            var body = JsonSerializer.SerializeToElement(new { on = true });
+            var answers = await Task.WhenAll(Enumerable.Range(1, 5).Select(number => peon.AnswerAsync(new PageRequest("POST", $"plugins/{number}", body), timeout.Token)));
+            peon.Log(new LogLine(Made.At, "still heard"));
+
+            Assert.Equal(Enumerable.Range(1, 5).Select(number => $"POST plugins/{number} {body.GetRawText()}"), answers.Select(Said));
+            Assert.False(held.IsCompleted);
+            page.Gate.SetResult();
+            Assert.Equal("GET gate ", Said(await held));
+        }
+        await reading;
+
+        Assert.Single(heard.Lines);
+    }
+
+    [Fact]
+    public async Task What_the_page_asks_of_a_watchdog_that_is_gone_waits_no_longer_than_it_is_told()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var listener = new StatusPipeListener();
+        var reading = listener.ReadAsync(new RecordingSink(), timeout.Token, new EchoPage());
+        await using var peon = await StatusPipe.ConnectAsync(listener.Name, timeout.Token);
+        await peon.AnswerAsync(new PageRequest("GET", "state"), timeout.Token);
+        using var patience = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        listener.Dispose();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => peon.AnswerAsync(new PageRequest("GET", "state"), patience.Token));
+        try { await reading; } catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException) { }
+    }
+
     [Fact]
     public async Task A_line_that_is_not_one_is_skipped()
     {
@@ -364,6 +419,58 @@ public sealed class StatusPipeTests
 
         Assert.Equal([line], heard.Lines);
     }
+}
+
+public sealed class PageApiTests
+{
+    private readonly StatusBoard board = new(watched: true);
+
+    private PageApi Api => new(board, null);
+
+    private Task<PageAnswer> GetAsync(string path) => Api.AnswerAsync(new PageRequest("GET", path), CancellationToken.None);
+
+    [Fact]
+    public async Task A_page_that_asks_again_and_again_gets_the_state_with_the_log_lines_it_hasnt_yet()
+    {
+        foreach (var number in Enumerable.Range(1, 3)) board.Log(new LogLine(Made.At, $"line {number}"));
+
+        var all = JsonSerializer.Deserialize<PageUpdates>((await GetAsync("updates")).Body, Wire.Json)!;
+        var newer = JsonSerializer.Deserialize<PageUpdates>((await GetAsync($"updates?after={all.Log[1].Number}")).Body, Wire.Json)!;
+
+        Assert.Equal(board.LogAfter(0), all.Log);
+        Assert.Equal([all.Log[2]], newer.Log);
+        Assert.Equal(board.StartedAt, newer.State.StartedAt);
+    }
+
+    [Fact]
+    public async Task The_page_itself_comes_with_no_token_that_would_open_the_machine_s_own()
+    {
+        await using var page = await StatusPage.StartAsync(board, 0, CancellationToken.None);
+
+        var html = await GetAsync("");
+
+        Assert.Equal((200, true), (html.Status, html.ContentType!.StartsWith("text/html", StringComparison.Ordinal)));
+        Assert.DoesNotContain(page.Token, System.Text.Encoding.UTF8.GetString(html.Body), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_name_in_a_path_is_read_as_it_is_written_there()
+    {
+        const string id = "a job/with ?signs";
+        board.JobEnded(Made.Ended(Made.Job(id), JobOutcome.Done));
+
+        var deleted = await Api.AnswerAsync(new PageRequest("DELETE", $"jobs/{Uri.EscapeDataString(id)}"), CancellationToken.None);
+
+        Assert.Equal(204, deleted.Status);
+        Assert.Empty(board.Snapshot().Jobs);
+    }
+
+    [Theory]
+    [InlineData("GET", "nothing/here")]
+    [InlineData("GET", "events")]
+    [InlineData("PUT", "state")]
+    [InlineData("GET", "setup")]
+    public async Task What_the_page_doesnt_have_isnt_found(string method, string path) => Assert.Equal(404, (await Api.AnswerAsync(new PageRequest(method, path), CancellationToken.None)).Status);
 }
 
 public sealed class StatusPageTests : IAsyncLifetime

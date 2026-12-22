@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Taiverns.Client;
 
@@ -36,6 +37,8 @@ public sealed record PluginChoices(IReadOnlyList<ChosenPlugin> On)
 
     public static PluginChoices None { get; } = new([]);
 
+    private const int RevisionLength = 16;
+
     /// <summary>The choices saved in the file; null when there is none. Throws <see cref="InvalidDataException"/> for a file that isn't one.</summary>
     public static PluginChoices? Load(FileInfo file)
     {
@@ -58,6 +61,12 @@ public sealed record PluginChoices(IReadOnlyList<ChosenPlugin> On)
     public ChosenPlugin? Of(string name) => On.FirstOrDefault(plugin => plugin.Name == name);
 
     public bool IsOn(string name) => Of(name) is not null;
+
+    /// <summary>
+    /// What stands for how a plugin is chosen now: the same for the same choice, another once it changes. A change made with the
+    /// one a page showed is refused where another has come before it (CONTEXT.md, decision 84).
+    /// </summary>
+    public string RevisionOf(string name) => Of(name) is { } plugin ? Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(plugin, Wire.Json)))[..RevisionLength] : "off";
 
     /// <summary>These choices with the plugin turned on, with its engine as given, in place of any choice of it before.</summary>
     public PluginChoices With(ChosenPlugin plugin) => new(On.Where(other => other.Name != plugin.Name).Append(plugin).OrderBy(other => other.Name, StringComparer.Ordinal).ToList());

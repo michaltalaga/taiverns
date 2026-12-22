@@ -1,6 +1,7 @@
 // The messages of a worker's WebSocket to a pool (GET /pools/{pool}/workers/connect), and its reports. They follow the
 // server's types in server/shared, the reference for the protocol (CONTEXT.md, decision 20).
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Taiverns.Client;
@@ -22,9 +23,10 @@ public sealed record CacheUse(long UsedBytes, long BudgetBytes);
 
 /// <summary>
 /// How the worker registers. <c>Protocol</c>: the version of the protocol it speaks, which the server must speak too:
-/// <see cref="TaivernsWorker.Protocol"/>.
+/// <see cref="TaivernsWorker.Protocol"/>. <c>ServesPage</c>: whether it answers what its user asks of its page on the
+/// dashboard (<see cref="PageRequestMessage"/>).
 /// </summary>
-internal sealed record RegisterMessage(int Protocol, string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache, bool DownloadsModels) : WorkerMessage;
+internal sealed record RegisterMessage(int Protocol, string WorkerVersion, IReadOnlyList<PluginDeclaration> Plugins, Machine Machine, IReadOnlyList<string> LoadedFiles, IReadOnlyList<string> FilesOnDisk, CacheUse? Cache, bool DownloadsModels, bool ServesPage) : WorkerMessage;
 
 internal sealed record ReadyMessage : WorkerMessage;
 
@@ -47,6 +49,7 @@ internal sealed record SignalMessage(string JobId, int Attempt, JsonNode Signal)
 [JsonDerivedType(typeof(ClientSignalMessage), "signal")]
 [JsonDerivedType(typeof(ClientAwayMessage), "clientAway")]
 [JsonDerivedType(typeof(PoolsMessage), "pools")]
+[JsonDerivedType(typeof(PageRequestMessage), "pageRequest")]
 internal record ServerMessage;
 
 internal sealed record RegisteredMessage(string WorkerId, double LeaseSeconds) : ServerMessage;
@@ -71,6 +74,12 @@ internal sealed record ClientSignalMessage(string JobId, int Attempt, JsonNode S
 
 /// <summary>No client serves the job: none had a signal the worker sent, or the last one has gone.</summary>
 internal sealed record ClientAwayMessage(string JobId, int Attempt) : ServerMessage;
+
+/// <summary>
+/// What the peon's own user asks of its page on the dashboard, passed on by the server (CONTEXT.md, decision 84). The
+/// answer, a <see cref="Page.PageAnswer"/>, goes to <c>POST /pools/{pool}/workers/{worker}/page/{id}</c>.
+/// </summary>
+internal sealed record PageRequestMessage(string Id, string Method, string Path, JsonElement? Body = null) : ServerMessage;
 
 /// <summary>The codes the server closes a worker's connection with, besides a plain close: <c>closeCodes</c> in server/shared.</summary>
 internal static class CloseCodes

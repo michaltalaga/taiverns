@@ -10,9 +10,10 @@ public interface ISetupActions
 
     /// <summary>
     /// Turns a plugin off, or starts turning it on: its engine downloads first, if it isn't on the machine, with how it goes on
-    /// the board. Throws <see cref="SetupException"/> for a change that can't be made.
+    /// the board. Throws <see cref="SetupException"/> for a change that can't be made, as where the plugin is no longer as
+    /// <paramref name="revision"/> says it was shown; null for a change made whatever it is now.
     /// </summary>
-    Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation);
+    Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation);
 
     /// <summary>Starts fetching a model version ahead of its quests, the model's current one unless named, with how it goes on the board.</summary>
     Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation);
@@ -39,17 +40,17 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
 
     public Task<SetupView> ViewAsync(CancellationToken cancellation) => setup.ViewAsync(running(), applies, cancellation);
 
-    public async Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation)
+    public async Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation)
     {
         var when = applies == SetupApplies.OnceIdle ? $"the peon starts again {(on ? "with" : "without")} it once its job is done" : "it applies the next time the peon starts";
         if (!on)
         {
-            setup.TurnOff(plugin);
+            setup.TurnOff(plugin, revision);
             log($"{plugin} was turned off on the peon's page: {when}.");
             return new SetupAnswer(false, $"{plugin} is off: {when}.");
         }
         // What can't be done fails before anything downloads, and is answered at once.
-        var turning = setup.TurnOnAsync(plugin, build, null, engineSetup, approved: true, stopping);
+        var turning = setup.TurnOnAsync(plugin, build, null, engineSetup, approved: true, stopping, revision);
         if (turning.IsFaulted) await turning;
         log($"{plugin} was turned on on the peon's page.");
         _ = Task.Run(async () =>
@@ -96,7 +97,7 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
             if (DateTimeOffset.UtcNow - shown < ProgressEvery && bytes < size) return;
             shown = DateTimeOffset.UtcNow;
             Show(bytes, FetchPhase.Fetching);
-        }, stopping);
+        }, stopping, () => board.Snapshot().Worker?.FilesInUse ?? []);
         // A refusal is the answer; a download that failed at once is shown as failed, as one that fails later is.
         if (fetching.IsFaulted && fetching.Exception?.InnerException is SetupException) await fetching;
         Interlocked.Increment(ref started);

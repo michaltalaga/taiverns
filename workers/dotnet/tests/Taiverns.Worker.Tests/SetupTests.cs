@@ -309,6 +309,53 @@ public sealed class PeonSetupTests : IDisposable
     }
 
     [Fact]
+    public async Task A_change_made_from_a_plugin_as_it_no_longer_is_changes_nothing()
+    {
+        using var http = new HttpClient(FakeServer.Files(new Dictionary<string, byte[]>()));
+        var setup = Setup(http, new TestPlugin());
+        string Revision() => Assert.Single(setup.PluginViews()).Revision;
+        Task<bool> TurnOnAsync(string seen) => setup.TurnOnAsync("test", null, null, EngineSetup(http), approved: true, CancellationToken.None, seen);
+
+        var off = Revision();
+        Assert.True(await TurnOnAsync(off));
+        var on = Revision();
+        // Another page, which still shows it off, and then one that shows it on once it is off.
+        var late = await Assert.ThrowsAsync<SetupException>(() => TurnOnAsync(off));
+        Assert.True(setup.Saved()!.IsOn("test"));
+        setup.TurnOff("test", on);
+        var later = Assert.Throws<SetupException>(() => setup.TurnOff("test", on));
+
+        Assert.Equal((SetupProblem.Stale, SetupProblem.Stale), (late.Problem, later.Problem));
+        Assert.False(setup.Saved()!.IsOn("test"));
+        Assert.Equal(off, Revision());
+    }
+
+    [Fact]
+    public async Task A_model_fetched_ahead_takes_the_room_of_others_but_never_of_the_files_in_use()
+    {
+        var files = Enumerable.Range(1, 3).Select(number => Setups.File($"the weights of model {number}")).ToList();
+        using var http = new HttpClient(FakeServer.Files(files.ToDictionary(file => $"/{file.Sha256}", file => file.Bytes)));
+        var size = files[0].Bytes.Length;
+        var clock = Made.At.UtcDateTime;
+        // Room for two of the three.
+        var cache = new ModelCache(new DirectoryInfo(Path.Combine(folder.FullName, "cache")), size * 2, () => clock = clock.AddMinutes(1));
+        Task FetchAsync(int index, params string[] inUse)
+        {
+            var version = Setups.Version($"model-{index}", 1, "test", files: (files[index].Sha256, size));
+            return ModelFetcher.FetchAsync(cache, version, file => new HttpRequestMessage(HttpMethod.Get, $"http://localhost/{file.Sha256}"), http, _ => { }, CancellationToken.None, () => inUse);
+        }
+        await FetchAsync(0);
+        await FetchAsync(1);
+
+        // The first is the least recently used, but the quest in hand needs it: the second goes.
+        await FetchAsync(2, files[0].Sha256);
+        Assert.Equal((true, false, true), (cache.Has(files[0].Sha256), cache.Has(files[1].Sha256), cache.Has(files[2].Sha256)));
+
+        await Assert.ThrowsAsync<CacheFullException>(() => FetchAsync(1, files[0].Sha256, files[2].Sha256));
+        Assert.Equal((true, true), (cache.Has(files[0].Sha256), cache.Has(files[2].Sha256)));
+    }
+
+    [Fact]
     public async Task Turning_on_a_plugin_whose_engine_isnt_here_downloads_it_first_without_asking_again()
     {
         if (Platform.Current is not { } platform || !served.Release.For(platform).Any()) return;
@@ -560,9 +607,9 @@ public sealed class SetupPageTests : IAsyncLifetime
 
         public Task<SetupView> ViewAsync(CancellationToken cancellation) => Task.FromResult(View);
 
-        public Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, CancellationToken cancellation)
+        public Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation)
         {
-            Asked.Add($"turn {plugin} {on} {build}");
+            Asked.Add($"turn {plugin} {on} {build} {revision}");
             return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(on, "turned"));
         }
 
@@ -596,11 +643,11 @@ public sealed class SetupPageTests : IAsyncLifetime
     [Fact]
     public async Task The_pages_own_requests_turn_plugins_on_and_off_and_fetch_models()
     {
-        Assert.Equal(HttpStatusCode.Accepted, await PostAsync("plugins/test", new { on = true, build = "vulkan" }));
+        Assert.Equal(HttpStatusCode.Accepted, await PostAsync("plugins/test", new { on = true, build = "vulkan", revision = "seen" }));
         Assert.Equal(HttpStatusCode.OK, await PostAsync("plugins/test", new { on = false }));
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("models/my-pool/my-model/fetch", new { version = 3 }));
 
-        Assert.Equal(["turn test True vulkan", "turn test False ", "fetch my-pool my-model 3"], setup.Asked);
+        Assert.Equal(["turn test True vulkan seen", "turn test False  ", "fetch my-pool my-model 3"], setup.Asked);
     }
 
     [Fact]
@@ -627,6 +674,8 @@ public sealed class SetupPageTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, await PostAsync("plugins/another", new { on = true }));
         setup.Refuse = new SetupException("being turned on already", SetupProblem.Busy);
         Assert.Equal(HttpStatusCode.Conflict, await PostAsync("plugins/test", new { on = true }));
+        setup.Refuse = new SetupException("changed elsewhere", SetupProblem.Stale);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, await PostAsync("plugins/test", new { on = true, revision = "seen" }));
         setup.Refuse = new SetupException("can't run here", SetupProblem.Refused);
         Assert.Equal(HttpStatusCode.Conflict, await PostAsync("models/my-pool/my-model/fetch", new { }));
     }
