@@ -94,6 +94,8 @@ export interface WorkerRow {
     cache: CacheUse | null;
     /** Whether it downloads the files of a job's model that it lacks: if not, it takes only jobs whose model files it has. */
     downloadsModels: boolean;
+    /** Whether it answers what its own user asks of its page. */
+    servesPage: boolean;
     /** When it last said it was free; null while it is busy, here or in another pool, or hasn't said so. */
     readySince: number | null;
     lastSeenAt: number;

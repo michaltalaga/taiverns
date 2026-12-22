@@ -14,6 +14,8 @@
 //   POST /pools/{pool}/jobs/{id}/failed     worker
 //   GET  /pools/{pool}/events               client: a WebSocket, one for each quest giver, over which it follows its own account's jobs, serving the files of some
 //   GET  /pools/{pool}/workers/connect      worker: a WebSocket
+//   POST /pools/{pool}/workers/{id}/page    account (the worker's own user's alone): what its page asks, open on the dashboard, answered by the worker
+//   POST /pools/{pool}/workers/{id}/page/{request}           worker (itself): its answer
 //   GET  /pools/{pool}/models                                any key of the pool: its models, each with its current version
 //   GET  /pools/{pool}/models/{name}                         any key of the pool
 //   GET  /pools/{pool}/models/{name}/versions                any key of the pool: newest first
@@ -39,7 +41,8 @@ import type { SettingsRow } from "./board-store";
 import { BoardError, errorResponse, json, refusal } from "./errors";
 import type { S3Credentials } from "./presign";
 import { storeView } from "./store-providers";
-import { parseAddModelVersion, parseAuthorizeStore, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePostJob, parseSetCurrentVersion, parseStatsQuery, parseUpdateSettings, readJson } from "./validate";
+import { maxPageAnswerLength, maxPageRequestLength, parseAddModelVersion, parseAuthorizeStore, parseConnectStore, parseDone, parseFailed, parseJobListQuery, parsePageAnswer, parsePageRequest, parsePostJob, parseSetCurrentVersion, parseStatsQuery, parseUpdateSettings, readJson } from "./validate";
+import type { WorkerPages } from "./worker-pages";
 
 /** Accepts the WebSockets: a worker's connection, and a quest giver's, over which it follows jobs, serving the files of some. */
 export interface WebSocketAcceptor {
@@ -58,15 +61,15 @@ export function storeRedirectUri(request: Request, kind: AccountStoreKind): stri
     return `${new URL(request.url).origin}/oauth/${kind}`;
 }
 
-export async function handlePoolRequest(request: Request, board: Board, sockets: WebSocketAcceptor, stores: StoreConnector): Promise<Response> {
+export async function handlePoolRequest(request: Request, board: Board, sockets: WebSocketAcceptor, stores: StoreConnector, pages: WorkerPages): Promise<Response> {
     try {
-        return await route(request, board, sockets, stores);
+        return await route(request, board, sockets, stores, pages);
     } catch (error) {
         return refusal(error);
     }
 }
 
-async function route(request: Request, board: Board, sockets: WebSocketAcceptor, stores: StoreConnector): Promise<Response> {
+async function route(request: Request, board: Board, sockets: WebSocketAcceptor, stores: StoreConnector, pages: WorkerPages): Promise<Response> {
     const header = request.headers.get(principalHeader);
     if (header === null) return errorResponse("unauthorized", "The request didn't come through the Cloudflare Worker.");
     const principal = JSON.parse(header) as Principal;
@@ -75,6 +78,7 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     if (pools !== "pools" || poolId === undefined || rest.length > 0) return notFound(request);
 
     if (collection === "models") return models(request, board, principal, id, action, number);
+    if (collection === "workers" && id !== undefined && action === "page" && method === "POST") return workerPage(request, pages, principal, id, number);
     if (number !== undefined) return notFound(request);
     if (collection === "store" && (id === undefined || (id === "authorize" && action === undefined))) return store(request, board, principal, stores, poolId, id);
     if (collection === "settings" && id === undefined) return settings(request, board, principal);
@@ -131,6 +135,14 @@ async function route(request: Request, board: Board, sockets: WebSocketAcceptor,
     }
 
     return notFound(request);
+}
+
+/** A worker's page, open on the dashboard: its own user's request, answered by the worker; or, with the request's id, that answer. */
+async function workerPage(request: Request, pages: WorkerPages, principal: Principal, workerId: string, requestId: string | undefined): Promise<Response> {
+    if (requestId === undefined) return json(await pages.ask(allow(principal, "account"), workerId, parsePageRequest(await readJson(request, maxPageRequestLength))));
+    if (allow(principal, "worker").keyId !== workerId) throw new BoardError("forbidden", "A worker answers for its own page alone.");
+    pages.answer(workerId, requestId, parsePageAnswer(await readJson(request, maxPageAnswerLength)));
+    return json({});
 }
 
 /**

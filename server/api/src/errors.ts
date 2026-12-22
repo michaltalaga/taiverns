@@ -24,6 +24,7 @@ const statuses: Record<ErrorCode, number> = {
     noStore: 409,
     gone: 410,
     tooMany: 429,
+    workerAway: 503,
 };
 
 export function json(body: unknown, status = 200): Response {

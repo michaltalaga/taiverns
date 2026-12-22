@@ -17,6 +17,7 @@ import { SqliteFollows } from "./sqlite-follows";
 import { StoreProviders } from "./store-providers";
 import { realWait, retryTransient } from "./transient-retry";
 import { parseClientMessage, parseWorkerMessage } from "./validate";
+import { WorkerPages } from "./worker-pages";
 
 /**
  * A worker's connection, or a client's (a quest giver's), over which it follows jobs (CONTEXT.md, decision 18). Each is
@@ -36,6 +37,7 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
     fetcher: FetchLike = (request) => fetch(request);
     private readonly board: Board;
     private readonly stores: StoreProviders;
+    private readonly pages: WorkerPages;
     /** The sign-ins whose browsers are back and being ended, by their state. */
     private readonly signIns = new Map<string, Promise<StoreSignIn>>();
 
@@ -44,12 +46,15 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
         const settings = { leaseMs: seconds(env.LEASE_SECONDS, 60) * 1000 };
         const clock = { now: () => this.clock.now() };
         this.stores = new StoreProviders(env, retryTransient((request) => this.fetcher(request), realWait), () => this.clock.now());
-        this.board = new Board(new SqliteBoardStore(ctx.storage.sql), clock, new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql)), new StorageAlarm(ctx.storage), settings, this.stores);
+        const store = new SqliteBoardStore(ctx.storage.sql);
+        const connections = new SocketConnections(ctx, new SqliteFollows(ctx.storage.sql));
+        this.board = new Board(store, clock, connections, new StorageAlarm(ctx.storage), settings, this.stores);
+        this.pages = new WorkerPages(store, connections);
         void ctx.blockConcurrencyWhile(() => this.board.storage.wakeIfUnmarked());
     }
 
     override async fetch(request: Request): Promise<Response> {
-        return handlePoolRequest(request, this.board, this, this.stores);
+        return handlePoolRequest(request, this.board, this, this.stores, this.pages);
     }
 
     override async alarm(): Promise<void> {
@@ -199,7 +204,10 @@ export class PoolObject extends DurableObject<Env> implements WebSocketAcceptor 
 
     private async closed(socket: WebSocket): Promise<void> {
         const attachment = socket.deserializeAttachment() as Attachment;
-        if (attachment.kind === "worker") await this.board.disconnectWorker(attachment.workerId, attachment.connectionId);
+        if (attachment.kind === "worker") {
+            this.pages.disconnected(attachment.workerId);
+            await this.board.disconnectWorker(attachment.workerId, attachment.connectionId);
+        }
         close(socket, 1000, "Closed.");
         // Closed first, so that it no longer counts among the jobs' serving connections.
         if (attachment.kind === "client") await this.board.connectionClosed(attachment.connectionId);

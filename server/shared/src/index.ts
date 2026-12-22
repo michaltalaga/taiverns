@@ -36,7 +36,8 @@ export type ErrorCode =
     | "storeNotOffered" // 400: the server offers no such store: no app of the server's is registered with that provider
     | "noStore" // 409: the call needs the pool's store, and its owner connected none: files then go directly between client and worker
     | "gone" // 410: a file the pool's store held, which the pool deleted once nothing named it any more; the message says when and why
-    | "tooMany"; // 429: too many pairings wait to be approved, from this address or in all; try again later
+    | "tooMany" // 429: too many pairings wait to be approved, from this address or in all; try again later
+    | "workerAway"; // 503: the worker whose page was asked for is offline, or didn't answer; nothing is kept for it
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Accounts, keys and pools. Every user has an account, with an email they sign in with and a role; every key belongs to
@@ -711,6 +712,8 @@ export interface WorkerStatus {
     /** Since when it has waited for a job, while it is idle. */
     readySince: Instant | null;
     lastSeenAt: Instant;
+    /** Whether its own user can open its page over the server, to see and control it (`POST /pools/{pool}/workers/{worker}/page`): a worker built before its page could be needs an update. */
+    servesPage: boolean;
     stats: WorkerStats;
 }
 
@@ -961,6 +964,8 @@ export interface RegisterMessage {
      * offered only jobs whose model files are all on its disk: a person fetches a model ahead first (DESIGN.md, "The innkeeper").
      */
     downloadsModels?: boolean;
+    /** Whether it answers what its own user asks of its page (`pageRequest`); false when left out, as by workers built before it. */
+    servesPage?: boolean;
 }
 
 /**
@@ -1042,7 +1047,33 @@ export type ServerMessage =
     | Signal
     /** No client serves the job: a signal the worker sent for it went nowhere. */
     | { type: "clientAway"; jobId: string; attempt: number }
+    /** What the worker's own user asks of its page, sent whatever the worker does, a job in hand too. It answers with `POST /pools/{pool}/workers/{worker}/page/{id}`, a `PageAnswer`. */
+    | ({ type: "pageRequest"; id: string } & Required<PageRequest>)
     | { type: "error"; code: ErrorCode; message: string };
+
+/**
+ * What a worker's page, open on the dashboard, asks of its worker: `POST /pools/{pool}/workers/{worker}/page`, with the
+ * account key of the worker's own user (CONTEXT.md, decision 84). The page is the worker's own, and so is what it may ask:
+ * the server passes both on without knowing them. 200 with a `PageAnswer`, whatever status that says; 503 workerAway when
+ * the worker is offline or doesn't answer; 409 conflict when it is too old to.
+ */
+export interface PageRequest {
+    method: PageMethod;
+    /** A path relative to the page, with its query; empty for the page itself. */
+    path: string;
+    body?: Json;
+}
+
+export const pageMethods = ["GET", "POST", "DELETE"] as const;
+export type PageMethod = (typeof pageMethods)[number];
+
+/** A worker's answer to a `PageRequest`, as HTTP has it. */
+export interface PageAnswer {
+    status: number;
+    contentType: string | null;
+    /** The bytes, in base64: a page holds pictures too. */
+    body: string;
+}
 
 /**
  * The codes the server closes a connection with, besides a plain close. `replaced`: a worker's, when another connection

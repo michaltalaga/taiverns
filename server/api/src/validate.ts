@@ -1,7 +1,7 @@
 // Checks that what callers send fits the wire types, and fills in the defaults. A refusal names the field.
 
-import type { AccountRole, AccountStoreKind, AddMemberRequest, ApprovePairingRequest, AuthorizeStoreRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
-import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems, verifierMinLength } from "@taiverns/shared";
+import type { AccountRole, AccountStoreKind, AddMemberRequest, ApprovePairingRequest, AuthorizeStoreRequest, CacheUse, ClientMessage, CompleteUploadRequest, CreateAccountRequest, CreateKeyRequest, CreatePoolRequest, DoneRequest, FindPairingRequest, FreeMemory, Gpu, Json, JobError, JobState, JsonFile, Machine, ModelFile, PageAnswer, PageRequest, PairingRequest, Plugin, PluginRole, Priority, Progress, Requirements, Role, RunRecord, SetAccountRoleRequest, SetupRequest, Sha256, Signal, SignInRequest, Todo, TodoResult, TransferPath, TransferRecord, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadRequest, UseJoinLinkRequest, WorkerMessage } from "@taiverns/shared";
+import { clientAwayMaxSeconds, clientAwayMinSeconds, jobPageLimit, keepMaxSeconds, keepOutputsMinSeconds, maxFollowedAtOnce, maxJobFiles, maxJsonBytes, maxModelFilePathLength, maxResultFiles, maxTagLength, maxTags, maxTodos, modelFilePathsProblems, pageMethods, verifierMinLength } from "@taiverns/shared";
 import { dayNumber } from "./days";
 import { BoardError } from "./errors";
 import type { S3Credentials } from "./presign";
@@ -370,6 +370,7 @@ export function parseWorkerMessage(text: string): WorkerMessage {
                 filesOnDisk: optional(fields.filesOnDisk, "filesOnDisk", [], (value, path) => array(value, path, sha256, 100_000)),
                 cache: nullable(fields.cache, "cache", cacheUse),
                 downloadsModels: optional(fields.downloadsModels, "downloadsModels", true, boolean),
+                servesPage: optional(fields.servesPage, "servesPage", false, boolean),
             };
         case "ready":
             return { type: "ready" };
@@ -392,6 +393,24 @@ export function parseWorkerMessage(text: string): WorkerMessage {
         default:
             throw new BoardError("invalid", "type must be register, ready, heartbeat, busy, decline or signal.");
     }
+}
+
+/** The most a page's request may weigh as JSON: its changes are small, a plugin or a model by name. */
+export const maxPageRequestLength = 64 * 1024;
+/** The most a page's answer may weigh as JSON, in base64: a picture, or a big job's todos. */
+export const maxPageAnswerLength = 16 * 1024 * 1024;
+const maxPagePathLength = 4000;
+
+export function parsePageRequest(body: unknown): PageRequest {
+    const fields = object(body, "the page's request");
+    if (typeof fields.path !== "string" || fields.path.length > maxPagePathLength) throw new BoardError("invalid", `path must be a string of at most ${maxPagePathLength} characters.`);
+    return { method: oneOf(fields.method, "method", pageMethods), path: fields.path, body: (fields.body ?? null) as Json };
+}
+
+export function parsePageAnswer(body: unknown): PageAnswer {
+    const fields = object(body, "the page's answer");
+    if (typeof fields.body !== "string") throw new BoardError("invalid", "body must be a string, the answer's bytes in base64.");
+    return { status: number(fields.status, "status", { integer: true, min: 200, max: 599 }), contentType: nullable(fields.contentType, "contentType", (value, path) => string(value, path)), body: fields.body };
 }
 
 /** What a client sends over its connection to the pool (`GET /pools/{pool}/events`): the jobs it follows, and signals for the workers of those it serves. */

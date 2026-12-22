@@ -66,6 +66,7 @@ create table if not exists workers (
     files_on_disk text not null default '[]',
     cache text,
     downloads_models integer not null default 1,
+    serves_page integer not null default 0,
     ready_since integer,
     last_seen_at integer not null
 );
@@ -306,6 +307,8 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
         dropColumns(sql, "workers", ["loaded_model", "models_on_disk"]);
         // Tables made before a peon could leave its models to a person's yes.
         addMissingColumns(sql, "workers", { downloads_models: "integer not null default 1" });
+        // Tables made before a peon's page opened on the dashboard.
+        addMissingColumns(sql, "workers", { serves_page: "integer not null default 0" });
         // Tables made before a job waited for its client only so long. Their jobs start the time when the board next sees them wait.
         addMissingColumns(sql, "jobs", { client_away_seconds: "integer", client_away_ends_at: "integer" });
         sql.exec("create index if not exists jobs_by_client_away on jobs(client_away_ends_at) where state = 'queued' and client_away_ends_at is not null");
@@ -546,9 +549,9 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
 
     async putWorker(worker: WorkerRow): Promise<void> {
         this.sql.exec(
-            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_files, files_on_disk, cache, downloads_models, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `insert into workers (id, account_id, connection_id, version, plugins, machine, loaded_files, files_on_disk, cache, downloads_models, serves_page, ready_since, last_seen_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              on conflict (id) do update set account_id = excluded.account_id, connection_id = excluded.connection_id, version = excluded.version, plugins = excluded.plugins, machine = excluded.machine,
-             loaded_files = excluded.loaded_files, files_on_disk = excluded.files_on_disk, cache = excluded.cache, downloads_models = excluded.downloads_models, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
+             loaded_files = excluded.loaded_files, files_on_disk = excluded.files_on_disk, cache = excluded.cache, downloads_models = excluded.downloads_models, serves_page = excluded.serves_page, ready_since = excluded.ready_since, last_seen_at = excluded.last_seen_at`,
             worker.id,
             worker.accountId,
             worker.connectionId,
@@ -559,6 +562,7 @@ export class SqliteBoardStore extends SqliteTable implements BoardStore {
             JSON.stringify(worker.filesOnDisk),
             toJson(worker.cache),
             worker.downloadsModels ? 1 : 0,
+            worker.servesPage ? 1 : 0,
             worker.readySince,
             worker.lastSeenAt,
         );
@@ -1016,6 +1020,7 @@ function toWorker(row: Row): WorkerRow {
         filesOnDisk: fromJson(row.files_on_disk),
         cache: fromNullableJson(row.cache),
         downloadsModels: integer(row.downloads_models) !== 0,
+        servesPage: integer(row.serves_page) !== 0,
         readySince: nullableInteger(row.ready_since),
         lastSeenAt: integer(row.last_seen_at),
     };

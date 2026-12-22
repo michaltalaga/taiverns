@@ -312,6 +312,7 @@ export class Board {
             job: job === null ? null : summary(job, null),
             readySince: nullableInstant(worker.readySince),
             lastSeenAt: instant(worker.lastSeenAt),
+            servesPage: worker.servesPage,
             stats: { succeeded: stats?.succeeded ?? 0, failed: stats?.failed ?? 0, lost: stats?.lost ?? 0, averageMs: stats?.averageMs ?? null },
         };
     }
@@ -370,7 +371,7 @@ export class Board {
     async connectWorker(workerId: string, accountId: string, connectionId: string): Promise<void> {
         const known = await this.store.getWorker(workerId);
         const now = this.clock.now();
-        await this.store.putWorker({ id: workerId, accountId, connectionId, version: known?.version ?? null, plugins: null, machine: known?.machine ?? null, loadedFiles: known?.loadedFiles ?? [], filesOnDisk: known?.filesOnDisk ?? [], cache: known?.cache ?? null, downloadsModels: known?.downloadsModels ?? true, readySince: null, lastSeenAt: now });
+        await this.store.putWorker({ id: workerId, accountId, connectionId, version: known?.version ?? null, plugins: null, machine: known?.machine ?? null, loadedFiles: known?.loadedFiles ?? [], filesOnDisk: known?.filesOnDisk ?? [], cache: known?.cache ?? null, downloadsModels: known?.downloadsModels ?? true, servesPage: known?.servesPage ?? false, readySince: null, lastSeenAt: now });
     }
 
     /** A worker's connection closed. Its job, if it has one, stays leased to it: the worker may reconnect and go on, or the lease expires. */
@@ -527,7 +528,7 @@ export class Board {
             this.send(worker.id, { type: "error", code: "invalid", message: older ? `This peon is older than the server, which needs protocol ${workerProtocol} (jobs with todos): update it.` : `This peon is newer than the server, which speaks protocol ${workerProtocol}.` });
             return;
         }
-        await this.store.putWorker({ ...worker, version: message.workerVersion, plugins: message.plugins, machine: message.machine, loadedFiles: message.loadedFiles, filesOnDisk: message.filesOnDisk, cache: message.cache, downloadsModels: message.downloadsModels ?? true, lastSeenAt: this.clock.now() });
+        await this.store.putWorker({ ...worker, version: message.workerVersion, plugins: message.plugins, machine: message.machine, loadedFiles: message.loadedFiles, filesOnDisk: message.filesOnDisk, cache: message.cache, downloadsModels: message.downloadsModels ?? true, servesPage: message.servesPage ?? false, lastSeenAt: this.clock.now() });
         // No offer here: the worker answers `registered` with `ready`, `busy` or a heartbeat, which says whether it is free.
         // An offer made now would cross its `ready`, which takes any job it holds as lost, as when it registers again with
         // a model just fetched ahead and the job waiting for it.

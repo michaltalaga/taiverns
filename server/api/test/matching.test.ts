@@ -119,6 +119,7 @@ describe("assign", () => {
         filesOnDisk: [],
         cache: null,
         downloadsModels: true,
+        servesPage: false,
         readySince: 0,
         lastSeenAt: 0,
     });
