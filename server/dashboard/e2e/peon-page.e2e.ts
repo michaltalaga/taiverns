@@ -2,13 +2,13 @@
 // the peon's changes, in place, so that text selected on it, to copy, stays selected while what is around it moves on.
 
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { type FakePeon, otherModel, peonNow, type Progress, questModel, startPeon } from "./fake-peon";
+import { otherModel, peonNow, type Progress, questModel, type ServedPeon, startPeon } from "./fake-peon";
 
 const gigabyte = 1024 ** 3;
 const first: Progress = { questModel: gigabyte, otherModel: gigabyte / 2 };
 const later: Progress = { questModel: 2 * gigabyte, otherModel: gigabyte };
 
-let peon: FakePeon;
+let peon: ServedPeon;
 
 test.beforeEach(async ({ page }) => {
     peon = await startPeon(first);
@@ -80,4 +80,19 @@ test("on the Setup tab, a model's name selected stays selected while another mod
     peon.report(later);
     await expect(fetching).toContainText("1.00 GB of 2.00 GB");
     expect(await selection(page)).toBe(selected);
+});
+
+test("on the Setup tab, a plugin turned meanwhile elsewhere, as on the dashboard, isn't changed from what the page showed", async ({ page }) => {
+    await tab(page, "Setup").click();
+    const plugins = page.locator("#setup .setup-plugin");
+    const turnOff = plugins.getByRole("button", { name: "Turn my-plugin off" });
+    await expect(turnOff).toBeVisible();
+
+    peon.peon.turn(false);
+    await turnOff.click();
+    await expect(plugins.getByRole("alert")).toBeVisible();
+    // It shows the plugin as it is now, and changes it from there.
+    await plugins.getByRole("button", { name: "Turn on my-plugin" }).click();
+    await expect(turnOff).toBeVisible();
+    expect(peon.peon.changes.map((change) => change.body)).toEqual([{ on: false, revision: "1" }, { on: true, build: null, revision: "2" }]);
 });

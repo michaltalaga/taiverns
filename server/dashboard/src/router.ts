@@ -12,6 +12,8 @@ export type Route =
     /** `only`: on the Stats tab, what it is narrowed to, such as one peon; nothing for all of it. */
     | { page: "pool"; poolId: string; tab: PoolTab; only?: StatsFilter }
     | { page: "job"; poolId: string; jobId: string }
+    /** A peon's own page, for its user to control it. */
+    | { page: "peon"; poolId: string; peonId: string }
     | { page: "keys" }
     | { page: "account" }
     | { page: "accounts" }
@@ -56,6 +58,7 @@ export function parseRoute(hash: string): Route {
     if (first === "pools" && id !== undefined && rest.length === 0) {
         if (second === undefined) return { page: "pool", poolId: id, tab: "board" };
         if (second === "jobs" && third !== undefined) return { page: "job", poolId: id, jobId: third };
+        if (second === "workers" && third !== undefined) return { page: "peon", poolId: id, peonId: third };
         if (third === undefined && (tabs as readonly string[]).includes(second)) return { page: "pool", poolId: id, tab: second as PoolTab };
     }
     return { page: "notFound" };
@@ -71,6 +74,8 @@ export function href(route: Route): string {
             return `#/pools/${encodeURIComponent(route.poolId)}/${route.tab}${route.tab === "stats" && route.only !== undefined ? statsPath(route.only) : ""}`;
         case "job":
             return `#/pools/${encodeURIComponent(route.poolId)}/jobs/${encodeURIComponent(route.jobId)}`;
+        case "peon":
+            return `#/pools/${encodeURIComponent(route.poolId)}/workers/${encodeURIComponent(route.peonId)}`;
         case "keys":
             return "#/keys";
         case "account":

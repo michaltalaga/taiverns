@@ -491,7 +491,7 @@ describe("the form", () => {
 });
 
 function worker(id: string, changes: Partial<WorkerStatus> = {}): WorkerStatus {
-    return { id, accountId: "my-account", activity: "idle", version: null, plugins: null, machine: null, loadedModel: null, modelsOnDisk: [], filesOnDisk: 0, cache: null, job: null, readySince: null, lastSeenAt: new Date(0).toISOString(), stats: { succeeded: 0, failed: 0, lost: 0, averageMs: null }, ...changes };
+    return { id, accountId: "my-account", activity: "idle", version: null, plugins: null, machine: null, loadedModel: null, modelsOnDisk: [], filesOnDisk: 0, cache: null, job: null, readySince: null, lastSeenAt: new Date(0).toISOString(), servesPage: true, stats: { succeeded: 0, failed: 0, lost: 0, averageMs: null }, ...changes };
 }
 
 describe("what the peons hold", () => {

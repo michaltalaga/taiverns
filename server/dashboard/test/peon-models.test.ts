@@ -20,7 +20,7 @@ function version(name: string, number: number, files: ModelFile[], changes: Part
 const model = (current: ModelVersion, versions = current.version): Model => ({ name: current.name, current, versions, createdAt: at, updatedAt: at });
 
 function worker(id: string, changes: Partial<WorkerStatus> = {}): WorkerStatus {
-    return { id, accountId: "my-account", activity: "idle", version: null, plugins: null, machine: null, loadedModel: null, modelsOnDisk: [], filesOnDisk: 0, cache: null, job: null, readySince: null, lastSeenAt: at, stats: { succeeded: 0, failed: 0, lost: 0, averageMs: null }, ...changes };
+    return { id, accountId: "my-account", activity: "idle", version: null, plugins: null, machine: null, loadedModel: null, modelsOnDisk: [], filesOnDisk: 0, cache: null, job: null, readySince: null, lastSeenAt: at, servesPage: true, stats: { succeeded: 0, failed: 0, lost: 0, averageMs: null }, ...changes };
 }
 
 const pool = (id: string): Pool => ({ id, name: `${id}-name`, ownerAccountId: "my-account", public: false, createdAt: at });

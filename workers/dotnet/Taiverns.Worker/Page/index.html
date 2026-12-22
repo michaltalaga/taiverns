@@ -7,6 +7,8 @@
     input and the pictures of its images, which it reads from /jobs/{id}/{attempt} and /pictures/{id} as they change. What it changes is the peon's setup: a plugin on or off, an engine's download, a model
     fetched ahead, each download's size on the button that starts it; and what it shows, a quest ended deleted from it
     (DELETE /jobs/{id}), which its tAIvern keeps. Each is sent with the token it is served with.
+    The dashboard shows the same page, in a frame, to the peon's own user (CONTEXT.md, decision 84): it then asks the dashboard,
+    which passes each request to the peon ("Where the page is open", below).
 -->
 <html lang="en">
 <head>
@@ -199,6 +201,11 @@ dl.input dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .now-input { margin: 10px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 details.ended + details.ended { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 details.ended > summary { cursor: pointer; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+/* On the dashboard, which names the peon above the frame, and gives the frame its margins. */
+.framed body { background: none; }
+.framed .wrap { max-width: none; padding: 1px 1px 12px; }
+.framed .mark, .framed h1 { display: none; }
 </style>
 </head>
 <body>
@@ -211,7 +218,7 @@ details.ended > summary { cursor: pointer; display: flex; align-items: baseline;
         </div>
         <span id="state" class="pill big tone-quiet" role="status">Starting</span>
     </header>
-    <div id="lost" class="banner" role="alert">Lost touch with the peon's watchdog. Trying again…</div>
+    <div id="lost" class="banner" role="alert"></div>
     <div id="refused" class="banner" role="alert"></div>
     <nav class="tabs" role="tablist" aria-label="What the page shows">
         <button type="button" role="tab" data-tab="now" aria-selected="true" aria-controls="board">Now</button>
@@ -234,10 +241,172 @@ details.ended > summary { cursor: pointer; display: flex; align-items: baseline;
         </div>
         <div id="log" tabindex="0" aria-label="The peon's log"></div>
     </section>
-    <footer>Only this machine can open this page. It shows what the peon does, and changes only its setup: the plugins on, their engines, and the models fetched ahead.</footer>
+    <footer><span id="who-opens"></span> It shows what the peon does, and changes only its setup: the plugins on, their engines, and the models fetched ahead.</footer>
 </div>
 <script>
 "use strict";
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Where the page is open: on the peon's machine, served by its watchdog, or on the dashboard, in a frame, for the peon's own
+// user (CONTEXT.md, decision 84). Either way reaches the same peon by the same paths, and the rest of the page asks it
+// without knowing which way it is:
+//   read(path) and send(method, path, body): the peon's answer, as a Response; they throw where none comes;
+//   listen(heard): the board and the new log lines as they come, and when touch is lost and found;
+//   confirm(question): whether the user says yes;
+//   picture(view): what a picture's element shows it by; drawn(): the page was drawn, so pictures may have come or gone;
+//   hidden(): whether nobody can see the page, so that nothing needs reading again;
+//   machine, lost, whoOpens: its words for the peon's machine, for losing touch, and for who can open it.
+
+function onItsMachine() {
+    let token = document.querySelector('meta[name="taiverns-page"]').content;
+    return {
+        machine: "this machine",
+        lost: "Lost touch with the peon's watchdog. Trying again…",
+        whoOpens: "Only this machine can open this page.",
+        read: (path) => fetch(path),
+        // A request that changes something, with the page's token. A peon started again since the page was loaded has a new
+        // token, and refuses the old one: the page then takes the token of the page the peon serves now, and asks once more.
+        async send(method, path, body) {
+            const ask = () => fetch(path, body === undefined
+                ? { method, headers: { "X-Taiverns-Page": token } }
+                : { method, headers: { "Content-Type": "application/json", "X-Taiverns-Page": token }, body: JSON.stringify(body) });
+            const response = await ask();
+            if (response.status !== 403) return response;
+            const served = await fetch("./", { cache: "no-store" }).then((page) => page.text());
+            const latest = new DOMParser().parseFromString(served, "text/html").querySelector('meta[name="taiverns-page"]')?.content;
+            if (!latest || latest === token) return response;
+            token = latest;
+            return ask();
+        },
+        // The server sends the state and the new log lines at once, then at each change. A stream that drops comes back by
+        // itself, and starts the log over.
+        listen(heard) {
+            const events = new EventSource("events");
+            events.addEventListener("open", () => {
+                heard.found();
+                heard.logStarts();
+            });
+            events.addEventListener("state", (event) => heard.state(JSON.parse(event.data)));
+            events.addEventListener("log", (event) => heard.log(JSON.parse(event.data)));
+            events.addEventListener("error", heard.lost);
+        },
+        confirm: async (question) => window.confirm(question),
+        picture: (view) => ({ src: `pictures/${encodeURIComponent(view.id)}`, loading: "lazy" }),
+        drawn() {},
+        hidden: () => false,
+    };
+}
+
+// How often the page asks for the peon's news on the dashboard, where it can't listen for them.
+const newsEveryMs = 2000;
+// Answers that have no body, which a Response refuses to be given one for.
+const bodiless = [204, 205, 304];
+
+// The frame reaches nothing but the dashboard around it, by messages, each question with an id its answer names.
+function onTheDashboard() {
+    const waiting = new Map();
+    let asked = 0;
+    const ask = (question) => new Promise((resolve) => {
+        const id = ++asked;
+        waiting.set(id, resolve);
+        window.parent.postMessage({ ...question, id }, "*");
+    });
+    window.addEventListener("message", ({ source, data }) => {
+        if (source !== window.parent) return;
+        waiting.get(data.id)?.(data);
+        waiting.delete(data.id);
+    });
+
+    async function send(method, path, body) {
+        const answer = await ask({ type: "request", method, path, body: body ?? null });
+        if (answer.type !== "answer") throw new Error(answer.message);
+        return new Response(bodiless.includes(answer.status) ? null : answer.body, { status: answer.status, headers: answer.contentType === null ? {} : { "Content-Type": answer.contentType } });
+    }
+    const read = (path) => send("GET", path);
+
+    // The frame is as high as the page, so that the dashboard scrolls, not the frame.
+    document.documentElement.classList.add("framed");
+    new ResizeObserver(([{ target }]) => window.parent.postMessage({ type: "size", height: target.offsetHeight }, "*")).observe(document.querySelector(".wrap"));
+
+    // The pictures asked for, by id: the address of each one that came; null for one on its way, or that the peon won't give.
+    const pictures = new Map();
+    const shownPictures = () => [...document.querySelectorAll("img[data-picture]")];
+    const inView = new IntersectionObserver((entries) => {
+        for (const entry of entries) if (entry.isIntersecting) loadPicture(entry.target.dataset.picture);
+    });
+    async function loadPicture(id) {
+        if (pictures.has(id)) return;
+        pictures.set(id, null);
+        try {
+            const response = await read(`pictures/${encodeURIComponent(id)}`);
+            if (!response.ok) return;
+            const address = URL.createObjectURL(await response.blob());
+            pictures.set(id, address);
+            for (const image of shownPictures()) if (image.dataset.picture === id) image.src = address;
+        } catch {
+            // It is asked for again as the page is drawn again.
+            pictures.delete(id);
+        }
+    }
+
+    return {
+        machine: "the peon's machine",
+        lost: "Lost touch with the peon. Trying again…",
+        whoOpens: "The peon itself serves this page, to its own user alone.",
+        read,
+        send,
+        listen(heard) {
+            let last = 0, startedAt = null, asking = false;
+            const news = async () => {
+                const { state, log } = await read(`updates?after=${last}`).then((response) => response.json());
+                heard.found();
+                if (state.startedAt !== startedAt) {
+                    startedAt = state.startedAt;
+                    heard.logStarts();
+                    // Its watchdog started again, and numbers its lines from the first: they are asked for from there.
+                    if (last > 0) {
+                        last = 0;
+                        return news();
+                    }
+                }
+                if (log.length > 0) heard.log(log);
+                last = log.at(-1)?.number ?? last;
+                heard.state(state);
+            };
+            const askForNews = async () => {
+                if (asking || document.hidden) return;
+                asking = true;
+                await news().catch(heard.lost);
+                asking = false;
+            };
+            askForNews();
+            setInterval(askForNews, newsEveryMs);
+            document.addEventListener("visibilitychange", askForNews);
+        },
+        confirm: async (question) => (await ask({ type: "confirm", question })).yes === true,
+        // Until it is in view and has come, a picture is a blank of its size.
+        picture: (view) => ({ "data-picture": view.id, src: pictures.get(view.id) ?? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${view.width}" height="${view.height}"/>`)}` }),
+        drawn() {
+            const shown = shownPictures();
+            const ids = new Set(shown.map((image) => image.dataset.picture));
+            for (const [id, address] of pictures) {
+                if (ids.has(id) || address === null) continue;
+                URL.revokeObjectURL(address);
+                pictures.delete(id);
+            }
+            // Observed anew, one in view already is told of again.
+            inView.disconnect();
+            for (const image of shown) if (!pictures.has(image.dataset.picture)) inView.observe(image);
+        },
+        hidden: () => document.hidden,
+    };
+}
+
+// The dashboard gives the frame the page's text, with no address of its own.
+const peon = location.href === "about:srcdoc" ? onTheDashboard() : onItsMachine();
+document.getElementById("lost").textContent = peon.lost;
+document.getElementById("who-opens").textContent = peon.whoOpens;
+const TheMachine = peon.machine[0].toUpperCase() + peon.machine.slice(1);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The theme's words, for the API's plain values (DESIGN.md, "Words").
@@ -514,7 +683,7 @@ function loadTodos(state) {
         const key = jobKey(mark.id, mark.attempt);
         if (todoViews.get(key)?.version === mark.version || todosAsked.get(key) === mark.version) continue;
         todosAsked.set(key, mark.version);
-        fetch(`jobs/${encodeURIComponent(mark.id)}/${mark.attempt}`)
+        peon.read(`jobs/${encodeURIComponent(mark.id)}/${mark.attempt}`)
             .then((response) => response.ok ? response.json() : null)
             .then((view) => {
                 if (view === null || !kept.has(key) || (todoViews.get(key)?.version ?? -1) >= view.version) return;
@@ -556,7 +725,7 @@ const valueText = (value) => typeof value === "string" ? value : JSON.stringify(
 
 function picture(view, what) {
     const label = `${what}, ${view.width} by ${view.height}`;
-    return h("img", { src: `pictures/${encodeURIComponent(view.id)}`, alt: label, title: label, loading: "lazy" });
+    return h("img", { ...peon.picture(view), alt: label, title: label });
 }
 
 // A todo's input: each of its settings, or, where it isn't an object, as it is.
@@ -668,12 +837,12 @@ function deleteButton(id, label) {
 }
 
 async function deleteJob(id) {
-    if (!window.confirm("Delete this quest from this peon's page, with its todos and pictures? Its tAIvern keeps it: delete it there on the dashboard.")) return;
+    if (!await peon.confirm("Delete this quest from this peon's page, with its todos and pictures? Its tAIvern keeps it: delete it there on the dashboard.")) return;
     const refused = document.getElementById("refused");
     refused.classList.remove("shown");
     let error = null;
     try {
-        const response = await ask("DELETE", `jobs/${encodeURIComponent(id)}`);
+        const response = await peon.send("DELETE", `jobs/${encodeURIComponent(id)}`);
         if (!response.ok && response.status !== 404) error = (await response.text()) || `The peon said no (${response.status}).`;
     } catch {
         error = "The peon didn't answer: is it still running?";
@@ -745,27 +914,6 @@ function pluginsCard(state) {
 // Engines: a card on top for each that isn't ready, or didn't load, with its download's controls. It is drawn again only
 // when it changes, so that a button isn't swapped under the pointer.
 
-let pageToken = document.querySelector('meta[name="taiverns-page"]').content;
-
-// A request that changes something, with the page's token. A peon started again since the page was loaded has a new
-// token, and refuses the old one: the page then takes the token of the page the peon serves now, and asks once more.
-function post(path, body) {
-    return ask("POST", path, body);
-}
-
-async function ask(method, path, body) {
-    const send = () => fetch(path, body === undefined
-        ? { method, headers: { "X-Taiverns-Page": pageToken } }
-        : { method, headers: { "Content-Type": "application/json", "X-Taiverns-Page": pageToken }, body: JSON.stringify(body) });
-    const response = await send();
-    if (response.status !== 403) return response;
-    const served = await fetch("./", { cache: "no-store" }).then((page) => page.text());
-    const token = new DOMParser().parseFromString(served, "text/html").querySelector('meta[name="taiverns-page"]')?.content;
-    if (!token || token === pageToken) return response;
-    pageToken = token;
-    return send();
-}
-
 // The page's own requests, by plugin: whether one is on its way, and why the last one was refused.
 const requests = new Map();
 let enginesDrawn = null;
@@ -775,7 +923,7 @@ async function download(plugin, build) {
     drawEngines();
     let error = null;
     try {
-        const response = await post(`engines/${encodeURIComponent(plugin)}/download`, { build });
+        const response = await peon.send("POST", `engines/${encodeURIComponent(plugin)}/download`, { build });
         if (!response.ok) error = (await response.text()) || `The peon said no (${response.status}).`;
     } catch {
         error = "The peon didn't answer: is it still running?";
@@ -798,7 +946,7 @@ function engineCard(state, engine) {
     const body = [];
     if (build !== null) body.push(h("p", { class: "engine-why" }, `The ${build.label} build, ${engine.why}.`));
     if (engine.phase === "waiting") {
-        body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It isn't on this machine yet: ${bytes(build.size)} to download, checked against the sha256 the plugin names, and unpacked into the peon's home.`,
+        body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It isn't on ${peon.machine} yet: ${bytes(build.size)} to download, checked against the sha256 the plugin names, and unpacked into the peon's home.`,
             engine.bytes ? ` ${bytes(engine.bytes)} of it came before, and the download goes on from there.` : "",
             engine.asked ? " The command line asks too: answer there or here." : ""));
         body.push(buttons(false));
@@ -880,8 +1028,8 @@ const lacks = {
         "This peon can take them, but their quest givers hold their files and aren't online to hand them over: they start once their quest givers are back.") },
     pluginTooOld: { sort: "cant", label: "Needs a newer worker", tone: "bad", words: (need) => `${they(need, "It needs", "They need")} ${need.plugin} ${need.pluginVersion} or newer: a newer taiverns worker has it.` },
     noPlugin: { sort: "cant", label: "No plugin for it", tone: "bad", words: (need) => need.plugin === null ? `No plugin built into this worker runs ${need.kind}.` : `${need.plugin} isn't built into this worker, or doesn't run ${need.kind}.` },
-    cantRunHere: { sort: "cant", label: "Can't run here", tone: "bad", words: (need) => `${need.plugin} can't run on this machine.` },
-    requirements: { sort: "cant", label: "Can't run here", tone: "bad", words: (need) => `This machine doesn't meet what ${they(need, "it requires", "they require")}${requires(need.requirements)}${shortOf(need.requirements)}.` },
+    cantRunHere: { sort: "cant", label: "Can't run here", tone: "bad", words: (need) => `${need.plugin} can't run on ${peon.machine}.` },
+    requirements: { sort: "cant", label: "Can't run here", tone: "bad", words: (need) => `${TheMachine} doesn't meet what ${they(need, "it requires", "they require")}${requires(need.requirements)}${shortOf(need.requirements)}.` },
 };
 const sorts = ["ready", "here", "giver", "cant"];
 const sortOf = (need) => lacks[need.lack]?.sort ?? "cant";
@@ -950,7 +1098,7 @@ async function loadSetup() {
     const asked = ++setupAsked;
     let view = null, error = null;
     try {
-        const response = await fetch("setup");
+        const response = await peon.read("setup");
         if (response.ok) view = await response.json();
         else error = response.status === 404 ? "This peon's page has no setup." : `The peon said ${response.status}.`;
     } catch {
@@ -975,7 +1123,7 @@ async function change(what, path, body, done) {
     drawSetup();
     let error = null, message = null;
     try {
-        const response = await post(path, body);
+        const response = await peon.send("POST", path, body);
         if (response.ok) message = (await response.json()).message;
         else error = (await response.text()) || `The peon said no (${response.status}).`;
     } catch {
@@ -1018,8 +1166,8 @@ function noPluginCard(where) {
     if (coming.length > 0) return h("section", { class: "card full lead" },
         h("p", { class: "big" }, "No plugin is on yet, so this peon takes no quests."),
         h("p", { class: "muted" }, `${names(coming)} ${coming.length === 1 ? "comes" : "come"} on once ${coming.length === 1 ? "its engine is" : "their engines are"} here: ${coming.length === 1 ? "its card" : "their cards"} above ${coming.length === 1 ? "shows" : "show"} how far.`));
-    const words = runnable.length === 0 ? "No plugin built into this worker can run on this machine."
-        : ready.length === runnable.length ? `Nothing needs downloading: ${ready.length === 1 ? "its engine is" : "their engines are"} on this machine already. Turn ${ready.length === 1 ? "it" : "one"} on, and the peon starts taking quests.`
+    const words = runnable.length === 0 ? `No plugin built into this worker can run on ${peon.machine}.`
+        : ready.length === runnable.length ? `Nothing needs downloading: ${ready.length === 1 ? "its engine is" : "their engines are"} on ${peon.machine} already. Turn ${ready.length === 1 ? "it" : "one"} on, and the peon starts taking quests.`
         : ready.length > 0 ? `${names(ready)} ${ready.length === 1 ? "needs" : "need"} nothing downloaded: turn ${ready.length === 1 ? "it" : "one"} on here. The others' buttons ${where} say how much each downloads.`
         : `Install one: each button ${where} says how much it downloads, and turns the plugin on once its engine is here.`;
     return h("section", { class: "card full lead" },
@@ -1048,7 +1196,7 @@ function changeNote(what) {
 function engineWords(engine) {
     if (engine.own) return `A build of ${engine.engine} of your own, in ${engine.folder}, at your own risk.`;
     if (engine.build === null) return `${engine.engine} ${engine.release}: ${engine.why}.`;
-    const here = engine.ready ? "It is on this machine." : `It isn't on this machine yet: ${bytes(engine.build.size)} to download${engine.downloaded ? `, ${bytes(engine.downloaded)} of it here already` : ""}, checked against the sha256 the plugin names.`;
+    const here = engine.ready ? `It is on ${peon.machine}.` : `It isn't on ${peon.machine} yet: ${bytes(engine.build.size)} to download${engine.downloaded ? `, ${bytes(engine.downloaded)} of it here already` : ""}, checked against the sha256 the plugin names.`;
     return `${engine.engine} ${engine.release}, the ${engine.build.label} build, ${engine.why}. ${here}`;
 }
 
@@ -1107,7 +1255,7 @@ function fetchProgress(pool, name, version) {
 function questsCards() {
     const cards = [];
     if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("beside the quests below and on the Setup tab"));
-    if (setup.pools.length === 0) return [...cards, card("Waiting quests", "full", h("p", { class: "empty" }, setup.poolsNote ?? "This machine serves no tAIvern yet."))];
+    if (setup.pools.length === 0) return [...cards, card("Waiting quests", "full", h("p", { class: "empty" }, setup.poolsNote ?? `${TheMachine} serves no tAIvern yet.`))];
     cards.push(...setup.pools.map(poolQuestsCard));
     cards.push(h("p", { class: "muted small note full" }, setup.downloadsModels
         ? "A quest's model comes by itself when the peon takes it, as --yes says; fetching it ahead saves the wait."
@@ -1153,8 +1301,8 @@ function modelLack(model) {
         case "pluginOff": return "Off on this peon.";
         case "pluginTooOld": return `It needs ${model.plugin} ${model.pluginVersion} or newer: a newer taiverns worker has it.`;
         case "noPlugin": return `${model.plugin} isn't built into this worker.`;
-        case "cantRunHere": return `${model.plugin} can't run on this machine.`;
-        case "requirements": return `This machine doesn't meet what it requires${requires(model.requirements ?? {})}${shortOf(model.requirements)}.`;
+        case "cantRunHere": return `${model.plugin} can't run on ${peon.machine}.`;
+        case "requirements": return `${TheMachine} doesn't meet what it requires${requires(model.requirements ?? {})}${shortOf(model.requirements)}.`;
         default: return null;
     }
 }
@@ -1211,7 +1359,9 @@ function onSetupClick(event) {
         const on = turn.dataset.on === "true", name = turn.dataset.turn;
         // Done once the plugin is as asked, and the peon runs it so, where the page knows what the peon runs.
         const done = (view) => view.plugins.some((plugin) => plugin.name === name && plugin.on === on && (plugin.running === null || plugin.running === on));
-        change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build: turn.dataset.build || null } : { on }, done);
+        // From the plugin as it is shown: turned meanwhile elsewhere, here or on the dashboard, it is refused, and shown again as it is.
+        const revision = setup.plugins.find((plugin) => plugin.name === name)?.revision;
+        change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build: turn.dataset.build || null, revision } : { on, revision }, done);
         return;
     }
     const fetchOne = event.target.closest("button[data-fetch-model]");
@@ -1277,6 +1427,7 @@ function draw() {
     // How long quests have waited, and since they ended, counts on, on the Quests tab too, which is drawn again only when it changes.
     for (const element of document.querySelectorAll("[data-since]")) setText(element, since(element.dataset.since));
     for (const element of document.querySelectorAll("[data-ago]")) setText(element, ago(element.dataset.ago));
+    peon.drawn();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1323,18 +1474,21 @@ function countLines() {
 filterElement.addEventListener("input", redrawLog);
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Listening: the server sends the state and the new log lines at once, then at each change. A stream that drops comes
-// back by itself, and starts the log over.
+// Listening: the board and the new log lines, as they come.
 
-function listen() {
-    const events = new EventSource("events");
-    events.addEventListener("open", () => {
-        document.getElementById("lost").classList.remove("shown");
+const lostTouch = document.getElementById("lost");
+let lastTurned = null;
+
+peon.listen({
+    found: () => lostTouch.classList.remove("shown"),
+    lost: () => lostTouch.classList.add("shown"),
+    logStarts() {
         lines.length = 0;
         redrawLog();
-    });
-    events.addEventListener("state", (event) => {
-        board = JSON.parse(event.data);
+    },
+    log: addLines,
+    state(latest) {
+        board = latest;
         clockOffset = ms(board.now) - Date.now();
         const download = board.worker?.job?.download ?? null;
         measure(questSpeed, download?.sha256 ?? null, download?.bytes ?? 0);
@@ -1355,17 +1509,14 @@ function listen() {
         loadTodos(board);
         draw();
         drawSetup();
-    });
-    events.addEventListener("log", (event) => addLines(JSON.parse(event.data)));
-    events.addEventListener("error", () => document.getElementById("lost").classList.add("shown"));
-}
-
-let lastTurned = null;
-listen();
+    },
+});
 loadSetup();
 // Times on the page count on between changes; the setup is read again every few seconds, for the quests waiting.
 setInterval(draw, 1000);
-setInterval(loadSetup, 10000);
+setInterval(() => {
+    if (!peon.hidden()) loadSetup();
+}, 10000);
 </script>
 </body>
 </html>

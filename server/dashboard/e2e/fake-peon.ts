@@ -1,12 +1,14 @@
-// A peon's own page (workers/dotnet/Taiverns.Worker/Page/index.html), served as its watchdog serves it, by a fake peon on a port of
-// its own: the page as it is, its setup view, and its state at once and then each time a test sends it. The peon has one plugin on and
-// serves one tAIvern; it is fetching its quest's model for the quest in hand, and another model ahead.
+// A fake peon behind its own page (workers/dotnet/Taiverns.Worker/Page/index.html), the page as it is: served as its watchdog serves
+// it, on a port of its own, or asked over the dashboard's API (fake-server.ts). The peon has one plugin on and serves one
+// tAIvern; it is fetching its quest's model for the quest in hand, and another model ahead.
 
+import type { Json, PageAnswer, PageMethod, PageRequest } from "@taiverns/shared";
 import { readFileSync } from "node:fs";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { picture } from "./picture";
 
-const page = readFileSync(new URL("../../../workers/dotnet/Taiverns.Worker/Page/index.html", import.meta.url));
+const page = readFileSync(new URL("../../../workers/dotnet/Taiverns.Worker/Page/index.html", import.meta.url), "utf8");
 
 const started = "2026-12-01T12:00:00.000Z";
 /** The peon's clock, which the page counts from: a minute after it started. */
@@ -78,7 +80,89 @@ const setup = {
     cacheFolder: "/peon/cache",
 };
 
-export interface FakePeon {
+/** A quest the peon ended, kept on its page: its one todo has a picture for its loot. */
+export const endedQuest = { id: "job-0", attempt: 1, picture: "picture-1" };
+
+const endedJob = { pool, id: endedQuest.id, kind: "image.generate", attempt: endedQuest.attempt, model: null, startedAt: "2026-12-01T11:58:00.000Z", endedAt: "2026-12-01T11:59:00.000Z", outcome: "done", reason: null };
+const endedTodos = {
+    pool,
+    id: endedQuest.id,
+    attempt: endedQuest.attempt,
+    kind: endedJob.kind,
+    version: 1,
+    todos: [{ number: 1, input: { prompt: "a tavern by the road" }, files: [], inputs: [], loot: [{ id: endedQuest.picture, file: null, width: 1600, height: 1200 }], ended: true, seed: 7, error: null }],
+};
+
+const json = (value: unknown, status = 200): PageAnswer => ({ status, contentType: "application/json; charset=utf-8", body: Buffer.from(JSON.stringify(value)).toString("base64") });
+const text = (value: string, status: number, contentType = "text/plain; charset=utf-8"): PageAnswer => ({ status, contentType, body: Buffer.from(value).toString("base64") });
+const nothing = (status: number): PageAnswer => ({ status, contentType: null, body: "" });
+
+/**
+ * What a peon answers its page, wherever it is open: its page as it is, what it does at the progress given, and what is
+ * asked of it, done. Its plugin's revision is the one that turning it on or off last gave it, and it refuses a change made
+ * from another.
+ */
+export class FakePeon {
+    /** What its page asked it to change, in order. */
+    readonly changes: PageRequest[] = [];
+    private pluginOn = true;
+    private revision = 1;
+
+    constructor(private progress: Progress, private keepsEndedQuest = false) {}
+
+    report(progress: Progress): void {
+        this.progress = progress;
+    }
+
+    /** Turns its plugin on or off, as from its page open elsewhere. */
+    turn(on: boolean): void {
+        this.pluginOn = on;
+        this.revision += 1;
+    }
+
+    state() {
+        const ended = this.keepsEndedQuest ? { jobs: [endedJob], todos: [{ id: endedQuest.id, attempt: endedQuest.attempt, version: endedTodos.version }] } : {};
+        return { ...state(this.progress), ...ended };
+    }
+
+    answer(request: PageRequest): PageAnswer {
+        const path = request.path.replace(/\?.*$/, "");
+        if (request.method !== "GET") {
+            this.changes.push(request);
+            return this.change(request.method, path, request.body as { on?: boolean; revision?: string });
+        }
+        switch (path) {
+            case "":
+                return text(page, 200, "text/html; charset=utf-8");
+            case "setup":
+                return json({ ...setup, plugins: setup.plugins.map((plugin) => ({ ...plugin, on: this.pluginOn, running: this.pluginOn, revision: String(this.revision) })) });
+            case "updates":
+                return json({ state: this.state(), log: request.path.endsWith("after=0") ? [{ number: 1, at: started, text: "The peon started." }] : [] });
+            case `jobs/${endedQuest.id}/${endedQuest.attempt}`:
+                return this.keepsEndedQuest ? json(endedTodos) : nothing(404);
+            case `pictures/${endedQuest.picture}`:
+                return { status: 200, contentType: "image/png", body: picture.toString("base64") };
+            default:
+                return nothing(404);
+        }
+    }
+
+    private change(method: string, path: string, body: { on?: boolean; revision?: string } | null): PageAnswer {
+        if (method === "DELETE" && path === `jobs/${endedQuest.id}`) {
+            this.keepsEndedQuest = false;
+            return nothing(204);
+        }
+        if (path === "plugins/my-plugin") {
+            if (body?.revision !== String(this.revision)) return text("It was changed meanwhile.", 412);
+            this.turn(body.on === true);
+            return json({ started: false, message: "The peon starts again without it." });
+        }
+        return path.startsWith("models/") ? json({ started: true, message: "The peon fetches it." }, 202) : nothing(404);
+    }
+}
+
+export interface ServedPeon {
+    peon: FakePeon;
     /** The page's address. */
     url: string;
     /** Sends the page the peon's state, as it is now. */
@@ -86,27 +170,32 @@ export interface FakePeon {
     close(): Promise<void>;
 }
 
-/** Starts a fake peon, at the progress given. */
-export async function startPeon(progress: Progress): Promise<FakePeon> {
+/** Serves a fake peon's page as its watchdog does on its machine, at the progress given. */
+export async function startPeon(progress: Progress): Promise<ServedPeon> {
     const listeners = new Set<ServerResponse>();
-    let latest = progress;
-    const send = (response: ServerResponse) => response.write(`event: state\ndata: ${JSON.stringify(state(latest))}\n\n`);
-    const server = createServer((request, response) => {
-        const path = new URL(request.url ?? "/", "http://localhost").pathname;
-        if (path === "/") return response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page);
-        if (path === "/setup") return response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(setup));
-        if (path !== "/events") return response.writeHead(404).end();
+    const peon = new FakePeon(progress);
+    const send = (response: ServerResponse) => response.write(`event: state\ndata: ${JSON.stringify(peon.state())}\n\n`);
+    const server = createServer((request, response) => void serve(request, response));
+    const serve = async (request: IncomingMessage, response: ServerResponse) => {
+        const path = (request.url ?? "/").slice(1);
+        if (path !== "events") {
+            const body = Buffer.concat(await request.toArray()).toString();
+            const answer = peon.answer({ method: request.method as PageMethod, path, body: body === "" ? null : (JSON.parse(body) as Json) });
+            response.writeHead(answer.status, answer.contentType === null ? {} : { "Content-Type": answer.contentType }).end(Buffer.from(answer.body, "base64"));
+            return;
+        }
         response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
         listeners.add(response);
         request.on("close", () => listeners.delete(response));
         send(response);
-    });
+    };
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
     return {
+        peon,
         url: `http://localhost:${port}/`,
         report: (progress) => {
-            latest = progress;
+            peon.report(progress);
             for (const listener of listeners) send(listener);
         },
         close: () => {

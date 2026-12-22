@@ -1,7 +1,7 @@
 // The server's API, as the dashboard calls it: the same calls any user's key can make (DESIGN.md, "The server").
 // The dashboard is served by the same Cloudflare Worker, so the calls go to its own origin.
 
-import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobFilters, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, Pairing, Pool, PoolSettings, PoolStats, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
+import type { Account, AccountRole, AccountStoreKind, AddModelVersionRequest, AuthorizeStoreRequest, AuthorizeStoreResponse, BeginSignInResponse, BoardView, CompleteUploadRequest, ConnectStoreRequest, CreatedJoinLink, CreatedKey, CreateKeyRequest, CreatePoolRequest, ErrorCode, ErrorResponse, Job, JobFilters, JobPage, JobState, JoinLink, Key, Me, Member, Model, ModelVersion, PageAnswer, PageRequest, Pairing, Pool, PoolSettings, PoolStats, PoolStorage, PoolStore, SetupResponse, SetupStatus, Sha256, SignedIn, SignInOptions, SignInProvider, UpdateAccountRequest, UpdatePoolSettingsRequest, UploadPlan, UploadRequest, UploadResponse } from "@taiverns/shared";
 import { session } from "./session";
 
 /** A refusal from the server, with its code and message; status 0 when the server couldn't be reached. */
@@ -86,6 +86,8 @@ export const api = {
     /** A new peon, for the pools picked; or the machine takes the place of one of the user's peons, keeping its pools. */
     approvePairing: (code: string, approval: { pools: string[] } | { replaces: string }) => call<Pairing>("POST", "/pairings/approve", { code, ...approval }),
 
+    /** What a peon's own page asks of its peon, by the peon's own user (CONTEXT.md, decision 84): the peon's answer, whatever its status. */
+    peonPage: (id: string, peonId: string, request: PageRequest) => call<PageAnswer>("POST", `${pool(id)}/workers/${encodeURIComponent(peonId)}/page`, request),
     board: (id: string) => call<BoardView>("GET", `${pool(id)}/board`),
     jobFilters: (id: string) => call<JobFilters>("GET", `${pool(id)}/job-filters`),
     /** The tallies of the tAIvern's ended attempts, from the day `since` (`YYYY-MM-DD`, in UTC) on, or of every day for null. */

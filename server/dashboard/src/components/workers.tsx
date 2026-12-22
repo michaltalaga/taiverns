@@ -1,8 +1,9 @@
 // A peon, as a card: what it is doing, its machine, its models and how its quests went.
 
 import type { WorkerStatus } from "@taiverns/shared";
-import type { PoolNames } from "../context";
+import { type PoolNames, useMe } from "../context";
 import { bytes, duration, share } from "../format";
+import { peonControl } from "../peons";
 import { href } from "../router";
 import { activities, versionLabel } from "../words";
 import { modelLabel, progressText } from "./jobs";
@@ -118,7 +119,22 @@ export function WorkerCard({ worker, poolId, names, now }: { worker: WorkerStatu
                     </dd>
                 </div>
             </dl>
+            <ControlPeon worker={worker} poolId={poolId} />
             {!online && <DeletePeon worker={worker} poolId={poolId} names={names} />}
         </article>
+    );
+}
+
+/** The way to a peon's own page, for its user, once it answers for it. */
+function ControlPeon({ worker, poolId }: { worker: WorkerStatus; poolId: string }) {
+    const control = peonControl(worker, useMe().account.id);
+    if (control !== "ready" && control !== "needsUpdate") return null;
+    return (
+        <div class="control-peon">
+            <a class="button button-small" href={href({ page: "peon", poolId, peonId: worker.id })}>
+                Control
+            </a>
+            {control === "needsUpdate" && <span class="muted small">Needs an update first.</span>}
+        </div>
     );
 }

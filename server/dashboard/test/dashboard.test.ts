@@ -7,7 +7,7 @@ import { type BucketForm, connectRequest, r2Endpoint } from "../src/buckets";
 import { ago, between, bytes, duration, nearlyFull, roughDuration, share, timeOfDay } from "../src/format";
 import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/key-form";
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
-import { byPower, historyPeons, joinedPeons, pairedAgain, peonCounts, peonsToMoveTo, questPeon, replaceablePeons, servingPeons } from "../src/peons";
+import { byPower, historyPeons, joinedPeons, pairedAgain, peonControl, peonCounts, peonsToMoveTo, questPeon, replaceablePeons, servingPeons } from "../src/peons";
 import { kindIcon } from "../src/kind-icons";
 import { pictureType } from "../src/pictures";
 import { type PoolForm, poolRequest } from "../src/pool-form";
@@ -30,6 +30,7 @@ describe("addresses", () => {
         { page: "pool", poolId: "pool-1", tab: "settings" },
         { page: "pool", poolId: "a pool", tab: "board" },
         { page: "job", poolId: "pool-1", jobId: "job-7" },
+        { page: "peon", poolId: "pool-1", peonId: "key/2" },
         { page: "keys" },
         { page: "account" },
         { page: "accounts" },
@@ -460,6 +461,16 @@ describe("a tAIvern's peons", () => {
         const keys = [peon("joined"), peon("left", { pools: [] }), peon("deleted", { revokedAt: "2026-12-05T12:00:00.000Z" })];
         const workers = [connected("joined", "offline"), connected("left", "offline"), connected("deleted", "offline"), connected("new")];
         expect(servingPeons(keys, workers, poolId).map((worker) => worker.id)).toEqual(["joined", "new"]);
+    });
+
+    it("are controlled by their own user alone, while online, and once they answer for it", () => {
+        const mine = { accountId: "account-1", activity: "working", servesPage: true } as const;
+        const control = (change: Partial<Pick<WorkerStatus, "accountId" | "activity" | "servesPage">> = {}) => peonControl({ ...mine, ...change }, mine.accountId);
+        expect([control(), control({ activity: "idle" }), control({ activity: "busy" })]).toEqual(["ready", "ready", "ready"]);
+        expect([control({ accountId: "account-2" }), control({ accountId: "account-2", activity: "offline" })]).toEqual(["notYours", "notYours"]);
+        // Whether it answers for its page counts once it is here: updated meanwhile, it says so as it connects.
+        expect([control({ activity: "offline", servesPage: false }), control({ activity: "connecting", servesPage: false })]).toEqual(["offline", "connecting"]);
+        expect(control({ servesPage: false })).toBe("needsUpdate");
     });
 
     describe("in order of power", () => {

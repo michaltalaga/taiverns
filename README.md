@@ -131,6 +131,7 @@ You need a server, a tAIvern on it, a peon, a model, and a key for your project.
    - Each start then lists the models those quests need, with their sizes, and asks whether to download them. A peon downloads a model only once you say so, there, on its page, or by starting it with `--yes`.
    - It keeps your choice of plugins, so to start it again later, run the same file with `worker` in place of `worker join <link>`.
    - While it runs, http://localhost:8790 shows what it's doing. Its **Quests** tab shows the quests waiting in your tAIvern: which this peon can take, which need a plugin or a model first, with a button to get each, which wait for their quest giver, and which can't run on this machine, and why. On the command line, `worker plugins` and `worker models` say the same.
+   - The dashboard shows the same page, from anywhere: press **Control** on your peon's card, on the **Peons** tab.
    - Downloaded models go in its cache, `%LOCALAPPDATA%\taiverns\worker\models` on Windows, which its **Setup** tab names. `--models <folder>` points it at model files you already have.
    - To have the same peon serve another of your tAIverns, press **Add** beside it on that tAIvern's **Peons** tab: it starts taking that tAIvern's quests without being started again, and **Remove** there stops it.
 4. **Add a model.** On the **Models** tab, press **Add a model**, paste the model's Hugging Face link, and follow the form.

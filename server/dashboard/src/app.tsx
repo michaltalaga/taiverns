@@ -12,6 +12,7 @@ import { JobPage } from "./pages/job";
 import { KeysPage } from "./pages/keys";
 import { Landing } from "./pages/landing";
 import { JoinLinkPage, PairPage } from "./pages/peons";
+import { PeonPage } from "./pages/peon";
 import { PoolPage } from "./pages/pool";
 import { Logo } from "./pages/sign-in";
 import { href, opens, type Route, shown, useRoute } from "./router";
@@ -85,7 +86,7 @@ function TopBar({ me, route }: { me: Me; route: Route }) {
                 <Logo />
             </a>
             <nav class="top-nav" aria-label="Dashboard">
-                <a href="#/" aria-current={route.page === "home" || route.page === "pool" || route.page === "job" ? "page" : undefined}>
+                <a href="#/" aria-current={route.page === "home" || route.page === "pool" || route.page === "job" || route.page === "peon" ? "page" : undefined}>
                     tAIverns
                 </a>
                 <a href={href({ page: "keys" })} aria-current={current("keys")}>
@@ -125,6 +126,8 @@ function Page({ route, onMeChanged }: { route: Route; onMeChanged: () => Promise
             return <Home onPoolsChanged={onMeChanged} />;
         case "pool":
             return <PoolPage poolId={route.poolId} tab={route.tab} only={route.only} />;
+        case "peon":
+            return <PeonPage key={`${route.poolId}/${route.peonId}`} poolId={route.poolId} peonId={route.peonId} />;
         case "job":
             return <JobPage poolId={route.poolId} jobId={route.jobId} />;
         case "keys":

@@ -4,7 +4,7 @@
 // is answered "not found".
 
 import type { Page, Route } from "@playwright/test";
-import type { ApprovePairingRequest, AttemptOutcome, BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, ModelRef, Pairing, Pool, PoolStats, StatsTally, WorkerActivity, WorkerStatus } from "@taiverns/shared";
+import type { ApprovePairingRequest, AttemptOutcome, BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, ModelRef, PageAnswer, PageRequest, Pairing, Pool, PoolStats, StatsTally, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 
@@ -99,6 +99,7 @@ function workerStatus({ key, vramGb }: Machine, activity: WorkerActivity): Worke
         job: null,
         readySince: activity === "idle" ? created : null,
         lastSeenAt: ended,
+        servesPage: true,
         stats: { succeeded: 1, failed: 0, lost: 0, averageMs: 60_000 },
     };
 }
@@ -311,3 +312,32 @@ export async function openPairing(page: Page, machine: string): Promise<{ approv
     await page.goto("/#/pair");
     return { approvals };
 }
+
+/** A peon's page open on the dashboard, and what the test changes about it. */
+export interface OpenPeon {
+    /** The peon's state on the board from here on. */
+    change(status: Partial<WorkerStatus>): void;
+    /** How many times the dashboard asked the peon for something. */
+    asked(): number;
+}
+
+/**
+ * Signs in and opens the tAIvern's Peons tab, where the user's peon `peon` answers for its page with `answer`, at the time
+ * `at`, unless its state on the board, `status`, says otherwise.
+ */
+export async function openPeonToControl(page: Page, at: string, answer: (request: PageRequest) => PageAnswer, status: Partial<WorkerStatus> = {}): Promise<OpenPeon> {
+    let shown = { ...workerStatus({ key: peon, vramGb: [24] }, "busy"), ...status };
+    let asked = 0;
+    await page.clock.setFixedTime(new Date(at));
+    await signIn(page);
+    await page.route(`**/pools/${pool.id}/board`, (route) => route.fulfill({ json: { ...board(0), workers: [shown] } }));
+    await page.route(`**/pools/${pool.id}/workers/${peon.id}/page`, (route) => {
+        asked += 1;
+        return route.fulfill({ json: answer(route.request().postDataJSON() as PageRequest) });
+    });
+    await page.goto(`/#/pools/${pool.id}/workers`);
+    return { change: (status) => (shown = { ...shown, ...status }), asked: () => asked };
+}
+
+/** The address of the peon's page on the dashboard. */
+export const peonPageAddress = `/#/pools/${pool.id}/workers/${peon.id}`;

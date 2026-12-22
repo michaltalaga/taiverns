@@ -1236,6 +1236,24 @@ h1 .kind-icon {
     display: block;
 }
 
+.control-peon {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+/* A peon's own page, which says how high it is. */
+.peon-frame {
+    display: block;
+    width: 100%;
+    height: 40rem;
+    border: none;
+}
+
+.peon-frame[hidden] {
+    display: none;
+}
+
 /* A quest */
 
 .callout {

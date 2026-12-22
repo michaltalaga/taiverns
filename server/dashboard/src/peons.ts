@@ -18,6 +18,15 @@ export function servingPeons<T extends Pick<WorkerStatus, "id" | "activity">>(ke
     return workers.filter((worker) => worker.activity !== "offline" || joined.has(worker.id));
 }
 
+/** Whether a user can control a peon from the dashboard now, as on its machine (CONTEXT.md, decision 84), or why not. */
+export type PeonControl = "ready" | "notYours" | "offline" | "connecting" | "needsUpdate";
+
+export function peonControl(worker: Pick<WorkerStatus, "accountId" | "activity" | "servesPage">, accountId: string): PeonControl {
+    if (worker.accountId !== accountId) return "notYours";
+    if (worker.activity === "offline" || worker.activity === "connecting") return worker.activity;
+    return worker.servesPage ? "ready" : "needsUpdate";
+}
+
 /** How many peons have joined a tAIvern, how many of them are connected, and how many are on one of its quests. */
 export interface PeonCounts {
     joined: number;
