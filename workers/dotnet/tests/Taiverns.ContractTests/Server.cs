@@ -6,6 +6,7 @@ using System.Text.Json;
 using Taiverns.Client;
 using Taiverns.Testing;
 using Taiverns.Worker;
+using Taiverns.Worker.Page;
 
 namespace Taiverns.ContractTests;
 
@@ -264,13 +265,14 @@ public sealed class RunningWorker : IAsyncDisposable
     /// <param name="heartbeat">How often the peon sends a heartbeat; by default, as the lease says.</param>
     /// <param name="log">Where the peon's log lines go; nowhere by default.</param>
     /// <param name="pageUrl">The peon's page, which its log links to; none by default.</param>
-    public static RunningWorker Start(Server server, string key, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null, string? keyId = null, Logger? log = null, Uri? pageUrl = null)
+    /// <param name="page">What answers the peon's page on the dashboard; nothing by default, as in a peon too old to.</param>
+    public static RunningWorker Start(Server server, string key, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null, string? keyId = null, Logger? log = null, Uri? pageUrl = null, IPageAnswers? page = null)
     {
         var worker = new RunningWorker { Key = key, KeyId = keyId, Plugin = new TestPlugin { Version = pluginVersion } };
         var options = new WorkerOptions(server.Url, key, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100), HeartbeatInterval = heartbeat, PageUrl = pageUrl };
         if (!direct) options = options with { Direct = null };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));
-        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, http ?? server.Http, log: log, status: status);
+        worker.Worker = new TaivernsWorker(options, [worker.Plugin], machine, http ?? server.Http, log: log, status: status, page: page);
         worker.running = Task.Run(() => worker.Worker.RunAsync(worker.stop.Token));
         return worker;
     }
