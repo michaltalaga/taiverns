@@ -227,9 +227,10 @@ jobs:
           - rid: linux-arm64
             os: ubuntu-24.04-arm
           - rid: osx-arm64
-            os: macos-latest
-    # Each on its own system, so that it is run once there before it goes out. (The SDK signs the macOS one ad hoc wherever it builds it;
-    # Apple silicon runs nothing unsigned.)
+            os: ubuntu-latest
+    # Each on its own system, so that it is run once there before it goes out; but macOS's on Linux, not run at all: GitHub can have no
+    # Mac free for hours, and the whole release, every other system's files too, waited for one and failed. (The SDK signs it ad hoc
+    # wherever it builds it; Apple silicon runs nothing unsigned.)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -258,6 +259,7 @@ jobs:
           echo "EXECUTABLE=release/taiverns-${{ matrix.rid }}$extension" >> "$GITHUB_ENV"
       # With nothing to do, it says how it is used and ends with 2: it starts, on a machine with no .NET.
       - name: It starts
+        if: matrix.rid != 'osx-arm64'
         run: |
           set +e
           "./$EXECUTABLE" 2> usage.txt

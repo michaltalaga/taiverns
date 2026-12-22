@@ -16,8 +16,8 @@
   </PropertyGroup>
 
   <!--
-    One executable per OS and CPU: dotnet publish -c Release -r <rid>, such as win-x64, linux-x64, linux-arm64 or osx-arm64
-    (DESIGN.md, "The peon"). It carries the .NET and ASP.NET Core runtimes, so the machine needs nothing installed first.
+    One executable per OS and CPU: dotnet publish -c Release -r <rid>, such as win-x64, linux-x64, linux-arm64 or osx-arm64,
+    each of them built on any system (DESIGN.md, "The peon"). It carries the .NET and ASP.NET Core runtimes, so the machine needs nothing installed first.
     Not trimmed: the JSON of the wire is read by reflection, which trimming can break.
   -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
