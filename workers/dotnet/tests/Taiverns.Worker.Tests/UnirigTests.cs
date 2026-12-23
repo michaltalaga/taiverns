@@ -433,6 +433,76 @@ public sealed class UnirigPluginTests : IDisposable
         Assert.False(Directory.Exists(probed.Folder));
     }
 
+    private static readonly Gpu Nvidia = new("an NVIDIA GPU", ["cuda", "vulkan"], 16, 15, new Version(13, 0), Uuid: "GPU-1");
+
+    /// <summary>Loads the engine as a peon that starts does, with a plugin of its own; says whether the check ran, and what was found.</summary>
+    private (bool Checked, LoadedEngine Loaded) Start(Gpu? gpu, int exitCode = 0)
+    {
+        var ran = false;
+        var plugin = new UnirigPlugin((_, line, _) =>
+        {
+            ran = true;
+            line("""taiverns-probe {"torch": "2.7.0+cu126", "cuda": "12.6", "gpus": ["NVIDIA GeForce RTX"]}""");
+            return Task.FromResult(exitCode);
+        });
+        var loaded = plugin.LoadEngine(engine, gpu, (_, _) => { });
+        return (ran, loaded);
+    }
+
+    /// <summary>Leaves the record an installed build has in the engine's folder.</summary>
+    private void Installed(string archives = "one") => File.WriteAllText(Path.Combine(engine.FullName, EngineStore.Record), archives);
+
+    [Fact]
+    public void An_installed_build_that_passed_its_check_isnt_checked_again_at_the_next_start_and_says_what_it_found()
+    {
+        Installed();
+
+        var first = Start(Nvidia);
+        var second = Start(Nvidia);
+
+        Assert.True(first.Checked);
+        Assert.False(second.Checked);
+        Assert.Equal(first.Loaded.Version, second.Loaded.Version);
+        Assert.Equal(first.Loaded.Devices, second.Loaded.Devices);
+    }
+
+    [Fact]
+    public void A_build_is_checked_again_once_it_the_GPU_or_the_drivers_CUDA_changes()
+    {
+        Installed();
+        Start(Nvidia);
+
+        Assert.True(Start(Nvidia with { Uuid = "GPU-2" }).Checked);
+        Assert.True(Start(Nvidia with { Cuda = new Version(12, 4) }).Checked);
+        Installed("two");
+        Assert.True(Start(Nvidia with { Cuda = new Version(12, 4) }).Checked);
+    }
+
+    [Fact]
+    public void A_build_is_checked_at_every_start_where_it_is_the_persons_own_failed_its_check_or_its_GPU_isnt_known()
+    {
+        Start(Nvidia);
+        Assert.True(Start(Nvidia).Checked);
+
+        Installed();
+        Assert.Throws<EngineException>(() => Start(Nvidia, exitCode: 1));
+        Assert.True(Start(Nvidia).Checked);
+
+        Assert.True(Start(null).Checked);
+    }
+
+    [Fact]
+    public void A_kept_check_that_cant_be_read_runs_again()
+    {
+        Installed();
+        Start(Nvidia);
+        var kept = Assert.Single(engine.GetFiles("taiverns-*.json"), file => file.Name != EngineStore.Record);
+        File.WriteAllText(kept.FullName, "{");
+
+        Assert.True(Start(Nvidia).Checked);
+        Assert.False(Start(Nvidia).Checked);
+    }
+
     [Fact]
     public void Without_a_GPU_the_engine_is_checked_all_the_same_and_fails_only_where_its_packages_dont_load()
     {

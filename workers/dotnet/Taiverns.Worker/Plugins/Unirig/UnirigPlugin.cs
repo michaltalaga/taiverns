@@ -31,7 +31,7 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
     /// <summary>How many of the check's last lines say why it failed: a crash's stack, which Python prints, takes more.</summary>
     private const int CheckTailLines = 40;
 
-    /// <summary>How long the check of the engine at the peon's start may take: the first import of PyTorch and Blender, uncompiled, is slow.</summary>
+    /// <summary>How long the check of the engine may take: the first import of PyTorch and Blender, uncompiled, is slow.</summary>
     private static readonly TimeSpan CheckTime = TimeSpan.FromMinutes(10);
 
     private static readonly Platform Windows = new(EngineOs.Windows, Architecture.X64), Linux = new(EngineOs.Linux, Architecture.X64);
@@ -109,15 +109,41 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
 
     public string WhyNotOn(Machine machine) => CanRunOn(machine) ? "" : "it needs an NVIDIA GPU: UniRig's code runs on CUDA alone";
 
-    /// <summary>Checks that the folder holds a Python with UniRig and its packages, that they load, and that PyTorch finds the GPU.</summary>
+    /// <summary>
+    /// Checks that the folder holds a Python with UniRig and its packages, that they load, and that PyTorch finds the GPU. The
+    /// check takes most of a minute, so a build that passed it on the GPU isn't checked again (<see cref="PassedCheck"/>).
+    /// </summary>
     public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
-        var found = Check(folder, gpu);
-        if (found.Gpus.Count == 0) throw new EngineException($"PyTorch, built for CUDA {found.Cuda}, finds no GPU{(gpu is null ? "" : $" in the {gpu.Name}")}: its driver may be too old.");
+        var found = gpu?.Uuid is null ? CheckOnGpu(folder, gpu) : CheckOnce(folder, gpu, log);
         engine = folder;
         this.gpu = gpu;
         this.log = log;
         return new LoadedEngine(null, $"PyTorch {found.Torch}", [.. found.Gpus.Select((name, index) => new EngineDevice($"cuda:{index}", name))]);
+    }
+
+    /// <summary>What the check found on <paramref name="gpu"/>, whose UUID is known: when it passed before, or now.</summary>
+    private Found CheckOnce(DirectoryInfo folder, Gpu gpu, Logger log)
+    {
+        var passed = new PassedCheck(folder, CheckedOn(gpu));
+        if (passed.Found() is { } before) return Found.Of(before);
+        log($"{PluginNames.Of(this)}: checking {Release.Engine} on the {gpu.Name}, which takes about a minute.");
+        var found = CheckOnGpu(folder, gpu);
+        passed.Keep(found.Said);
+        return found;
+    }
+
+    /// <summary>What a check that passed holds for: the check, what it loads, the GPU, and the newest CUDA its driver runs.</summary>
+    private static IEnumerable<string> CheckedOn(Gpu gpu)
+    {
+        using var script = new StreamReader(Resource(CheckScript));
+        return [script.ReadToEnd(), .. RigSteps.Modules, .. RigSteps.ModelTasks, $"{gpu.Uuid}", $"{gpu.Cuda}"];
+    }
+
+    private Found CheckOnGpu(DirectoryInfo folder, Gpu? gpu)
+    {
+        var found = Check(folder, gpu);
+        return found.Gpus.Count > 0 ? found : throw new EngineException($"PyTorch, built for CUDA {found.Cuda}, finds no GPU{(gpu is null ? "" : $" in the {gpu.Name}")}: its driver may be too old.");
     }
 
     /// <summary>Checks that the folder holds a Python with UniRig and its packages, and that they load as they would on a GPU.</summary>
@@ -157,8 +183,7 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
         catch (OperationCanceledException) { throw new EngineException($"UniRig's packages didn't load within {CheckTime.TotalMinutes} minutes."); }
         finally { home.Delete(recursive: true); }
 
-        var probe = JsonNode.Parse(found)!;
-        return new Found(probe["torch"]!.GetValue<string>(), probe["cuda"]?.GetValue<string>(), [.. probe["gpus"]!.AsArray().Select(name => name!.GetValue<string>())]);
+        return Found.Of(found);
     }
 
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation)
@@ -270,8 +295,15 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
         return environment;
     }
 
-    /// <summary>What the check of the engine found: PyTorch's version, the CUDA it was built for, and the GPUs it finds.</summary>
-    private sealed record Found(string Torch, string? Cuda, IReadOnlyList<string> Gpus);
+    /// <summary>What the check of the engine found: PyTorch's version, the CUDA it was built for, and the GPUs it finds; and as the check said it, in JSON.</summary>
+    private sealed record Found(string Torch, string? Cuda, IReadOnlyList<string> Gpus, string Said)
+    {
+        public static Found Of(string said)
+        {
+            var probe = JsonNode.Parse(said)!;
+            return new Found(probe["torch"]!.GetValue<string>(), probe["cuda"]?.GetValue<string>(), [.. probe["gpus"]!.AsArray().Select(name => name!.GetValue<string>())], said);
+        }
+    }
 
     /// <summary>The model loaded: its files, the folder UniRig runs in, and the folder of what UniRig's Python keeps.</summary>
     private sealed record Loaded(ModelFiles Model, RigRunFolder Run, DirectoryInfo Home);
