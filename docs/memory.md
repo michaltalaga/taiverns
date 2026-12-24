@@ -2,11 +2,6 @@
 
 Lasting decisions, Michal's preferences and hard-won facts, one line each. Every session loads this file through `CLAUDE.md`. Don't repeat what the code, `CLAUDE.md` or the git history already says.
 
-## Decisions
-
-- Claude runs in GitHub Actions only to fix failing Dependabot PRs, to fix CI that fails on `main` (once per broken commit, pushing its fix to `main` like any session), for the weekly docs cleanup, and to write each release's notes (with no tools); never on anyone else's PR: those runs hold secrets and a write token.
-- Docs cleanup reaches `main` through a pull request that Michal reviews, because it deletes text. All other work merges straight into `main`.
-
 ## Preferences
 
 - Node: always the latest release, pinned in `.nvmrc`.
@@ -14,7 +9,6 @@ Lasting decisions, Michal's preferences and hard-won facts, one line each. Every
 
 ## Learned
 
-- The Claude Actions secret `CLAUDE_CODE_OAUTH_TOKEN` comes from `claude setup-token` on Michal's account.
 - E2E in a Claude cloud session: Playwright's own browser isn't installed. Run it with a temporary config whose `launchOptions.executablePath` is `/opt/pw-browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`; the full `/opt/pw-browsers/chromium` fails every test on a favicon 404.
 - Dashboard screenshots in a Claude cloud session: `system-ui` there is Inter, on CI DejaVu Sans, so baselines come out a few pixels off. Run Playwright with `FONTCONFIG_FILE` pointing at a config that includes `/etc/fonts/fonts.conf` and `<rejectfont>`s the `Inter` and `Inter Display` families: CI's baselines then pass, and new ones match CI's.
 - The dashboard's `@playwright/test` is no longer pinned to the Chromium cloud sessions have (1.66.0 wants build 1259; `/opt/pw-browsers` has 1243, and `cdn.playwright.dev` is blocked): run E2E with the temporary config above. CI's screenshots still pass on 1243 (2026-12-21).
