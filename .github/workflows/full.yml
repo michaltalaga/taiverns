@@ -2,7 +2,8 @@ name: Full check
 
 # Everything, every night that brought something new to main, and by hand (Actions → Full check → Run workflow): the packages installed
 # anew, then the lint, every type-check, test and build, the dashboard's end-to-end tests, the npm client's package and contract tests, and .NET's contract tests both
-# ways. What CI's choice of checks (ci.yml) lets through fails here.
+# ways. What CI's choice of checks (ci.yml) lets through fails here. A failure on main is announced (main-failed), once for each commit, and
+# goes to Claude (fix-ci.yml) as CI's does.
 
 on:
   workflow_dispatch:
@@ -76,3 +77,34 @@ jobs:
       - name: .NET tests, with the client built for .NET Standard 2.0
         if: ${{ !cancelled() && steps.news.outputs.news == 'true' }}
         run: dotnet test Taiverns.slnx -p:ClientTargetFramework=netstandard2.0
+
+  # Once for each commit: a night that brings nothing new runs the check again, but leaves to Claude what an earlier one handed it.
+  announce:
+    name: Announce the failure
+    needs: check
+    if: ${{ always() && needs.check.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Whether an earlier full check had this commit
+        id: first
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          runs=$(gh api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&head_sha=$COMMIT&per_page=1" --jq .total_count)
+          if [ "$runs" -gt 1 ]; then
+            echo "An earlier full check had $COMMIT, so its failure isn't announced again." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "first=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.first.outputs.first == 'true'
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: main-failed
+          commit: ${{ github.sha }}
+          run: ${{ github.run_id }}
