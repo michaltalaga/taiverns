@@ -1,7 +1,7 @@
 // The user's own peon, controlled from the dashboard as on its machine (CONTEXT.md, decision 84): the peon's own page, in a
 // frame, whose every question the dashboard passes on; and what shows in its place while the peon can't answer.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { endedQuest, FakePeon, otherModel, peonNow, type Progress, questModel } from "./fake-peon";
 import { openPeonToControl, peon, peonPageAddress } from "./fake-server";
 
@@ -16,6 +16,14 @@ const control = (page: Page) => page.getByRole("link", { name: "Control" });
 const frame = (page: Page) => page.frameLocator(".peon-frame");
 const tab = (page: Page, name: string) => frame(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 const status = (page: Page) => page.locator(".page-title .status");
+
+/**
+ * Clicks `target` and answers the confirmation it opens, and that one alone: the click can end before its dialog is seen, so a listener
+ * added after it, for the next dialog, would be handed this one too.
+ */
+async function clickAndAnswer(page: Page, target: Locator, yes: boolean) {
+    await Promise.all([page.waitForEvent("dialog").then((dialog) => (yes ? dialog.accept() : dialog.dismiss())), target.click()]);
+}
 
 /** Opens the Peons tab with a fake peon behind the user's, and its page from its card. */
 async function openPage(page: Page, fake: FakePeon) {
@@ -85,10 +93,8 @@ test("shows an ended quest's loot, and deletes the quest from the peon's page on
     await expect(page.locator("main")).toHaveScreenshot("peon-control-quests.png");
 
     const remove = ended.getByRole("button", { name: "Delete from this page" });
-    page.once("dialog", (dialog) => void dialog.dismiss());
-    await remove.click();
-    page.once("dialog", (dialog) => void dialog.accept());
-    await remove.click();
+    await clickAndAnswer(page, remove, false);
+    await clickAndAnswer(page, remove, true);
     await expect(ended).toHaveCount(0);
     expect(fake.changes).toEqual([{ method: "DELETE", path: `jobs/${endedQuest.id}`, body: null }]);
 });
