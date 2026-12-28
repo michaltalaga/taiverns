@@ -56,8 +56,8 @@
   "devDependencies": {
     "@taiverns/shared": "0.0.0",
     "@types/node": "26.6.12",
-    "tsdown": "0.23.10",
-    "typescript": "7.0.2",
+    "tsdown": "0.23.11",
+    "typescript": "7.1.2",
     "vitest": "5.1.2",
     "werift-dtls": "0.6.0",
     "werift-ice": "0.2.3",
