@@ -1,0 +1,8 @@
+{
+  "tag": "bloodshot-0.1.2-1",
+  "bloodshot": "0.1.2",
+  "files": [
+    { "name": "bloodshot-windows-x64.zip", "sha256": "", "size": 0 },
+    { "name": "bloodshot-linux-x64.tar.gz", "sha256": "", "size": 0 }
+  ]
+}

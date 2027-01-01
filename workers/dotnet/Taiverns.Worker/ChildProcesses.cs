@@ -58,6 +58,19 @@ internal static unsafe partial class ChildProcesses
         return process;
     }
 
+    /// <summary>
+    /// Has a program on Windows, and what it starts from now on, give way to the others: one that takes every core, as a compiler does, slows
+    /// neither the person at the machine nor the peon's own word to the server that it is still there.
+    /// </summary>
+    public static void GiveWay(Process process)
+    {
+        try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception)
+        {
+            // It ended meanwhile.
+        }
+    }
+
     /// <summary>Ends the process and what it started, if it still runs, and waits a little for it to be gone.</summary>
     public static void Stop(Process process)
     {
@@ -71,6 +84,9 @@ internal static unsafe partial class ChildProcesses
             // It ended meanwhile.
         }
     }
+
+    /// <summary>Whether a program ended by crashing rather than by an error of its own, which exits with a small number: on Windows by an NTSTATUS, elsewhere by a signal.</summary>
+    public static bool Crashed(int exitCode) => OperatingSystem.IsWindows() ? exitCode < 0 : exitCode > 128;
 
     /// <summary>
     /// A process's exit code as its system words a crash: on Windows an NTSTATUS in hex, elsewhere the signal that ended it,

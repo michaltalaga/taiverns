@@ -49,8 +49,8 @@ const RULES = [
     [/^workers\/dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\/EngineCheckTests\.cs$/, ["contract", "engines"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
-    // What installs an engine, what starts one that is a server, and each plugin whose builds the engines job checks on each system.
-    [/^workers\/dotnet\/Taiverns\.Worker\/(Engines\/|Plugins\/(Unirig\/|Sa3Cpp\/|EngineServer\.cs$))/, ["dotnet", "contract", "engines"]],
+    // What installs an engine, what starts one that is a server or runs one in a sandbox, and each plugin whose builds the engines job checks on each system.
+    [/^workers\/dotnet\/Taiverns\.Worker\/(Engines\/|Sandboxes\/|Plugins\/(Unirig\/|Sa3Cpp\/|Bloodshot\/|EngineServer\.cs$))/, ["dotnet", "contract", "engines"]],
     // The peon's page is part of the worker, and the dashboard's end-to-end tests open it in a browser.
     [/^workers\/dotnet\/Taiverns\.Worker\/Page\/index\.html$/, ["dotnet", "contract", "dashboard"]],
     // The .NET client and the worker are built together, from the solution and the build's settings at the top; the worker carries the
@@ -61,9 +61,9 @@ const RULES = [
     // Read by Claude Code and git alone; the Claude Code hook's code is linted, and its tests run with lint (LINTED, above).
     [/^\.claude\/(settings\.json$|hooks\/)|^\.husky\/|^\.git-blame-ignore-revs$/, []],
     // Read by people, or by what CI never runs: the nightly check, the release, the weekly engine check, the daily move to acestep.cpp's newest
-    // build, Dependabot and what follows its pull requests' runs, the fixer of CI on main, the docs cleanup, Copier (CONTEXT.md, decision 72), a
+    // build, the packing of Bloodshot's engine, Dependabot and what follows its pull requests' runs, the fixer of CI on main, the docs cleanup, Copier (CONTEXT.md, decision 72), a
     // cloud session's setup, and the Node version people's tools pick (CI's setup names its own).
-    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.copier-answers\.yml$|^\.nvmrc$|^scripts\/cloud-environment-setup(\.sh$|\.d\/)|^\.github\/workflows\/(full|release|engine-check|acestep-release|dependabot|fix-ci|docs-cleanup)\.yml$|^\.github\/dependabot\.yml$/, []],
+    [/\.md$|(^|\/)\.gitignore$|^LICENSE$|^\.copier-answers\.yml$|^\.nvmrc$|^scripts\/(cloud-environment-setup(\.sh$|\.d\/)|bloodshot-engine\/)|^\.github\/workflows\/(full|release|engine-check|acestep-release|bloodshot-engine|dependabot|fix-ci|docs-cleanup)\.yml$|^\.github\/dependabot\.yml$/, []],
 ];
 
 const everything = why => ({ ...Object.fromEntries(ALL.map(part => [part, true])), why });

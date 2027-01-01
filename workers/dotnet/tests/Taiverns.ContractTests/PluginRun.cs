@@ -42,11 +42,11 @@ internal sealed class PluginRun : IAsyncDisposable
     /// <summary>
     /// The run of <paramref name="plugin"/>, its engine loaded from <paramref name="engine"/> into this process, as the command
     /// loads it, with the model <paramref name="model"/> of <paramref name="files"/> for <paramref name="kinds"/>, and the peon's
-    /// cache in <paramref name="cache"/>. With <paramref name="named"/>, the version names each file by its own name, so that files
+    /// cache in <paramref name="cache"/>; with no model, and none of its files and kinds, for a plugin that runs none. With <paramref name="named"/>, the version names each file by its own name, so that files
     /// that find each other by name, beside each other in one folder, do. With <paramref name="standIn"/>, a machine without a GPU
     /// is told of as that one instead, for an engine that also runs on the CPU, though its plugin asks for a GPU.
     /// </summary>
-    public static async Task<PluginRun> StartAsync(Server server, IEnginePlugin plugin, DirectoryInfo engine, string model, IReadOnlyList<string> kinds, IReadOnlyList<(string Role, FileInfo File)> files, JsonNode? defaults, DirectoryInfo cache, bool named = false, Machine? standIn = null)
+    public static async Task<PluginRun> StartAsync(Server server, IEnginePlugin plugin, DirectoryInfo engine, string? model, IReadOnlyList<string> kinds, IReadOnlyList<(string Role, FileInfo File)> files, JsonNode? defaults, DirectoryInfo cache, bool named = false, Machine? standIn = null)
     {
         var run = new PluginRun(plugin, Directory.CreateTempSubdirectory($"taiverns-{PluginNames.Of(plugin)}-loot-"));
         var cancellation = run.Cancellation;
@@ -63,7 +63,7 @@ internal sealed class PluginRun : IAsyncDisposable
         var user = await server.NewUserAsync("an artist");
         var pool = await user.OpenPoolAsync("pictures");
         run.Client = await user.NewClientAsync(pool);
-        run.Model = await run.Client.AddModelVersionAsync(model, new NewModelVersion(PluginNames.Of(plugin), kinds, versionFiles, plugin.Version, Defaults: defaults), cancellation);
+        if (model is not null) run.Model = await run.Client.AddModelVersionAsync(model, new NewModelVersion(PluginNames.Of(plugin), kinds, versionFiles, plugin.Version, Defaults: defaults), cancellation);
 
         // The engine is one of the person's own to the test, as it would be to the peon: it runs where the peon runs such a build.
         var probe = new SystemMachineProbe(run.Log);

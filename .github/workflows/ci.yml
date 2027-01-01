@@ -215,6 +215,9 @@ jobs:
       # uses, makes room.
       - if: runner.os == 'Linux'
         run: sudo rm -rf /usr/local/lib/android
+      # The bloodshot plugin's engine runs in a sandbox, which Ubuntu lets few programs make until it is told to.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
       - name: Each engine's build for this system, installed and checked
         env:
           TAIVERNS_ENGINE_CHECK: "1"

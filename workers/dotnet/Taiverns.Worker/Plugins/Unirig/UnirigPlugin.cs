@@ -277,12 +277,9 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
         var what = exitCode == 0 ? $"UniRig made nothing {step.Stage}." : $"UniRig failed {step.Stage} (exit code {ChildProcesses.ExitCode(exitCode)}).";
         if (OutOfMemory.Says(string.Join("\n", tail))) return new PluginException($"{what} (not enough free GPU memory or RAM for this mesh on this peon){detail}", "outOfMemory", retryable: true);
         if (exitCode == 0 && number == 1) return Fields.Invalid($"UniRig couldn't read the mesh.{detail}");
-        if (Crashed(exitCode)) return new PluginException(what + detail, "engineCrashed", retryable: attempt < 2);
+        if (ChildProcesses.Crashed(exitCode)) return new PluginException(what + detail, "engineCrashed", retryable: attempt < 2);
         return new PluginException(what + detail, "generationFailed");
     }
-
-    /// <summary>Whether a Python ended by crashing rather than by an error of its own, which exits with 1: on Windows by an NTSTATUS, elsewhere by a signal.</summary>
-    internal static bool Crashed(int exitCode) => OperatingSystem.IsWindows() ? exitCode < 0 : exitCode > 128;
 
     /// <summary>
     /// The variables UniRig's Python runs with: the runtime's (<see cref="PythonRuntime.Environment"/>), with what it keeps in

@@ -69,6 +69,8 @@
     <EmbeddedResource Include="Plugins/Unirig/Packages/*.json;Plugins/Unirig/opt-350m.config.json;Plugins/Unirig/check.py" LogicalName="Taiverns.Worker.Plugins.Unirig.%(Filename)%(Extension)" />
     <!-- acestep.cpp's pinned release (AcestepCppPlugin.PinnedRelease), which scripts/ci/acestep-release.ts writes. -->
     <EmbeddedResource Include="Plugins/AcestepCpp/release.json" LogicalName="Taiverns.Worker.Plugins.AcestepCpp.release.json" />
+    <!-- The release of the bloodshot plugin's tools (BloodshotPlugin.PinnedEngine), which .github/workflows/bloodshot-engine.yml makes. -->
+    <EmbeddedResource Include="Plugins/Bloodshot/release.json" LogicalName="Taiverns.Worker.Plugins.Bloodshot.release.json" />
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
