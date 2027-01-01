@@ -31,7 +31,7 @@ internal sealed class RemotePage(IPageAnswers page)
         patience.CancelAfter(Patience);
         try
         {
-            var answer = await page.AnswerAsync(new PageRequest(asked.Method, asked.Path, asked.Body), patience.Token);
+            var answer = await page.AnswerAsync(new PageRequest(asked.Method, asked.Path, asked.Body, Remote: true), patience.Token);
             return answer.Body.Length <= MostBytes ? answer : PageAnswer.Text(TooLarge, "It is too big to show on the dashboard: the peon's page on its own machine shows it.");
         }
         catch (Exception error) when (error is OperationCanceledException or IOException)

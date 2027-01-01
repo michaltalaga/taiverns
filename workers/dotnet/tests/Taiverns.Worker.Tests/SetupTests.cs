@@ -265,6 +265,7 @@ public sealed class PeonSetupTests : IDisposable
     private readonly (EngineRelease Release, Dictionary<string, byte[]> Files) served = Tests.Engines.Release();
     private readonly List<string> questions = [];
     private static readonly Machine Machine = new([Tests.Engines.Nvidia], 32, 16);
+    private const string Why = "its quests are programs";
 
     public void Dispose() => folder.Delete(recursive: true);
 
@@ -306,6 +307,38 @@ public sealed class PeonSetupTests : IDisposable
         Assert.True(on!.IsOn("test"));
         Assert.False(setup.Saved()!.IsOn("test"));
         Assert.Empty(questions);
+    }
+
+    [Fact]
+    public async Task An_unsafe_plugin_says_its_own_reason_and_is_turned_on_only_by_someone_told_it()
+    {
+        using var http = new HttpClient(FakeServer.Files(new Dictionary<string, byte[]>()));
+        var setup = Setup(http, new TestPlugin { Unsafe = Why });
+        Task<bool> TurnOnAsync(bool warned) => setup.TurnOnAsync("test", null, null, EngineSetup(http), approved: true, CancellationToken.None, warned: warned);
+
+        var refused = await Assert.ThrowsAsync<SetupException>(() => TurnOnAsync(warned: false));
+        var before = setup.Saved()?.IsOn("test") ?? false;
+        Assert.True(await TurnOnAsync(warned: true));
+
+        Assert.Equal(SetupProblem.Refused, refused.Problem);
+        Assert.Contains(Why, refused.Message);
+        Assert.Contains(Why, Assert.Single(setup.PluginViews()).Unsafe);
+        Assert.Equal((false, true), (before, setup.Saved()!.IsOn("test")));
+    }
+
+    [Fact]
+    public async Task The_dashboard_turns_an_unsafe_plugin_off_but_never_on()
+    {
+        using var http = new HttpClient(FakeServer.Files(new Dictionary<string, byte[]>()));
+        var setup = Setup(http, new TestPlugin { Unsafe = Why });
+        var page = new PageSetup(setup, new StatusBoard(watched: true), () => null, SetupApplies.OnceIdle, EngineSetup(http), (_, _) => { }, CancellationToken.None);
+
+        var refused = await Assert.ThrowsAsync<SetupException>(() => page.TurnAsync("test", new PluginChange(true, Warned: true, Remote: true), CancellationToken.None));
+        Assert.Equal((SetupProblem.Refused, false), (refused.Problem, setup.Saved()?.IsOn("test") ?? false));
+        await page.TurnAsync("test", new PluginChange(true, Warned: true), CancellationToken.None);
+        Assert.True(setup.Saved()!.IsOn("test"));
+        await page.TurnAsync("test", new PluginChange(false, Remote: true), CancellationToken.None);
+        Assert.False(setup.Saved()!.IsOn("test"));
     }
 
     [Fact]
@@ -607,10 +640,10 @@ public sealed class SetupPageTests : IAsyncLifetime
 
         public Task<SetupView> ViewAsync(CancellationToken cancellation) => Task.FromResult(View);
 
-        public Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation)
+        public Task<SetupAnswer> TurnAsync(string plugin, PluginChange change, CancellationToken cancellation)
         {
-            Asked.Add($"turn {plugin} {on} {build} {revision}");
-            return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(on, "turned"));
+            Asked.Add($"turn {plugin} {change.On} {change.Build} {change.Revision}{(change.Warned ? " warned" : "")}{(change.Remote ? " remotely" : "")}");
+            return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(change.On, "turned"));
         }
 
         public Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation)
@@ -644,10 +677,11 @@ public sealed class SetupPageTests : IAsyncLifetime
     public async Task The_pages_own_requests_turn_plugins_on_and_off_and_fetch_models()
     {
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("plugins/test", new { on = true, build = "vulkan", revision = "seen" }));
+        Assert.Equal(HttpStatusCode.Accepted, await PostAsync("plugins/test", new { on = true, warned = true }));
         Assert.Equal(HttpStatusCode.OK, await PostAsync("plugins/test", new { on = false }));
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("models/my-pool/my-model/fetch", new { version = 3 }));
 
-        Assert.Equal(["turn test True vulkan seen", "turn test False  ", "fetch my-pool my-model 3"], setup.Asked);
+        Assert.Equal(["turn test True vulkan seen", "turn test True   warned", "turn test False  ", "fetch my-pool my-model 3"], setup.Asked);
     }
 
     [Fact]

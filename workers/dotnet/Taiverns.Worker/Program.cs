@@ -1,9 +1,9 @@
 // The command, taiverns:
 //   taiverns worker join https://…/#/join/<code> [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
 //   taiverns worker [--server https://…] [--key …] [--plugin …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
-//     the engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
+//     the engine options: [--yes] [--unsafe] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
 //   taiverns worker plugins [--server … --key …]
-//   taiverns worker plugin on <name> [--yes] [--engine-build <build>] [--engine <folder>]
+//   taiverns worker plugin on <name> [--yes] [--unsafe] [--engine-build <build>] [--engine <folder>]
 //   taiverns worker plugin off <name>
 //   taiverns worker models [--pool <pool>] [--server … --key …] [--cache <folder>] [--models <folder> …]
 //   taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--server … --key …] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
@@ -25,6 +25,8 @@
 // plugins it names, and keeps that. With nothing kept, the first start asks at the terminal, for each plugin that can run on
 // the machine, while the peon's page offers the same; --yes turns them all on. The page and taiverns worker plugin on|off
 // change them later: the watchdog follows the file, and starts the peon again with the plugins now on once its job is done.
+// An unsafe plugin (CONTEXT.md, decision 88) is never turned on by --yes or offered by the first start: taiverns worker plugin
+// on says why it is unsafe and asks, the page on the peon's own machine does too, and --unsafe is the yes where nobody can be asked.
 // taiverns worker plugins and taiverns worker models say what the page's setup view shows: the plugins and their engines, and
 // each tAIvern's models and what its waiting quests need that this peon lacks; taiverns worker model fetch fills the cache
 // with a model ahead of its quests. They read the tAIverns with the peon's own key.
@@ -75,9 +77,9 @@ var usage = $"""
       taiverns worker join <join link> [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
       taiverns worker [--server <url>] [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
       taiverns worker --server <url> --key <worker key> [--plugin <name> …] [engine options] [--cache <folder>] [--cache-gb <n>] [--models <folder> …] [--ui-port <n>] [--ui-address <address>] [--no-ui] [--no-watchdog]
-        engine options: [--yes] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
+        engine options: [--yes] [--unsafe] [--engine-build [<plugin>=]<build>] [--engine [<plugin>=]<folder>]
       taiverns worker plugins
-      taiverns worker plugin on <name> [--yes] [--engine-build <build>] [--engine <folder>]
+      taiverns worker plugin on <name> [--yes] [--unsafe] [--engine-build <build>] [--engine <folder>]
       taiverns worker plugin off <name>
       taiverns worker models [--pool <pool>] [--cache <folder>] [--models <folder> …]
       taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
@@ -99,6 +101,8 @@ var usage = $"""
     The plugins turned on are kept in {PluginChoices.DefaultFile.FullName}. The first start asks which to
     turn on, here or on the peon's page; --yes turns on all that can run here, and --plugin exactly those it names. The page,
     and taiverns worker plugin on|off, change them later: a running peon starts again with them once its job is done.
+    A plugin that is unsafe, as one that runs code its quests bring, is turned on only by its name, here or on the peon's page on
+    this machine, which both say why it is unsafe first. --unsafe says yes to that, for a script; --yes doesn't.
     taiverns worker plugins and models show the plugins, their engines, the tAIverns' models, and what their waiting quests
     need that this peon lacks; taiverns worker model fetch fills the cache with a model ahead of its quests.
     The peon's page is at http://localhost:<ui port>, 8790 unless --ui-port gives another; --no-ui turns it off.
@@ -142,7 +146,9 @@ var watchdog = !args.Contains("--no-watchdog") && !args.Contains("--watched");
 var watched = args.Contains("--watched");
 var noUi = args.Contains("--no-ui");
 var yes = args.Contains("--yes");
-var line = args.Where(argument => argument is not ("--no-watchdog" or "--watched" or "--no-ui" or "--yes")).ToArray();
+// The person's yes to a plugin that is unsafe, where nobody is asked: --yes alone never turns one on.
+var unsafeToo = args.Contains("--unsafe");
+var line = args.Where(argument => argument is not ("--no-watchdog" or "--watched" or "--no-ui" or "--yes" or "--unsafe")).ToArray();
 if (line.Length == 0) return Fail();
 // A command is a word or a few; worker join is followed by its link, engine check by its folder, worker plugin on|off by
 // the plugin's name, worker model fetch by the model's, mcp call by the tool's.
@@ -229,6 +235,8 @@ async Task<int> WorkerAsync(string? joinLink)
         if (named)
         {
             var exactly = (choices ?? PluginChoices.None).Exactly(All("--plugin"));
+            foreach (var plugin in exactly.On.Where(plugin => choices?.IsOn(plugin.Name) is not true).Select(plugin => available[plugin.Name]))
+                if (!unsafeToo && UnsafePlugins.Warning(plugin) is { } warning) return Refuse($"{PluginNames.Of(plugin)} is unsafe. {warning} To turn it on all the same, add --unsafe.");
             if (!exactly.SameAs(choices)) exactly.Save(choicesFile);
             choices = exactly;
         }
@@ -515,7 +523,8 @@ async Task<int> WorkerAsync(string? joinLink)
     // when nothing is on, so that the next start asks again. Gives what is kept.
     async Task<PluginChoices?> ChooseAsync(PeonSetup setup, StatusBoard? board, Uri? pageUrl, HttpClient http)
     {
-        var candidates = setup.PluginViews().Where(plugin => plugin.CanRun).ToList();
+        // An unsafe plugin isn't among them: a person turns it on by its name, once told why it is unsafe.
+        var candidates = setup.PluginViews().Where(plugin => plugin is { CanRun: true, Unsafe: null }).ToList();
         if (candidates.Count == 0)
         {
             Log("No plugin built into this worker can run on this machine.");
@@ -942,6 +951,13 @@ async Task<int> PluginOnAsync(string name)
     if (setup.Plugin(name) is not { } plugin) return Refuse($"No plugin is built in by the name {name}: built in are {string.Join(", ", available.Keys)}.");
     var view = (await setup.ViewAsync(null, SetupApplies.NextStart, stop.Token)).Plugins.First(other => other.Name == name);
     if (!view.CanRun && One("--engine") is null) return Refuse($"{name} can't run on this machine: {view.Why}.");
+    if (UnsafePlugins.Warning(plugin) is { } warning && !unsafeToo)
+    {
+        Console.WriteLine($"{name} is unsafe. {warning}");
+        if (!terminal.CanAsk) return Refuse($"{name} stays off. To turn it on all the same, add --unsafe.");
+        try { if (await terminal.ChooseAsync($"Turn {name} on, though it is unsafe?", [new($"No: leave {name} off"), new("Yes: I know why it is unsafe")], stop.Token) == 0) return 1; }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
+    }
     var approved = yes;
     var engineBuild = One("--engine-build");
     if (plugin is IEnginePlugin engine && One("--engine") is null)
@@ -974,7 +990,7 @@ async Task<int> PluginOnAsync(string name)
     };
     try
     {
-        if (!await setup.TurnOnAsync(name, engineBuild, One("--engine"), engineSetup, approved, stop.Token)) return 1;
+        if (!await setup.TurnOnAsync(name, engineBuild, One("--engine"), engineSetup, approved, stop.Token, warned: true)) return 1;
     }
     catch (Exception error) when (error is SetupException or EngineException) { return Refuse(error.Message); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { terminal.EndLine(); return 1; }

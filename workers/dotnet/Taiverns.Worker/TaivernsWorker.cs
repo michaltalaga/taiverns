@@ -416,7 +416,7 @@ public sealed class TaivernsWorker
     }
 
     /// <summary>What the worker is doing now: its connections, its job and how far it is, the model it holds, and its machine's free memory.</summary>
-    public WorkerStatus Status() => new(Version, options.Server, Declarations(), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines, connections.Count == 0 ? poolsNote ?? (served ? ServedPools.None : null) : null, FilesInUse());
+    public WorkerStatus Status() => new(Version, options.Server, Declarations(plugins), MachineNow(), connections.Select(connection => connection.Status).ToList(), current?.Status(), loaded is { } holding ? new LoadedModel(holding.Model.Id, PluginNames.Of(holding.Plugin)) : null, new CacheUse(cache.UsedBytes, cache.BudgetBytes), cache.Files().Count, engines, connections.Count == 0 ? poolsNote ?? (served ? ServedPools.None : null) : null, FilesInUse());
 
     private async Task SendStatusAsync(IStatusSink sink, CancellationToken stop)
     {
@@ -557,15 +557,15 @@ public sealed class TaivernsWorker
         catch (OperationCanceledException) { }
     }, CancellationToken.None);
 
-    /// <summary>What the worker declares: its plugins, its machine, and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
-    private RegisterMessage Registration()
+    /// <summary>What the worker declares to a pool: its plugins, without the unsafe ones where the pool may not use them; its machine; and the model files it has. It keeps no catalog: the pool knows its models by their files.</summary>
+    private RegisterMessage Registration(PoolConnection connection)
     {
         var files = cache.Files();
         declared = files;
-        return new(Protocol, Version, Declarations(), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels, page is not null);
+        return new(Protocol, Version, Declarations(plugins.Where(plugin => plugin.Unsafe is null || connection.TakesUnsafe)), machine, LoadedFiles(), files, new CacheUse(cache.UsedBytes, cache.BudgetBytes), options.DownloadsModels, page is not null);
     }
 
-    private List<PluginDeclaration> Declarations() => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();
+    private static List<PluginDeclaration> Declarations(IEnumerable<IPlugin> plugins) => plugins.Select(plugin => new PluginDeclaration(PluginNames.Of(plugin), plugin.Version, plugin.Kinds, plugin.Roles)).ToList();
 
     /// <summary>The model files it needs now: those of the model loaded, and of the job in hand's.</summary>
     private List<string> FilesInUse() => LoadedFiles().Concat(current?.Offer.Model?.Files.Select(file => file.Sha256) ?? []).Distinct().ToList();
@@ -626,7 +626,7 @@ public sealed class TaivernsWorker
     private async Task DeclareAsync(CancellationToken cancellation)
     {
         await gate.WaitAsync(cancellation);
-        try { foreach (var connection in connections) await connection.SendAsync(Registration(), cancellation); }
+        try { foreach (var connection in connections) await connection.SendAsync(Registration(connection), cancellation); }
         finally { gate.Release(); }
     }
 
@@ -650,6 +650,8 @@ public sealed class TaivernsWorker
         try
         {
             plugin = PluginFor(offer) ?? throw new PluginException(offer.Model is { } wanted ? $"This worker has no plugin {wanted.Plugin} at {wanted.PluginVersion ?? "any version"} for {offer.Kind}." : $"This worker has no plugin for {offer.Kind}.", "noPlugin", retryable: true);
+            // Asked again for each job: the pool may have changed hands, or been opened to all, since the worker connected.
+            if (plugin.Unsafe is not null && !await UnsafePlugins.MayServeAsync(api, cancellation)) throw new PluginException($"{PluginNames.Of(plugin)} is an unsafe plugin: this worker runs its jobs only for private pools its own user owns.", "unsafePlugin", retryable: true);
             if (offer.Model is { } offered) model = await FetchModelAsync(api, offered, plugin, running, cancellation);
 
             // The todos' input documents come as their files do.
@@ -904,6 +906,9 @@ public sealed class TaivernsWorker
         /// <summary>How a log line names the pool: by its name, or by its id until the server has said its name.</summary>
         public string Label => ServedPools.Label(Api.Pool, name);
 
+        /// <summary>Whether the pool's jobs may go to an unsafe plugin (<see cref="UnsafePlugins"/>), as of the last connection: the pool hears of such a plugin only then.</summary>
+        public bool TakesUnsafe { get; private set; }
+
         /// <summary>The connection's state, for the worker's status.</summary>
         public PoolStatus Status { get; private set; } = new(api.Pool, ConnectionState.Connecting, DateTimeOffset.UtcNow);
 
@@ -921,7 +926,8 @@ public sealed class TaivernsWorker
                     introduced = true;
                     using var opened = await Api.ConnectAsync(Api.PoolPath("/workers/connect"), stop);
                     socket = opened;
-                    await SendAsync(worker.Registration(), stop);
+                    TakesUnsafe = worker.plugins.Any(plugin => plugin.Unsafe is not null) && await UnsafePlugins.MayServeAsync(Api, stop);
+                    await SendAsync(worker.Registration(this), stop);
                     using var connected = CancellationTokenSource.CreateLinkedTokenSource(stop);
                     var heartbeats = Task.CompletedTask;
                     try

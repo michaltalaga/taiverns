@@ -182,6 +182,8 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
 td.actions-cell { white-space: nowrap; text-align: right; }
 td.actions-cell button { font-size: 13px; padding: 5px 10px; }
 .setup-plugin .actions { margin-top: 10px; }
+.setup-plugin .unsafe { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--bad); background: var(--bad-bg); }
+.pills { display: inline-flex; gap: 6px; }
 
 .part { display: contents; }
 .todos { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; gap: 12px; }
@@ -255,11 +257,13 @@ details.ended > summary { cursor: pointer; display: flex; align-items: baseline;
 //   confirm(question): whether the user says yes;
 //   picture(view): what a picture's element shows it by; drawn(): the page was drawn, so pictures may have come or gone;
 //   hidden(): whether nobody can see the page, so that nothing needs reading again;
+//   onItsMachine: whether the page is open there, where alone an unsafe plugin is turned on;
 //   machine, lost, whoOpens: its words for the peon's machine, for losing touch, and for who can open it.
 
 function onItsMachine() {
     let token = document.querySelector('meta[name="taiverns-page"]').content;
     return {
+        onItsMachine: true,
         machine: "this machine",
         lost: "Lost touch with the peon's watchdog. Trying again…",
         whoOpens: "Only this machine can open this page.",
@@ -350,6 +354,7 @@ function onTheDashboard() {
     }
 
     return {
+        onItsMachine: false,
         machine: "the peon's machine",
         lost: "Lost touch with the peon. Trying again…",
         whoOpens: "The peon itself serves this page, to its own user alone.",
@@ -1144,6 +1149,8 @@ const downloads = (plugin) => plugin.engine !== null && !plugin.engine.ready && 
 // The buttons that turn a plugin on: one where nothing is to download; else one for each build of its engine that runs
 // here, side by side, each with its size, the one for this machine first.
 function turnOnButtons(plugin, primary) {
+    // An unsafe plugin is turned on only where the peon runs: the peon refuses it from the dashboard, so the page offers it nowhere else.
+    if (plugin.unsafe !== null && !peon.onItsMachine) return [h("span", { class: "muted small" }, `Unsafe, so it can be turned on only at ${peon.machine}: on this page there, or with taiverns worker plugin on ${plugin.name}.`)];
     const busy = changeOf(`plugin:${plugin.name}`).pending || getting(plugin.name);
     const engine = plugin.engine;
     const button = (build, first, label) => h("button", { type: "button", class: first && primary ? "primary" : "", disabled: busy, "data-turn": plugin.name, "data-on": "true", "data-build": build?.name ?? "" }, label);
@@ -1158,7 +1165,8 @@ function turnOnButtons(plugin, primary) {
 // The card on top while no plugin is on: what to do next. A plugin whose engine is already on the machine needs nothing
 // downloaded, only turning on, so it gets its button there, and words that don't send the person looking for a download.
 function noPluginCard(where) {
-    const runnable = setup.plugins.filter((plugin) => plugin.canRun);
+    // The unsafe ones aren't suggested: each is in the list, with why it is unsafe.
+    const runnable = setup.plugins.filter((plugin) => plugin.canRun && plugin.unsafe === null);
     const ready = runnable.filter((plugin) => !downloads(plugin));
     const names = (plugins) => plugins.map((plugin) => plugin.name).join(", ");
     // Plugins whose engines are on their way come on by themselves: nothing more to install for them.
@@ -1219,6 +1227,7 @@ function setupPluginsCard() {
         const engine = pluginEngine(plugin.name);
         const what = `plugin:${plugin.name}`;
         const body = [];
+        if (plugin.unsafe !== null) body.push(h("p", { class: "unsafe small" }, h("strong", {}, "Why it is unsafe: "), plugin.unsafe));
         if (plugin.engine !== null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, !plugin.on && plugin.canRun && downloads(plugin) ? installWords(plugin) : engineWords(plugin.engine)));
         if (!plugin.canRun) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It can't run here: ${plugin.why}.`));
         // An engine that isn't ready has its card on top, with how far it is and its buttons: the plugin points to it.
@@ -1228,7 +1237,7 @@ function setupPluginsCard() {
             : turnOnButtons(plugin, true);
         if (carded && changeNote(what) === null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, engineCardWords[engine.phase]));
         return h("li", { class: "setup-plugin" },
-            h("div", { class: "row" }, h("span", { class: "label" }, plugin.name, h("span", { class: "muted small" }, ` v${plugin.version}`)), pill(look.label, look.tone)),
+            h("div", { class: "row" }, h("span", { class: "label" }, plugin.name, h("span", { class: "muted small" }, ` v${plugin.version}`)), h("span", { class: "pills" }, plugin.unsafe === null ? null : pill("Unsafe", "bad"), pill(look.label, look.tone))),
             h("div", { class: "kinds" }, plugin.kinds.map((kind) => h("code", {}, kind))),
             body,
             buttons.length === 0 && changeNote(what) === null ? null : h("div", { class: "actions" }, buttons, changeNote(what)));
@@ -1352,16 +1361,20 @@ function drawSetup() {
     morph(document.getElementById("setup"), cards);
 }
 
-// The buttons of the Setup and Quests tabs: a plugin turned on or off, a model fetched ahead.
-function onSetupClick(event) {
+// The buttons of the Setup and Quests tabs: a plugin turned on or off, a model fetched ahead. An unsafe plugin is turned on
+// once the person has read why it is unsafe, and said yes to it.
+async function onSetupClick(event) {
     const turn = event.target.closest("button[data-turn]");
     if (turn !== null && !turn.disabled) {
         const on = turn.dataset.on === "true", name = turn.dataset.turn;
         // Done once the plugin is as asked, and the peon runs it so, where the page knows what the peon runs.
         const done = (view) => view.plugins.some((plugin) => plugin.name === name && plugin.on === on && (plugin.running === null || plugin.running === on));
         // From the plugin as it is shown: turned meanwhile elsewhere, here or on the dashboard, it is refused, and shown again as it is.
-        const revision = setup.plugins.find((plugin) => plugin.name === name)?.revision;
-        change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build: turn.dataset.build || null, revision } : { on, revision }, done);
+        const { revision, unsafe } = setup.plugins.find((plugin) => plugin.name === name);
+        const build = turn.dataset.build || null;
+        const warned = on && unsafe !== null;
+        if (warned && !await peon.confirm(`${name} is unsafe.\n\n${unsafe}\n\nTurn it on all the same?`)) return;
+        change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build, revision, ...(warned ? { warned } : {}) } : { on, revision }, done);
         return;
     }
     const fetchOne = event.target.closest("button[data-fetch-model]");

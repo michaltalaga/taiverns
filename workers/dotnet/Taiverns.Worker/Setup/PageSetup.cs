@@ -10,14 +10,21 @@ public interface ISetupActions
 
     /// <summary>
     /// Turns a plugin off, or starts turning it on: its engine downloads first, if it isn't on the machine, with how it goes on
-    /// the board. Throws <see cref="SetupException"/> for a change that can't be made, as where the plugin is no longer as
-    /// <paramref name="revision"/> says it was shown; null for a change made whatever it is now.
+    /// the board. Throws <see cref="SetupException"/> for a change that can't be made, as where the plugin is no longer as the
+    /// change says it was shown, or an unsafe one turned on from the dashboard.
     /// </summary>
-    Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation);
+    Task<SetupAnswer> TurnAsync(string plugin, PluginChange change, CancellationToken cancellation);
 
     /// <summary>Starts fetching a model version ahead of its quests, the model's current one unless named, with how it goes on the board.</summary>
     Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation);
 }
+
+/// <summary>
+/// A plugin turned on or off on the page: the build of its engine, null for the one for this machine; how the plugin was chosen
+/// when the page showed it, null for a change made whatever it is now; whether the person was told why it is unsafe, and turned it
+/// on all the same; and whether the page was open on the dashboard rather than on the peon's machine.
+/// </summary>
+public sealed record PluginChange(bool On, string? Build = null, string? Revision = null, bool Warned = false, bool Remote = false);
 
 /// <summary>What became of a change asked for on the page: done already, or started, with a few words on it.</summary>
 public sealed record SetupAnswer(bool Started, string Message);
@@ -40,17 +47,18 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
 
     public Task<SetupView> ViewAsync(CancellationToken cancellation) => setup.ViewAsync(running(), applies, cancellation);
 
-    public async Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation)
+    public async Task<SetupAnswer> TurnAsync(string plugin, PluginChange change, CancellationToken cancellation)
     {
-        var when = applies == SetupApplies.OnceIdle ? $"the peon starts again {(on ? "with" : "without")} it once its job is done" : "it applies the next time the peon starts";
-        if (!on)
+        var when = applies == SetupApplies.OnceIdle ? $"the peon starts again {(change.On ? "with" : "without")} it once its job is done" : "it applies the next time the peon starts";
+        if (!change.On)
         {
-            setup.TurnOff(plugin, revision);
+            setup.TurnOff(plugin, change.Revision);
             log($"{plugin} was turned off on the peon's page: {when}.");
             return new SetupAnswer(false, $"{plugin} is off: {when}.");
         }
+        if (change.Remote && setup.Plugin(plugin)?.Unsafe is not null) throw new SetupException(UnsafePlugins.OnlyHere, SetupProblem.Refused);
         // What can't be done fails before anything downloads, and is answered at once.
-        var turning = setup.TurnOnAsync(plugin, build, null, engineSetup, approved: true, stopping, revision);
+        var turning = setup.TurnOnAsync(plugin, change.Build, null, engineSetup, approved: true, stopping, change.Revision, change.Warned);
         if (turning.IsFaulted) await turning;
         log($"{plugin} was turned on on the peon's page.");
         _ = Task.Run(async () =>

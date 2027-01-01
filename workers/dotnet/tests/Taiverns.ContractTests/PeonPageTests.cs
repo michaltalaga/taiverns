@@ -51,7 +51,7 @@ public sealed class PeonPageTests(Server server) : IAsyncLifetime
         var changed = await AskAsync(user, "POST", "plugins/my-plugin", new { on = true, build = "cpu", revision = "as-seen" });
         Assert.Equal(200, changed.GetProperty("status").GetInt32());
         await Assert.ThrowsAsync<InvalidOperationException>(() => AskAsync(member, "POST", "plugins/my-plugin", new { on = false }));
-        Assert.Equal([("my-plugin", true, "cpu", "as-seen")], setup.Turned);
+        Assert.Equal([("my-plugin", new PluginChange(true, "cpu", "as-seen", Remote: true))], setup.Turned);
 
         // All of it beside the quest, which goes on.
         Assert.Equal(JobState.Running, (await job.RefreshAsync(Cancellation)).State);
@@ -65,13 +65,13 @@ public sealed class PeonPageTests(Server server) : IAsyncLifetime
     /// <summary>A setup that only hears what it is asked.</summary>
     private sealed class HeardSetup : ISetupActions
     {
-        public List<(string Plugin, bool On, string? Build, string? Revision)> Turned { get; } = [];
+        public List<(string Plugin, PluginChange Change)> Turned { get; } = [];
 
         public Task<SetupView> ViewAsync(CancellationToken cancellation) => throw new NotSupportedException();
 
-        public Task<SetupAnswer> TurnAsync(string plugin, bool on, string? build, string? revision, CancellationToken cancellation)
+        public Task<SetupAnswer> TurnAsync(string plugin, PluginChange change, CancellationToken cancellation)
         {
-            Turned.Add((plugin, on, build, revision));
+            Turned.Add((plugin, change));
             return Task.FromResult(new SetupAnswer(false, "Heard."));
         }
 

@@ -7,9 +7,9 @@ namespace Taiverns.Worker.Page;
 
 /// <summary>
 /// What the peon's page asks of its peon: a method, a path relative to the page with its query, such as <c>log?after=5</c>,
-/// and, for a change, a body of JSON.
+/// and, for a change, a body of JSON; and whether the page is open on the dashboard (<paramref name="Remote"/>), not on the peon's machine.
 /// </summary>
-public sealed record PageRequest(string Method, string Path, JsonElement? Body = null);
+public sealed record PageRequest(string Method, string Path, JsonElement? Body = null, bool Remote = false);
 
 /// <summary>The answer to a <see cref="PageRequest"/>, as HTTP has it: its status, its content's type (null for none), and its bytes.</summary>
 public sealed record PageAnswer(int Status, string? ContentType, byte[] Body)
@@ -48,7 +48,8 @@ public interface IPageAnswers
 /// <item><c>GET setup</c>: the setup view, as JSON;</item>
 /// <item><c>POST plugins/{name}</c>, with <c>{"on": true|false, "build": name, "revision": seen}</c>: turns a plugin on, its
 /// engine first, the build named or the one for this machine, or off. Given the revision of the plugin the page showed, it
-/// answers 412 where the plugin has changed since;</item>
+/// answers 412 where the plugin has changed since. An unsafe plugin is turned on only with <c>"warned": true</c>, once the person
+/// was told why it is unsafe, and only on the peon's machine;</item>
 /// <item><c>POST models/{pool}/{name}/fetch</c>, with <c>{"version": n}</c> or nothing for the current one: fetches a model
 /// version into the cache ahead of its quests.</item>
 /// </list>
@@ -86,7 +87,7 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
             ("GET", ["setup"]) when setup is not null => PageAnswer.Json(await setup.ViewAsync(cancellation)),
             ("DELETE", ["jobs", var id]) => DeleteJob(id),
             ("POST", ["engines", var plugin, "download"]) => DownloadEngine(plugin, Read<DownloadRequest>(request)?.Build),
-            ("POST", ["plugins", var plugin]) when setup is not null => await TurnAsync(setup, plugin, Read<PluginRequest>(request), cancellation),
+            ("POST", ["plugins", var plugin]) when setup is not null => await TurnAsync(setup, plugin, Read<PluginRequest>(request), request.Remote, cancellation),
             ("POST", ["models", var pool, var model, "fetch"]) when setup is not null => await ChangeAsync(() => setup.FetchAsync(pool, model, Read<FetchRequest>(request)?.Version, cancellation)),
             _ => PageAnswer.Empty(Missing),
         };
@@ -110,8 +111,8 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
         };
     }
 
-    private static Task<PageAnswer> TurnAsync(ISetupActions setup, string plugin, PluginRequest? asked, CancellationToken cancellation) => asked?.On is { } on
-        ? ChangeAsync(() => setup.TurnAsync(plugin, on, asked.Build, asked.Revision, cancellation))
+    private static Task<PageAnswer> TurnAsync(ISetupActions setup, string plugin, PluginRequest? asked, bool remote, CancellationToken cancellation) => asked?.On is { } on
+        ? ChangeAsync(() => setup.TurnAsync(plugin, new PluginChange(on, asked.Build, asked.Revision, asked.Warned ?? false, remote), cancellation))
         : Task.FromResult(PageAnswer.Text(BadRequest, "Say on or off: {\"on\": true}, as JSON."));
 
     /// <summary>A change to the setup, answered: started (202) or done (200), or why it can't be made.</summary>
@@ -153,7 +154,7 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
 
     private sealed record DownloadRequest(string? Build);
 
-    private sealed record PluginRequest(bool? On, string? Build, string? Revision);
+    private sealed record PluginRequest(bool? On, string? Build, string? Revision, bool? Warned);
 
     private sealed record FetchRequest(int? Version);
 }

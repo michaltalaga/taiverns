@@ -12,13 +12,14 @@ namespace Taiverns.ContractTests;
 
 /// <summary>
 /// The real server, under <c>wrangler dev</c>, with a fresh state, set up by a first admin, and a lease of 3 seconds, so
-/// that a lost job comes back quickly. Set TAIVERNS_TEST_SERVER and ADMIN_KEY, an admin's account key, to run against a server
+/// that a lost job comes back quickly, or as TAIVERNS_TEST_LEASE_SECONDS says, for a test that keeps a small machine too busy to
+/// renew it that often. Set TAIVERNS_TEST_SERVER and ADMIN_KEY, an admin's account key, to run against a server
 /// already running instead; its lease should be as short. A bucket for pools' stores runs beside it: S3's API in memory (fake-s3-server.mjs);
 /// and OneDrive and Google Drive in memory (fake-accounts-server.mjs), which the server's apps sign pools' owners in to.
 /// </summary>
 public sealed class Server : IAsyncLifetime
 {
-    public const int LeaseSeconds = 3;
+    private static string LeaseSeconds => Environment.GetEnvironmentVariable("TAIVERNS_TEST_LEASE_SECONDS") ?? "3";
 
     /// <summary>Files above 6 MiB go up in parts of 5 MiB, R2's smallest, so that small fake model files test them.</summary>
     public const long SingleUploadMaxBytes = 6 * 1024 * 1024, UploadPartBytes = 5 * 1024 * 1024;
@@ -55,7 +56,7 @@ public sealed class Server : IAsyncLifetime
         Url = new Uri($"http://127.0.0.1:{port}");
         state = Directory.CreateTempSubdirectory("taiverns-contract-");
         var server = new DirectoryInfo(Path.Combine(RepositoryRoot().FullName, "server", "api"));
-        var variables = new List<(string Name, string Value)> { ("LEASE_SECONDS", $"{LeaseSeconds}"), ("UPLOAD_SINGLE_MAX_BYTES", $"{SingleUploadMaxBytes}"), ("UPLOAD_PART_BYTES", $"{UploadPartBytes}") };
+        var variables = new List<(string Name, string Value)> { ("LEASE_SECONDS", LeaseSeconds), ("UPLOAD_SINGLE_MAX_BYTES", $"{SingleUploadMaxBytes}"), ("UPLOAD_PART_BYTES", $"{UploadPartBytes}") };
         variables.AddRange(apps);
         var start = new ProcessStartInfo("node", [WranglerScript(server), "dev", "--ip", "127.0.0.1", "--port", $"{port}", .. variables.SelectMany(variable => new[] { "--var", $"{variable.Name}:{variable.Value}" }), "--persist-to", state.FullName, "--log-level", "warn"])
         {
@@ -266,9 +267,10 @@ public sealed class RunningWorker : IAsyncDisposable
     /// <param name="log">Where the peon's log lines go; nowhere by default.</param>
     /// <param name="pageUrl">The peon's page, which its log links to; none by default.</param>
     /// <param name="page">What answers the peon's page on the dashboard; nothing by default, as in a peon too old to.</param>
-    public static RunningWorker Start(Server server, string key, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null, string? keyId = null, Logger? log = null, Uri? pageUrl = null, IPageAnswers? page = null)
+    /// <param name="unsafeWhy">Why its plugin is unsafe; null, by default, for a safe one.</param>
+    public static RunningWorker Start(Server server, string key, string pluginVersion = TestPlugin.DefaultVersion, long cacheBudgetBytes = 1L << 30, IStatusSink? status = null, bool direct = true, HttpClient? http = null, TimeSpan? heartbeat = null, string? keyId = null, Logger? log = null, Uri? pageUrl = null, IPageAnswers? page = null, string? unsafeWhy = null)
     {
-        var worker = new RunningWorker { Key = key, KeyId = keyId, Plugin = new TestPlugin { Version = pluginVersion } };
+        var worker = new RunningWorker { Key = key, KeyId = keyId, Plugin = new TestPlugin { Version = pluginVersion, Unsafe = unsafeWhy } };
         var options = new WorkerOptions(server.Url, key, worker.cache) { CacheBudgetBytes = cacheBudgetBytes, StatusInterval = TimeSpan.FromMilliseconds(100), HeartbeatInterval = heartbeat, PageUrl = pageUrl };
         if (!direct) options = options with { Direct = null };
         var machine = new FixedMachineProbe(new Machine([], 16, 8));

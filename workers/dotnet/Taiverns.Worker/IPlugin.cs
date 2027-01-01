@@ -37,6 +37,14 @@ public interface IPlugin
     /// <summary>Why this machine can't run the plugin, in a few words for the person setting the peon up, where <see cref="CanRunOn"/> says it can't.</summary>
     string WhyNotOn(Machine machine) => "it can't run on this machine";
 
+    /// <summary>
+    /// Why the plugin is unsafe, for one that is: what its jobs could do to the machine or its user that other plugins' can't, and
+    /// what holds them back, in words for the person who decides whether to turn it on. Each unsafe plugin has a reason of its
+    /// own. It is never turned on but by a person at the peon's own machine who has been told it, and takes jobs only from
+    /// private pools the peon's user owns (<see cref="UnsafePlugins"/>). Null for a plugin that is safe, as most are.
+    /// </summary>
+    string? Unsafe => null;
+
     /// <summary>Loads a model before its first job. The worker unloads the model loaded before, whichever plugin holds it, first.</summary>
     Task LoadAsync(ModelFiles model, CancellationToken cancellation);
 

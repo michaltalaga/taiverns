@@ -37,6 +37,9 @@ public sealed class TestPlugin : IPlugin
 
     public IReadOnlyList<string> Kinds { get; } = [Kind];
 
+    /// <summary>Why it is unsafe, where a test has it be; safe unless told.</summary>
+    public string? Unsafe { get; init; }
+
     /// <summary>Any file will do for a model of its own, which it only reads back.</summary>
     public IReadOnlyList<FileRole> Roles { get; init; } = [new("weights", "Any file: the test plugin only reads it back.", Required: false, Patterns: ["*"])];
 

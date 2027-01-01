@@ -15,6 +15,7 @@ public static class SetupText
         {
             var state = !plugin.CanRun ? $"can't run here: {plugin.Why}" : plugin.On ? (plugin.Running is false ? "on, from the peon's next start" : "on") : "off";
             yield return $"  {plugin.Name} {plugin.Version}: {state}. It runs {string.Join(", ", plugin.Kinds)}.";
+            if (plugin.Unsafe is { } warning) yield return $"    Unsafe: {warning}";
             if (plugin.Engine is { } engine) yield return $"    {Engine(engine)}";
         }
         if (!view.Chosen) yield return "Nobody has chosen the plugins yet: the next start of taiverns worker asks.";

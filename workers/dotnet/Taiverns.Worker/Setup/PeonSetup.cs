@@ -230,12 +230,14 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     /// for a yes unless <paramref name="approved"/>; a build of the person's own in <paramref name="ownEngine"/>, as given.
     /// The build is saved where it isn't the one chosen for the machine. Returns false where the engine didn't come, and the
     /// plugin stays off. One change of a plugin at a time, and, given the <paramref name="revision"/> of the choice it was made
-    /// from, only where that is still the plugin's.
+    /// from, only where that is still the plugin's. An unsafe plugin is refused unless the person was told why it is unsafe, and
+    /// said yes to it: <paramref name="warned"/>.
     /// </summary>
-    public async Task<bool> TurnOnAsync(string name, string? build, string? ownEngine, EngineSetup setup, bool approved, CancellationToken cancellation, string? revision = null)
+    public async Task<bool> TurnOnAsync(string name, string? build, string? ownEngine, EngineSetup setup, bool approved, CancellationToken cancellation, string? revision = null, bool warned = false)
     {
         if (Plugin(name) is not { } plugin) throw new SetupException($"No plugin is built in by the name {name}: built in are {string.Join(", ", plugins.Select(PluginNames.Of))}.", SetupProblem.NotFound);
         if (!plugin.CanRunOn(machine)) throw new SetupException($"{name} can't run on this machine: {plugin.WhyNotOn(machine)}.", SetupProblem.Refused);
+        if (!warned && UnsafePlugins.Warning(plugin) is { } warning) throw new SetupException($"{name} is unsafe, and stays off until you say that you turn it on all the same. {warning}", SetupProblem.Refused);
         using var held = Hold($"plugin {name}", $"{name} is being turned on or off already.");
         ThrowIfStale(name, revision);
         var chosen = new ChosenPlugin(name);
