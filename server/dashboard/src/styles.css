@@ -23,6 +23,7 @@
     --kind-image: #1b66a6;
     --kind-mesh: #7b46a8;
     --kind-llm: #237a3e;
+    --kind-sound: #b2377c;
     --shadow: 0 1px 2px rgb(60 40 20 / 0.06), 0 2px 8px rgb(60 40 20 / 0.05);
     --radius: 12px;
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
@@ -52,6 +53,7 @@
         --kind-image: #6cb4ee;
         --kind-mesh: #c39ae8;
         --kind-llm: #6ccb88;
+        --kind-sound: #f08fc0;
         --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
     }
 }
@@ -653,6 +655,11 @@ a.row:hover {
 
 .kind-icon-llm {
     --kind-colour: var(--kind-llm);
+}
+
+.kind-icon-music,
+.kind-icon-sound {
+    --kind-colour: var(--kind-sound);
 }
 
 h1 .kind {
@@ -1371,6 +1378,13 @@ h1 .kind-icon {
 
 .file > a {
     cursor: zoom-in;
+}
+
+.file > audio {
+    display: block;
+    width: calc(100% - 1rem);
+    height: 2.75rem;
+    margin: 0.5rem 0.5rem 0;
 }
 
 /* A picture over the page, to zoom into: dark around it whatever the theme, so that it shows as it is. */

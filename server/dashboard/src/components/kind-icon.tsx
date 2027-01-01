@@ -83,6 +83,14 @@ const drawings: Readonly<Record<KindIconName, () => JSX.Element>> = {
             <path d="M5.5 9.5h.01M18.5 9.5h.01M8 20.5h.01M16 20.5h.01M12 13.5h.01" stroke-width="3" />
         </>
     ),
+    music: () => (
+        <>
+            <circle cx="6.5" cy="18" r="2.8" />
+            <circle cx="17.5" cy="16" r="2.8" />
+            <path d="M9.3 18V6l11-2.5V16" />
+        </>
+    ),
+    sound: () => <path d="M3.5 10v4M7.75 6.5v11M12 3.5v17M16.25 7.5v9M20.5 10.5v3" />,
     chat: () => (
         <>
             <path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-4.5 3.5v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z" />

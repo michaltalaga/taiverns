@@ -2,7 +2,7 @@
 // its own icon; a new kind of a known family, such as `image.upscale`, has its family's until it is given one; any other
 // kind has the plain one. A new icon is a new entry here and a new drawing in components/kind-icon.tsx.
 
-export type KindIconName = "image" | "image.generate" | "image.edit" | "image.matte" | "image.embed" | "image.detect" | "mesh" | "mesh.generate" | "mesh.reconstruct" | "mesh.rig" | "chat" | "plain";
+export type KindIconName = "image" | "image.generate" | "image.edit" | "image.matte" | "image.embed" | "image.detect" | "mesh" | "mesh.generate" | "mesh.reconstruct" | "mesh.rig" | "music" | "sound" | "chat" | "plain";
 
 /** The kinds that have an icon of their own. */
 const ownIcons: Readonly<Record<string, KindIconName>> = {
@@ -21,6 +21,8 @@ const ownIcons: Readonly<Record<string, KindIconName>> = {
 const familyIcons: Readonly<Record<string, KindIconName>> = {
     image: "image",
     mesh: "mesh",
+    music: "music",
+    sound: "sound",
     llm: "chat",
 };
 

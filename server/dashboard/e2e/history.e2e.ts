@@ -6,6 +6,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { duration } from "../src/format";
 import { history, machines, now, openHistory, questGiver } from "./fake-server";
 
+/** A window this tall shows the whole list, on a phone too: scrolled to, the page's header would be over it. */
+const wholeList = 2000;
+
 const rows = (page: Page) => page.locator(".job-row");
 const list = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 
@@ -37,6 +40,7 @@ test("shows each quest's kind by an icon two lines tall at its row's left, and i
     const icons = await rows(page).locator(".kind-icon svg").evaluateAll((svgs) => svgs.map((svg) => svg.innerHTML));
     const kinds = history.map((quest) => quest.kind);
     for (const [i, kind] of kinds.entries()) for (const [j, other] of kinds.entries()) expect(icons[i] === icons[j]).toBe(kind === other);
+    await page.setViewportSize({ width: 1280, height: wholeList });
     await expect(page.locator(".list")).toHaveScreenshot("history.png");
 });
 
@@ -103,6 +107,6 @@ test("shows when each quest was posted and when it ended, and how long its peon 
         if (quest.endedAt !== null) await expect(row.locator(".processing")).not.toContainText(duration(Date.parse(quest.endedAt) - Date.parse(quest.createdAt)));
     }
     // Times stay readable on a phone: each part of a row in its place, none over another.
-    await page.setViewportSize({ width: 390, height: 1400 });
+    await page.setViewportSize({ width: 390, height: wholeList });
     await expect(page.locator(".list")).toHaveScreenshot("history-phone.png");
 });

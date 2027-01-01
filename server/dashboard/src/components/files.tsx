@@ -1,4 +1,4 @@
-// A tAIvern's files, by hash: shown as a picture when they are one, and offered for download. The server reads files
+// A tAIvern's files, by hash: shown as a picture or played as a sound when they are one, and offered for download. The server reads files
 // only with a key, so the dashboard fetches the bytes and hands the browser a local link to them. A file that went
 // directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown. A todo's input and
 // output are JSON documents that travel as files (CONTEXT.md, decision 55): shown as JSON when the store holds them.
@@ -8,7 +8,7 @@ import type { JsonFile } from "@taiverns/shared";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api";
 import { bytes, shortId } from "../format";
-import { pictureType } from "../pictures";
+import { type Media, mediaHeadSize, mediaOf } from "../media";
 import { opensHere } from "../zoom";
 import { Lightbox } from "./lightbox";
 import { JsonView } from "./ui";
@@ -16,18 +16,17 @@ import { JsonView } from "./ui";
 interface Loaded {
     url: string;
     size: number;
-    picture: { type: string; extension: string } | null;
+    media: Media | null;
 }
 
-/** The most the dashboard fetches to show one file. */
-const showLimit = 25 * 1000 * 1000;
+/** The largest picture the dashboard shows by itself. A sound has no such limit: it is read only as it is played. */
+const pictureLimit = 25 * 1000 * 1000;
 
 export function FileView({ poolId, sha256, label }: { poolId: string; sha256: string; label: string }) {
     const [loaded, setLoaded] = useState<Loaded | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [elsewhere, setElsewhere] = useState(false);
     const [deleted, setDeleted] = useState(false);
-    const [viewing, setViewing] = useState(false);
 
     useEffect(() => {
         let url: string | null = null;
@@ -35,10 +34,10 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
         void (async () => {
             try {
                 const blob = await api.file(poolId, sha256);
-                const picture = pictureType(new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
-                url = URL.createObjectURL(picture === null ? blob : new Blob([blob], { type: picture.type }));
+                const media = mediaOf(new Uint8Array(await blob.slice(0, mediaHeadSize).arrayBuffer()));
+                url = URL.createObjectURL(media === null ? blob : new Blob([blob], { type: media.type }));
                 if (gone) URL.revokeObjectURL(url);
-                else setLoaded({ url, size: blob.size, picture: blob.size <= showLimit ? picture : null });
+                else setLoaded({ url, size: blob.size, media });
             } catch (failure) {
                 if (gone) return;
                 if (failure instanceof ApiError && failure.status === 404) setElsewhere(true);
@@ -52,24 +51,11 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
         };
     }, [poolId, sha256]);
 
-    const name = `${shortId(sha256)}.${loaded?.picture?.extension ?? "bin"}`;
+    const name = `${shortId(sha256)}.${loaded?.media?.extension ?? "bin"}`;
     return (
         <figure class="file">
-            {loaded?.picture != null && (
-                <a
-                    href={loaded.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(event) => {
-                        if (!opensHere(event)) return;
-                        event.preventDefault();
-                        setViewing(true);
-                    }}
-                >
-                    <img src={loaded.url} alt={label} loading="lazy" />
-                </a>
-            )}
-            {viewing && loaded?.picture != null && <Lightbox src={loaded.url} label={label} onClose={() => setViewing(false)} />}
+            {loaded?.media?.shownAs === "picture" && loaded.size <= pictureLimit && <Picture url={loaded.url} label={label} />}
+            {loaded?.media?.shownAs === "sound" && <audio controls src={loaded.url} aria-label={label} />}
             <figcaption>
                 <code title={sha256}>{shortId(sha256)}</code>
                 {loaded !== null && <span class="muted">{bytes(loaded.size)}</span>}
@@ -84,6 +70,28 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
                 {error !== null && <span class="error-text">{error}</span>}
             </figcaption>
         </figure>
+    );
+}
+
+/** A picture, which a click opens large. */
+function Picture({ url, label }: { url: string; label: string }) {
+    const [viewing, setViewing] = useState(false);
+    return (
+        <>
+            <a
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                    if (!opensHere(event)) return;
+                    event.preventDefault();
+                    setViewing(true);
+                }}
+            >
+                <img src={url} alt={label} loading="lazy" />
+            </a>
+            {viewing && <Lightbox src={url} label={label} onClose={() => setViewing(false)} />}
+        </>
     );
 }
 

@@ -9,7 +9,7 @@ import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { byPower, historyPeons, joinedPeons, pairedAgain, peonControl, peonCounts, peonsToMoveTo, questPeon, replaceablePeons, servingPeons } from "../src/peons";
 import { kindIcon } from "../src/kind-icons";
-import { pictureType } from "../src/pictures";
+import { mediaOf } from "../src/media";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
 import { href, opens, parseRoute, peonStats, type Route, shown } from "../src/router";
@@ -658,13 +658,16 @@ describe("times and sizes", () => {
     });
 });
 
-describe("pictures", () => {
-    it("knows a picture by its first bytes", () => {
+describe("media", () => {
+    it("knows a picture or a sound by its first bytes", () => {
         const ascii = (text: string) => [...text].map((character) => character.charCodeAt(0));
-        expect(pictureType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))?.type).toBe("image/png");
-        expect(pictureType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.type).toBe("image/jpeg");
-        expect(pictureType(new Uint8Array([...ascii("RIFF"), 0, 0, 0, 0, ...ascii("WEBP")]))?.extension).toBe("webp");
-        expect(pictureType(new Uint8Array(ascii("GIF89a")))?.type).toBe("image/gif");
-        expect(pictureType(new Uint8Array(ascii('{"a": 1}')))).toBeNull();
+        const riff = (form: string) => new Uint8Array([...ascii("RIFF"), 0, 0, 0, 0, ...ascii(form)]);
+        expect(mediaOf(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))?.type).toBe("image/png");
+        expect(mediaOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.type).toBe("image/jpeg");
+        expect(mediaOf(new Uint8Array(ascii("GIF89a")))?.type).toBe("image/gif");
+        expect(mediaOf(riff("WEBP"))).toMatchObject({ extension: "webp", shownAs: "picture" });
+        expect(mediaOf(riff("WAVE"))).toMatchObject({ extension: "wav", shownAs: "sound" });
+        expect(mediaOf(riff("AVI "))).toBeNull();
+        expect(mediaOf(new Uint8Array(ascii('{"a": 1}')))).toBeNull();
     });
 });

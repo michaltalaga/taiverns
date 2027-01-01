@@ -1134,6 +1134,15 @@ Each was met in practice before tAIverns was thought of:
       - The peon pushing its news through the server, rather than the page asking every 2 seconds: sooner by a second, but the board would keep who watches which peon.
     - **Costs accepted:** while the page is in view, each question is two calls to the server, and keeps the tAIvern's board awake until the peon answers; and the page keeps its own look inside the dashboard's.
 
+85. **The `sa3-cpp` plugin makes music (`music.generate`) and sound effects (`sound.generate`) with Stable Audio 3, through sa3.cpp's own server, run beside the peon from the builds sa3.cpp publishes** (DESIGN.md, "The first plugins"). The maintainer asked for Stable Audio 3, and chose this engine.
+    - **sa3.cpp** (MIT) is a port made for this family of models alone: its releases have a server, with CUDA's runtime inside for Windows, and its author publishes the weights it reads. It lets each part of a model go before it reads the next, so the largest model needs the GPU memory of its largest part, not of all three. The weights have Stability AI's licence, which is a model version's to say, as any model's.
+    - **Two kinds, with one contract's settings.** A quest giver asks for music or for a sound, and a tAIvern may have a model for each, or one for both: with one kind, a quest without a model's name could get an effect where it wanted a tune.
+    - **What runs an engine's server is shared, not trellis.cpp's:** starting it on a free port, tying it to the peon, listening to what it prints, telling its failures apart and keeping it for the next quest came out of the mesh plugins into classes of their own (`EngineServer`, `KeptServer`, `ModelFolder`), for every engine that is a server.
+    - **Never on the CPU unasked.** sa3-server goes on with the CPU when its GPU fails it, and says so only in what it prints. A quest would then take many times as long on a peon that claims a GPU, so the plugin ends it instead.
+    - **Weighed:** audio.cpp, one engine for many families of sound models, Stable Audio 3 among them: one plugin for all of them, but it holds more of the GPU at once. And Python with Stability AI's own code: a runtime of GBs, as `unirig`'s (decision 77), where a port needs none.
+    - **The dashboard plays a sound** on its quest's page, told from other files by its first bytes as a picture is, in the browser's own player.
+    - **Costs accepted:** no CUDA build on Linux, where Vulkan runs an NVIDIA GPU too; and a sound can't be stopped on its own, so cancelling a quest ends the server, as trellis.cpp's.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

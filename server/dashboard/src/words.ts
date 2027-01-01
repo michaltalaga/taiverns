@@ -88,6 +88,8 @@ export const kindWords: Readonly<Record<string, string>> = {
     "mesh.generate": "Make 3D models",
     "mesh.reconstruct": "Make 3D models from pictures of every side",
     "mesh.rig": "Rig 3D models with a skeleton, for animation",
+    "music.generate": "Make music from a description",
+    "sound.generate": "Make sound effects from a description",
     "test.echo": "Echo what it is given, for testing",
 };
 
