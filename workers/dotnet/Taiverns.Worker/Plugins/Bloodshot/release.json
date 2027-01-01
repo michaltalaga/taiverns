@@ -3,7 +3,7 @@
   "tag": "v0.1.2-1",
   "version": "0.1.2",
   "files": [
-    { "name": "bloodshot-linux-x64.tar.gz", "sha256": "", "size": 0 },
-    { "name": "bloodshot-windows-x64.zip", "sha256": "", "size": 0 }
+    { "name": "bloodshot-linux-x64.tar.gz", "sha256": "21891db4410461747ad53d6e59b493f097cb9402227e3ed7dc14b9cd6c7be02f", "size": 486232537 },
+    { "name": "bloodshot-windows-x64.zip", "sha256": "d1d58e448552c7d301737fa25a10adc2e582a5b7971f0ed16f5c238120a50db1", "size": 295572191 }
   ]
 }

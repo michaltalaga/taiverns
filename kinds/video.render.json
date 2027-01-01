@@ -1,0 +1,36 @@
+{
+  "kind": "video.render",
+  "about": "A film made from its code: a program in the language Blood, written with Bloodshot, which draws every frame and plays every sound. The peon builds it and renders it to an MP4. Only a peon whose owner turned the bloodshot plugin on takes it, and only in a private tAIvern that the same user owns.",
+  "files": "One zip with the film's code, pictures and sounds, at the paths they have in Bloodshot's own folder: the code under src/examples/, such as src/examples/studies/my_film.blood, or my_film/main.blood with other files beside it, and pictures, sounds and fonts under assets/. Bloodshot itself isn't in it: the peon has it. None for a film that comes with Bloodshot, such as celadon.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "film": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "The film's short name, as its code's namespace bloodshot.<film> has it." },
+      "width": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "The picture's width in pixels, even; with height. The film's own size when not given. A film laid out for one size may not fit another, and then the quest fails: see scale." },
+      "height": { "type": "integer", "minimum": 16, "maximum": 8192, "description": "The picture's height in pixels, even; with width." },
+      "scale": { "type": "integer", "minimum": 1, "maximum": 2, "description": "How many pixels wide each point of the film's layout is. 1 with half of its width and height gives the same picture at half the size, for a quick look. The film's own, 2 as a rule, when not given." },
+      "fps": { "type": "integer", "minimum": 1, "maximum": 240, "description": "Frames a second. The film's own, 60 as a rule, when not given." },
+      "from": { "type": "integer", "minimum": 0, "description": "The first frame to render, counted from 0, for a part of the film. The start when not given." },
+      "to": { "type": "integer", "minimum": 1, "description": "The frame to stop before, which isn't rendered: from 0 to 1 is one frame. The film's end when not given." },
+      "bloodshot": { "type": "string", "description": "The version of Bloodshot the film is written for, such as 0.1.2: a peon that has another refuses it. Any when not given." }
+    },
+    "required": ["film"],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "width": { "type": "integer" },
+      "height": { "type": "integer" },
+      "fps": { "type": "number" },
+      "frames": { "type": "integer", "description": "How many frames were rendered." },
+      "seconds": { "type": "number", "description": "How long the video is." },
+      "stages": {
+        "type": "array",
+        "description": "How long each stage took: building, the film's code into a program, and rendering.",
+        "items": { "type": "object", "properties": { "stage": { "type": "string" }, "seconds": { "type": "number" } } }
+      }
+    }
+  },
+  "loot": "One MP4: the video, H.264, with the film's sound. Code that doesn't build fails the quest with the compiler's own errors."
+}
