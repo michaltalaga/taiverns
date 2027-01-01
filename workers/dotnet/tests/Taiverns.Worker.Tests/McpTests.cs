@@ -199,6 +199,7 @@ public sealed class McpTests : IDisposable
 
         Assert.Equal(".png", JobTools.ExtensionOf(png));
         Assert.Equal(".glb", JobTools.ExtensionOf(glb));
+        Assert.Equal(".wav", JobTools.ExtensionOf(WavTests.Made(44_100, 2, 1).AsSpan(0, 12)));
         Assert.Equal(".bin", JobTools.ExtensionOf(unknown));
         Assert.Equal(".bin", JobTools.ExtensionOf([]));
     }

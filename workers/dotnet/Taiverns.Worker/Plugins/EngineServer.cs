@@ -178,6 +178,9 @@ internal sealed class EngineServer : IDisposable
         return text.Length == 0 ? "nothing" : text;
     }
 
+    /// <summary>Ends the server, for a caller that can't let it go on: it is no longer running, and is still to be disposed of.</summary>
+    public void Stop() => ChildProcesses.Stop(process);
+
     public void Dispose()
     {
         ChildProcesses.Stop(process);

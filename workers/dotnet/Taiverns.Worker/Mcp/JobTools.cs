@@ -576,6 +576,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         [0xFF, 0xD8, 0xFF, ..] => ".jpg",
         [(byte)'G', (byte)'I', (byte)'F', (byte)'8', ..] => ".gif",
         [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'E', (byte)'B', (byte)'P', ..] => ".webp",
+        [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'A', (byte)'V', (byte)'E', ..] => ".wav",
         [(byte)'g', (byte)'l', (byte)'T', (byte)'F', ..] => ".glb",
         [(byte)'{', ..] or [(byte)'[', ..] => ".json",
         _ => ".bin",
