@@ -134,7 +134,7 @@ public static class SetupText
         if (engine.Build is not { } build) return $"Its engine, {engine.Engine} {engine.Release}: {engine.Why}.";
         var here = engine.Ready ? "on this machine" : $"{Words.Bytes(build.Size)} to download{(engine.Downloaded > 0 ? $", {Words.Bytes(engine.Downloaded)} of it here already" : "")}";
         var others = engine.Others.Count == 0 ? "" : $" Smaller builds that would run here: {string.Join(", ", engine.Others.Select(other => $"{other.Name} ({other.Label}, {Words.Bytes(other.Size)})"))}.";
-        return $"Its engine, {engine.Engine} {engine.Release}: the {build.Label} build ({build.Name}), {engine.Why}: {here}.{others}";
+        return $"Its engine, {engine.Engine} {engine.Release}: the {build.Label} build ({build.Name}), {engine.Why}: {here}.{others}{(engine.Update is { } update ? $" {engine.Engine} {update.Release} is out, {Words.Bytes(update.Size)} to download: the peon's page updates it." : "")}";
     }
 
     /// <summary>

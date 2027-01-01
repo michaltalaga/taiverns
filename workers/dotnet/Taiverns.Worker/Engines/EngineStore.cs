@@ -132,6 +132,21 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         }));
     }
 
+    /// <summary>
+    /// Takes away the builds of a plugin's engine in the peon's home of any release but <paramref name="kept"/>: for an engine with updates of
+    /// its own, whose releases no other version of the worker counts on. A folder in use, or that can't be deleted, stays until the next time.
+    /// </summary>
+    public void KeepOnly(string plugin, IReadOnlyCollection<string> kept)
+    {
+        var home = new DirectoryInfo(Path.Combine(Roots[0].FullName, plugin));
+        if (!home.Exists) return;
+        foreach (var folder in home.EnumerateDirectories().Where(folder => ReadRecord(folder) is { } record && !kept.Contains(record.Release)))
+        {
+            try { folder.Delete(recursive: true); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     /// <summary>The first root a file can be written in.</summary>
     public DirectoryInfo WritableRoot()
     {
@@ -189,7 +204,8 @@ public sealed class EngineStore(IReadOnlyList<DirectoryInfo> roots)
         catch (IOException) { throw new EngineException($"Another peon on this machine is getting an engine into {home.FullName} now: try again once it's done."); }
     }
 
-    private static HttpRequestMessage Request(Uri url)
+    /// <summary>A request for something an engine is published with, which says it comes from a worker, and its version alone.</summary>
+    internal static HttpRequestMessage Request(Uri url)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd($"taiverns-worker/{TaivernsWorker.Version}");

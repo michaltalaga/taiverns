@@ -37,8 +37,12 @@ public sealed record PluginView(string Name, string Version, IReadOnlyList<strin
 /// A plugin's engine on this machine: the release the plugin is written for, the build chosen and why (null where none fits,
 /// which <see cref="Why"/> says), whether it is on the machine, how much of a download that broke off is here, and the smaller
 /// builds that would run here instead. <see cref="Folder"/>: a build of the person's own, or the build's folder once it is here.
+/// <see cref="Update"/>: a newer release, for a plugin that is on and whose engine has updates of its own; null where there is none.
 /// </summary>
-public sealed record EngineView(string Engine, string Release, EngineOffer? Build, string Why, bool Ready, long Downloaded, IReadOnlyList<EngineOffer> Others, string? Folder = null, bool Own = false);
+public sealed record EngineView(string Engine, string Release, EngineOffer? Build, string Why, bool Ready, long Downloaded, IReadOnlyList<EngineOffer> Others, string? Folder = null, bool Own = false, EngineUpdate? Update = null);
+
+/// <summary>A newer release of a plugin's engine, by its tag, and how much of it there is to download.</summary>
+public sealed record EngineUpdate(string Release, long Size);
 
 /// <summary>
 /// A tAIvern the peon serves: its models (each one's current version), how many quests wait, and what they need that this

@@ -83,6 +83,22 @@ const setup = {
 /** A plugin the peon may have besides, off and unsafe, and why it is. */
 export const unsafePlugin = { name: "my-unsafe-plugin", why: "Its quests are programs, so whoever posts one has their own code run on this computer. It takes quests only from private tAIverns that you own." };
 
+/** An engine the peon's plugin may have, which has updates of its own: the release it is at, and the newer one that is out. */
+export const updatedEngine = { name: "my-engine", release: "v1.0.0-1", newer: { release: "v1.1.0-1", size: gigabyte / 2 } };
+
+const engineView = (release: string) => ({
+    engine: updatedEngine.name,
+    release,
+    build: { name: "vulkan", label: "Vulkan", size: updatedEngine.newer.size },
+    why: "for the my-gpu",
+    ready: true,
+    downloaded: 0,
+    others: [],
+    folder: `/peon/engines/my-plugin/${release}-vulkan`,
+    own: false,
+    update: release === updatedEngine.newer.release ? null : updatedEngine.newer,
+});
+
 /** A quest the peon ended, kept on its page: its one todo has a picture for its loot. */
 export const endedQuest = { id: "job-0", attempt: 1, picture: "picture-1" };
 
@@ -105,6 +121,7 @@ interface PluginChange {
     on?: boolean;
     revision?: string;
     warned?: boolean;
+    release?: string;
 }
 
 /**
@@ -117,12 +134,20 @@ export class FakePeon {
     readonly changes: PageRequest[] = [];
     private pluginOn = true;
     private unsafePluginOn = false;
+    /** The release of its plugin's engine; null for a plugin with none. */
+    private engineRelease: string | null = null;
     private revision = 1;
 
     constructor(private progress: Progress, private keepsEndedQuest = false, private hasUnsafePlugin = false) {}
 
     report(progress: Progress): void {
         this.progress = progress;
+    }
+
+    /** Gives its plugin an engine that a newer release is out for. */
+    withUpdate(): this {
+        this.engineRelease = updatedEngine.release;
+        return this;
     }
 
     /** Turns its plugin on or off, as from its page open elsewhere. */
@@ -159,7 +184,7 @@ export class FakePeon {
     }
 
     private plugins() {
-        const plugins = setup.plugins.map((plugin) => ({ ...plugin, on: this.pluginOn, running: this.pluginOn, revision: String(this.revision) }));
+        const plugins = setup.plugins.map((plugin) => ({ ...plugin, on: this.pluginOn, running: this.pluginOn, revision: String(this.revision), engine: this.engineRelease === null ? null : engineView(this.engineRelease) }));
         const [safe] = plugins;
         if (!this.hasUnsafePlugin || safe === undefined) return plugins;
         return [...plugins, { ...safe, name: unsafePlugin.name, kinds: ["video.render"], on: this.unsafePluginOn, running: this.unsafePluginOn, revision: "1", unsafe: unsafePlugin.why }];
@@ -174,6 +199,11 @@ export class FakePeon {
             if (body?.revision !== String(this.revision)) return text("It was changed meanwhile.", 412);
             this.turn(body.on === true);
             return json({ started: false, message: "The peon starts again without it." });
+        }
+        if (path === "engines/my-plugin/update") {
+            if (body?.release !== updatedEngine.newer.release) return text("It isn't offered.", 412);
+            this.engineRelease = body.release;
+            return json({ started: true, message: "The peon gets it." }, 202);
         }
         if (path === `plugins/${unsafePlugin.name}`) {
             if (body?.on === true && body.warned !== true) return text("It is unsafe.", 409);

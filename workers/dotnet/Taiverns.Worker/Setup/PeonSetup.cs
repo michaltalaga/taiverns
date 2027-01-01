@@ -63,27 +63,34 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
 
     public SavedWorker? Identity => identity;
 
+    /// <summary>The newest releases of the engines that have updates of their own, asked for as the setup is shown.</summary>
+    public EngineUpdates Updates { get; init; } = new(http);
+
     /// <summary>The plugins turned on, as saved; null when nobody has chosen yet.</summary>
     public PluginChoices? Saved() => PluginChoices.Load(choicesFile);
 
     public IPlugin? Plugin(string name) => plugins.FirstOrDefault(plugin => PluginNames.Of(plugin) == name);
 
+    /// <summary>The release of a plugin's engine this peon uses, or would once the plugin is on.</summary>
+    public EngineRelease ReleaseOf(IEnginePlugin plugin, ChosenPlugin? chosen) => EngineUpdates.ReleaseOf(plugin, chosen, Updates.Newest(plugin));
+
     /// <summary>
     /// The build of a plugin's engine for this machine: the one named, kept for the plugin or asked for, where the release has
     /// it; else the one chosen for the machine's GPUs, unless that one isn't on the machine and another that runs here is, as
-    /// after the plugin was turned off, which then needs no download.
+    /// after the plugin was turned off, which then needs no download. <paramref name="of"/>: of this release, and not the one the peon uses.
     /// </summary>
-    public EngineChoice ChoiceFor(IEnginePlugin plugin, string? build, string why = "as chosen for this peon")
+    public EngineChoice ChoiceFor(IEnginePlugin plugin, string? build, string why = "as chosen for this peon", EngineRelease? of = null)
     {
+        var name = PluginNames.Of(plugin);
+        var release = of ?? ReleaseOf(plugin, Saved()?.Of(name));
         if (build is not null)
         {
-            try { return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, build) with { Why = why }; }
+            try { return EngineChooser.Choose(release, Platform.Current, machine.Gpus, build) with { Why = why }; }
             catch (EngineException) { }
         }
-        var choice = EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus);
-        var name = PluginNames.Of(plugin);
-        if (choice.Build is { } best && store.Find(name, plugin.Release, best) is null && plugin.Release.For(Platform.Current!).FirstOrDefault(other => other != best && EngineChooser.RunsHere(plugin.Release, other, machine.Gpus) && store.Find(name, plugin.Release, other) is not null) is { } here)
-            return EngineChooser.Choose(plugin.Release, Platform.Current, machine.Gpus, here.Name) with { Why = "as it is on this machine already" };
+        var choice = EngineChooser.Choose(release, Platform.Current, machine.Gpus);
+        if (choice.Build is { } best && store.Find(name, release, best) is null && release.For(Platform.Current!).FirstOrDefault(other => other != best && EngineChooser.RunsHere(release, other, machine.Gpus) && store.Find(name, release, other) is not null) is { } here)
+            return EngineChooser.Choose(release, Platform.Current, machine.Gpus, here.Name) with { Why = "as it is on this machine already" };
         return choice;
     }
 
@@ -112,8 +119,9 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
                 else log($"{name} stays off: its engine of your own, in {own}, isn't there.", Tone.Warning);
                 continue;
             }
-            var choice = ChoiceFor(engine, builds.GetValueOrDefault(name) ?? chosen.Of(name)?.Build);
-            if (choice.Build is { } build && store.Find(name, engine.Release, build) is { } folder) plan.Add(new Planned(plugin, new ReadyEngine(folder, build)));
+            var release = ReleaseOf(engine, chosen.Of(name));
+            var choice = ChoiceFor(engine, builds.GetValueOrDefault(name) ?? chosen.Of(name)?.Build, of: release);
+            if (choice.Build is { } build && store.Find(name, release, build) is { } folder) plan.Add(new Planned(plugin, new ReadyEngine(folder, build)));
             else log($"{name} stays off: its engine isn't on this machine. Turn it on on the peon's page, or with taiverns worker plugin on {name}, which downloads it.", Tone.Warning);
         }
         return plan;
@@ -126,18 +134,25 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         foreach (var plugin in plugins.OfType<IEnginePlugin>())
         {
             var name = PluginNames.Of(plugin);
-            var release = plugin.Release;
             var chosen = choices.Of(name);
+            var release = ReleaseOf(plugin, chosen);
             if (chosen?.Engine is { } own)
             {
                 views[name] = new EngineView(release.Engine, release.Tag, null, "a build of your own, at your own risk", Directory.Exists(own), 0, [], own, Own: true);
                 continue;
             }
-            var choice = ChoiceFor(plugin, chosen?.Build);
+            var choice = ChoiceFor(plugin, chosen?.Build, of: release);
             var folder = choice.Build is { } build ? store.Find(name, release, build) : null;
-            views[name] = new EngineView(release.Engine, release.Tag, choice.Build is null ? null : EngineOffer.Of(choice.Build), choice.Why, folder is not null, choice.Build is null ? 0 : store.Downloaded(name, release, choice.Build), choice.Others.Select(EngineOffer.Of).ToList(), folder?.FullName);
+            views[name] = new EngineView(release.Engine, release.Tag, choice.Build is null ? null : EngineOffer.Of(choice.Build), choice.Why, folder is not null, choice.Build is null ? 0 : store.Downloaded(name, release, choice.Build), choice.Others.Select(EngineOffer.Of).ToList(), folder?.FullName, Update: UpdateOf(plugin, chosen));
         }
         return views;
+    }
+
+    /// <summary>The newer release of a plugin's engine to offer, with how much of it there is to download; null where there is none for this machine.</summary>
+    private EngineUpdate? UpdateOf(IEnginePlugin plugin, ChosenPlugin? chosen)
+    {
+        if (Updates.UpdateOf(plugin, chosen) is not { } newer || ((IUpdatedEngine)plugin).ReleaseOf(newer) is not { } release) return null;
+        return ChoiceFor(plugin, chosen?.Build, of: release).Build is { } build ? new EngineUpdate(newer.Tag, build.Size - store.Downloaded(PluginNames.Of(plugin), release, build)) : null;
     }
 
     /// <summary>Whether the peon this setup is for downloads the model of a quest it takes by itself, as with --yes; the view says so.</summary>
@@ -148,7 +163,9 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     {
         var saved = Saved();
         var choices = saved ?? PluginChoices.None;
+        var asking = Updates.AskAsync(plugins.OfType<IUpdatedEngine>().Where(plugin => plugin.CanRunOn(machine)), cancellation);
         var pools = await ReadPoolsAsync(cancellation);
+        await asking;
         var files = cache.Files().ToHashSet();
         return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels, CacheFolder = cache.Folder.FullName, PoolsNote = pools.Count == 0 ? PoolsNote : null };
     }
@@ -250,13 +267,38 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
             }
             else
             {
-                var choice = ChoiceFor(engine, build ?? Saved()?.Of(name)?.Build);
-                if (build is not null && choice.Build?.Name != build) throw new SetupException($"{engine.Release.Engine} {engine.Release.Tag} has no build {build} for this machine.", SetupProblem.NotFound);
-                if (await setup.ReadyAsync(name, engine.Release, choice, cancellation, approved) is null) return false;
-                if (choice.Build is { } got && got != EngineChooser.Choose(engine.Release, Platform.Current, machine.Gpus).Build) chosen = chosen with { Build = got.Name };
+                var kept = Saved()?.Of(name);
+                var release = ReleaseOf(engine, kept);
+                var choice = ChoiceFor(engine, build ?? kept?.Build, of: release);
+                if (build is not null && choice.Build?.Name != build) throw new SetupException($"{release.Engine} {release.Tag} has no build {build} for this machine.", SetupProblem.NotFound);
+                if (await setup.ReadyAsync(name, release, choice, cancellation, approved) is null) return false;
+                if (choice.Build is { } got && got != EngineChooser.Choose(release, Platform.Current, machine.Gpus).Build) chosen = chosen with { Build = got.Name };
+                if (engine is IUpdatedEngine updated) chosen = chosen with { Release = EngineUpdates.InUse(updated, kept, Updates.Newest(updated)) };
             }
         }
         lock (gate) (Saved() ?? PluginChoices.None).With(chosen).Save(choicesFile);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves the engine of a plugin that is on to the newer release the setup offers, <paramref name="tag"/>, once its build is on the machine,
+    /// which <paramref name="setup"/> gets ready; until then the peon goes on with the one it has. Of the engine's releases, the new one
+    /// and the one before it stay on the machine. Returns false where the engine didn't come, and nothing changes.
+    /// </summary>
+    public async Task<bool> UpdateEngineAsync(string name, string tag, EngineSetup setup, CancellationToken cancellation)
+    {
+        if (Plugin(name) is not IUpdatedEngine plugin) throw new SetupException($"No plugin by the name {name} has an engine with updates of its own.", SetupProblem.NotFound);
+        using var held = Hold($"plugin {name}", $"{name} is being changed already.");
+        if (Saved()?.Of(name) is not { } chosen || Updates.UpdateOf(plugin, chosen) is not { } newer || newer.Tag != tag) throw new SetupException($"{name} has no update to {tag} now: see how it is now, and choose again.", SetupProblem.Stale);
+        var release = ReleaseOf(plugin, chosen with { Release = newer });
+        if (await setup.ReadyAsync(name, release, ChoiceFor(plugin, chosen.Build, of: release), cancellation, approved: true) is null) return false;
+        lock (gate)
+        {
+            // Another copy of the worker may have turned it off meanwhile: an update never turns a plugin on.
+            if (Saved() is not { } now || now.Of(name) != chosen) throw new SetupException($"{name} was changed elsewhere while its update came.", SetupProblem.Stale);
+            now.With(chosen with { Release = newer }).Save(choicesFile);
+        }
+        store.KeepOnly(name, [newer.Tag, EngineUpdates.InUse(plugin, chosen).Tag]);
         return true;
     }
 

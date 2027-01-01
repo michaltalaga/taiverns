@@ -6,6 +6,7 @@ Lasting decisions, Michal's preferences and hard-won facts, one line each. Every
 
 - Node: always the latest release, pinned in `.nvmrc`.
 - "The panel" can mean the peon's own page (its Now, Quests and Setup tabs), not only the dashboard: check which before changing either.
+- A workflow runs by itself, on a push or a schedule: Michal doesn't want ones he has to start (2027-01-01).
 
 ## Learned
 
@@ -20,4 +21,4 @@ Lasting decisions, Michal's preferences and hard-won facts, one line each. Every
 - The acestep-cpp plugin's contract test makes real songs in a Claude cloud session, on the CPU: give it the plugin's Linux Vulkan build (it needs `libvulkan1` from apt) and the smallest GGUF files (the 0.6B LM, a Q4 turbo) in `TAIVERNS_ACESTEP_ENGINE` and `TAIVERNS_ACESTEP_MODEL`; two songs of 10 s take three minutes (2027-01-01).
 - GitHub Actions from a Claude cloud session: a job's log can be read while it runs (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`, some minutes behind), but a run's artifacts can't be downloaded, as their host is blocked; a release's files can (2027-01-01).
 - The bloodshot plugin's contract test makes a real film in a Claude cloud session, on the CPU, in a minute: give `TAIVERNS_BLOODSHOT_ENGINE` the unpacked Linux pack of `bloodshot-engine`'s release (bwrap works there as root and as another user); the sandbox's test in Taiverns.Worker.Tests runs with it too (2027-01-01).
-- A Claude cloud session can't make, edit or delete GitHub releases (403): a workflow makes them, which Michal starts (2027-01-01).
+- A Claude cloud session can't make, edit or delete GitHub releases (403): a workflow makes them, on a push or a schedule (2027-01-01).

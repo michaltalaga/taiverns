@@ -227,7 +227,7 @@ async Task<int> WorkerAsync(string? joinLink)
     // those kept; null while nobody has chosen, and the first start asks.
     PluginChoices? choices;
     var named = All("--plugin").Count > 0;
-    if (watched) choices = PluginChoices.None.Exactly(All("--plugin"));
+    if (watched) choices = KeptOrNone().Exactly(All("--plugin"));
     else
     {
         try { choices = PluginChoices.Load(choicesFile); }
@@ -484,7 +484,7 @@ async Task<int> WorkerAsync(string? joinLink)
         if (plugin is not IEnginePlugin engine) running.Add(plugin);
         else if (ready.TryGetValue(engine, out var readied))
         {
-            var load = LoadEngine(engine, readied, found);
+            var load = LoadEngine(engine, readied, EngineUpdates.ReleaseOf(engine, choices?.Of(PluginNames.Of(engine))).Tag, found);
             loads.Add(load);
             if (load.Loaded is not null) running.Add(plugin);
         }
@@ -801,7 +801,7 @@ async Task<int> WorkerAsync(string? joinLink)
             foreach (var plugin in turnedOn.OfType<IEnginePlugin>())
             {
                 var name = PluginNames.Of(plugin);
-                var release = plugin.Release;
+                var release = EngineUpdates.ReleaseOf(plugin, chosen?.Of(name));
                 if (OwnEngine(name, chosen) is { } own)
                 {
                     var folder = new DirectoryInfo(own);
@@ -837,7 +837,7 @@ async Task<int> WorkerAsync(string? joinLink)
     }
 
     // Loads a plugin's engine, for the GPU its build runs on, and says how that went.
-    EngineLoad LoadEngine(IEnginePlugin plugin, ReadyEngine engine, Machine machine)
+    EngineLoad LoadEngine(IEnginePlugin plugin, ReadyEngine engine, string release, Machine machine)
     {
         var name = PluginNames.Of(plugin);
         try
@@ -847,12 +847,12 @@ async Task<int> WorkerAsync(string? joinLink)
             // An engine that lists no devices, as one run as a program of its own, is said to be for the GPU it was given.
             var on = loaded.Devices.Count > 0 ? $", on {Words.Devices(loaded)}" : gpu is not null ? $", for the {gpu.Name}" : "";
             Log($"{name}: loaded {plugin.Release.Engine}{(loaded.Commit is { } commit ? $" {commit}" : "")}{on}.");
-            return new EngineLoad(name, plugin.Release.Tag, engine.Build?.Name, engine.Folder.FullName, loaded);
+            return new EngineLoad(name, release, engine.Build?.Name, engine.Folder.FullName, loaded);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             Log($"{name} stays off: its engine in {engine.Folder.FullName} didn't load. {error.Message}");
-            return new EngineLoad(name, plugin.Release.Tag, engine.Build?.Name, engine.Folder.FullName, null, error.Message);
+            return new EngineLoad(name, release, engine.Build?.Name, engine.Folder.FullName, null, error.Message);
         }
     }
 }
@@ -898,6 +898,13 @@ PeonSetup CommandSetup(HttpClient http, SavedWorker? identity)
     var (folder, budget) = CacheFolder();
     var cache = TaivernsWorker.CacheIn(folder, budget ?? WorkerOptions.DefaultCacheBudgetBytes, All("--models").Select(path => new DirectoryInfo(path)).ToList(), (text, _) => Console.Error.WriteLine(text));
     return new PeonSetup(builtIn, machine, EngineStore.Default, choicesFile, identity, cache, http, urlAuthorization) { Only = All("--pool") is { Count: > 0 } picked ? picked : null };
+}
+
+// The plugins kept, for the watched peon, whose watchdog says which of them to run; none where they can't be read, which the watchdog says.
+PluginChoices KeptOrNone()
+{
+    try { return PluginChoices.Load(choicesFile) ?? PluginChoices.None; }
+    catch (InvalidDataException) { return PluginChoices.None; }
 }
 
 // The peon's server and key for the commands that read its tAIverns: as given (--server, --key), or as kept.
@@ -962,16 +969,17 @@ async Task<int> PluginOnAsync(string name)
     var engineBuild = One("--engine-build");
     if (plugin is IEnginePlugin engine && One("--engine") is null)
     {
+        var release = setup.ReleaseOf(engine, setup.Saved()?.Of(name));
         var choice = engineBuild is { } asked ? setup.ChoiceFor(engine, asked, "as --engine-build asked") : setup.ChoiceFor(engine, setup.Saved()?.Of(name)?.Build);
-        if (engineBuild is { } named && choice.Build?.Name != named) return Refuse($"{engine.Release.Engine} {engine.Release.Tag} has no build {named} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", engine.Release.For(platform).Select(other => other.Name)) : "none")}.");
+        if (engineBuild is { } named && choice.Build?.Name != named) return Refuse($"{release.Engine} {release.Tag} has no build {named} for this machine: it has {(Platform.Current is { } platform ? string.Join(", ", release.For(platform).Select(other => other.Name)) : "none")}.");
         if (choice.Build is not { } chosen) return Refuse($"{name} can't run on this machine: {choice.Why}.");
-        if (EngineStore.Default.Find(name, engine.Release, chosen) is null && !approved)
+        if (EngineStore.Default.Find(name, release, chosen) is null && !approved)
         {
             if (!terminal.CanAsk) return Refuse($"{name}'s engine, {Words.Bytes(chosen.Size)}, isn't on this machine: add --yes to download it.");
             // A yes for each build that runs here, unless --engine-build named one.
-            var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, engine.Release, chosen));
+            var installs = SetupText.Builds(EngineOffer.Of(chosen), choice.Why, engineBuild is null ? choice.Others.Select(EngineOffer.Of).ToList() : [], EngineStore.Default.Downloaded(name, release, chosen));
             int picked;
-            try { picked = await terminal.ChooseAsync($"{name} needs its engine, {engine.Release.Engine} {engine.Release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token); }
+            try { picked = await terminal.ChooseAsync($"{name} needs its engine, {release.Engine} {release.Tag}, on this machine. Download it, and turn {name} on?", [.. installs.Select(install => install.Option), new($"No: leave {name} off")], stop.Token); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Stopped(); }
             if (picked == installs.Count) return 1;
             if (picked > 0) engineBuild = installs[picked].Build;

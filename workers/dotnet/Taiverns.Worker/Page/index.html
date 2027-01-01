@@ -182,6 +182,7 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: cen
 td.actions-cell { white-space: nowrap; text-align: right; }
 td.actions-cell button { font-size: 13px; padding: 5px 10px; }
 .setup-plugin .actions { margin-top: 10px; }
+.setup-plugin .update { margin: 8px 0 0; }
 .setup-plugin .unsafe { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--bad); background: var(--bad-bg); }
 .pills { display: inline-flex; gap: 6px; }
 
@@ -1230,10 +1231,15 @@ function setupPluginsCard() {
         if (plugin.unsafe !== null) body.push(h("p", { class: "unsafe small" }, h("strong", {}, "Why it is unsafe: "), plugin.unsafe));
         if (plugin.engine !== null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, !plugin.on && plugin.canRun && downloads(plugin) ? installWords(plugin) : engineWords(plugin.engine)));
         if (!plugin.canRun) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, `It can't run here: ${plugin.why}.`));
+        const update = plugin.engine?.update ?? null;
+        if (update !== null) body.push(h("p", { class: "update small" }, h("strong", {}, `${plugin.engine.engine} ${update.release} is out.`), " The peon goes on with the one it has until the new one is here."));
         // An engine that isn't ready has its card on top, with how far it is and its buttons: the plugin points to it.
         const carded = enginesCarded.includes(engine?.phase);
         const buttons = !plugin.canRun || carded ? []
-            : plugin.on ? [h("button", { type: "button", disabled: changeOf(what).pending, "data-turn": plugin.name, "data-on": "false" }, `Turn ${plugin.name} off`)]
+            : plugin.on ? [
+                update === null ? null : h("button", { type: "button", class: "primary", disabled: changeOf(what).pending, "data-update": plugin.name, "data-release": update.release }, `Update: ${bytes(update.size)}`),
+                h("button", { type: "button", disabled: changeOf(what).pending, "data-turn": plugin.name, "data-on": "false" }, `Turn ${plugin.name} off`),
+            ]
             : turnOnButtons(plugin, true);
         if (carded && changeNote(what) === null) body.push(h("p", { class: "muted small", style: "margin:6px 0 0" }, engineCardWords[engine.phase]));
         return h("li", { class: "setup-plugin" },
@@ -1342,7 +1348,7 @@ function drawSetup() {
     const drawn = JSON.stringify([setup, setupError, [...changes], live, fetchSpeed.perSecond]);
     if (drawn === setupDrawn) return;
     setupDrawn = drawn;
-    document.getElementById("setup-dot").hidden = setup === null || setup.plugins.some((plugin) => plugin.on);
+    document.getElementById("setup-dot").hidden = setup === null || setup.plugins.some((plugin) => plugin.on) && !setup.plugins.some((plugin) => plugin.engine?.update);
     const counts = waitingCounts();
     const badge = document.getElementById("quests-count");
     badge.hidden = counts.all === 0;
@@ -1361,7 +1367,7 @@ function drawSetup() {
     morph(document.getElementById("setup"), cards);
 }
 
-// The buttons of the Setup and Quests tabs: a plugin turned on or off, a model fetched ahead. An unsafe plugin is turned on
+// The buttons of the Setup and Quests tabs: a plugin turned on or off, its engine updated, a model fetched ahead. An unsafe plugin is turned on
 // once the person has read why it is unsafe, and said yes to it.
 async function onSetupClick(event) {
     const turn = event.target.closest("button[data-turn]");
@@ -1375,6 +1381,14 @@ async function onSetupClick(event) {
         const warned = on && unsafe !== null;
         if (warned && !await peon.confirm(`${name} is unsafe.\n\n${unsafe}\n\nTurn it on all the same?`)) return;
         change(`plugin:${name}`, `plugins/${encodeURIComponent(name)}`, on ? { on, build, revision, ...(warned ? { warned } : {}) } : { on, revision }, done);
+        return;
+    }
+    const update = event.target.closest("button[data-update]");
+    if (update !== null && !update.disabled) {
+        const { update: name, release } = update.dataset;
+        // Done once the plugin's engine is of that release, or a newer one is offered in its place.
+        const done = (view) => view.plugins.some((plugin) => plugin.name === name && plugin.engine?.update?.release !== release);
+        change(`plugin:${name}`, `engines/${encodeURIComponent(name)}/update`, { release }, done);
         return;
     }
     const fetchOne = event.target.closest("button[data-fetch-model]");

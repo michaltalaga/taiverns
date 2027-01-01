@@ -45,6 +45,8 @@ public interface IPageAnswers
 /// tAIvern keeps it;</item>
 /// <item><c>POST engines/{plugin}/download</c>, with <c>{"build": name}</c>: starts the download of one of the builds offered
 /// for the plugin's engine;</item>
+/// <item><c>POST engines/{plugin}/update</c>, with <c>{"release": tag}</c>: moves a plugin's engine to the newer release the setup
+/// view offers, once it is downloaded;</item>
 /// <item><c>GET setup</c>: the setup view, as JSON;</item>
 /// <item><c>POST plugins/{name}</c>, with <c>{"on": true|false, "build": name, "revision": seen}</c>: turns a plugin on, its
 /// engine first, the build named or the one for this machine, or off. Given the revision of the plugin the page showed, it
@@ -87,6 +89,7 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
             ("GET", ["setup"]) when setup is not null => PageAnswer.Json(await setup.ViewAsync(cancellation)),
             ("DELETE", ["jobs", var id]) => DeleteJob(id),
             ("POST", ["engines", var plugin, "download"]) => DownloadEngine(plugin, Read<DownloadRequest>(request)?.Build),
+            ("POST", ["engines", var plugin, "update"]) when setup is not null => await UpdateEngineAsync(setup, plugin, Read<UpdateRequest>(request)?.Release, cancellation),
             ("POST", ["plugins", var plugin]) when setup is not null => await TurnAsync(setup, plugin, Read<PluginRequest>(request), request.Remote, cancellation),
             ("POST", ["models", var pool, var model, "fetch"]) when setup is not null => await ChangeAsync(() => setup.FetchAsync(pool, model, Read<FetchRequest>(request)?.Version, cancellation)),
             _ => PageAnswer.Empty(Missing),
@@ -114,6 +117,10 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
     private static Task<PageAnswer> TurnAsync(ISetupActions setup, string plugin, PluginRequest? asked, bool remote, CancellationToken cancellation) => asked?.On is { } on
         ? ChangeAsync(() => setup.TurnAsync(plugin, new PluginChange(on, asked.Build, asked.Revision, asked.Warned ?? false, remote), cancellation))
         : Task.FromResult(PageAnswer.Text(BadRequest, "Say on or off: {\"on\": true}, as JSON."));
+
+    private static Task<PageAnswer> UpdateEngineAsync(ISetupActions setup, string plugin, string? release, CancellationToken cancellation) => release is not null
+        ? ChangeAsync(() => setup.UpdateEngineAsync(plugin, release, cancellation))
+        : Task.FromResult(PageAnswer.Text(BadRequest, "Say which release: {\"release\": tag}, as JSON."));
 
     /// <summary>A change to the setup, answered: started (202) or done (200), or why it can't be made.</summary>
     private static async Task<PageAnswer> ChangeAsync(Func<Task<SetupAnswer>> change)
@@ -153,6 +160,8 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
     }
 
     private sealed record DownloadRequest(string? Build);
+
+    private sealed record UpdateRequest(string? Release);
 
     private sealed record PluginRequest(bool? On, string? Build, string? Revision, bool? Warned);
 

@@ -12,13 +12,22 @@ namespace Taiverns.Worker.Plugins.Bloodshot;
 /// sounds, builds its program with the engine's compilers and runs it (<see cref="IFilmTools"/>), which hands back an MP4. The
 /// program is the quest giver's, so it runs in a sandbox, and the plugin is unsafe (<see cref="IPlugin.Unsafe"/>). It runs no model.
 /// </summary>
-public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
+public sealed class BloodshotPlugin : IEngineCheckWithoutGpu, IUpdatedEngine
 {
     public const string Render = "video.render";
 
     private const string Building = "building", Rendering = "rendering";
 
-    private const string Downloads = "https://github.com/michaltalaga/bloodshot-engine/releases/download/";
+    /// <summary>Where the engine is packed and released, with each version of Bloodshot (CONTEXT.md, decision 89).</summary>
+    private const string Releases = "https://github.com/michaltalaga/bloodshot-engine/releases/";
+
+    /// <summary>How the packs this plugin knows are laid out and run: another layout is for another version of it.</summary>
+    private const int Layout = 1;
+
+    private const string WindowsPack = "bloodshot-windows-x64.zip", LinuxPack = "bloodshot-linux-x64.tar.gz";
+
+    /// <summary>The file in Bloodshot's source, as packed, that says its version.</summary>
+    internal const string VersionFile = "VERSION";
 
     /// <summary>How many of the compiler's last lines a failed build is told with: its errors point at the film's code.</summary>
     private const int BuildTailLines = 60;
@@ -35,7 +44,7 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
     /// <summary>How long the check of the engine may take.</summary>
     private static readonly TimeSpan CheckTime = TimeSpan.FromMinutes(2);
 
-    private static readonly PinnedRelease Pinned = ReadPinned();
+    private static readonly PublishedEngine Shipped = ReadBuiltWith();
 
     private IFilmTools? tools;
     private DirectoryInfo? engine;
@@ -46,12 +55,22 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
     /// <summary>A plugin with its tools as given, which works in <paramref name="engine"/>: for tests.</summary>
     internal BloodshotPlugin(IFilmTools tools, DirectoryInfo engine) => (this.tools, this.engine) = (tools, engine);
 
-    /// <summary>The release, which a repository of its own packs (CONTEXT.md, decision 88): Bloodshot's source, Blood's compiler, and all that building and running a film takes.</summary>
-    public static EngineRelease PinnedEngine { get; } = new("Bloodshot", Pinned.Tag, Pinned.Bloodshot,
-    [
-        Build(EngineOs.Windows, "bloodshot-windows-x64.zip", new MicrosoftLibraries()),
-        Build(EngineOs.Linux, "bloodshot-linux-x64.tar.gz"),
-    ]);
+    /// <summary>
+    /// The engine's release as a repository of its own packs it: Bloodshot's source, Blood's compiler, and all that building and running a film
+    /// takes. Null for one laid out in a way this plugin doesn't know, or that lacks a pack.
+    /// </summary>
+    public EngineRelease? ReleaseOf(PublishedEngine published)
+    {
+        EngineBuild Build(EngineOs os, PublishedFile pack, IEngineFinish? finish = null) =>
+            new("vulkan", "Vulkan", new Platform(os, Architecture.X64), EngineBackend.Vulkan, [new EngineArchive(new Uri($"{Releases}download/{published.Tag}/{pack.Name}"), pack.Sha256, pack.Size)], Finish: finish);
+        return published.Layout == Layout && published.File(WindowsPack) is { } windows && published.File(LinuxPack) is { } linux
+            ? new("Bloodshot", published.Tag, published.Version, [Build(EngineOs.Windows, windows, new MicrosoftLibraries()), Build(EngineOs.Linux, linux)])
+            : null;
+    }
+
+    public Uri NewestRelease { get; } = new($"{Releases}latest/download/release.json");
+
+    public PublishedEngine BuiltWith => Shipped;
 
     public string Version => "0.1.0";
 
@@ -61,7 +80,7 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
 
     public IReadOnlySet<string>? InputKeys(string kind) => kind == Render ? FilmRequest.InputKeys : null;
 
-    public EngineRelease Release => PinnedEngine;
+    public EngineRelease Release => ReleaseOf(BuiltWith) ?? throw new InvalidOperationException("The bloodshot plugin can't use the release it was built with.");
 
     public string Unsafe =>
         "A Bloodshot film isn't a picture or a sound but a program, so whoever posts a film quest has their own code run on this computer. " +
@@ -76,7 +95,7 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
     {
         CheckWithoutGpu(folder);
         (engine, tools, this.log) = (folder, FilmTools.Of(folder), log);
-        return new LoadedEngine(null, Pinned.Bloodshot, gpu is null ? [] : [new EngineDevice(gpu.Name, gpu.Name)]);
+        return new LoadedEngine(null, VersionIn(tools), gpu is null ? [] : [new EngineDevice(gpu.Name, gpu.Name)]);
     }
 
     public void CheckWithoutGpu(DirectoryInfo folder)
@@ -84,6 +103,13 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
         using var timeout = new CancellationTokenSource(CheckTime);
         try { FilmTools.Of(folder).CheckAsync(timeout.Token).GetAwaiter().GetResult(); }
         catch (OperationCanceledException) { throw new EngineException($"{Release.Engine}'s tools didn't answer within {CheckTime.TotalMinutes} minutes."); }
+    }
+
+    /// <summary>The version of Bloodshot an engine holds, as its pack says.</summary>
+    private static string VersionIn(IFilmTools tools)
+    {
+        try { return File.ReadAllText(Path.Combine(tools.Source.FullName, VersionFile)).Trim(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new EngineException($"The engine doesn't say which Bloodshot it holds: {error.Message}"); }
     }
 
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation) => throw new PluginException($"{Render} runs without a model.", "invalidInput");
@@ -96,7 +122,8 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
     {
         if (tools is not { } made || engine is not { } home) throw new PluginException($"{Release.Engine} isn't ready: the plugin checks its engine before it takes jobs.");
         var request = FilmRequest.Parse(todo.Input);
-        if (request.Version is { } version && version != Pinned.Bloodshot) throw new PluginException($"The film is for Bloodshot {version}, and this peon has {Pinned.Bloodshot}.", "wrongVersion");
+        var bloodshot = VersionIn(made);
+        if (request.Version is { } version && version != bloodshot) throw new PluginException($"The film is for Bloodshot {version}, and this peon has {bloodshot}.", "wrongVersion");
         if (todo.Files.Count > 1) throw Fields.Invalid($"{Render} takes one zip, as the todo's only file; it has {todo.Files.Count}.");
         var folder = new FilmFolder(new DirectoryInfo(Path.Combine(home.FullName, FilmTools.Film)));
         var stages = new StageClock();
@@ -111,7 +138,7 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
             var film = await RenderAsync(made, folder, request, job.Attempt, context);
             stages.End();
             var video = folder.Video.CopyTo(Path.Combine(context.WorkDirectory.FullName, FilmFolder.VideoName), overwrite: true);
-            return new TodoResult(Output(film, stages), [video], Parameters: request.Parameters(Pinned.Bloodshot));
+            return new TodoResult(Output(film, stages), [video], Parameters: request.Parameters(bloodshot));
         }
         finally
         {
@@ -184,20 +211,9 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { log($"What the compiler keeps, in {cache.FullName}, couldn't be taken away: {error.Message}", Tone.Warning); }
     }
 
-    private static EngineBuild Build(EngineOs os, string file, IEngineFinish? finish = null)
-    {
-        var pinned = Pinned.Files.Single(found => found.Name == file);
-        return new("vulkan", "Vulkan", new Platform(os, Architecture.X64), EngineBackend.Vulkan, [new EngineArchive(new Uri($"{Downloads}{Pinned.Tag}/{file}"), pinned.Sha256, pinned.Size)], Finish: finish);
-    }
-
-    private static PinnedRelease ReadPinned()
+    private static PublishedEngine ReadBuiltWith()
     {
         using var json = typeof(BloodshotPlugin).Assembly.GetManifestResourceStream("Taiverns.Worker.Plugins.Bloodshot.release.json") ?? throw new InvalidOperationException("The worker lacks the bloodshot plugin's release.json.");
-        return JsonSerializer.Deserialize<PinnedRelease>(json, Wire.Json) ?? throw new InvalidDataException("The bloodshot plugin's release.json is empty.");
+        return JsonSerializer.Deserialize<PublishedEngine>(json, Wire.Json) ?? throw new InvalidDataException("The bloodshot plugin's release.json is empty.");
     }
-
-    /// <summary>The release as <c>release.json</c> has it: its tag, the version of Bloodshot in it, and its files.</summary>
-    private sealed record PinnedRelease(string Tag, string Bloodshot, IReadOnlyList<PinnedFile> Files);
-
-    private sealed record PinnedFile(string Name, string Sha256, long Size);
 }

@@ -15,6 +15,12 @@ public interface ISetupActions
     /// </summary>
     Task<SetupAnswer> TurnAsync(string plugin, PluginChange change, CancellationToken cancellation);
 
+    /// <summary>
+    /// Starts moving a plugin's engine to a newer release, which the setup view offered, with how its download goes on the board. Throws
+    /// <see cref="SetupException"/> where that release isn't offered any more.
+    /// </summary>
+    Task<SetupAnswer> UpdateEngineAsync(string plugin, string release, CancellationToken cancellation);
+
     /// <summary>Starts fetching a model version ahead of its quests, the model's current one unless named, with how it goes on the board.</summary>
     Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation);
 }
@@ -61,18 +67,31 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
         var turning = setup.TurnOnAsync(plugin, change.Build, null, engineSetup, approved: true, stopping, change.Revision, change.Warned);
         if (turning.IsFaulted) await turning;
         log($"{plugin} was turned on on the peon's page.");
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                if (await turning) log($"{plugin} is on: {when}.", Tone.Good);
-                else log($"{plugin} stays off: its engine didn't come.", Tone.Warning);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
-            catch (Exception error) when (error is SetupException or EngineException or IOException) { log($"{plugin} stays off: {error.Message}", Tone.Error); }
-        }, CancellationToken.None);
+        SayOnceDone(turning, $"{plugin} is on: {when}.", $"{plugin} stays off");
         return new SetupAnswer(true, turning.IsCompleted ? $"{plugin} is on: {when}." : $"Getting {plugin}'s engine ready; {when}.");
     }
+
+    public async Task<SetupAnswer> UpdateEngineAsync(string plugin, string release, CancellationToken cancellation)
+    {
+        var when = applies == SetupApplies.OnceIdle ? "the peon starts again with it once its job is done" : "the peon uses it the next time it starts";
+        var updating = setup.UpdateEngineAsync(plugin, release, engineSetup, stopping);
+        if (updating.IsFaulted) await updating;
+        log($"{plugin}: the update of its engine to {release} was started on the peon's page.");
+        SayOnceDone(updating, $"{plugin}'s engine {release} is here: {when}.", $"{plugin} keeps the engine it has");
+        return new SetupAnswer(true, $"Getting {plugin}'s engine {release}; {when}.");
+    }
+
+    /// <summary>Logs how a change that waits for an engine ended: <paramref name="done"/>, or that <paramref name="otherwise"/>, and why.</summary>
+    private void SayOnceDone(Task<bool> changing, string done, string otherwise) => _ = Task.Run(async () =>
+    {
+        try
+        {
+            if (await changing) log(done, Tone.Good);
+            else log($"{otherwise}: its engine didn't come.", Tone.Warning);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        catch (Exception error) when (error is SetupException or EngineException or IOException) { log($"{otherwise}: {error.Message}", Tone.Error); }
+    }, CancellationToken.None);
 
     private int started;
 

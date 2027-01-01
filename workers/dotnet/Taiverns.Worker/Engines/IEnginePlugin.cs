@@ -31,6 +31,22 @@ public interface IEngineCheckWithoutGpu : IEnginePlugin
     void CheckWithoutGpu(DirectoryInfo folder);
 }
 
+/// <summary>
+/// A plugin whose engine is published apart from the worker, as what it packs has new versions (CONTEXT.md, decision 89): the peon's
+/// page offers a newer release than the one the plugin uses, and moves to it once a person says so, with no new worker.
+/// </summary>
+public interface IUpdatedEngine : IEnginePlugin
+{
+    /// <summary>Where the newest release says what it is: a <see cref="PublishedEngine"/>, as JSON.</summary>
+    Uri NewestRelease { get; }
+
+    /// <summary>The release the worker was built with, for where no other is known.</summary>
+    PublishedEngine BuiltWith { get; }
+
+    /// <summary>A release as the worker downloads it, with its builds; null for one this plugin can't use, such as one laid out in a way it doesn't know.</summary>
+    EngineRelease? ReleaseOf(PublishedEngine published);
+}
+
 /// <summary>An engine as loaded: the commit it was built from and its version, as it reports them, and the devices it can run on.</summary>
 public sealed record LoadedEngine(string? Commit, string? Version, IReadOnlyList<EngineDevice> Devices);
 

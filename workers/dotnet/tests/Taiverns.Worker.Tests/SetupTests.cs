@@ -646,6 +646,12 @@ public sealed class SetupPageTests : IAsyncLifetime
             return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(change.On, "turned"));
         }
 
+        public Task<SetupAnswer> UpdateEngineAsync(string plugin, string release, CancellationToken cancellation)
+        {
+            Asked.Add($"update {plugin} {release}");
+            return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(true, "updating"));
+        }
+
         public Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation)
         {
             Asked.Add($"fetch {pool} {model} {version}");
@@ -682,6 +688,15 @@ public sealed class SetupPageTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("models/my-pool/my-model/fetch", new { version = 3 }));
 
         Assert.Equal(["turn test True vulkan seen", "turn test True   warned", "turn test False  ", "fetch my-pool my-model 3"], setup.Asked);
+    }
+
+    [Fact]
+    public async Task The_page_updates_an_engine_to_the_release_it_names_and_to_no_other()
+    {
+        Assert.Equal(HttpStatusCode.Accepted, await PostAsync("engines/test/update", new { release = "v1.1.0-1" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostAsync("engines/test/update", new { }));
+
+        Assert.Equal(["update test v1.1.0-1"], setup.Asked);
     }
 
     [Fact]

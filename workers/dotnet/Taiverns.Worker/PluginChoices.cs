@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Taiverns.Client;
+using Taiverns.Worker.Engines;
 
 namespace Taiverns.Worker;
 
@@ -21,9 +22,10 @@ public static class WorkerHome
 
 /// <summary>
 /// A plugin turned on: its name, and the build of its engine, where the person chose one other than the machine's own
-/// (<see cref="Build"/>), or a build of their own in a folder (<see cref="Engine"/>).
+/// (<see cref="Build"/>), or a build of their own in a folder (<see cref="Engine"/>); and, for an engine with updates of its own, the
+/// release it uses (<see cref="Release"/>).
 /// </summary>
-public sealed record ChosenPlugin(string Name, string? Build = null, string? Engine = null);
+public sealed record ChosenPlugin(string Name, string? Build = null, string? Engine = null, PublishedEngine? Release = null);
 
 /// <summary>
 /// The plugins a machine turns on, kept so that <c>taiverns worker</c> alone starts them again (CONTEXT.md, decision 48).

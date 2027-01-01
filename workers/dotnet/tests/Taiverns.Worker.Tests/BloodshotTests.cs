@@ -10,6 +10,9 @@ public sealed class BloodshotTests : IDisposable
 {
     private static readonly byte[] Video = "an MP4"u8.ToArray();
 
+    /// <summary>The version the tests' engine says it holds.</summary>
+    private const string Version = "1.2.3";
+
     private readonly DirectoryInfo home = Directory.CreateTempSubdirectory("taiverns-bloodshot-test-");
 
     public void Dispose() => home.Delete(recursive: true);
@@ -20,6 +23,7 @@ public sealed class BloodshotTests : IDisposable
         public FakeTools(DirectoryInfo engine)
         {
             Source = engine.CreateSubdirectory("source");
+            Write(Source, BloodshotPlugin.VersionFile, $"{Version}\n");
             Write(Source, "src/core.blood", "core");
             Write(Source, "src/examples/flagship/celadon.blood", "celadon");
         }
@@ -178,7 +182,7 @@ public sealed class BloodshotTests : IDisposable
 
         Assert.Equal("wrongVersion", (await Assert.ThrowsAsync<PluginException>(() => RunAsync(tools, new { film = "celadon", bloodshot = "99.0.0" }))).Code);
         Assert.Empty(tools.Asked);
-        await RunAsync(tools, new { film = "celadon", bloodshot = BloodshotPlugin.PinnedEngine.Commit });
+        await RunAsync(tools, new { film = "celadon", bloodshot = Version });
         Assert.NotEmpty(tools.Asked);
     }
 
