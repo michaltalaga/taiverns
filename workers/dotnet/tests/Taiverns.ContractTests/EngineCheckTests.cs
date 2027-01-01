@@ -27,6 +27,8 @@ public sealed class EngineCheckTests
     /// <summary>How long installing a build may take: it downloads gigabytes.</summary>
     private static readonly TimeSpan InstallTime = TimeSpan.FromMinutes(40);
 
+    private static readonly EnumerationOptions EveryFile = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.None };
+
     public static TheoryData<string> Plugins() => [.. BuiltInPlugins.All.Select(make => make()).OfType<IEngineCheckWithoutGpu>().Select(PluginNames.Of)];
 
     [EngineCheck]
@@ -46,6 +48,8 @@ public sealed class EngineCheckTests
             {
                 var folder = await store.InstallAsync(name, plugin.Release, build, http, _ => { }, () => { }, timeout.Token);
                 plugin.CheckWithoutGpu(folder);
+                // CI's runner may make symbolic links; a person's Windows lets only an administrator, so an engine with one installs here alone.
+                if (OperatingSystem.IsWindows()) Assert.DoesNotContain(folder.EnumerateFileSystemInfos("*", EveryFile), file => file.Attributes.HasFlag(FileAttributes.ReparsePoint));
             }
         }
         finally { root.Delete(recursive: true); }

@@ -200,6 +200,23 @@ public sealed class BloodshotTests : IDisposable
         Assert.False(FilmFolderLeft.Exists);
     }
 
+    [Theory]
+    [InlineData("VC/Tools/MSVC/14.44.1", "Windows Kits/10/Include/10.0.1", "Windows Kits/10/Lib/10.0.1")]
+    [InlineData("crt", "sdk/include", "sdk/lib")]
+    public void Microsofts_files_are_found_under_their_versions_and_where_an_older_peon_put_them(string c, string headers, string libraries)
+    {
+        void Make(string path) => home.CreateSubdirectory(Path.Combine(["microsoft", .. path.Split('/')]));
+
+        foreach (var part in (string[])["ucrt", "um", "shared", "winrt"]) Make($"{headers}/{part}");
+        foreach (var part in (string[])["ucrt", "um"]) Make($"{libraries}/{part}/x86_64");
+        Make($"{c}/include");
+        var unfinished = MicrosoftLibraries.In(home);
+        Make($"{c}/lib/x86_64");
+
+        Assert.False(unfinished);
+        Assert.True(MicrosoftLibraries.In(home));
+    }
+
     [Fact]
     public void Running_out_of_memory_may_be_tried_elsewhere_a_crash_once_more_and_the_films_own_failure_never()
     {
