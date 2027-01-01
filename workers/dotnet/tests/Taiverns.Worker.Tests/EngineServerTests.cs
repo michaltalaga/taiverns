@@ -13,6 +13,7 @@ public sealed class EngineServerTests
         var error = "the image has no foreground";
 
         Assert.Equal(error, EngineServer.Said(Encoding.UTF8.GetBytes(new JsonObject { ["error"] = error }.ToJsonString())));
+        Assert.Equal(error, EngineServer.Said(Encoding.UTF8.GetBytes(new JsonObject { ["error"] = new JsonObject { ["code"] = 400, ["message"] = error } }.ToJsonString())));
         Assert.Equal(error, EngineServer.Said(Encoding.UTF8.GetBytes(error + "\n")));
     }
 

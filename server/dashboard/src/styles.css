@@ -660,7 +660,8 @@ a.row:hover {
 }
 
 .kind-icon-music,
-.kind-icon-sound {
+.kind-icon-sound,
+.kind-icon-speech {
     --kind-colour: var(--kind-sound);
 }
 

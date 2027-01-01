@@ -50,7 +50,7 @@ const RULES = [
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\/EngineCheckTests\.cs$/, ["contract", "engines"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
     // What installs an engine, what starts one that is a server or runs one in a sandbox, and each plugin whose builds the engines job checks on each system.
-    [/^workers\/dotnet\/Taiverns\.Worker\/(Engines\/|Sandboxes\/|Plugins\/(Unirig\/|Sa3Cpp\/|Bloodshot\/|EngineServer\.cs$))/, ["dotnet", "contract", "engines"]],
+    [/^workers\/dotnet\/Taiverns\.Worker\/(Engines\/|Sandboxes\/|Plugins\/(Unirig\/|Sa3Cpp\/|LlamaCpp\/|Bloodshot\/|EngineServer\.cs$))/, ["dotnet", "contract", "engines"]],
     // The peon's page is part of the worker, and the dashboard's end-to-end tests open it in a browser.
     [/^workers\/dotnet\/Taiverns\.Worker\/Page\/index\.html$/, ["dotnet", "contract", "dashboard"]],
     // The .NET client and the worker are built together, from the solution and the build's settings at the top; the worker carries the

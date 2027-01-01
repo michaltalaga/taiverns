@@ -1,0 +1,27 @@
+{
+  "kind": "speech.generate",
+  "about": "Reads a script aloud as an actor would, by a speech model: one recording for each todo, in one voice. A line may be directed, such as shouted or whispered, and pauses set to the tenth of a second. Several todos with seeds of their own give several takes.",
+  "files": "None, or one: a recording of the voice to speak with, WAV, FLAC or MP3, of someone who agreed to it. A clean one of 5 to 30 seconds is best: the model hears the first 30. The voice.wav that an earlier recording came with brings that voice back.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "script": { "type": "string", "description": "What is said, a line for each sentence or two, up to 500 characters a line and 200 lines. A line may begin with a direction in parentheses, in English, which holds for that line: (shouting, furious) Hold the gate! or (slowly, tired) We won't last the night. A direction is a description, such as of the feeling, the pace or how loud, so takes differ, and one word can't be stressed alone. Lines directed to be shouted or whispered are made louder or quieter than the rest. Without a direction, a line is read as its words and punctuation suggest. [pause 1.5s], on a line of its own or within one, is that much silence, up to 10 seconds; with none, a short natural gap is left between lines. Blank lines are skipped. Any other text in square brackets is refused. The language is the one the script is written in: VoxCPM2 knows 30, English and Polish among them." },
+      "voice": { "type": "string", "description": "The voice, described in English, such as an old commander, deep and rough voice. The same description and seed give the same voice. When not given, the model version's defaults, then one the model makes up. Not with a recording of the voice." },
+      "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same seed, script and voice make the same recording again. Random when not given; the result says which was used." },
+      "format": { "type": "string", "enum": ["wav", "flac", "mp3", "opus"], "description": "The format of the recording: wav, every sample as the model makes it; flac, the same samples in about half the space; mp3, at 96 kbit/s, an eighth of a WAV's; or opus, at 64 kbit/s, a twelfth. Mp3 and opus lose what few hear. Mp3 plays everywhere; opus (Ogg Opus) always is at 48 kHz. The model version's defaults, then wav, when not given." }
+    },
+    "required": ["script"],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "seconds": { "type": "number", "description": "How long the recording is." },
+      "sampleRate": { "type": "integer", "description": "Samples a second, as the model made the sound: an opus file is always at 48000." },
+      "channels": { "type": "integer" },
+      "suspectLines": { "type": "array", "items": { "type": "integer" }, "description": "The lines of the script, counted from 1, that came out far longer than their words take, even after 3 tries: they may repeat words, and are worth hearing. Left out when there are none." }
+    }
+  },
+  "loot": "The recording, in the format asked for, in one channel; a WAV has 16-bit samples, at the rate the model makes, such as 48 kHz. Then, unless the todo brought a recording of the voice, voice.wav: a short recording of the voice made, to send with a later quest that should have the same one.",
+  "defaults": "voice and format."
+}

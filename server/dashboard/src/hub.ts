@@ -125,6 +125,7 @@ export const taskKinds: Readonly<Record<string, readonly string[]>> = {
     "image-to-3d": ["mesh.generate"],
     "text-to-3d": ["mesh.generate"],
     "text-to-audio": ["music.generate", "sound.generate"],
+    "text-to-speech": ["speech.generate"],
 };
 
 /** The kinds a model card's task suggests; none for a task with no kind of its own. */

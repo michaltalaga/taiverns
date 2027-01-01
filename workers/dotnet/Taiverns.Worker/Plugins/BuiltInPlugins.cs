@@ -1,5 +1,6 @@
 using Taiverns.Worker.Plugins.AcestepCpp;
 using Taiverns.Worker.Plugins.Bloodshot;
+using Taiverns.Worker.Plugins.LlamaCpp;
 using Taiverns.Worker.Plugins.Onnx;
 using Taiverns.Worker.Plugins.Pixal3dCpp;
 using Taiverns.Worker.Plugins.Sa3Cpp;
@@ -15,5 +16,5 @@ namespace Taiverns.Worker.Plugins;
 /// </summary>
 public static class BuiltInPlugins
 {
-    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin(), () => new OnnxPlugin(), () => new TrellisCppPlugin(), () => new Pixal3dCppPlugin(), () => new UnirigPlugin(), () => new Sa3CppPlugin(), () => new AcestepCppPlugin(), () => new BloodshotPlugin()];
+    public static IReadOnlyList<Func<IPlugin>> All { get; } = [() => new StableDiffusionCppPlugin(), () => new OnnxPlugin(), () => new TrellisCppPlugin(), () => new Pixal3dCppPlugin(), () => new UnirigPlugin(), () => new Sa3CppPlugin(), () => new AcestepCppPlugin(), () => new LlamaCppPlugin(), () => new BloodshotPlugin()];
 }

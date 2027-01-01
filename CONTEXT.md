@@ -1179,6 +1179,17 @@ Each was met in practice before tAIverns was thought of:
     - **The person says yes to each update,** as to any download (decision 41), also from the dashboard: an update brings only what that repository released, so it doesn't turn on anything unsafe (decision 88).
     - **Weighed:** a workflow here that moves the plugin to the newest release, as `acestep-cpp`'s does (decision 86). Each version would be a new worker, which a person has to get for an engine alone. That plugin could have its updates this way too.
     - **Cost accepted:** two releases of the engine stay on the disk, over a gigabyte each: the one in use, and the one before it.
+90. **The `llama-cpp` plugin reads a script aloud (`speech.generate`) with VoxCPM2, through llama.cpp's own server, run beside the peon from the builds llama.cpp publishes** (DESIGN.md, "The first plugins"). The maintainer wanted dramatic reading, with shouts, whispers and pauses, not a plain voice: English first, and Polish besides.
+    - **VoxCPM2** (Apache 2.0) takes a direction in plain words before a text, knows both languages, and speaks in the voice of a short recording or of a description.
+      - **Weighed:** Fish Audio S2 Pro, which takes a direction at any word, but whose licence asks for a paid one for commercial use; and Piper and eSpeak, small and fast, which take no direction at all.
+    - **llama.cpp's server, not its C API in the peon's process.** The C API for speech is marked experimental, and leaves it to its caller to put a model's steps together, which the server does in one request; and in the peon's process `ggml` would clash with stable-diffusion.cpp's (decision 7). Weighed: VoxCPM's own code in Python, a runtime of GBs (decision 77), where a port needs none.
+    - **A release pinned by hand,** as every engine but `acestep-cpp`'s: llama.cpp makes several releases a day, and few of them touch speech.
+    - **The script is plain text,** a line for each thing said, with a direction in parentheses before it and `[pause 1.5s]` where there is silence: easy to write for a person and for an agent, and plain text alone is a script too. What looks like a tag and isn't one is refused, with its line, since the model would read it aloud.
+    - **Each line is made by itself, and the peon joins them.** The model takes one direction for all it says at once, and keeps no exact pauses. Every line is spoken in the same recorded voice, so they sound like one person; where the voice is described, the peon first makes that recording, and hands it back for later quests.
+      - **The peon sets how loud a line is, by its direction.** The model makes a shout sound like one, but about as loud as a whisper, and at times quieter.
+      - **A line that comes out far too long is tried again,** as the model at times repeats itself. One that stays so is named in the output, not failed: a person hears in a second whether it is good.
+    - **Microsoft's C++ runtime comes with the builds for Windows,** which need it and don't carry it, from the package `unirig` takes it from.
+    - **Costs accepted:** no single word can be stressed by itself; one voice for each recording, so a dialogue is a quest for each character; directions are in English, whatever language the script is in; the model stays on the GPU while it is loaded; and cancelling a quest ends the server, as trellis.cpp's.
 
 ## Research: what exists (December 2026)
 

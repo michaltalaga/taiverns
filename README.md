@@ -100,9 +100,10 @@ Each kind of quest is a plugin built into the peon and a contract in [`kinds/`](
 | `mesh.rig` | a mesh (GLB) rigged for animation: a skeleton made for it, its skin weighted to the bones | `unirig`: [UniRig](https://github.com/VAST-AI-Research/UniRig), on a Python runtime of its own |
 | `music.generate` | music (WAV, FLAC, MP3 or Opus) from a description, and with ACE-Step a song with sung lyrics | `acestep-cpp`: [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp), which runs ACE-Step 1.5; `sa3-cpp`: [sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp), which runs Stable Audio 3 |
 | `sound.generate` | a sound effect, in the same formats, from a description | `sa3-cpp` |
+| `speech.generate` | a script read aloud as an actor would, with directions and pauses, in a voice described or recorded | `llama-cpp`: [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs VoxCPM2 |
 | `video.render` | a film (MP4) made from its code, its pictures and its sounds | `bloodshot`: [Bloodshot](https://github.com/anomalyco/bloodshot). It is unsafe, since a film is a program: it is off until the peon's owner turns it on, and then serves only their own private tAIverns |
 
-A new kind needs a plugin and a contract, never a change to the server. Chat with an LLM on llama.cpp, speech on whisper.cpp and more 3D models are among the plugins planned ([DESIGN.md](DESIGN.md#the-first-plugins)).
+A new kind needs a plugin and a contract, never a change to the server. Chat with an LLM on llama.cpp, speech to text on whisper.cpp and more 3D models are among the plugins planned ([DESIGN.md](DESIGN.md#the-first-plugins)).
 
 ## How it works
 

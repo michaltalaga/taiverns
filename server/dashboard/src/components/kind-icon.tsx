@@ -91,6 +91,12 @@ const drawings: Readonly<Record<KindIconName, () => JSX.Element>> = {
         </>
     ),
     sound: () => <path d="M3.5 10v4M7.75 6.5v11M12 3.5v17M16.25 7.5v9M20.5 10.5v3" />,
+    speech: () => (
+        <>
+            <rect x="9" y="3" width="6" height="11" rx="3" />
+            <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" />
+        </>
+    ),
     video: () => (
         <>
             <rect x="3" y="5" width="18" height="14" rx="2" />

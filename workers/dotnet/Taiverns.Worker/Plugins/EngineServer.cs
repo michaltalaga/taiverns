@@ -162,14 +162,18 @@ internal sealed class EngineServer : IDisposable
     /// <summary>What the server answered instead of what it was asked for, as the failure it is, with its last lines.</summary>
     public EngineServerException Refused(string said, int status) => new($"{program} answered {status.ToString(CultureInfo.InvariantCulture)}: {said}", Tail(), status: status);
 
-    /// <summary>What a server said in an answer that isn't what it was asked for: the error of its JSON, or its text.</summary>
+    /// <summary>What a server said in an answer that isn't what it was asked for: the error of its JSON, or the message in that error, or its text.</summary>
     internal static string Said(byte[] body)
     {
         var text = Encoding.UTF8.GetString(body).Trim();
         try
         {
             using var document = JsonDocument.Parse(text);
-            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String) return error.GetString() ?? text;
+            if (document.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("error", out var error))
+            {
+                if (error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var message)) error = message;
+                if (error.ValueKind == JsonValueKind.String) return error.GetString() ?? text;
+            }
         }
         catch (JsonException)
         {
