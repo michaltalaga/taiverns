@@ -9,7 +9,7 @@ import { CLIENTS, type KeyForm, keyRequest, questGiverConnection } from "../src/
 import { ALL_DOCKER_GPUS, ALL_DOWNLOADS, DOCKER_GPUS, DOTNET_TOOLS, DOWNLOADS, downloadFor, downloadUrl, HOST_FROM_CONTAINER, IMAGE, joinCommand, joinLink, joinLinkState, MCP_PORT, mcpCommand, pairCommand, TOOL_PACKAGE, toolInstallCommand } from "../src/peon-links";
 import { byPower, historyPeons, joinedPeons, pairedAgain, peonControl, peonCounts, peonsToMoveTo, questPeon, replaceablePeons, servingPeons } from "../src/peons";
 import { kindIcon } from "../src/kind-icons";
-import { mediaOf } from "../src/media";
+import { mediaHeadSize, mediaOf } from "../src/media";
 import { type PoolForm, poolRequest } from "../src/pool-form";
 import { keepForm, keepRequest, settingsForm, settingsRequest, shortenedTimes } from "../src/settings-form";
 import { href, opens, parseRoute, peonStats, type Route, shown } from "../src/router";
@@ -659,14 +659,23 @@ describe("times and sizes", () => {
 });
 
 describe("media", () => {
+    /** Of a page with one packet, whose length is the header's last byte. */
+    const oggPageHeaderSize = 28;
+
     it("knows a picture or a sound by its first bytes", () => {
         const ascii = (text: string) => [...text].map((character) => character.charCodeAt(0));
         const riff = (form: string) => new Uint8Array([...ascii("RIFF"), 0, 0, 0, 0, ...ascii(form)]);
+        const ogg = (codec: string) => new Uint8Array([...ascii("OggS"), ...ascii("\0".repeat(oggPageHeaderSize - 4)), ...ascii(codec)]).slice(0, mediaHeadSize);
         expect(mediaOf(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))?.type).toBe("image/png");
         expect(mediaOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.type).toBe("image/jpeg");
         expect(mediaOf(new Uint8Array(ascii("GIF89a")))?.type).toBe("image/gif");
         expect(mediaOf(riff("WEBP"))).toMatchObject({ extension: "webp", shownAs: "picture" });
         expect(mediaOf(riff("WAVE"))).toMatchObject({ extension: "wav", shownAs: "sound" });
+        expect(mediaOf(new Uint8Array(ascii("fLaC")))).toMatchObject({ extension: "flac", shownAs: "sound" });
+        expect(mediaOf(new Uint8Array(ascii("ID3")))).toMatchObject({ extension: "mp3", shownAs: "sound" });
+        expect(mediaOf(new Uint8Array([0xff, 0xfb, 0x90, 0x00]))).toMatchObject({ extension: "mp3", shownAs: "sound" });
+        expect(mediaOf(ogg("OpusHead"))).toMatchObject({ extension: "opus", shownAs: "sound" });
+        expect(mediaOf(ogg("\x01vorbis"))).toBeNull();
         expect(mediaOf(riff("AVI "))).toBeNull();
         expect(mediaOf(new Uint8Array(ascii('{"a": 1}')))).toBeNull();
     });

@@ -1,4 +1,4 @@
-// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, another whose loot is a sound, a history of quests
+// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, another whose loot is sounds, a history of quests
 // that different peons ran, peons of different machines that take turns at quests, and the tallies of a month of their
 // runs: answered in the browser, so that the dashboard's production build is tested alone. Whatever else a page asks for
 // is answered "not found".
@@ -7,7 +7,7 @@ import type { Page, Route } from "@playwright/test";
 import type { ApprovePairingRequest, AttemptOutcome, BoardView, ErrorResponse, Job, JobFilters, JobPage, JobState, JobSummary, Key, Me, Member, ModelRef, PageAnswer, PageRequest, Pairing, Pool, PoolStats, StatsTally, WorkerActivity, WorkerStatus } from "@taiverns/shared";
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
-import { sound } from "./sound";
+import { sounds } from "./sound";
 
 const created = "2026-12-01T12:00:00.000Z";
 /** When its peon took the finished quest, after it waited in line: it was processed from here until it ended. */
@@ -17,7 +17,7 @@ const ended = "2026-12-01T12:01:00.000Z";
 export const now = Date.parse(ended) + 60_000;
 const kept = "2099-01-01T00:00:00.000Z";
 const pictureHash = createHash("sha256").update(picture).digest("hex");
-const soundHash = createHash("sha256").update(sound).digest("hex");
+const soundsByHash = new Map(sounds.map((sound) => [createHash("sha256").update(sound.bytes).digest("hex"), sound.bytes]));
 
 const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-1", public: false, createdAt: created };
 const accountKey: Key = { id: "key-1", accountId: "account-1", role: "account", name: "my password", pool: null, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
@@ -60,8 +60,8 @@ export const job: Job = {
     keptUntil: { inputs: kept, outputs: kept },
 };
 
-/** A finished quest like it, whose loot is a sound. */
-const soundJob: Job = { ...job, id: "job-7", kind: "sound.generate", result: { todos: [{ output: null, files: [soundHash], error: null }] } };
+/** A finished quest like it, whose loot is a sound for each todo, in each format. */
+const soundJob: Job = { ...job, id: "job-7", kind: "sound.generate", todos: sounds.map(() => ({ input: null, files: [] })), result: { todos: [...soundsByHash.keys()].map((hash) => ({ output: null, files: [hash], error: null })) } };
 
 /** The finished quest as a row of the board: its peon no longer holds it, and ran its last try. */
 const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, state, maxAttempts, progress, error, waiting, createdAt, updatedAt, startedAt, endedAt } = job;
@@ -219,7 +219,8 @@ async function answer(route: Route): Promise<void> {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path === `/pools/${pool.id}/files/${pictureHash}`) return route.fulfill({ body: picture, contentType: "application/octet-stream" });
-    if (path === `/pools/${pool.id}/files/${soundHash}`) return route.fulfill({ body: sound, contentType: "application/octet-stream" });
+    const sound = soundsByHash.get(path.slice(path.lastIndexOf("/") + 1));
+    if (sound !== undefined) return route.fulfill({ body: sound, contentType: "application/octet-stream" });
     if (path === `/pools/${pool.id}/jobs`) return route.fulfill({ json: jobPage(url.searchParams) });
     if (path === `/pools/${pool.id}/job-filters`) return route.fulfill({ json: jobFilters() });
     if (path === `/pools/${pool.id}/stats`) return route.fulfill({ json: stats(url.searchParams.get("since")) });
@@ -242,7 +243,7 @@ export async function openQuest(page: Page, quest = job): Promise<void> {
     await page.goto(`/#/pools/${pool.id}/jobs/${quest.id}`);
 }
 
-/** Signs in and opens the page of the quest whose loot is a sound. */
+/** Signs in and opens the page of the quest whose loot is sounds. */
 export const openSoundQuest = (page: Page): Promise<void> => openQuest(page, soundJob);
 
 /**

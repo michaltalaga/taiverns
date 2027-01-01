@@ -1,7 +1,11 @@
-// A sound for the tests to play: a WAV made here, the same every time, of a quiet tone.
+// Sounds for the tests to play, each a second of a quiet tone: a WAV made here, the same every time, and a file of each
+// other format a peon writes, made by the peon's own code (Taiverns.Worker's SoundFormats) from a WAV like it.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const sampleRate = 8_000;
-/** How long the sound is, in seconds: short, for a test to hear it to its end. */
+/** How long each sound is, in seconds: short, for a test to hear it to its end. */
 export const soundSeconds = 1;
 const toneHz = 440;
 const loudness = 3_000;
@@ -26,4 +30,8 @@ function wav(): Buffer {
     return chunk("RIFF", Buffer.concat([Buffer.from("WAVE", "latin1"), chunk("fmt ", format), chunk("data", samples)]));
 }
 
-export const sound = wav();
+/** Each sound by its format, which is the extension it is downloaded with. */
+export const sounds: { format: string; bytes: Buffer }[] = [
+    { format: "wav", bytes: wav() },
+    ...["flac", "mp3", "opus"].map((format) => ({ format, bytes: readFileSync(join(import.meta.dirname, "sounds", `tone.${format}`)) })),
+];
