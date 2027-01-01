@@ -12,7 +12,7 @@ namespace Taiverns.Worker.Plugins.Sa3Cpp;
 /// <c>music.generate</c> and <c>sound.generate</c> ask for the same and differ in the model they are for; each of a job's
 /// todos gives one WAV, one after another.
 /// </summary>
-public sealed class Sa3CppPlugin : IEnginePlugin
+public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
 {
     public const string Music = "music.generate", Sound = "sound.generate";
 
@@ -90,14 +90,20 @@ public sealed class Sa3CppPlugin : IEnginePlugin
     /// <summary>Checks that the folder holds sa3-server, that it starts, its libraries loading, and that it finds the GPU its build was chosen for.</summary>
     public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
-        var said = EngineServer.Prove(Release.Engine, Sa3Server.Program, folder, "--props", EngineServer.GpuEnvironment(gpu));
-        var (version, devices) = Props(said) ?? throw new EngineException($"{Sa3Server.Program} didn't say what it runs on: it isn't a build of {Release.Engine} {Release.Tag} or a newer one.");
+        var (version, devices) = Prove(folder, gpu);
         if (gpu is not null && devices.All(device => device.OnTheCpu)) throw new EngineException($"{Sa3Server.Program} finds no GPU it can run on, and the {gpu.Name} was found: its driver may be too old for this build.");
         engine = folder;
         this.gpu = gpu;
         this.log = log;
         return new LoadedEngine(null, version, [.. devices.Select(device => device.Device)]);
     }
+
+    /// <summary>Checks that the folder holds sa3-server, and that it starts, its libraries loading, if only to find the CPU.</summary>
+    public void CheckWithoutGpu(DirectoryInfo folder) => Prove(folder, null);
+
+    /// <summary>Runs the server in the folder only to say its version and the devices it finds.</summary>
+    private (string? Version, IReadOnlyList<(EngineDevice Device, bool OnTheCpu)> Devices) Prove(DirectoryInfo folder, Gpu? gpu) =>
+        Props(EngineServer.Prove(Release.Engine, Sa3Server.Program, folder, "--props", EngineServer.GpuEnvironment(gpu))) ?? throw new EngineException($"{Sa3Server.Program} didn't say what it runs on: it isn't a build of {Release.Engine} {Release.Tag} or a newer one.");
 
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation)
     {

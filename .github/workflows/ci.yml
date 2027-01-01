@@ -191,7 +191,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: dotnet test workers/dotnet/tests/Taiverns.ContractTests -p:ClientTargetFramework=netstandard2.0
 
-  # Each pinned build of a plugin that runs on a Python runtime, for each system, installed as a peon installs it and checked as on a GPU
+  # Each pinned build of a plugin that can check it without a GPU, for each system, installed as a peon installs it and checked
   # (IEngineCheckWithoutGpu): what a build lacks on one system alone, as a package that PyTorch brings on Linux and not on Windows, fails
   # here and not on a peon. What only a GPU runs is left to a peon's own (DESIGN.md, "CI").
   engines:

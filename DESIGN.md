@@ -940,7 +940,7 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   - the npm client, type-checked and tested, packed and tried as installed, and its contract tests run;
   - .NET: everything built, and the worker's tests run twice, as built and with the client built for .NET Standard 2.0 alone;
   - the contract tests, both ways too, each run starting the server under `wrangler dev`;
-  - the engines: each pinned build of a plugin that runs on a Python runtime, for Linux and for Windows, each on a runner of its system, installed as a peon installs it and checked as on a GPU, though the runners have none (`IEngineCheckWithoutGpu`), so that what a build lacks on one system alone fails CI, not a peon. What only a GPU runs is left to the peon;
+  - the engines: each pinned build of a plugin that can check it without a GPU (`IEngineCheckWithoutGpu`: `unirig`, `sa3-cpp`), for Linux and for Windows, each on a runner of its system, installed as a peon installs it and checked as far as it goes there, so that what a build lacks on one system alone fails CI, not a peon. What only a GPU runs is left to the peon;
   - lint: oxlint over every JavaScript and TypeScript file, type-aware, failing on errors alone, and the tests of Claude Code's hook. Formatting is never checked (CONTEXT.md, decision 63).
 - **Only what a change could break.** `scripts/ci/plan.mjs` reads which files changed and says which parts to check:
   - the shared types, or the npm lock file: every npm part, and the contract tests;
@@ -948,7 +948,7 @@ GitHub Actions checks every push to `main` and every pull request, and moves the
   - the dashboard: the dashboard;
   - the npm client: the npm client;
   - .NET's code: .NET and the contract tests; one set of tests: that set;
-  - what installs an engine (`Engines/`), or a plugin that runs on a Python runtime: the engines as well; the engines' test: the engines and the contract tests;
+  - what installs an engine (`Engines/`), what starts one that is a server (`EngineServer`), or a plugin whose builds the engines job checks: the engines as well; the engines' test: the engines and the contract tests;
   - any JavaScript or TypeScript, or a tsconfig: lint as well, whatever else it runs; lint's rules, the formatter's settings (which the hook's tests format with), Claude Code's hook, or the lock file: lint;
   - the docs alone, Claude Code's settings, the pre-commit hook, `.git-blame-ignore-revs`, Dependabot's settings, or a workflow CI never runs (the nightly check, the release, the engine check, Dependabot's, the fixer of CI and the docs cleanup): nothing;
   - CI itself (`scripts/ci/`, `ci.yml`, `.github/actions/`), or a file no rule knows: everything.

@@ -18,7 +18,7 @@ export const PARTS = {
     client: "npm client (@taiverns/client), its package, and its contract tests against wrangler dev",
     dotnet: ".NET: worker, client and plugins",
     contract: "Contract tests (.NET against wrangler dev, and against a quest giver on the npm client)",
-    engines: "Engines: each Python plugin's pinned builds, for Linux and for Windows, installed and checked without a GPU",
+    engines: "Engines: the pinned builds that can be checked without a GPU, for Linux and for Windows, installed and checked",
     lint: "Lint (oxlint, type-aware), and the tests of the Claude Code hook that formats and lints each file Claude edits",
 };
 
@@ -49,8 +49,8 @@ const RULES = [
     [/^workers\/dotnet\/tests\/Taiverns\.Worker\.Tests\//, ["dotnet"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\/EngineCheckTests\.cs$/, ["contract", "engines"]],
     [/^workers\/dotnet\/tests\/Taiverns\.ContractTests\//, ["contract"]],
-    // What installs an engine, and each plugin that runs on a Python runtime, whose builds the engines job checks on each system.
-    [/^workers\/dotnet\/Taiverns\.Worker\/(Engines|Plugins\/Unirig)\//, ["dotnet", "contract", "engines"]],
+    // What installs an engine, what starts one that is a server, and each plugin whose builds the engines job checks on each system.
+    [/^workers\/dotnet\/Taiverns\.Worker\/(Engines\/|Plugins\/(Unirig\/|Sa3Cpp\/|EngineServer\.cs$))/, ["dotnet", "contract", "engines"]],
     // The peon's page is part of the worker, and the dashboard's end-to-end tests open it in a browser.
     [/^workers\/dotnet\/Taiverns\.Worker\/Page\/index\.html$/, ["dotnet", "contract", "dashboard"]],
     // The .NET client and the worker are built together, from the solution and the build's settings at the top; the worker carries the
