@@ -45,6 +45,12 @@ public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
 
     private static EngineArchive Archive(string file, string sha256, long size, IReadOnlyList<EngineFiles>? take = null) => new(new Uri(Download + file), sha256, size, take);
 
+    /// <summary>
+    /// The settings of music: a sound's, and those of a song, which are for models that sing and plan one. Stable Audio 3
+    /// doesn't, so a todo that gives one of these is refused (<see cref="SoundRequest.Parse"/>), not made without it.
+    /// </summary>
+    private static readonly IReadOnlySet<string> MusicKeys = new HashSet<string>([.. SoundRequest.InputKeys, "lyrics", "language", "bpm", "key"]);
+
     private readonly Func<SoundServerStart, Logger, CancellationToken, Task<ISoundServer>> startServer;
     private readonly KeptServer<ISoundServer> server = new(Sa3Server.Program, "sound");
     private DirectoryInfo? engine;
@@ -66,7 +72,7 @@ public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
 
     public IReadOnlyList<string> Kinds => [Music, Sound];
 
-    public IReadOnlySet<string>? InputKeys(string kind) => Kinds.Contains(kind) ? SoundRequest.InputKeys : null;
+    public IReadOnlySet<string>? InputKeys(string kind) => kind == Music ? MusicKeys : Kinds.Contains(kind) ? SoundRequest.InputKeys : null;
 
     /// <summary>The files of a Stable Audio 3 model, as sa3.cpp's are made, all needed; the last two are the same for every model of the family.</summary>
     public IReadOnlyList<FileRole> Roles { get; } =

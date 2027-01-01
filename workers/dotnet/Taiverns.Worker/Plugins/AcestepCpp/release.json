@@ -1,0 +1,26 @@
+{
+  "tag": "build-20261214-dea01b4",
+  "commit": "dea01b4",
+  "files": [
+    {
+      "name": "acestep-windows-x64-cuda13.zip",
+      "sha256": "cf76621b6cc0338b0e473261518eb132221da72a6e9cd61e33db887f95d2667e",
+      "size": 558488528
+    },
+    {
+      "name": "acestep-windows-x64-vulkan.zip",
+      "sha256": "a360dd029978087e6b2428e89d936a77b9133b70944a77f86065399cc2601eed",
+      "size": 13262587
+    },
+    {
+      "name": "acestep-linux-x64-cuda13.tar.gz",
+      "sha256": "01e86cd89fe1568c3183375ce46d5c035ec6377b6dfcb5e5bfd99c6e0b44fc25",
+      "size": 558912569
+    },
+    {
+      "name": "acestep-linux-x64-vulkan.tar.gz",
+      "sha256": "1750611ae9a9d3992edf84d8e8695090198ccd035d648952c3588a223746cc9d",
+      "size": 14531511
+    }
+  ]
+}

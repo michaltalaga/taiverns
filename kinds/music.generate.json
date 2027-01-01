@@ -5,12 +5,16 @@
   "input": {
     "type": "object",
     "properties": {
-      "prompt": { "type": "string", "description": "The music: its style, instruments, mood and tempo, such as warm lo-fi hip hop, mellow keys, 80 BPM. In English, for Stable Audio 3, which makes no sung words." },
-      "negativePrompt": { "type": "string", "description": "What the sound should not be. It counts only with a cfg other than 1." },
-      "seconds": { "type": "number", "minimum": 1, "maximum": 380, "description": "How long the piece is, in seconds. The model version's defaults, then 30, when not given. A model makes as much as it was trained for: Stable Audio 3 Medium up to 380, its Small up to 120." },
+      "prompt": { "type": "string", "description": "The music: its style, instruments, mood and voice, such as warm lo-fi hip hop, mellow keys, soft female vocals. In English, for Stable Audio 3." },
+      "lyrics": { "type": "string", "description": "The words to sing, a line for each line of the song, its sections marked as [Verse] and [Chorus] are. Nothing is sung when not given. Only a model that sings takes them, such as ACE-Step; Stable Audio 3 doesn't." },
+      "language": { "type": "string", "description": "The language the lyrics are in, by its code, such as en, pl or la. The model works it out when not given. Only with lyrics, for a model that sings." },
+      "bpm": { "type": "integer", "minimum": 30, "maximum": 300, "description": "The tempo, in beats a minute. The model chooses one when not given. ACE-Step takes it; for Stable Audio 3, say it in the prompt." },
+      "key": { "type": "string", "description": "The key, such as D minor or F# major. The model chooses one when not given. ACE-Step takes it; for Stable Audio 3, say it in the prompt." },
+      "negativePrompt": { "type": "string", "description": "What the music should not be. For Stable Audio 3 it counts only with a cfg other than 1." },
+      "seconds": { "type": "number", "minimum": 1, "maximum": 600, "description": "How long the piece is, in seconds. When not given, the model version's defaults, then 30 with Stable Audio 3, or a length that ACE-Step chooses to fit the lyrics. A model makes as much as it was trained for: ACE-Step 10 to 600, Stable Audio 3 Medium up to 380, its Small up to 120." },
       "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same seed and settings make the same sound again. Random when not given; the result says which was used." },
-      "steps": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Sampling steps. The model version's defaults, then 8, which Stable Audio 3 is made for, when not given." },
-      "cfg": { "type": "number", "minimum": 0, "maximum": 100, "description": "How closely the sound follows the prompt (classifier-free guidance). The model version's defaults, then 1, no guidance, when not given; any other value takes twice the time." },
+      "steps": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Sampling steps. When not given, the model version's defaults, then what the model is made for: 8 for Stable Audio 3 and for ACE-Step's turbo models, 50 for its others." },
+      "cfg": { "type": "number", "minimum": 0, "maximum": 100, "description": "How closely the music follows the prompt (classifier-free guidance). The model version's defaults, then 1, no guidance, when not given; any other value takes twice the time." },
       "format": { "type": "string", "enum": ["wav", "flac", "mp3", "opus"], "description": "The format of the file: wav, every sample as the model makes it; flac, the same samples in about half the space; mp3, at 192 kbit/s in stereo, a seventh of a WAV's; or opus, at 128 kbit/s in stereo, an eleventh. Mp3 and opus lose what few hear. Mp3 plays everywhere; opus (Ogg Opus) always is at 48 kHz. The model version's defaults, then wav, when not given." }
     },
     "required": ["prompt"],
@@ -25,5 +29,5 @@
     }
   },
   "loot": "One sound file: the piece, in the format asked for, in the channels the model makes, such as stereo; a WAV has 16-bit samples, at the rate the model makes, such as 44.1 kHz.",
-  "defaults": "Any of the input's settings but prompt and seed."
+  "defaults": "Any of the input's settings but prompt, lyrics and seed."
 }

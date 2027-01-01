@@ -98,7 +98,7 @@ Each kind of quest is a plugin built into the peon and a contract in [`kinds/`](
 | `mesh.generate` | a textured 3D mesh (GLB) of one picture | `trellis-cpp`: trellis.cpp |
 | `mesh.reconstruct` | a textured 3D mesh (GLB) of four pictures of a subject, all around | `pixal3d-cpp`: pixal3d.cpp, a fork of trellis.cpp |
 | `mesh.rig` | a mesh (GLB) rigged for animation: a skeleton made for it, its skin weighted to the bones | `unirig`: [UniRig](https://github.com/VAST-AI-Research/UniRig), on a Python runtime of its own |
-| `music.generate` | music (WAV, FLAC, MP3 or Opus) from a description | `sa3-cpp`: [sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp), which runs Stable Audio 3 |
+| `music.generate` | music (WAV, FLAC, MP3 or Opus) from a description, and with ACE-Step a song with sung lyrics | `acestep-cpp`: [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp), which runs ACE-Step 1.5; `sa3-cpp`: [sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp), which runs Stable Audio 3 |
 | `sound.generate` | a sound effect, in the same formats, from a description | `sa3-cpp` |
 
 A new kind needs a plugin and a contract, never a change to the server. Chat with an LLM on llama.cpp, speech on whisper.cpp and more 3D models are among the plugins planned ([DESIGN.md](DESIGN.md#the-first-plugins)).
