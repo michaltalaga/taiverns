@@ -1,0 +1,60 @@
+name: acestep.cpp's newest build
+
+# Every day, and by hand (Actions → acestep.cpp's newest build → Run workflow): moves the acestep-cpp plugin to the newest release of our fork
+# of acestep.cpp, which builds the original's newest code a few hours earlier (CONTEXT.md, decision 86). The plugin's tests run on it first:
+# where the release lacks a file, or they fail, nothing changes, and the plugin stays at the release it names. The commit on main is
+# announced (main-changed), since a push made with a run's own token starts no workflow; CI then checks it, and it goes live and is released
+# like any other change.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 7 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acestep-release
+
+env:
+  PINNED: workers/dotnet/Taiverns.Worker/Plugins/AcestepCpp/release.json
+
+jobs:
+  move:
+    name: Move the plugin to it
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          dotnet: "true"
+      - name: The newest release
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ci/acestep-release.ts | tee -a "$GITHUB_STEP_SUMMARY"
+          git diff --quiet -- "$PINNED" || echo "moved=true" >> "$GITHUB_OUTPUT"
+      - if: steps.newest.outputs.moved == 'true'
+        run: dotnet test workers/dotnet/tests/Taiverns.Worker.Tests --filter "FullyQualifiedName~Acestep"
+      - name: Commit it to main
+        id: commit
+        if: steps.newest.outputs.moved == 'true'
+        run: |
+          tag=$(node -p "JSON.parse(fs.readFileSync(process.env.PINNED, 'utf8')).tag")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "acestep-cpp: move to acestep.cpp's $tag, the newest code" -- "$PINNED"
+          # Where main moved meanwhile, on top of what it is now.
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - if: steps.newest.outputs.moved == 'true'
+        uses: michaltalaga/project-template/.github/actions/announce@main
+        with:
+          event: main-changed
+          commit: ${{ steps.commit.outputs.sha }}
