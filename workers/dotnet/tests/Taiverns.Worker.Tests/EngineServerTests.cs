@@ -20,7 +20,7 @@ public sealed class EngineServerTests
     public void A_folder_without_the_program_is_no_build_of_the_engine()
     {
         var folder = Directory.CreateTempSubdirectory("taiverns-engine-server-");
-        try { Assert.Throws<EngineException>(() => EngineServer.Prove("my engine", "my-server", folder, "--version")); }
+        try { Assert.Throws<EngineException>(() => EngineServer.Prove("my engine", "my-server", folder, ["--version"])); }
         finally { folder.Delete(recursive: true); }
     }
 }

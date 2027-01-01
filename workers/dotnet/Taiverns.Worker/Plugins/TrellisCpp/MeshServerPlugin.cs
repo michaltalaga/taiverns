@@ -73,7 +73,7 @@ public abstract class MeshServerPlugin : IEnginePlugin
     /// <summary>Checks that the folder holds trellis-server and that it starts: its libraries, the GPU's runtime among them, load.</summary>
     public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
-        EngineServer.Prove(Release.Engine, TrellisServer.Program, folder, "--help");
+        EngineServer.Prove(Release.Engine, TrellisServer.Program, folder, ["--help"]);
         engine = folder;
         this.gpu = gpu;
         this.log = log;

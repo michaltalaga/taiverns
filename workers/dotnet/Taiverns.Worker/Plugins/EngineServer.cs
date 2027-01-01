@@ -63,23 +63,23 @@ internal sealed class EngineServer : IDisposable
 
     /// <summary>
     /// Proves that a build of <paramref name="engine"/>'s is one and that its program starts, its libraries loading, by
-    /// running it with <paramref name="argument"/>, which has it say something and end: the lines it said. Throws
-    /// <see cref="EngineException"/> where it doesn't.
+    /// running it with <paramref name="arguments"/>, which have it say something and end with <paramref name="exitCode"/>: the
+    /// lines it said. Throws <see cref="EngineException"/> where it doesn't.
     /// </summary>
-    public static IReadOnlyList<string> Prove(string engine, string program, DirectoryInfo folder, string argument, IReadOnlyDictionary<string, string>? environment = null)
+    public static IReadOnlyList<string> Prove(string engine, string program, DirectoryInfo folder, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null, int exitCode = 0)
     {
         var file = FileOf(program);
         var executable = Path.Combine(folder.FullName, file);
         if (!File.Exists(executable)) throw new EngineException($"{folder.FullName} has no {file}: it isn't a build of {engine}.");
         var said = new List<string>();
-        using var process = ChildProcesses.Start(executable, [argument], folder.FullName, environment ?? new Dictionary<string, string>(), line => { lock (said) said.Add(line); });
+        using var process = ChildProcesses.Start(executable, arguments, folder.FullName, environment ?? new Dictionary<string, string>(), line => { lock (said) said.Add(line); });
         if (!process.WaitForExit(ProveTime))
         {
             ChildProcesses.Stop(process);
-            throw new EngineException($"{file} didn't answer {argument} within {ProveTime.TotalSeconds} seconds.");
+            throw new EngineException($"{file} didn't answer {string.Join(' ', arguments)} within {ProveTime.TotalSeconds} seconds.");
         }
         process.WaitForExit();
-        if (process.ExitCode != 0) throw new EngineException($"{file} didn't start (exit code {ChildProcesses.ExitCode(process.ExitCode)}){(said.Count > 0 ? $": {string.Join(" ", said.Take(3))}" : ".")}");
+        if (process.ExitCode != exitCode) throw new EngineException($"{file} didn't start (exit code {ChildProcesses.ExitCode(process.ExitCode)}){(said.Count > 0 ? $": {string.Join(" ", said.Take(3))}" : ".")}");
         return said;
     }
 

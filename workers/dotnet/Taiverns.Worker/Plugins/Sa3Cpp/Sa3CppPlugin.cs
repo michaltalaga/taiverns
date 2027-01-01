@@ -104,7 +104,7 @@ public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
 
     /// <summary>Runs the server in the folder only to say its version and the devices it finds.</summary>
     private (string? Version, IReadOnlyList<(EngineDevice Device, bool OnTheCpu)> Devices) Prove(DirectoryInfo folder, Gpu? gpu) =>
-        Props(EngineServer.Prove(Release.Engine, Sa3Server.Program, folder, "--props", EngineServer.GpuEnvironment(gpu))) ?? throw new EngineException($"{Sa3Server.Program} didn't say what it runs on: it isn't a build of {Release.Engine} {Release.Tag} or a newer one.");
+        Props(EngineServer.Prove(Release.Engine, Sa3Server.Program, folder, ["--props"], EngineServer.GpuEnvironment(gpu))) ?? throw new EngineException($"{Sa3Server.Program} didn't say what it runs on: it isn't a build of {Release.Engine} {Release.Tag} or a newer one.");
 
     public Task LoadAsync(ModelFiles model, CancellationToken cancellation)
     {
