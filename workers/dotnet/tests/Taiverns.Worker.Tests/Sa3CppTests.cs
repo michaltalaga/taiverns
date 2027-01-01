@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -8,6 +9,7 @@ using Taiverns.Client;
 using Taiverns.Worker.Engines;
 using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.Sa3Cpp;
+using Taiverns.Worker.Plugins.Sounds;
 
 namespace Taiverns.Worker.Tests;
 
@@ -16,9 +18,12 @@ public sealed class WavTests
     private const int HeaderSize = 44;
 
     /// <summary>A silent WAV of 16-bit samples, with a chunk of an odd size before them where asked, as some programs write.</summary>
-    internal static byte[] Made(int sampleRate, int channels, double seconds, string? note = null)
+    internal static byte[] Made(int sampleRate, int channels, double seconds, string? note = null) => Made(sampleRate, channels, new short[(int)(sampleRate * seconds) * channels], note);
+
+    /// <summary>A WAV of 16-bit samples, the channels' one after another.</summary>
+    internal static byte[] Made(int sampleRate, int channels, short[] samples, string? note = null)
     {
-        var (frame, samples) = (channels * sizeof(short), (int)(sampleRate * seconds));
+        var frame = channels * sizeof(short);
         var chunk = note is null ? [] : Chunk("LIST", Encoding.ASCII.GetBytes(note));
         var format = new byte[16];
         BinaryPrimitives.WriteUInt16LittleEndian(format, 1);
@@ -27,7 +32,7 @@ public sealed class WavTests
         BinaryPrimitives.WriteInt32LittleEndian(format.AsSpan(8), sampleRate * frame);
         BinaryPrimitives.WriteUInt16LittleEndian(format.AsSpan(12), (ushort)frame);
         BinaryPrimitives.WriteUInt16LittleEndian(format.AsSpan(14), 8 * sizeof(short));
-        byte[] chunks = [.. "WAVE"u8, .. Chunk("fmt ", format), .. chunk, .. Chunk("data", new byte[samples * frame])];
+        byte[] chunks = [.. "WAVE"u8, .. Chunk("fmt ", format), .. chunk, .. Chunk("data", MemoryMarshal.AsBytes<short>(samples).ToArray())];
         return Chunk("RIFF", chunks);
     }
 
@@ -71,20 +76,22 @@ public sealed class SoundRequestTests
 {
     private const double DefaultSeconds = 30;
 
+    private static ISoundFormat Format(string name) => SoundFormats.All.Single(format => format.Name == name);
+
     private static SoundRequest Parse(string? input, string? defaults = null) => SoundRequest.Parse(input is null ? null : JsonNode.Parse(input), defaults is null ? null : JsonNode.Parse(defaults), DefaultSeconds);
 
     [Fact]
     public void A_prompt_alone_is_enough_and_the_seed_is_left_to_the_plugin()
     {
-        Assert.Equal(new SoundRequest("rain", null, DefaultSeconds, null, SoundRequest.DefaultSteps, SoundRequest.DefaultCfg), Parse("""{"prompt":"rain"}"""));
+        Assert.Equal(new SoundRequest("rain", null, DefaultSeconds, null, SoundRequest.DefaultSteps, SoundRequest.DefaultCfg, SoundFormats.Wav), Parse("""{"prompt":"rain"}"""));
     }
 
     [Fact]
     public void The_input_wins_over_the_models_defaults_which_fill_in_the_rest()
     {
-        var request = Parse("""{"prompt":"rain","seconds":12.5,"seed":0}""", """{"seconds":60,"steps":50,"cfg":4.5,"negativePrompt":"thunder"}""");
+        var request = Parse("""{"prompt":"rain","seconds":12.5,"seed":0}""", """{"seconds":60,"steps":50,"cfg":4.5,"negativePrompt":"thunder","format":"flac"}""");
 
-        Assert.Equal(new SoundRequest("rain", "thunder", 12.5, 0, 50, 4.5), request);
+        Assert.Equal(new SoundRequest("rain", "thunder", 12.5, 0, 50, 4.5, Format("flac")), request);
     }
 
     [Theory]
@@ -99,6 +106,8 @@ public sealed class SoundRequestTests
     [InlineData("""{"prompt":"rain","steps":0}""", null)]
     [InlineData("""{"prompt":"rain","cfg":-1}""", null)]
     [InlineData("""{"prompt":"rain","lyrics":"la la"}""", null)]
+    [InlineData("""{"prompt":"rain","format":"aiff"}""", null)]
+    [InlineData("""{"prompt":"rain","format":3}""", null)]
     [InlineData("""["rain"]""", null)]
     [InlineData("""{"prompt":"rain"}""", """{"prompt":"snow"}""")]
     [InlineData("""{"prompt":"rain"}""", """{"seed":7}""")]
@@ -116,7 +125,7 @@ public sealed class SoundRequestTests
     {
         var seed = 99L;
 
-        foreach (var request in new[] { new SoundRequest("rain", "thunder", 12.5, null, 50, 4.5), new SoundRequest("rain", null, 3, null, 8, 1) })
+        foreach (var request in new[] { new SoundRequest("rain", "thunder", 12.5, null, 50, 4.5, Format("opus")), new SoundRequest("rain", null, 3, null, 8, 1, SoundFormats.Wav) })
             Assert.Equal(request with { Seed = seed }, SoundRequest.Parse(request.Parameters(seed), null, DefaultSeconds));
     }
 }
@@ -126,7 +135,7 @@ public sealed class Sa3ServerTests
     [Fact]
     public void A_sound_is_asked_for_with_all_its_settings_and_what_it_should_not_be_only_where_given()
     {
-        var request = new SoundRequest("rain", "thunder", 12.5, null, 50, 4.5);
+        var request = new SoundRequest("rain", "thunder", 12.5, null, 50, 4.5, SoundFormats.Wav);
 
         var body = Sa3Server.Body(request, 7);
 
@@ -359,6 +368,20 @@ public sealed class Sa3CppPluginTests : IDisposable
         Assert.Equal((2.5, 48_000, 1), (result.Output!["seconds"]!.GetValue<double>(), result.Output["sampleRate"]!.GetValue<int>(), result.Output["channels"]!.GetValue<int>()));
         Assert.Equal(Assert.Single(servers).Asks[0].Seed, result.Seed);
         Assert.Equal(result.Seed, result.Parameters!["seed"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task The_loot_is_in_the_format_asked_for_or_the_models_own_and_the_record_says_which()
+    {
+        var (plugin, model) = await LoadedAsync(new JsonObject { ["format"] = "flac" });
+
+        foreach (var (input, expected) in new[] { (new JsonObject { ["prompt"] = "rain" }, "flac"), (new JsonObject { ["prompt"] = "rain", ["format"] = "opus" }, "opus") })
+        {
+            var result = await plugin.RunAsync(SoundJob(model, input), NewContext()).OnlyAsync();
+
+            Assert.Equal("." + expected, Assert.Single(result.Files).Extension);
+            Assert.Equal(expected, result.Parameters!["format"]!.GetValue<string>());
+        }
     }
 
     [Fact]

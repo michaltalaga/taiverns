@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Taiverns.Worker.Plugins.Sounds;
 
 namespace Taiverns.Worker.Plugins.Sa3Cpp;
 
@@ -6,7 +7,7 @@ namespace Taiverns.Worker.Plugins.Sa3Cpp;
 /// One sound asked for, music or an effect: a todo's input over its model version's defaults, the input's settings winning
 /// (DESIGN.md, "The first plugins"). The prompt and the seed are the input's alone; the seed is random when it gives none.
 /// </summary>
-internal sealed record SoundRequest(string Prompt, string? NegativePrompt, double Seconds, long? Seed, int Steps, double Cfg)
+internal sealed record SoundRequest(string Prompt, string? NegativePrompt, double Seconds, long? Seed, int Steps, double Cfg, ISoundFormat Format)
 {
     /// <summary>What the models were made for: few steps, and one pass for each, with no guidance.</summary>
     public const int DefaultSteps = 8;
@@ -21,10 +22,10 @@ internal sealed record SoundRequest(string Prompt, string? NegativePrompt, doubl
     private const string InputWhat = "the todo's input", DefaultsWhat = "the model's defaults";
 
     /// <summary>The keys of a todo's input.</summary>
-    public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "prompt", "negativePrompt", "seconds", "seed", "steps", "cfg" };
+    public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "prompt", "negativePrompt", "seconds", "seed", "steps", "cfg", "format" };
 
     /// <summary>The keys of a model version's defaults: an input's, but the prompt and the seed.</summary>
-    public static IReadOnlySet<string> DefaultKeys { get; } = new HashSet<string> { "negativePrompt", "seconds", "steps", "cfg" };
+    public static IReadOnlySet<string> DefaultKeys { get; } = new HashSet<string> { "negativePrompt", "seconds", "steps", "cfg", "format" };
 
     /// <summary>The request, <paramref name="defaultSeconds"/> long where neither the input nor the defaults say.</summary>
     public static SoundRequest Parse(JsonNode? input, JsonNode? defaults, double defaultSeconds)
@@ -41,13 +42,14 @@ internal sealed record SoundRequest(string Prompt, string? NegativePrompt, doubl
             Either("seconds", (fields, key, what) => Fields.Number(fields, key, what, LeastSeconds, MostSeconds)) ?? defaultSeconds,
             Fields.Whole(given, "seed", InputWhat, 0, int.MaxValue),
             Either("steps", (fields, key, what) => Fields.Whole(fields, key, what, 1, MostSteps)) ?? DefaultSteps,
-            Either("cfg", (fields, key, what) => Fields.Number(fields, key, what, 0, MostCfg)) ?? DefaultCfg);
+            Either("cfg", (fields, key, what) => Fields.Number(fields, key, what, 0, MostCfg)) ?? DefaultCfg,
+            Either("format", SoundFormats.Read) ?? SoundFormats.Wav);
     }
 
     /// <summary>What the todo's output document keeps to make the sound again.</summary>
     public JsonObject Parameters(long seed)
     {
-        var parameters = new JsonObject { ["prompt"] = Prompt, ["seconds"] = Seconds, ["seed"] = seed, ["steps"] = Steps, ["cfg"] = Cfg };
+        var parameters = new JsonObject { ["prompt"] = Prompt, ["seconds"] = Seconds, ["seed"] = seed, ["steps"] = Steps, ["cfg"] = Cfg, ["format"] = Format.Name };
         if (NegativePrompt is not null) parameters["negativePrompt"] = NegativePrompt;
         return parameters;
     }

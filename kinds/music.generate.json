@@ -10,7 +10,8 @@
       "seconds": { "type": "number", "minimum": 1, "maximum": 380, "description": "How long the piece is, in seconds. The model version's defaults, then 30, when not given. A model makes as much as it was trained for: Stable Audio 3 Medium up to 380, its Small up to 120." },
       "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same seed and settings make the same sound again. Random when not given; the result says which was used." },
       "steps": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Sampling steps. The model version's defaults, then 8, which Stable Audio 3 is made for, when not given." },
-      "cfg": { "type": "number", "minimum": 0, "maximum": 100, "description": "How closely the sound follows the prompt (classifier-free guidance). The model version's defaults, then 1, no guidance, when not given; any other value takes twice the time." }
+      "cfg": { "type": "number", "minimum": 0, "maximum": 100, "description": "How closely the sound follows the prompt (classifier-free guidance). The model version's defaults, then 1, no guidance, when not given; any other value takes twice the time." },
+      "format": { "type": "string", "enum": ["wav", "flac", "mp3", "opus"], "description": "The format of the file: wav, every sample as the model makes it; flac, the same samples in about half the space; mp3, at 192 kbit/s in stereo, a seventh of a WAV's; or opus, at 128 kbit/s in stereo, an eleventh. Mp3 and opus lose what few hear. Mp3 plays everywhere; opus (Ogg Opus) always is at 48 kHz. The model version's defaults, then wav, when not given." }
     },
     "required": ["prompt"],
     "additionalProperties": false
@@ -19,10 +20,10 @@
     "type": "object",
     "properties": {
       "seconds": { "type": "number", "description": "How long the sound is." },
-      "sampleRate": { "type": "integer", "description": "Samples a second, in each channel." },
+      "sampleRate": { "type": "integer", "description": "Samples a second, in each channel, as the model made the sound: an opus file is always at 48000." },
       "channels": { "type": "integer" }
     }
   },
-  "loot": "One WAV: the piece, in 16-bit samples, at the rate and in the channels the model makes, such as stereo at 44.1 kHz.",
+  "loot": "One sound file: the piece, in the format asked for, in the channels the model makes, such as stereo; a WAV has 16-bit samples, at the rate the model makes, such as 44.1 kHz.",
   "defaults": "Any of the input's settings but prompt and seed."
 }

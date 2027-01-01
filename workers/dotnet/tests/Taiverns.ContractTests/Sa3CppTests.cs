@@ -1,5 +1,6 @@
 using Taiverns.Client;
 using Taiverns.Worker;
+using Taiverns.Worker.Mcp;
 using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.Sa3Cpp;
 
@@ -52,9 +53,9 @@ public sealed class Sa3CppTests(Server server)
         var cancellation = run.Cancellation;
         var (prompt, seconds) = ("footsteps on gravel, close, crisp", 2.5);
 
-        async Task<(byte[] Sound, JobOutcome Outcome)> MakeAsync(long seed)
+        async Task<(byte[] Sound, JobOutcome Outcome)> MakeAsync(long seed, string format = "wav")
         {
-            var job = await run.Client.PostAsync(Sa3CppPlugin.Sound, new { prompt, seconds, seed }, [], new JobOptions(Model: run.Model.Name), cancellation);
+            var job = await run.Client.PostAsync(Sa3CppPlugin.Sound, new { prompt, seconds, seed, format }, [], new JobOptions(Model: run.Model.Name), cancellation);
             var progress = new List<Progress>();
             await foreach (var now in job.ProgressAsync(cancellation))
             {
@@ -62,7 +63,7 @@ public sealed class Sa3CppTests(Server server)
                 run.Log($"progress: {now}");
             }
             var result = await job.ResultAsync(cancellation);
-            var loot = new FileInfo(Path.Combine(run.Outputs.FullName, $"sound-{seed}-{Guid.NewGuid():N}.wav"));
+            var loot = new FileInfo(Path.Combine(run.Outputs.FullName, $"sound-{seed}-{Guid.NewGuid():N}.{format}"));
             await run.Client.DownloadAsync(Assert.Single(result.Files), loot, cancellation);
             run.Log($"The loot: {loot.FullName}, {loot.Length} bytes; {result.Output}");
             return (await File.ReadAllBytesAsync(loot.FullName, cancellation), new JobOutcome(result.Seed, result.Output!["seconds"]!.GetValue<double>(), result.Parameters!["prompt"]!.GetValue<string>(), progress));
@@ -71,6 +72,7 @@ public sealed class Sa3CppTests(Server server)
         var (first, outcome) = await MakeAsync(7);
         var (again, _) = await MakeAsync(7);
         var (other, _) = await MakeAsync(8);
+        var (smaller, _) = await MakeAsync(7, "opus");
 
         Assert.Equal(seconds, Wav.Read(first).Seconds, 0.01);
         Assert.Equal((7, prompt), (outcome.Seed, outcome.Prompt));
@@ -78,6 +80,8 @@ public sealed class Sa3CppTests(Server server)
         Assert.Contains(outcome.Progress, now => now is { Steps: > 0 });
         Assert.Equal(first, again);
         Assert.NotEqual(first, other);
+        Assert.Equal(".opus", JobTools.ExtensionOf(smaller));
+        Assert.True(smaller.Length < first.Length);
     }
 
     private sealed record JobOutcome(long? Seed, double Seconds, string Prompt, IReadOnlyList<Progress> Progress);

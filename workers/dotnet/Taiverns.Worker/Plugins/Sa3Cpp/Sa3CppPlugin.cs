@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Taiverns.Client;
 using Taiverns.Worker.Engines;
+using Taiverns.Worker.Plugins.Sounds;
 
 namespace Taiverns.Worker.Plugins.Sa3Cpp;
 
@@ -10,7 +11,7 @@ namespace Taiverns.Worker.Plugins.Sa3Cpp;
 /// sa3.cpp, a port of Stable Audio 3 to ggml, making music and sound effects of a description (DESIGN.md, "The first
 /// plugins"; CONTEXT.md, decision 85), through its own server, which runs beside the peon (<see cref="Sa3Server"/>).
 /// <c>music.generate</c> and <c>sound.generate</c> ask for the same and differ in the model they are for; each of a job's
-/// todos gives one WAV, one after another.
+/// todos gives one sound, one after another.
 /// </summary>
 public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
 {
@@ -61,7 +62,7 @@ public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
         this.gpu = gpu;
     }
 
-    public string Version => "0.1.0";
+    public string Version => "0.2.0";
 
     public IReadOnlyList<string> Kinds => [Music, Sound];
 
@@ -140,12 +141,7 @@ public sealed class Sa3CppPlugin : IEngineCheckWithoutGpu
 
         var wav = await server.UseAsync(() => StartAsync(model, context), running => running.MakeAsync(request, seed, context.Report, context.Cancellation), job.Attempt, context.Cancellation);
 
-        WavSound sound;
-        try { sound = Wav.Read(wav); }
-        catch (InvalidDataException error) { throw new PluginException($"{Sa3Server.Program} answered with what isn't a sound: {error.Message}", "generationFailed"); }
-        var file = new FileInfo(Path.Combine(context.WorkDirectory.FullName, "sound.wav"));
-        await File.WriteAllBytesAsync(file.FullName, wav, context.Cancellation);
-        var output = new JsonObject { ["seconds"] = Math.Round(sound.Seconds, 3), ["sampleRate"] = sound.SampleRate, ["channels"] = sound.Channels };
+        var (file, output) = SoundLoot.Write(wav, request.Format, "sound", context.WorkDirectory, Sa3Server.Program);
         return new TodoResult(output, [file], seed, request.Parameters(seed));
     }
 

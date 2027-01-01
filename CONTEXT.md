@@ -1143,6 +1143,15 @@ Each was met in practice before tAIverns was thought of:
     - **The dashboard plays a sound** on its quest's page, told from other files by its first bytes as a picture is, in the browser's own player.
     - **Costs accepted:** no CUDA build on Linux, where Vulkan runs an NVIDIA GPU too; and a sound can't be stopped on its own, so cancelling a quest ends the server, as trellis.cpp's.
 
+87. **A quest for music or a sound says which format it comes back in: WAV, FLAC, MP3 or Opus, WAV when it doesn't say. The peon writes the file itself, in managed code, from the WAV its engine makes** (DESIGN.md, "The first plugins"). The maintainer asked for it, as a WAV takes a lot of a store: 21 MB for two minutes, where a FLAC takes about 9, an MP3 2.9 and an Opus 1.9.
+    - **On the peon, for every engine alike.** An engine is asked for a WAV, whatever it could write itself, and the formats are providers of one interface (`ISoundFormat`), so a new engine has them all at once, and a new format reaches every engine.
+    - **WAV stays the default:** nothing is lost, and every program reads it.
+    - **One quality for each format,** high enough that few hear a loss. A setting for it can come when someone needs another.
+    - **A loop has no gap:** an MP3 and an Opus file say where the sound begins and ends among the samples the encoder adds, and the worker writes the Ogg file around Concentus's packets itself, as the packages that do it leave up to 20 ms of silence at the end.
+    - **The packages:** EggEncoder (MIT or Apache 2.0) for FLAC and MP3, and Concentus (BSD), libopus in C#, for Opus: no native library for each system, and about 3 MB in all.
+    - **Weighed:** FFmpeg, or LAME and libopus themselves: a program or a library to pin and download for each system, for what takes the peon a few seconds of CPU. GroovyMp3, LAME in C#: its package states no licence, and LAME's is the LGPL. And Ogg Vorbis, which more game engines read than Opus: FLAC and MP3 serve those.
+    - **Costs accepted:** Opus keeps every sound at 48 kHz, and some programs don't read it yet, where MP3 plays everywhere.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

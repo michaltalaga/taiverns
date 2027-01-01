@@ -561,13 +561,16 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         place.Create();
         var coming = new FileInfo(Path.Combine(place.FullName, $"{name}.download"));
         await client.DownloadAsync(sha256, coming, cancellation);
-        var head = new byte[12];
+        var head = new byte[HeadSize];
         int read;
         await using (var stream = coming.OpenRead()) read = await stream.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, cancellation);
         var saved = new FileInfo(Path.Combine(place.FullName, name + ExtensionOf(head.AsSpan(0, read))));
         coming.MoveTo(saved.FullName, overwrite: true);
         return saved;
     }
+
+    /// <summary>How many of a file's first bytes tell its format: Opus's tell it last, past its first Ogg page's header.</summary>
+    internal const int HeadSize = 36;
 
     /// <summary>The extension of a file whose first bytes these are: the formats loot comes in, .bin for any other.</summary>
     internal static string ExtensionOf(ReadOnlySpan<byte> head) => head switch
@@ -577,6 +580,11 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         [(byte)'G', (byte)'I', (byte)'F', (byte)'8', ..] => ".gif",
         [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'E', (byte)'B', (byte)'P', ..] => ".webp",
         [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'A', (byte)'V', (byte)'E', ..] => ".wav",
+        [(byte)'f', (byte)'L', (byte)'a', (byte)'C', ..] => ".flac",
+        // An MP3 begins with its tags, or with a frame: eleven bits set, and its layer, the third.
+        [(byte)'I', (byte)'D', (byte)'3', ..] => ".mp3",
+        [0xFF, var second, ..] when (second & 0xE6) == 0xE2 => ".mp3",
+        _ when head.StartsWith("OggS"u8) && head[4..].IndexOf("OpusHead"u8) >= 0 => ".opus",
         [(byte)'g', (byte)'l', (byte)'T', (byte)'F', ..] => ".glb",
         [(byte)'{', ..] or [(byte)'[', ..] => ".json",
         _ => ".bin",

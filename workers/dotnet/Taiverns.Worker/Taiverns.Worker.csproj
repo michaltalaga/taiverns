@@ -36,6 +36,9 @@
     <ProjectReference Include="../../../clients/dotnet/Taiverns.Client/Taiverns.Client.csproj" />
     <!-- Reads the images a job hands in (PNG, JPEG, BMP, TGA, GIF…), in managed code: stb_image, ported (CONTEXT.md, decision 42). -->
     <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <!-- Write sounds smaller than a WAV, in managed code: EggEncoder FLAC and MP3, Concentus, a port of libopus, Opus (CONTEXT.md, decision 87). -->
+    <PackageReference Include="Concentus" Version="2.2.3" />
+    <PackageReference Include="EggEncoder" Version="4.114.5" />
     <!-- The console the person reads: downloads as bars drawn in place, and questions picked from with the arrow keys (CONTEXT.md, decision 70). -->
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
     <!--
