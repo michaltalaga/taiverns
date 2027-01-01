@@ -4,7 +4,7 @@ using Taiverns.Worker.Sandboxes;
 namespace Taiverns.Worker.Plugins.Bloodshot;
 
 /// <summary>
-/// The tools on Linux, whose engine is a whole small system (<c>scripts/bloodshot-engine/linux.Dockerfile</c>): a film is built
+/// The tools on Linux, whose engine is a whole small system (<c>linux.Dockerfile</c> in the engine's repository): a film is built
 /// and run in it, each time in the sandbox, so that the machine needs nothing installed.
 /// </summary>
 internal sealed class LinuxFilmTools(DirectoryInfo engine) : IFilmTools

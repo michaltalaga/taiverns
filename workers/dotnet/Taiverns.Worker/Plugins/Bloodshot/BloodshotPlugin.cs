@@ -18,7 +18,7 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
 
     private const string Building = "building", Rendering = "rendering";
 
-    private const string Downloads = "https://github.com/michaltalaga/taiverns/releases/download/";
+    private const string Downloads = "https://github.com/michaltalaga/bloodshot-engine/releases/download/";
 
     /// <summary>How many of the compiler's last lines a failed build is told with: its errors point at the film's code.</summary>
     private const int BuildTailLines = 60;
@@ -46,7 +46,7 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu
     /// <summary>A plugin with its tools as given, which works in <paramref name="engine"/>: for tests.</summary>
     internal BloodshotPlugin(IFilmTools tools, DirectoryInfo engine) => (this.tools, this.engine) = (tools, engine);
 
-    /// <summary>The release, which <c>.github/workflows/bloodshot-engine.yml</c> packs: Bloodshot's source, Blood's compiler, and all that building and running a film takes.</summary>
+    /// <summary>The release, which a repository of its own packs (CONTEXT.md, decision 88): Bloodshot's source, Blood's compiler, and all that building and running a film takes.</summary>
     public static EngineRelease PinnedEngine { get; } = new("Bloodshot", Pinned.Tag, Pinned.Bloodshot,
     [
         Build(EngineOs.Windows, "bloodshot-windows-x64.zip", new MicrosoftLibraries()),
