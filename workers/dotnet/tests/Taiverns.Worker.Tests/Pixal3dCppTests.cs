@@ -115,7 +115,7 @@ public sealed class Pixal3dCppPluginTests : IDisposable
         Assert.Equal(plugin.Roles.Count, plugin.Roles.Select(role => role.Role).Distinct().Count());
         Assert.All(plugin.Roles, role => Assert.True(role.Required));
         // A file named as the server reads it is guessed to play its own role.
-        Assert.All(plugin.Roles, role => Assert.Equal(role, plugin.Roles.First(other => other.Patterns.Any(pattern => Matches(pattern, ModelFolder.NameOf(role.Role))))));
+        Assert.All(plugin.Roles, role => Assert.Equal(role, plugin.Roles.First(other => other.Patterns.Any(pattern => Matches(pattern, TrellisServer.FileOf(role.Role))))));
     }
 
     private static bool Matches(string pattern, string name) => System.Text.RegularExpressions.Regex.IsMatch(name, "^" + string.Join(".*", pattern.Split('*').Select(System.Text.RegularExpressions.Regex.Escape)) + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);

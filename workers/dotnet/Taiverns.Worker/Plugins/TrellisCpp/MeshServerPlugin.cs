@@ -25,8 +25,8 @@ public abstract class MeshServerPlugin : IEnginePlugin
     private DirectoryInfo? engine;
     private Gpu? gpu;
     private Logger log = (_, _) => { };
+    private readonly KeptServer<IMeshServer> server = new(TrellisServer.Program, "mesh");
     private Loaded? loaded;
-    private IMeshServer? server;
 
     protected MeshServerPlugin() => startServer = TrellisServer.StartAsync;
 
@@ -73,19 +73,7 @@ public abstract class MeshServerPlugin : IEnginePlugin
     /// <summary>Checks that the folder holds trellis-server and that it starts: its libraries, the GPU's runtime among them, load.</summary>
     public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
-        var executable = Path.Combine(folder.FullName, TrellisServer.Executable);
-        if (!File.Exists(executable)) throw new EngineException($"{folder.FullName} has no {TrellisServer.Executable}: it isn't a build of {Release.Engine}.");
-        var said = new List<string>();
-        using (var process = ChildProcesses.Start(executable, ["--help"], folder.FullName, new Dictionary<string, string>(), line => { lock (said) said.Add(line); }))
-        {
-            if (!process.WaitForExit(30_000))
-            {
-                ChildProcesses.Stop(process);
-                throw new EngineException($"{TrellisServer.Executable} didn't answer --help within 30 seconds.");
-            }
-            process.WaitForExit();
-            if (process.ExitCode != 0) throw new EngineException($"{TrellisServer.Executable} didn't start (exit code {ChildProcesses.ExitCode(process.ExitCode)}){(said.Count > 0 ? $": {string.Join(" ", said.Take(3))}" : ".")}");
-        }
+        EngineServer.Prove(Release.Engine, TrellisServer.Program, folder, "--help");
         engine = folder;
         this.gpu = gpu;
         this.log = log;
@@ -100,7 +88,7 @@ public abstract class MeshServerPlugin : IEnginePlugin
         var name = PluginNames.Of(this);
         var workspace = model.Workspace ?? new DirectoryInfo(Path.Combine(Path.GetTempPath(), "taiverns", name));
         workspace.Create();
-        var folder = ModelFolder.Make(model, workspace, [.. Roles.Select(role => role.Role)]);
+        var folder = ModelFolder.Make(model, workspace, Roles.ToDictionary(role => role.Role, role => TrellisServer.FileOf(role.Role)), TrellisServer.Program);
         loaded = new Loaded(model, roles, folder);
         log($"{name}: {model.Id} is ready{(folder.InPlace ? $", read from its own folder {folder.Models.FullName}" : "")}; trellis-server starts with its first job.");
         return Task.CompletedTask;
@@ -117,39 +105,22 @@ public abstract class MeshServerPlugin : IEnginePlugin
     {
         var ask = Ask(job, todo, model.Roles);
         var cancellation = context.Cancellation;
-        cancellation.ThrowIfCancellationRequested();
-
         var stages = new StageClock();
-        var running = await ServerAsync(model, job, context, stages);
-        byte[] glb;
-        try
+        var glb = await server.UseAsync(() => StartAsync(model, context, stages), running =>
         {
-            using (cancellation.Register(EndServer))
+            (string Stage, string Place)? current = null;
+            return running.MakeAsync(ask.Ask, line =>
             {
-                (string Stage, string Place)? current = null;
-                glb = await running.MakeAsync(ask.Ask, line =>
+                if (TrellisServer.Stage(line) is { } stage)
                 {
-                    if (TrellisServer.Stage(line) is { } stage)
-                    {
-                        stages.Begin(stage.Stage);
-                        current = (stage.Stage, $"stage {stage.Number} of {stage.Of}");
-                        context.Report(new Progress(current.Value.Stage, Message: current.Value.Place));
-                    }
-                    else if (TrellisServer.FlowStep(line) is { } flow && current is { } within)
-                        context.Report(new Progress(within.Stage, flow.Step, flow.Steps, within.Place));
-                }, cancellation);
-            }
-        }
-        catch (Exception error) when (cancellation.IsCancellationRequested)
-        {
-            EndServer();
-            throw new OperationCanceledException("The job was stopped, and trellis-server with it: it can't be told to stop a mesh.", error, cancellation);
-        }
-        catch (MeshServerException error)
-        {
-            if (!running.Running) EndServer();
-            throw Failure(error, job.Attempt);
-        }
+                    stages.Begin(stage.Stage);
+                    current = (stage.Stage, $"stage {stage.Number} of {stage.Of}");
+                    context.Report(new Progress(current.Value.Stage, Message: current.Value.Place));
+                }
+                else if (TrellisServer.FlowStep(line) is { } flow && current is { } within)
+                    context.Report(new Progress(within.Stage, flow.Step, flow.Steps, within.Place));
+            }, cancellation);
+        }, job.Attempt, cancellation);
         stages.End();
 
         MeshCounts counts;
@@ -168,54 +139,22 @@ public abstract class MeshServerPlugin : IEnginePlugin
 
     public void Unload()
     {
-        EndServer();
+        server.End();
         loaded?.Folder.Dispose();
         loaded = null;
     }
 
     /// <summary>The roles of the model's files; a file of a role the plugin doesn't know, or a model without a file the server needs, can't load.</summary>
-    internal static IReadOnlySet<string> RolesOf(ModelFiles model, IReadOnlyList<FileRole> modelRoles) => FileRoles.Of(model, modelRoles, "trellis-server");
+    internal static IReadOnlySet<string> RolesOf(ModelFiles model, IReadOnlyList<FileRole> modelRoles) => FileRoles.Of(model, modelRoles, TrellisServer.Program);
 
-    /// <summary>
-    /// A failed mesh as the job's failure. Running out of memory, on the GPU or in RAM, may not happen on a peon with more,
-    /// so another may try. A server that crashed for another reason may have met a fault of the machine's, so the job is
-    /// tried again once; crashing twice, it fails (CONTEXT.md, decision 7). What the server refused would fail everywhere.
-    /// </summary>
-    internal static PluginException Failure(MeshServerException error, int attempt)
-    {
-        var said = string.Join(" | ", error.Tail.TakeLast(6).Select(line => line.Trim()));
-        var detail = said.Length > 0 ? $" Its last lines: {said}" : "";
-        if (OutOfMemory.Says(error.Message) || OutOfMemory.Says(string.Join("\n", error.Tail))) return new PluginException($"{error.Message} (not enough free GPU memory or RAM for this mesh on this peon){detail}", "outOfMemory", retryable: true);
-        if (error.Status is >= 400 and < 500) return Fields.Invalid(error.Message);
-        if (error.Status is not null) return new PluginException(error.Message + detail, "generationFailed");
-        if (error.Ended) return new PluginException(error.Message + detail, "engineCrashed", retryable: attempt < 2);
-        return new PluginException(error.Message + detail, "engineFailed", retryable: true);
-    }
-
-    /// <summary>The running server, started for this job where none runs: once the model's first, and again after a crash or a cancelled job.</summary>
-    private async Task<IMeshServer> ServerAsync(Loaded model, Job job, IJobContext context, StageClock stages)
+    /// <summary>A server for the model loaded, its start a stage of the job that starts it.</summary>
+    private Task<IMeshServer> StartAsync(Loaded model, IJobContext context, StageClock stages)
     {
         var engineFolder = engine ?? throw new PluginException($"{Release.Engine} isn't ready: the plugin checks its engine before it takes jobs.");
-        if (server is { Running: true } running) return running;
-        EndServer();
-        const string starting = "starting trellis-server";
+        const string starting = $"starting {TrellisServer.Program}";
         stages.Begin(starting);
         context.Report(new Progress(starting));
-        try
-        {
-            server = await startServer(new ServerStart(engineFolder, model.Folder.Models, model.Folder.Temp, gpu), log, context.Cancellation);
-        }
-        catch (MeshServerException error)
-        {
-            throw Failure(error, job.Attempt);
-        }
-        return server;
-    }
-
-    private void EndServer()
-    {
-        var ending = Interlocked.Exchange(ref server, null);
-        ending?.Dispose();
+        return startServer(new ServerStart(engineFolder, model.Folder.Models, model.Folder.Temp, gpu), log, context.Cancellation);
     }
 
     /// <summary>The model loaded: its files, their roles, and the folder the server reads them from.</summary>

@@ -1,10 +1,5 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
-using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Taiverns.Worker.Plugins.TrellisCpp;
@@ -43,13 +38,10 @@ internal sealed record MeshAsk(byte[] Picture, long Seed, int Resolution, bool R
 internal sealed record ServerStart(DirectoryInfo Engine, DirectoryInfo Models, DirectoryInfo Temp, Gpu? Gpu = null);
 
 /// <summary>A running trellis.cpp server, as the plugin uses it; tests give one of their own.</summary>
-internal interface IMeshServer : IDisposable
+internal interface IMeshServer : IRunningServer
 {
-    /// <summary>Whether it still runs: one that ended is started again for the next job.</summary>
-    bool Running { get; }
-
     /// <summary>
-    /// Makes a mesh: the GLB the server answered, or a <see cref="MeshServerException"/> with what it said or how it ended.
+    /// Makes a mesh: the GLB the server answered, or an <see cref="EngineServerException"/> with what it said or how it ended.
     /// Every line it prints meanwhile goes to <paramref name="line"/>. The server can't be told to stop a mesh: on
     /// cancellation the caller ends the server.
     /// </summary>
@@ -57,147 +49,47 @@ internal interface IMeshServer : IDisposable
 }
 
 /// <summary>
-/// Why the server made no mesh, with the last lines it printed: its answer's status and what it said, or, when it ended on
-/// the way or as it started, its exit code.
-/// </summary>
-internal sealed class MeshServerException(string message, IReadOnlyList<string> tail, int? status = null, int? exitCode = null) : Exception(message)
-{
-    public IReadOnlyList<string> Tail { get; } = tail;
-
-    public int? Status { get; } = status;
-
-    public int? ExitCode { get; } = exitCode;
-
-    /// <summary>Whether it ended: as it started, or on the way.</summary>
-    public bool Ended => ExitCode is not null;
-}
-
-/// <summary>
-/// trellis.cpp's own server, trellis-server, run beside the peon (CONTEXT.md, decision 53), or a fork's server of the same
-/// name and flags: on a free port of this machine only, with --require-gpu, so that a GPU that can't be used fails the job
-/// rather than leaving it to the CPU for hours. It reads the model's files from a folder at every mesh, so it holds no GPU
-/// memory between jobs, and starts in a second. It runs on the GPU its build was chosen for, which it is told through its
-/// environment (<see cref="Environment"/>). One mesh is a POST of an ask's form to the ask's path (<see cref="IMeshAsk"/>);
-/// the answer is the GLB. What it prints goes to the peon's log, and its last lines are kept for failures.
+/// trellis.cpp's own server, trellis-server, run beside the peon (<see cref="EngineServer"/>; CONTEXT.md, decision 53), or a
+/// fork's server of the same name and flags: on this machine only, with --require-gpu, so that a GPU that can't be used fails
+/// the job rather than leaving it to the CPU for hours. It reads the model's files from a folder at every mesh, so it holds
+/// no GPU memory between jobs, and starts in a second. It runs on the GPU its build was chosen for, which it is told through
+/// its environment (<see cref="Environment"/>). One mesh is a POST of an ask's form to the ask's path
+/// (<see cref="IMeshAsk"/>); the answer is the GLB.
 /// </summary>
 internal sealed partial class TrellisServer : IMeshServer
 {
-    /// <summary>The executable, in the engine's folder.</summary>
-    public static string Executable { get; } = OperatingSystem.IsWindows() ? "trellis-server.exe" : "trellis-server";
+    /// <summary>The program, in the engine's folder.</summary>
+    public const string Program = "trellis-server";
 
-    private const int TailLines = 40;
-    private static readonly TimeSpan StartTime = TimeSpan.FromMinutes(2);
+    private readonly EngineServer server;
 
-    private readonly Process process;
-    private readonly HttpClient http;
-    private readonly Lock gate = new();
-    private readonly Queue<string> tail = new();
-    private Action<string>? listener;
+    private TrellisServer(EngineServer server) => this.server = server;
 
-    private TrellisServer(Process process, int port)
-    {
-        this.process = process;
-        http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port.ToString(CultureInfo.InvariantCulture)}/"), Timeout = Timeout.InfiniteTimeSpan };
-    }
+    public bool Running => server.Running;
 
-    public bool Running => !process.HasExited;
+    /// <summary>The name the server looks for a role's file by.</summary>
+    public static string FileOf(string role) => role + ".gguf";
 
     /// <summary>
-    /// What the server is started with, beside the peon's own environment. The server writes each mesh's picture and GLB beside
-    /// each other in the system's folder for temporary files, by a counter of its own: TMP and TEMP on Windows, and TMPDIR
-    /// elsewhere, give every server one of its own, so that two peons' servers can't collide. And it is told the GPU to run
-    /// on, which it would otherwise choose for itself: a CUDA build takes the first CUDA lists, and a Vulkan build the GPU that
-    /// reports the most memory, which may be one built into the processor, whose memory is the machine's. CUDA_VISIBLE_DEVICES
-    /// leaves a CUDA build the GPU of that UUID alone, and GGML_VK_VISIBLE_DEVICES a Vulkan build the one in that place.
+    /// What the server is started with, beside the peon's own environment: the GPU it runs on, and a folder for its own files.
+    /// It writes each mesh's picture and GLB beside each other in the system's folder for temporary files, by a counter of its
+    /// own: TMP and TEMP on Windows, and TMPDIR elsewhere, give every server one of its own, so that two peons' servers can't
+    /// collide.
     /// </summary>
-    internal static Dictionary<string, string> Environment(ServerStart start)
-    {
-        var environment = new Dictionary<string, string> { ["TMP"] = start.Temp.FullName, ["TEMP"] = start.Temp.FullName, ["TMPDIR"] = start.Temp.FullName };
-        if (start.Gpu?.Uuid is { } uuid) environment["CUDA_VISIBLE_DEVICES"] = uuid;
-        if (start.Gpu?.Vulkan is { } vulkan) environment["GGML_VK_VISIBLE_DEVICES"] = vulkan.ToString(CultureInfo.InvariantCulture);
-        return environment;
-    }
+    internal static Dictionary<string, string> Environment(ServerStart start) =>
+        new(EngineServer.GpuEnvironment(start.Gpu)) { ["TMP"] = start.Temp.FullName, ["TEMP"] = start.Temp.FullName, ["TMPDIR"] = start.Temp.FullName };
 
-    /// <summary>Starts a server and waits until it answers; throws <see cref="MeshServerException"/> with what it printed when it doesn't.</summary>
-    public static async Task<IMeshServer> StartAsync(ServerStart start, Logger log, CancellationToken cancellation)
-    {
-        var executable = Path.Combine(start.Engine.FullName, Executable);
-        if (!File.Exists(executable)) throw new MeshServerException($"The engine's folder {start.Engine.FullName} has no {Executable}.", []);
-        var port = FreePort();
-        TrellisServer? server = null;
-        var early = new List<string>();
-        var process = ChildProcesses.Start(executable, ["--models", start.Models.FullName, "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--require-gpu"], start.Engine.FullName, Environment(start), text =>
-        {
-            log("trellis.cpp: " + text);
-            if (Volatile.Read(ref server) is { } started) started.Heard(text);
-            else lock (early) early.Add(text);
-        });
-        var made = new TrellisServer(process, port);
-        lock (early)
-        {
-            foreach (var text in early) made.Heard(text);
-            Volatile.Write(ref server, made);
-        }
-        try
-        {
-            var clock = Stopwatch.StartNew();
-            while (true)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                if (process.HasExited) throw new MeshServerException($"trellis-server ended as it started (exit code {ChildProcesses.ExitCode(process.ExitCode)}).", made.Tail(), exitCode: process.ExitCode);
-                if (await made.HealthyAsync(cancellation)) return made;
-                if (clock.Elapsed > StartTime) throw new MeshServerException($"trellis-server didn't answer within {StartTime.TotalMinutes} minutes of starting.", made.Tail());
-                await Task.Delay(250, cancellation);
-            }
-        }
-        catch
-        {
-            made.Dispose();
-            throw;
-        }
-    }
+    /// <summary>Starts a server and waits until it answers; throws <see cref="EngineServerException"/> with what it printed when it doesn't.</summary>
+    public static async Task<IMeshServer> StartAsync(ServerStart start, Logger log, CancellationToken cancellation) => new TrellisServer(await EngineServer.StartAsync(
+        new EngineServerStart("trellis.cpp", Program, start.Engine, port => ["--models", start.Models.FullName, "--host", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture), "--require-gpu"], Environment(start)), log, cancellation));
 
-    public async Task<byte[]> MakeAsync(IMeshAsk ask, Action<string> line, CancellationToken cancellation)
+    public Task<byte[]> MakeAsync(IMeshAsk ask, Action<string> line, CancellationToken cancellation) => server.ListenAsync(line, async () =>
     {
-        lock (gate)
-        {
-            listener = line;
-            tail.Clear();
-        }
-        try
-        {
-            using var form = ask.Form();
-            HttpResponseMessage response;
-            try
-            {
-                response = await http.PostAsync(ask.Endpoint, form, cancellation);
-            }
-            catch (Exception error) when (error is HttpRequestException or IOException && !cancellation.IsCancellationRequested)
-            {
-                await WaitForEndAsync();
-                throw process.HasExited
-                    ? new MeshServerException($"trellis-server ended on the way (exit code {ChildProcesses.ExitCode(process.ExitCode)}).", Tail(), exitCode: process.ExitCode)
-                    : new MeshServerException($"The request to trellis-server failed: {error.Message}", Tail());
-            }
-            using (response)
-            {
-                var body = await response.Content.ReadAsByteArrayAsync(cancellation);
-                if (response.IsSuccessStatusCode) return body;
-                throw new MeshServerException($"trellis-server answered {(int)response.StatusCode}: {Said(body)}", Tail(), status: (int)response.StatusCode);
-            }
-        }
-        finally
-        {
-            lock (gate) listener = null;
-        }
-    }
+        using var form = ask.Form();
+        return await server.AskAsync(http => http.PostAsync(ask.Endpoint, form, cancellation), cancellation);
+    });
 
-    public void Dispose()
-    {
-        ChildProcesses.Stop(process);
-        process.Dispose();
-        http.Dispose();
-    }
+    public void Dispose() => server.Dispose();
 
     /// <summary>
     /// The stage a line of trellis.cpp's begins, its number among the stages and how many it counts ("[4/7] shape SLAT flow
@@ -228,71 +120,6 @@ internal sealed partial class TrellisServer : IMeshServer
         var picture = new ByteArrayContent(bytes);
         picture.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         return picture;
-    }
-
-    /// <summary>What the server said in an answer that isn't a mesh: the error of its JSON, or its text.</summary>
-    internal static string Said(byte[] body)
-    {
-        var text = Encoding.UTF8.GetString(body).Trim();
-        try
-        {
-            using var document = JsonDocument.Parse(text);
-            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String) return error.GetString() ?? text;
-        }
-        catch (JsonException)
-        {
-            // Plain text.
-        }
-        return text.Length == 0 ? "nothing" : text;
-    }
-
-    private void Heard(string text)
-    {
-        Action<string>? to;
-        lock (gate)
-        {
-            tail.Enqueue(text);
-            while (tail.Count > TailLines) tail.Dequeue();
-            to = listener;
-        }
-        to?.Invoke(text);
-    }
-
-    private List<string> Tail()
-    {
-        lock (gate) return [.. tail];
-    }
-
-    private async Task<bool> HealthyAsync(CancellationToken cancellation)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(2));
-        try
-        {
-            using var response = await http.GetAsync("health", timeout.Token);
-            return response.IsSuccessStatusCode;
-        }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException && !cancellation.IsCancellationRequested)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>Gives a server whose connection broke a few seconds to end, which says it crashed; its output is read to the end meanwhile.</summary>
-    private async Task WaitForEndAsync()
-    {
-        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try { await process.WaitForExitAsync(wait.Token); }
-        catch (OperationCanceledException) { }
-    }
-
-    private static int FreePort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 
     [GeneratedRegex(@"^\[(\d+)/(\d+)\]\s+(.+)$")]

@@ -52,15 +52,6 @@ public sealed class TrellisServerTests
     {
         Assert.Null(TrellisServer.FlowStep(line));
     }
-
-    [Fact]
-    public void An_answers_error_is_read_from_its_json_and_any_other_answer_is_kept_as_it_is()
-    {
-        var error = "the image has no foreground";
-
-        Assert.Equal(error, TrellisServer.Said(Encoding.UTF8.GetBytes(new JsonObject { ["error"] = error }.ToJsonString())));
-        Assert.Equal(error, TrellisServer.Said(Encoding.UTF8.GetBytes(error + "\n")));
-    }
 }
 
 public sealed class GlbTests
@@ -276,7 +267,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         Assert.Equal(plugin.Roles.Count, plugin.Roles.Select(role => role.Role).Distinct().Count());
         Assert.All(plugin.Roles, role => Assert.NotEmpty(role.Patterns));
         // A file named as the server reads it is guessed to play its own role, in a folder of the repository or not.
-        Assert.All(plugin.Roles, role => Assert.Equal(role, plugin.Roles.First(other => other.Patterns.Any(pattern => Matches(pattern, ModelFolder.NameOf(role.Role))))));
+        Assert.All(plugin.Roles, role => Assert.Equal(role, plugin.Roles.First(other => other.Patterns.Any(pattern => Matches(pattern, TrellisServer.FileOf(role.Role))))));
         Assert.Contains(plugin.Roles, role => role.Role == TrellisCppPlugin.ShapeFlow1024 && !role.Required);
         Assert.Contains(plugin.Roles, role => role.Role == TrellisCppPlugin.BiRefNet && !role.Required);
     }
@@ -392,7 +383,7 @@ public sealed class TrellisCppPluginTests : IDisposable
 
         var start = Assert.Single(servers).Start;
         Assert.Same(engine, start.Engine);
-        foreach (var file in model.Files) Assert.Equal(File.ReadAllBytes(file.Path.FullName), File.ReadAllBytes(Path.Combine(start.Models.FullName, ModelFolder.NameOf(file.Role))));
+        foreach (var file in model.Files) Assert.Equal(File.ReadAllBytes(file.Path.FullName), File.ReadAllBytes(Path.Combine(start.Models.FullName, TrellisServer.FileOf(file.Role))));
         Assert.Equal(model.Files.Count, start.Models.GetFiles().Length);
         Assert.True(start.Temp.Exists);
 
@@ -409,17 +400,17 @@ public sealed class TrellisCppPluginTests : IDisposable
         var own = folder.CreateSubdirectory("my-mesh-model");
         var files = TrellisCppPlugin.ModelRoles.Where(role => role.Required).Select(role =>
         {
-            var file = new FileInfo(Path.Combine(own.FullName, ModelFolder.NameOf(role.Role)));
+            var file = new FileInfo(Path.Combine(own.FullName, TrellisServer.FileOf(role.Role)));
             File.WriteAllText(file.FullName, role.Role);
             return new ModelFile(role.Role, file, new string('a', 64));
         }).ToList();
         var model = new ModelFiles("my-mesh-model", 1, files);
-        var roles = TrellisCppPlugin.ModelRoles.Select(role => role.Role).ToList();
+        var roles = TrellisCppPlugin.ModelRoles.ToDictionary(role => role.Role, role => TrellisServer.FileOf(role.Role));
 
         Assert.Equal(own.FullName, ModelFolder.InPlaceFolder(model, roles)?.FullName);
 
         // A file of a role the model doesn't list would be read by the server too.
-        File.WriteAllText(Path.Combine(own.FullName, ModelFolder.NameOf(TrellisCppPlugin.BiRefNet)), "");
+        File.WriteAllText(Path.Combine(own.FullName, TrellisServer.FileOf(TrellisCppPlugin.BiRefNet)), "");
         Assert.Null(ModelFolder.InPlaceFolder(model, roles));
         Assert.Null(ModelFolder.InPlaceFolder(RequiredModel(), roles));
     }
@@ -430,13 +421,13 @@ public sealed class TrellisCppPluginTests : IDisposable
         var named = folder.CreateSubdirectory("version-folder");
         var files = TrellisCppPlugin.ModelRoles.Where(role => role.Required).Select(role =>
         {
-            var file = new FileInfo(Path.Combine(named.FullName, ModelFolder.NameOf(role.Role)));
+            var file = new FileInfo(Path.Combine(named.FullName, TrellisServer.FileOf(role.Role)));
             File.WriteAllText(file.FullName, role.Role);
             return new ModelFile(role.Role, file, new string('a', 64));
         }).ToList();
         var model = new ModelFiles("my-mesh-model", 1, files, null, folder.CreateSubdirectory("workspace"), named);
 
-        using var made = ModelFolder.Make(model, model.Workspace!, [.. TrellisCppPlugin.ModelRoles.Select(role => role.Role)]);
+        using var made = ModelFolder.Make(model, model.Workspace!, TrellisCppPlugin.ModelRoles.ToDictionary(role => role.Role, role => TrellisServer.FileOf(role.Role)), TrellisServer.Program);
 
         Assert.True(made.InPlace);
         Assert.Equal(named.FullName, made.Models.FullName);
@@ -529,7 +520,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         make = (_, _, _) =>
         {
             servers[^1].Running = false;
-            throw new MeshServerException("trellis-server ended on the way.", ["ggml_abort: an assertion failed"], exitCode: -1073740791);
+            throw new EngineServerException("trellis-server ended on the way.", ["ggml_abort: an assertion failed"], exitCode: -1073740791);
         };
 
         var first = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 1), NewContext()).OnlyAsync());
@@ -548,10 +539,10 @@ public sealed class TrellisCppPluginTests : IDisposable
         var plugin = Plugin();
         var model = RequiredModel();
         await plugin.LoadAsync(model, CancellationToken.None);
-        var failures = new Func<MeshServerException>[]
+        var failures = new Func<EngineServerException>[]
         {
-            () => new MeshServerException("trellis-server answered 500: CUDA error: out of memory", [], status: 500),
-            () => new MeshServerException("trellis-server ended on the way.", ["CUDA error: out of memory", "current device: 0"], exitCode: 3),
+            () => new EngineServerException("trellis-server answered 500: CUDA error: out of memory", [], status: 500),
+            () => new EngineServerException("trellis-server ended on the way.", ["CUDA error: out of memory", "current device: 0"], exitCode: 3),
         };
 
         foreach (var failure in failures)
@@ -560,7 +551,7 @@ public sealed class TrellisCppPluginTests : IDisposable
             var thrown = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()], attempt: 3), NewContext()).OnlyAsync());
             Assert.True(thrown.Retryable);
         }
-        Assert.Single(failures.Select(failure => TrellisCppPlugin.Failure(failure(), 1).Code).Distinct());
+        Assert.Single(failures.Select(failure => failure().Failure(1, "mesh").Code).Distinct());
     }
 
     [Fact]
@@ -569,7 +560,7 @@ public sealed class TrellisCppPluginTests : IDisposable
         var plugin = Plugin();
         var model = RequiredModel();
         await plugin.LoadAsync(model, CancellationToken.None);
-        make = (_, _, _) => throw new MeshServerException("trellis-server answered 500: 3D reconstruction failed", ["no voxels produced"], status: 500);
+        make = (_, _, _) => throw new EngineServerException("trellis-server answered 500: 3D reconstruction failed", ["no voxels produced"], status: 500);
 
         var failure = await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(MeshJob(model, null, [Picture()]), NewContext()).OnlyAsync());
         make = (_, _, _) => Task.FromResult(GlbTests.Mesh((3, 3, null)));

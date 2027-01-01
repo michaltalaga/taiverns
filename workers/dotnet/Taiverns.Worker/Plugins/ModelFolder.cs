@@ -1,15 +1,15 @@
 using System.Runtime.InteropServices;
 
-namespace Taiverns.Worker.Plugins.TrellisCpp;
+namespace Taiverns.Worker.Plugins;
 
 /// <summary>
-/// The folder trellis-server reads a model from, each file under its role's name ("ss_flow.gguf"), and a folder beside it
-/// for the server's own files (CONTEXT.md, decision 53). The cache names files by their sha256, so the folder holds a link to
-/// each of the model's: a hard link where the file is on the folder's drive, as the cache's are, without copying gigabytes;
-/// else a symbolic link, which Windows lets a person make only with Developer Mode on. A model whose files are already named
-/// so, alone in one folder, is read from there: the peon's folder of a version that names its files so (CONTEXT.md, decision
-/// 54), or the machine's own files' folder. Made at load, and deleted at unload: a hard link would keep a file the cache let
-/// go of on the disk.
+/// The folder an engine's server reads a model from, each file under the name the server finds its role by ("ss_flow.gguf"),
+/// and a folder beside it for the server's own files (CONTEXT.md, decision 53). The cache names files by their sha256, so the
+/// folder holds a link to each of the model's: a hard link where the file is on the folder's drive, as the cache's are,
+/// without copying gigabytes; else a symbolic link, which Windows lets a person make only with Developer Mode on. A model
+/// whose files are already named so, alone in one folder, is read from there: the peon's folder of a version that names its
+/// files so (CONTEXT.md, decision 54), or the machine's own files' folder. Made at load, and deleted at unload: a hard link
+/// would keep a file the cache let go of on the disk.
 /// </summary>
 internal sealed partial class ModelFolder : IDisposable
 {
@@ -23,25 +23,26 @@ internal sealed partial class ModelFolder : IDisposable
         InPlace = inPlace;
     }
 
-    /// <summary>The folder of the model's files under their roles' names.</summary>
+    /// <summary>The folder of the model's files under the names the server finds them by.</summary>
     public DirectoryInfo Models { get; }
 
-    /// <summary>An empty folder for the server's own files, such as each mesh's picture and GLB on the way.</summary>
+    /// <summary>An empty folder for the server's own files, such as what it makes, on the way.</summary>
     public DirectoryInfo Temp { get; }
 
     /// <summary>Whether the model is read from the folder its own files are in, with no links.</summary>
     public bool InPlace { get; }
 
     /// <summary>
-    /// The folder for <paramref name="model"/>, in <paramref name="workspace"/>, made afresh. <paramref name="roles"/> are
-    /// every role the server knows a file of by name: a folder of the model's own files that holds another of them, which
-    /// the model doesn't list, can't be read from in place, since the server would use it.
+    /// The folder for <paramref name="model"/>, in <paramref name="workspace"/>, made afresh, for <paramref name="server"/>
+    /// to read. <paramref name="names"/> is the name the server finds each role's file by, for every role it knows: a folder
+    /// of the model's own files that holds another of them, which the model doesn't list, can't be read from in place, since
+    /// the server would use it.
     /// </summary>
-    public static ModelFolder Make(ModelFiles model, DirectoryInfo workspace, IReadOnlyCollection<string> roles)
+    public static ModelFolder Make(ModelFiles model, DirectoryInfo workspace, IReadOnlyDictionary<string, string> names, string server)
     {
         var folder = new DirectoryInfo(Path.Combine(workspace.FullName, "model"));
         if (folder.Exists) folder.Delete(recursive: true);
-        if (model.Folder is not null && InPlaceFolder(model, roles) is { } named) return new ModelFolder(named, folder.CreateSubdirectory("temp"), folder, inPlace: true);
+        if (model.Folder is not null && InPlaceFolder(model, names) is { } named) return new ModelFolder(named, folder.CreateSubdirectory("temp"), folder, inPlace: true);
         var models = folder.CreateSubdirectory("files");
         var temp = folder.CreateSubdirectory("temp");
         try
@@ -49,18 +50,18 @@ internal sealed partial class ModelFolder : IDisposable
             var failed = new List<(ModelFile File, string Why)>();
             foreach (var file in model.Files)
             {
-                var link = Path.Combine(models.FullName, NameOf(file.Role));
+                var link = Path.Combine(models.FullName, names[file.Role]);
                 if (TryHardLink(link, file.Path.FullName, out var why) || TrySymbolicLink(link, file.Path.FullName, ref why)) continue;
                 failed.Add((file, why));
             }
             if (failed.Count == 0) return new ModelFolder(models, temp, folder, inPlace: false);
-            if (InPlaceFolder(model, roles) is { } own)
+            if (InPlaceFolder(model, names) is { } own)
             {
                 models.Delete(recursive: true);
                 return new ModelFolder(own, temp, folder, inPlace: true);
             }
             var (first, reason) = failed[0];
-            throw new PluginException($"trellis-server reads a model from a folder of its files under their roles' names, and the peon couldn't link {model.Id}'s {first.Role} ({first.Path.FullName}) into {models.FullName}: {reason} A hard link needs the file on the same drive as the peon's folder; a symbolic link needs Windows' Developer Mode on.", "modelFolder", retryable: true);
+            throw new PluginException($"{server} reads a model from a folder of its files under names of its own, and the peon couldn't link {model.Id}'s {first.Role} ({first.Path.FullName}) into {models.FullName}: {reason} A hard link needs the file on the same drive as the peon's folder; a symbolic link needs Windows' Developer Mode on.", "modelFolder", retryable: true);
         }
         catch
         {
@@ -69,20 +70,17 @@ internal sealed partial class ModelFolder : IDisposable
         }
     }
 
-    /// <summary>The name trellis-server looks for a role's file by.</summary>
-    public static string NameOf(string role) => role + ".gguf";
-
     /// <summary>
-    /// The one folder all the model's files are in, each under its role's name, holding no file of another of
-    /// <paramref name="roles"/>; null when there is none such.
+    /// The one folder all the model's files are in, each under its role's name in <paramref name="names"/>, holding no file of
+    /// another role's name; null when there is none such.
     /// </summary>
-    internal static DirectoryInfo? InPlaceFolder(ModelFiles model, IReadOnlyCollection<string> roles)
+    internal static DirectoryInfo? InPlaceFolder(ModelFiles model, IReadOnlyDictionary<string, string> names)
     {
         if (model.Files.Count == 0 || model.Files.Select(file => file.Path.DirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 1) return null;
-        if (model.Files.Any(file => !string.Equals(file.Path.Name, NameOf(file.Role), StringComparison.OrdinalIgnoreCase))) return null;
+        if (model.Files.Any(file => !string.Equals(file.Path.Name, names[file.Role], StringComparison.OrdinalIgnoreCase))) return null;
         var folder = model.Files[0].Path.Directory!;
         var listed = model.Files.Select(file => file.Role).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return roles.Any(role => !listed.Contains(role) && File.Exists(Path.Combine(folder.FullName, NameOf(role)))) ? null : folder;
+        return names.Any(name => !listed.Contains(name.Key) && File.Exists(Path.Combine(folder.FullName, name.Value))) ? null : folder;
     }
 
     public void Dispose()
