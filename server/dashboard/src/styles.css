@@ -24,6 +24,7 @@
     --kind-mesh: #7b46a8;
     --kind-llm: #237a3e;
     --kind-sound: #b2377c;
+    --kind-video: #b0491c;
     --shadow: 0 1px 2px rgb(60 40 20 / 0.06), 0 2px 8px rgb(60 40 20 / 0.05);
     --radius: 12px;
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
@@ -54,6 +55,7 @@
         --kind-mesh: #c39ae8;
         --kind-llm: #6ccb88;
         --kind-sound: #f08fc0;
+        --kind-video: #f0a072;
         --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
     }
 }
@@ -660,6 +662,10 @@ a.row:hover {
 .kind-icon-music,
 .kind-icon-sound {
     --kind-colour: var(--kind-sound);
+}
+
+.kind-icon-video {
+    --kind-colour: var(--kind-video);
 }
 
 h1 .kind {
@@ -1378,6 +1384,13 @@ h1 .kind-icon {
 
 .file > a {
     cursor: zoom-in;
+}
+
+.file > video {
+    display: block;
+    width: 100%;
+    max-height: 22rem;
+    background: #000;
 }
 
 .file > audio {

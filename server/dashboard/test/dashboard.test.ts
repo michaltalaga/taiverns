@@ -662,7 +662,7 @@ describe("media", () => {
     /** Of a page with one packet, whose length is the header's last byte. */
     const oggPageHeaderSize = 28;
 
-    it("knows a picture or a sound by its first bytes", () => {
+    it("knows a picture, a sound or a video by its first bytes", () => {
         const ascii = (text: string) => [...text].map((character) => character.charCodeAt(0));
         const riff = (form: string) => new Uint8Array([...ascii("RIFF"), 0, 0, 0, 0, ...ascii(form)]);
         const ogg = (codec: string) => new Uint8Array([...ascii("OggS"), ...ascii("\0".repeat(oggPageHeaderSize - 4)), ...ascii(codec)]).slice(0, mediaHeadSize);
@@ -671,6 +671,7 @@ describe("media", () => {
         expect(mediaOf(new Uint8Array(ascii("GIF89a")))?.type).toBe("image/gif");
         expect(mediaOf(riff("WEBP"))).toMatchObject({ extension: "webp", shownAs: "picture" });
         expect(mediaOf(riff("WAVE"))).toMatchObject({ extension: "wav", shownAs: "sound" });
+        expect(mediaOf(new Uint8Array([0, 0, 0, 0x20, ...ascii("ftypisom")]))).toMatchObject({ extension: "mp4", shownAs: "video" });
         expect(mediaOf(new Uint8Array(ascii("fLaC")))).toMatchObject({ extension: "flac", shownAs: "sound" });
         expect(mediaOf(new Uint8Array(ascii("ID3")))).toMatchObject({ extension: "mp3", shownAs: "sound" });
         expect(mediaOf(new Uint8Array([0xff, 0xfb, 0x90, 0x00]))).toMatchObject({ extension: "mp3", shownAs: "sound" });

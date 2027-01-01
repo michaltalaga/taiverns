@@ -1,11 +1,11 @@
-// Telling a picture or a sound from other bytes. Files are stored by hash, without a type, so the dashboard looks at how
+// Telling a picture, a sound or a video from other bytes. Files are stored by hash, without a type, so the dashboard looks at how
 // they start.
 
 /** What a file is, and what shows it. */
 export interface Media {
     type: string;
     extension: string;
-    shownAs: "picture" | "sound";
+    shownAs: "picture" | "sound" | "video";
 }
 
 /** What a browser can show or play, by its first bytes. */
@@ -18,6 +18,7 @@ const known: (Media & { matches: (head: Uint8Array) => boolean })[] = [
     { type: "audio/flac", extension: "flac", shownAs: "sound", matches: (head) => text(head, 0, 4) === "fLaC" },
     { type: "audio/mpeg", extension: "mp3", shownAs: "sound", matches: isMp3 },
     { type: "audio/ogg", extension: "opus", shownAs: "sound", matches: (head) => text(head, 0, 4) === "OggS" && text(head, 4, head.length).includes("OpusHead") },
+    { type: "video/mp4", extension: "mp4", shownAs: "video", matches: (head) => text(head, 4, 8) === "ftyp" },
 ];
 
 /** How many of a file's first bytes tell what it is: Opus's tell it last, past its first Ogg page's header. */

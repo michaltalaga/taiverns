@@ -1,4 +1,4 @@
-// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, another whose loot is sounds, a history of quests
+// The server's API, as one tAIvern with one finished quest whose loot is a picture, which a peon ran, another whose loot is sounds, another whose loot is a film, a history of quests
 // that different peons ran, peons of different machines that take turns at quests, and the tallies of a month of their
 // runs: answered in the browser, so that the dashboard's production build is tested alone. Whatever else a page asks for
 // is answered "not found".
@@ -8,6 +8,7 @@ import type { ApprovePairingRequest, AttemptOutcome, BoardView, ErrorResponse, J
 import { createHash } from "node:crypto";
 import { picture } from "./picture";
 import { sounds } from "./sound";
+import { film } from "./video";
 
 const created = "2026-12-01T12:00:00.000Z";
 /** When its peon took the finished quest, after it waited in line: it was processed from here until it ended. */
@@ -18,6 +19,7 @@ export const now = Date.parse(ended) + 60_000;
 const kept = "2099-01-01T00:00:00.000Z";
 const pictureHash = createHash("sha256").update(picture).digest("hex");
 const soundsByHash = new Map(sounds.map((sound) => [createHash("sha256").update(sound.bytes).digest("hex"), sound.bytes]));
+const filmHash = createHash("sha256").update(film).digest("hex");
 
 const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-1", public: false, createdAt: created };
 const accountKey: Key = { id: "key-1", accountId: "account-1", role: "account", name: "my password", pool: null, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
@@ -62,6 +64,9 @@ export const job: Job = {
 
 /** A finished quest like it, whose loot is a sound for each todo, in each format. */
 const soundJob: Job = { ...job, id: "job-7", kind: "sound.generate", todos: sounds.map(() => ({ input: null, files: [] })), result: { todos: [...soundsByHash.keys()].map((hash) => ({ output: null, files: [hash], error: null })) } };
+
+/** A finished quest like it, whose loot is a film. */
+const filmJob: Job = { ...job, id: "job-8", kind: "video.render", result: { todos: [{ output: null, files: [filmHash], error: null }] } };
 
 /** The finished quest as a row of the board: its peon no longer holds it, and ran its last try. */
 const { id, accountId, keyId, kind, model, modelVersion, requirements, priority, tags, state, maxAttempts, progress, error, waiting, createdAt, updatedAt, startedAt, endedAt } = job;
@@ -213,12 +218,14 @@ const answers = new Map<string, unknown>([
     [`/pools/${pool.id}/join-links`, []],
     [`/pools/${pool.id}/jobs/${job.id}`, job],
     [`/pools/${pool.id}/jobs/${soundJob.id}`, soundJob],
+    [`/pools/${pool.id}/jobs/${filmJob.id}`, filmJob],
 ]);
 
 async function answer(route: Route): Promise<void> {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path === `/pools/${pool.id}/files/${pictureHash}`) return route.fulfill({ body: picture, contentType: "application/octet-stream" });
+    if (path === `/pools/${pool.id}/files/${filmHash}`) return route.fulfill({ body: film, contentType: "application/octet-stream" });
     const sound = soundsByHash.get(path.slice(path.lastIndexOf("/") + 1));
     if (sound !== undefined) return route.fulfill({ body: sound, contentType: "application/octet-stream" });
     if (path === `/pools/${pool.id}/jobs`) return route.fulfill({ json: jobPage(url.searchParams) });
@@ -245,6 +252,9 @@ export async function openQuest(page: Page, quest = job): Promise<void> {
 
 /** Signs in and opens the page of the quest whose loot is sounds. */
 export const openSoundQuest = (page: Page): Promise<void> => openQuest(page, soundJob);
+
+/** Signs in and opens the page of the quest whose loot is a film. */
+export const openFilmQuest = (page: Page): Promise<void> => openQuest(page, filmJob);
 
 /**
  * Signs in and opens the tAIvern's Peons tab, at a fixed time, so that how long ago each peon was heard from stays the

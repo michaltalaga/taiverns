@@ -1,4 +1,4 @@
-// A tAIvern's files, by hash: shown as a picture or played as a sound when they are one, and offered for download. The server reads files
+// A tAIvern's files, by hash: shown as a picture or played as a sound or a video when they are one, and offered for download. The server reads files
 // only with a key, so the dashboard fetches the bytes and hands the browser a local link to them. A file that went
 // directly between quest giver and peon isn't in the tAIvern's store, and only its hash is shown. A todo's input and
 // output are JSON documents that travel as files (CONTEXT.md, decision 55): shown as JSON when the store holds them.
@@ -19,7 +19,7 @@ interface Loaded {
     media: Media | null;
 }
 
-/** The largest picture the dashboard shows by itself. A sound has no such limit: it is read only as it is played. */
+/** The largest picture the dashboard shows by itself. A sound or a video has no such limit: it is read only as it is played. */
 const pictureLimit = 25 * 1000 * 1000;
 
 export function FileView({ poolId, sha256, label }: { poolId: string; sha256: string; label: string }) {
@@ -55,6 +55,7 @@ export function FileView({ poolId, sha256, label }: { poolId: string; sha256: st
     return (
         <figure class="file">
             {loaded?.media?.shownAs === "picture" && loaded.size <= pictureLimit && <Picture url={loaded.url} label={label} />}
+            {loaded?.media?.shownAs === "video" && <video controls preload="metadata" src={loaded.url} aria-label={label} />}
             {loaded?.media?.shownAs === "sound" && <audio controls src={loaded.url} aria-label={label} />}
             <figcaption>
                 <code title={sha256}>{shortId(sha256)}</code>

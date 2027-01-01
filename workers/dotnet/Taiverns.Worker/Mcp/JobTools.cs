@@ -586,6 +586,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
         [0xFF, var second, ..] when (second & 0xE6) == 0xE2 => ".mp3",
         _ when head.StartsWith("OggS"u8) && head[4..].IndexOf("OpusHead"u8) >= 0 => ".opus",
         [(byte)'g', (byte)'l', (byte)'T', (byte)'F', ..] => ".glb",
+        [_, _, _, _, (byte)'f', (byte)'t', (byte)'y', (byte)'p', ..] => ".mp4",
         [(byte)'{', ..] or [(byte)'[', ..] => ".json",
         _ => ".bin",
     };

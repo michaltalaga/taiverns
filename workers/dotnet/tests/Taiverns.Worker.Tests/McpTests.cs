@@ -202,6 +202,7 @@ public sealed class McpTests : IDisposable
         Assert.Equal(".glb", JobTools.ExtensionOf(glb));
         foreach (var format in SoundFormats.All) Assert.Equal("." + format.Name, JobTools.ExtensionOf(SoundFormatsTests.Written(format, WavTests.Made(44_100, 2, 1)).AsSpan(0, JobTools.HeadSize)));
         Assert.Equal(".mp3", JobTools.ExtensionOf("ID3\x04"u8));
+        Assert.Equal(".mp4", JobTools.ExtensionOf("\0\0\0 ftypisom"u8));
         Assert.Equal(".bin", JobTools.ExtensionOf(unknown));
         Assert.Equal(".bin", JobTools.ExtensionOf([]));
     }
