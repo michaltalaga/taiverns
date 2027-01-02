@@ -1210,6 +1210,13 @@ Each was met in practice before tAIverns was thought of:
     - **Weighed:** removing them by itself as a model is updated. But the version before an update is what one goes back to when the new one is worse, and then its files would all come again.
     - **Old is what none of the peon's tAIverns uses now,** older versions and removed models alike, and only while every one of them answers.
 
+94. **A song is made into another version of itself (`music.cover`) by the `acestep-cpp` plugin, from the song's file** (DESIGN.md, "The first plugins"). The maintainer wanted to upload a song and get it back in another style.
+    - **A kind of its own,** as `image.edit` is beside `image.generate`: it needs a file, and a length, a tempo and a key mean nothing for it. A model version says which of the two it serves, so a quest giver sees which models make covers, and a peon from before them isn't offered one. A model already on the shelf makes covers once its owner ticks the kind for it.
+    - **The song comes in any common format.** ace-server reads only WAV and MP3, so the peon decodes the rest itself, by what the file holds, since a todo's files are named by their hashes. It stops at the most the model takes, so that a small file that holds hours can't fill its memory.
+    - **The song is heard whole, for two thirds of the making.** ACE-Step's plain cover hears the song cut down to a few codes a second: in our trials, which measured the notes and the style rather than listened, what came out had neither its key nor its melody. Given the song whole, for three quarters of the making or more, the model kept its melody and changed little of its style; for half, the other way round. In between it did both, with two of ACE-Step's models, so `closeness` is 0.65 unless the quest says otherwise.
+    - **Cost accepted:** the further a cover goes from the song's style, the harder its words are to make out.
+    - **Nobody sings without lyrics,** as in `music.generate`. ACE-Step's language model can write down a song's words, but in our trials wrote nonsense, in a language that wasn't the song's. Writing them down with a speech model is a quest giver's to do, before it asks.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

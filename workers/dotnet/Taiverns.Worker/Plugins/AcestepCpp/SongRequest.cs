@@ -14,35 +14,26 @@ internal sealed record SongRequest(string Prompt, string? NegativePrompt, string
     /// <summary>The song lengths ACE-Step 1.5 was made for.</summary>
     private const int LeastSeconds = 10, MostSeconds = 600;
 
-    private const int LeastBpm = 30, MostBpm = 300, MostSteps = 100, MostCfg = 100;
-
-    private const string InputWhat = "the todo's input", DefaultsWhat = "the model's defaults";
+    private const int LeastBpm = 30, MostBpm = 300;
 
     /// <summary>The keys of a todo's input.</summary>
     public static IReadOnlySet<string> InputKeys { get; } = new HashSet<string> { "prompt", "negativePrompt", "lyrics", "language", "bpm", "key", "seconds", "seed", "steps", "cfg", "format" };
 
-    /// <summary>The keys of a model version's defaults: an input's, but the prompt, the lyrics and the seed.</summary>
-    public static IReadOnlySet<string> DefaultKeys { get; } = new HashSet<string> { "negativePrompt", "language", "bpm", "key", "seconds", "steps", "cfg", "format" };
-
     public static SongRequest Parse(JsonNode? input, JsonNode? defaults)
     {
-        var given = Fields.Of(input, InputWhat, InputKeys);
-        var model = Fields.Of(defaults, DefaultsWhat, DefaultKeys);
-        T? Either<T>(string key, Func<JsonObject, string, string, T?> read) => given.ContainsKey(key) ? read(given, key, InputWhat) : read(model, key, DefaultsWhat);
-        static string? Written(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
-
+        var fields = new SongFields(input, InputKeys, defaults);
         return new SongRequest(
-            Written(Fields.Text(given, "prompt", InputWhat)) ?? throw Fields.Invalid("The todo's input needs a prompt: what the music is."),
-            Written(Either("negativePrompt", Fields.Text)),
-            Written(Fields.Text(given, "lyrics", InputWhat)),
-            Written(Either("language", Fields.Text)),
-            Either("bpm", (fields, key, what) => Fields.Whole(fields, key, what, LeastBpm, MostBpm)),
-            Written(Either("key", Fields.Text)),
-            Either("seconds", (fields, key, what) => Fields.Number(fields, key, what, LeastSeconds, MostSeconds)),
-            Fields.Whole(given, "seed", InputWhat, 0, int.MaxValue),
-            Either("steps", (fields, key, what) => Fields.Whole(fields, key, what, 1, MostSteps)),
-            Either("cfg", (fields, key, what) => Fields.Number(fields, key, what, 0, MostCfg)),
-            Either("format", SoundFormats.Read) ?? SoundFormats.Wav);
+            fields.Prompt("what the music is"),
+            fields.Text("negativePrompt"),
+            fields.Given("lyrics"),
+            fields.Text("language"),
+            fields.Either("bpm", (from, key, what) => Fields.Whole(from, key, what, LeastBpm, MostBpm)),
+            fields.Text("key"),
+            fields.Either("seconds", (from, key, what) => Fields.Number(from, key, what, LeastSeconds, MostSeconds)),
+            fields.Seed(),
+            fields.Steps(),
+            fields.Cfg(),
+            fields.Format());
     }
 
     /// <summary>What the todo's output document keeps to make the song again: what was asked for, and the seed.</summary>

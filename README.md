@@ -99,6 +99,7 @@ Each kind of quest is a plugin built into the peon and a contract in [`kinds/`](
 | `mesh.reconstruct` | a textured 3D mesh (GLB) of four pictures of a subject, all around | `pixal3d-cpp`: pixal3d.cpp, a fork of trellis.cpp |
 | `mesh.rig` | a mesh (GLB) rigged for animation: a skeleton made for it, its skin weighted to the bones | `unirig`: [UniRig](https://github.com/VAST-AI-Research/UniRig), on a Python runtime of its own |
 | `music.generate` | music (WAV, FLAC, MP3 or Opus) from a description, and with ACE-Step a song with sung lyrics | `acestep-cpp`: [acestep.cpp](https://github.com/ServeurpersoCom/acestep.cpp), which runs ACE-Step 1.5; `sa3-cpp`: [sa3.cpp](https://github.com/betweentwomidnights/sa3.cpp), which runs Stable Audio 3 |
+| `music.cover` | another version of a song: its melody in another style, with another voice or other words | `acestep-cpp` |
 | `sound.generate` | a sound effect, in the same formats, from a description | `sa3-cpp` |
 | `speech.generate` | a script read aloud as an actor would, with directions and pauses, in a voice described or recorded | `llama-cpp`: [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs VoxCPM2 |
 | `video.render` | a film (MP4) made from its code, its pictures and its sounds | `bloodshot`: [Bloodshot](https://github.com/anomalyco/bloodshot). It is unsafe, since a film is a program: it is off until the peon's owner turns it on, and then serves only their own private tAIverns |

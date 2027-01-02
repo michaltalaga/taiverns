@@ -1,0 +1,30 @@
+{
+  "kind": "music.cover",
+  "about": "Makes another version of a song given as a file, as a description says: in another style, with another voice or other words, its melody and structure kept. By a music model that takes songs, such as ACE-Step: one version for each todo. Several todos with seeds of their own give several takes.",
+  "files": "One: the song, of up to 10 minutes and 200 MB, as a WAV, FLAC, MP3, M4A, Ogg Vorbis or Opus.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "prompt": { "type": "string", "description": "The new version, as it should sound: its style, instruments, mood and voice, such as slow jazz ballad, brushed drums, upright bass, smoky female vocals. Describe it whole, not as a change to the song." },
+      "lyrics": { "type": "string", "description": "The words to sing, a line for each line of the song, its sections marked as [Verse] and [Chorus] are: the song's own, or others to its melody. Nothing is sung when not given: the model doesn't make out the song's words by itself." },
+      "language": { "type": "string", "description": "The language the lyrics are in, by its code, such as en, pl or la. The model works it out when not given. Only with lyrics." },
+      "closeness": { "type": "number", "minimum": 0, "maximum": 1, "description": "How closely the version follows the song: 1 stays near the song itself, its sound included; less gives the prompt more of a say, down to 0, which keeps only the song's length. The model version's defaults, then 0.65, when not given: the song's key and melody, with the prompt's style. Below about 0.6 the melody goes, and above about 0.75 little of the style changes." },
+      "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647, "description": "The seed: the same song, seed and settings make the same version again. Random when not given; the result says which was used." },
+      "steps": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Sampling steps. When not given, the model version's defaults, then what the model is made for: 8 for ACE-Step's turbo models, 50 for its others." },
+      "cfg": { "type": "number", "minimum": 0, "maximum": 100, "description": "How closely the music follows the prompt (classifier-free guidance). The model version's defaults, then 1, no guidance, when not given; any other value takes twice the time." },
+      "format": { "type": "string", "enum": ["wav", "flac", "mp3", "opus"], "description": "The format of the file, as music.generate's: wav, every sample as the model makes it; flac, the same samples in about half the space; mp3, at 192 kbit/s; or opus, at 128 kbit/s. The model version's defaults, then wav, when not given." }
+    },
+    "required": ["prompt"],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "seconds": { "type": "number", "description": "How long the version is: about as long as the song." },
+      "sampleRate": { "type": "integer", "description": "Samples a second, in each channel, as the model made the sound: an opus file is always at 48000." },
+      "channels": { "type": "integer" }
+    }
+  },
+  "loot": "One sound file: the new version, in the format asked for, in stereo; a WAV has 16-bit samples, at the rate the model makes, such as 48 kHz.",
+  "defaults": "language, closeness, steps, cfg and format. The defaults of a model that makes songs too may hold music.generate's, which a cover passes over, as a song does closeness."
+}

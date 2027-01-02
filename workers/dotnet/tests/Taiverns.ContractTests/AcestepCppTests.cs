@@ -2,6 +2,7 @@ using Taiverns.Client;
 using Taiverns.Worker;
 using Taiverns.Worker.Plugins;
 using Taiverns.Worker.Plugins.AcestepCpp;
+using Taiverns.Worker.Plugins.Sounds;
 
 namespace Taiverns.ContractTests;
 
@@ -33,8 +34,8 @@ public sealed class SongEngineFactAttribute : FactAttribute
 }
 
 /// <summary>
-/// <c>music.generate</c> end to end: a quest giver posts a description with lyrics, and the acestep-cpp plugin of a peon
-/// brings back the song, through acestep.cpp's own server.
+/// <c>music.generate</c> and <c>music.cover</c> end to end: a quest giver posts a description with lyrics, or with a song, and
+/// the acestep-cpp plugin of a peon brings back the song, or its cover, through acestep.cpp's own server.
 /// </summary>
 [Collection(nameof(Server))]
 public sealed class AcestepCppTests(Server server)
@@ -76,5 +77,38 @@ public sealed class AcestepCppTests(Server server)
         Assert.InRange(Wav.Read(song).Seconds, seconds * 0.8, seconds * 1.2);
         Assert.Contains(progress, now => now is { Steps: > 0 });
         Assert.Equal(song, again);
+    }
+
+    [SongEngineFact]
+    public async Task A_song_quest_with_a_song_comes_back_with_a_version_of_it_as_long_as_it_is()
+    {
+        await using var run = await PluginRun.StartAsync(server, new AcestepCppPlugin(), SongEngineFactAttribute.EngineFolder(), "my-song-model", [AcestepCppPlugin.Cover], SongEngineFactAttribute.ModelFiles(), null, Cache, standIn: WithGpu);
+        var cancellation = run.Cancellation;
+        var seconds = 10;
+        var song = new FileInfo(Path.Combine(run.Outputs.FullName, "a-tune.mp3"));
+        SoundFormats.All.Single(format => format.Name == "mp3").Write(Tune(seconds), song);
+
+        var job = await run.Client.PostAsync(AcestepCppPlugin.Cover, new { prompt = "solemn choir, church organ", lyrics = "[Chorus]\nIn tenebris lucem", language = "la", seed = 7L }, [song], new JobOptions(Model: run.Model.Name), cancellation);
+        var stages = new List<string?>();
+        await foreach (var now in job.ProgressAsync(cancellation))
+        {
+            stages.Add(now.Stage);
+            run.Log($"progress: {now}");
+        }
+        var result = await job.ResultAsync(cancellation);
+
+        var loot = new FileInfo(Path.Combine(run.Outputs.FullName, "a-cover.wav"));
+        await run.Client.DownloadAsync(Assert.Single(result.Files), loot, cancellation);
+        run.Log($"The loot: {loot.FullName}, {loot.Length} bytes; {result.Output}");
+        Assert.InRange(Wav.Read(await File.ReadAllBytesAsync(loot.FullName, cancellation)).Seconds, seconds * 0.9, seconds * 1.1);
+        Assert.DoesNotContain("planning", stages);
+    }
+
+    /// <summary>A WAV of a tune, in one channel: half a second of each note of a scale, up and down.</summary>
+    private static byte[] Tune(int seconds)
+    {
+        const int rate = 44_100;
+        double[] scale = [261.6, 293.7, 329.6, 349.2, 392.0, 440.0, 392.0, 349.2, 329.6, 293.7];
+        return Wav.Write([.. Enumerable.Range(0, seconds * rate).Select(at => (int)(8000 * Math.Sin(Math.Tau * scale[at * 2 / rate % scale.Length] * at / rate)))], channels: 1, rate);
     }
 }

@@ -96,6 +96,62 @@ public sealed class SongRequestTests
     }
 }
 
+public sealed class CoverRequestTests
+{
+    private static CoverRequest Parse(string? input, string? defaults = null) => CoverRequest.Parse(input is null ? null : JsonNode.Parse(input), defaults is null ? null : JsonNode.Parse(defaults));
+
+    private static readonly CoverRequest Whole = new("slow jazz", "[Chorus]\nlux", "la", 0.5, null, 50, 4.5, SoundFormats.All.Single(format => format.Name == "opus"));
+
+    [Fact]
+    public void A_prompt_alone_is_enough_and_the_input_wins_over_the_models_defaults()
+    {
+        Assert.Equal(new CoverRequest("slow jazz", null, null, CoverRequest.DefaultCloseness, null, null, null, SoundFormats.Wav), Parse("""{"prompt":"slow jazz","lyrics":" "}"""));
+        Assert.Equal(Whole with { Steps = 8, Seed = 0 }, Parse("""{"prompt":"slow jazz","lyrics":"[Chorus]\nlux","steps":8,"seed":0}""", """{"language":"la","closeness":0.5,"steps":50,"cfg":4.5,"format":"opus"}"""));
+    }
+
+    [Fact]
+    public void One_models_defaults_serve_its_songs_and_its_covers_alike_each_passing_over_the_others()
+    {
+        const string defaults = """{"bpm":120,"key":"D minor","seconds":60,"negativePrompt":"drums","closeness":0.5,"steps":50}""";
+
+        Assert.Equal((0.5, 50), (Parse("""{"prompt":"slow jazz"}""", defaults).Closeness, Parse("""{"prompt":"slow jazz"}""", defaults).Steps));
+        Assert.Equal((120, 50), (SongRequest.Parse(JsonNode.Parse("""{"prompt":"choir"}"""), JsonNode.Parse(defaults)).Bpm, SongRequest.Parse(JsonNode.Parse("""{"prompt":"choir"}"""), JsonNode.Parse(defaults)).Steps));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{"lyrics":"lux"}""")]
+    [InlineData("""{"prompt":"slow jazz","closeness":1.1}""")]
+    [InlineData("""{"prompt":"slow jazz","closeness":-0.1}""")]
+    [InlineData("""{"prompt":"slow jazz","seconds":60}""")]
+    public void An_input_the_plugin_cant_read_fails_as_invalid_input(string? input)
+    {
+        Assert.Equal(Fields.Invalid("").Code, Assert.Throws<PluginException>(() => Parse(input)).Code);
+    }
+
+    [Fact]
+    public void What_the_record_keeps_is_enough_to_ask_for_the_same_cover_again()
+    {
+        foreach (var request in new[] { Whole, Parse("""{"prompt":"slow jazz"}""") })
+            Assert.Equal(request with { Seed = 99 }, CoverRequest.Parse(request.Parameters(99), null));
+    }
+
+    [Fact]
+    public void A_cover_is_asked_for_with_what_was_given_and_nothing_sung_without_lyrics()
+    {
+        var body = AceServer.Body(Whole, 7);
+
+        Assert.Equal((Whole.Prompt, Whole.Lyrics, Whole.Language), ((string?)body["caption"], (string?)body["lyrics"], (string?)body["vocal_language"]));
+        Assert.Equal(((double?)Whole.Closeness, Whole.Steps, Whole.Cfg, 7L), ((double?)body["audio_cover_strength"], (int?)body["inference_steps"], (double?)body["guidance_scale"], (long?)body["seed"]));
+        Assert.StartsWith("wav", (string?)body["output_format"]);
+
+        var bare = AceServer.Body(Parse("""{"prompt":"slow jazz"}"""), 7);
+
+        Assert.Equal((string?)AceServer.Body(SongRequest.Parse(JsonNode.Parse("""{"prompt":"choir"}"""), null), 7)["lyrics"], (string?)bare["lyrics"]);
+        Assert.Equal(["audio_cover_strength", "caption", "lyrics", "output_format", "seed", "task_type"], bare.Select(field => field.Key).Order());
+    }
+}
+
 public sealed class AceServerTests : IDisposable
 {
     private static readonly Gpu Nvidia = new("an NVIDIA GPU", ["cuda", "vulkan"], 16, 15, Vulkan: 1, Uuid: "GPU-1");
@@ -142,6 +198,17 @@ public sealed class AceServerTests : IDisposable
         Assert.Equal(at[1]!.Stage, at[2]!.Stage);
         Assert.NotEqual(at[1], at[2]);
         Assert.Equal([(1, 8), (8, 8)], at.Skip(3).Take(2).Select(progress => (progress!.Step!.Value, progress.Steps!.Value)));
+    }
+
+    [Fact]
+    public void A_covers_progress_begins_with_the_song_it_is_made_of()
+    {
+        string[] said = ["[VAE-Enc] Graph: 417 nodes, T_audio=1346664", "[DiT] Step 1/8 t=1.000", "[VAE] Graph: 415 nodes, T_latent=230"];
+
+        var at = said.Select(AceServer.At).ToList();
+
+        Assert.All(at, Assert.NotNull);
+        Assert.Equal(said.Length, at.Select(progress => progress!.Stage).Distinct().Count());
     }
 
     [Theory]
@@ -191,12 +258,19 @@ public sealed class AcestepCppPluginTests : IDisposable
     {
         public AceServerStart Start { get; } = start;
         public List<(SongRequest Request, long Seed)> Asks { get; } = [];
+        public List<(CoverRequest Request, byte[] Song, long Seed)> Covers { get; } = [];
         public bool Running { get; set; } = true;
         public bool Disposed { get; private set; }
 
         public Task<byte[]> MakeAsync(SongRequest request, long seed, Action<Progress> progress, CancellationToken cancellation)
         {
             Asks.Add((request, seed));
+            return make(progress, cancellation);
+        }
+
+        public Task<byte[]> CoverAsync(CoverRequest request, byte[] song, long seed, Action<Progress> progress, CancellationToken cancellation)
+        {
+            Covers.Add((request, song, seed));
             return make(progress, cancellation);
         }
 
@@ -234,6 +308,16 @@ public sealed class AcestepCppPluginTests : IDisposable
     private Context NewContext(CancellationToken cancellation = default) => new(folder.CreateSubdirectory("work-" + Guid.NewGuid().ToString("N")), cancellation);
 
     private static Job SongJob(ModelFiles model, JsonNode? input = null, IReadOnlyList<FileInfo>? files = null, int attempt = 1) => OneTodo.Job("job-1", AcestepCppPlugin.Music, input ?? new JsonObject { ["prompt"] = "choir" }, files ?? [], model, attempt, null);
+
+    private static Job CoverJob(ModelFiles model, params FileInfo[] files) => OneTodo.Job("job-1", AcestepCppPlugin.Cover, new JsonObject { ["prompt"] = "slow jazz" }, files, model, 1, null);
+
+    /// <summary>A file a todo brings, named without an extension, as the cache names them by their hashes.</summary>
+    private FileInfo Brought(byte[] bytes)
+    {
+        var file = new FileInfo(Path.Combine(folder.FullName, Guid.NewGuid().ToString("N")));
+        File.WriteAllBytes(file.FullName, bytes);
+        return file;
+    }
 
     /// <summary>Whether a file's name matches a role's pattern, as the dashboard matches them: * for any run of characters, case ignored.</summary>
     private static bool Matches(string pattern, string name) => Regex.IsMatch(name, "^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$", RegexOptions.IgnoreCase);
@@ -405,11 +489,44 @@ public sealed class AcestepCppPluginTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cover_is_made_of_the_song_the_todo_brings_in_whatever_format_it_is()
+    {
+        var (plugin, model) = await LoadedAsync(new JsonObject { ["closeness"] = 0.5 });
+        var song = WavTests.Made(44_100, 2, 1.5);
+        var cover = WavTests.Made(48_000, 2, 1.5);
+        make = (_, _) => Task.FromResult(cover);
+        var flac = SoundFormatsTests.Written(SoundFormats.All.Single(format => format.Name == "flac"), song);
+        var context = NewContext();
+
+        var result = await plugin.RunAsync(CoverJob(model, Brought(flac)), context).OnlyAsync();
+
+        var loot = Assert.Single(result.Files);
+        Assert.Equal(cover, File.ReadAllBytes(loot.FullName));
+        Assert.Equal([loot.Name], context.WorkDirectory.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => file.Name));
+        var server = Assert.Single(servers);
+        Assert.Empty(server.Asks);
+        var ask = Assert.Single(server.Covers);
+        Assert.Equal(("slow jazz", 0.5), (ask.Request.Prompt, ask.Request.Closeness));
+        Assert.Equal(Wav.Read(song), Wav.Read(ask.Song));
+        Assert.Equal((ask.Seed, ask.Seed), (result.Seed!.Value, result.Parameters!["seed"]!.GetValue<long>()));
+    }
+
+    [Fact]
+    public async Task A_cover_of_no_song_of_two_or_of_what_isnt_a_song_is_refused_before_a_server_starts()
+    {
+        var (plugin, model) = await LoadedAsync();
+        var song = Brought(WavTests.Made(48_000, 2, 1));
+
+        foreach (var files in new FileInfo[][] { [], [song, song], [Brought("not a song"u8.ToArray())] })
+            Assert.Equal(Fields.Invalid("").Code, (await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(CoverJob(model, files), NewContext()).OnlyAsync())).Code);
+        Assert.Empty(servers);
+    }
+
+    [Fact]
     public async Task A_job_with_files_or_without_a_model_is_refused_before_a_server_starts()
     {
         var (plugin, model) = await LoadedAsync();
-        var file = new FileInfo(Path.Combine(folder.FullName, "a-sound"));
-        File.WriteAllBytes(file.FullName, WavTests.Made(48_000, 2, 1));
+        var file = Brought(WavTests.Made(48_000, 2, 1));
 
         Assert.Equal(Fields.Invalid("").Code, (await Assert.ThrowsAsync<PluginException>(() => plugin.RunAsync(SongJob(model, files: [file]), NewContext()).OnlyAsync())).Code);
         await Assert.ThrowsAsync<PluginException>(() => Plugin().RunAsync(SongJob(model), NewContext()).OnlyAsync());

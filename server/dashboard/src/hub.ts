@@ -134,7 +134,7 @@ export const taskKinds: Readonly<Record<string, readonly string[]>> = {
     "image-text-to-text": ["llm.chat"],
     "image-to-3d": ["mesh.generate"],
     "text-to-3d": ["mesh.generate"],
-    "text-to-audio": ["music.generate", "sound.generate"],
+    "text-to-audio": ["music.generate", "music.cover", "sound.generate"],
     "text-to-speech": ["speech.generate"],
 };
 

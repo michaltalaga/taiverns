@@ -20,14 +20,18 @@ internal interface IAceServer : IRunningServer
     /// server.
     /// </summary>
     Task<byte[]> MakeAsync(SongRequest request, long seed, Action<Progress> progress, CancellationToken cancellation);
+
+    /// <summary>Makes a cover of <paramref name="song"/>, a WAV, with the seed given, as <see cref="MakeAsync"/> makes a song.</summary>
+    Task<byte[]> CoverAsync(CoverRequest request, byte[] song, long seed, Action<Progress> progress, CancellationToken cancellation);
 }
 
 /// <summary>
 /// acestep.cpp's own server, ace-server, run beside the peon (<see cref="EngineServer"/>; CONTEXT.md, decision 86). A song
 /// takes two jobs of it: the language model plans the song (<c>lm</c>), and the diffusion model makes it of the plan
-/// (<c>synth</c>). A POST answers at once with a job's id, which is asked after until the job is done. The server keeps one
-/// part of the model on the GPU at a time, and none between jobs. It is told the GPU by name, so that a GPU it can't use
-/// fails the job rather than leaving it to the CPU.
+/// (<c>synth</c>). A cover takes the second alone, with the song it is made of in the place of the plan (decision 94). A POST
+/// answers at once with a job's id, which is asked after until the job is done. The server keeps one part of the model on the
+/// GPU at a time, and none between jobs. It is told the GPU by name, so that a GPU it can't use fails the job rather than
+/// leaving it to the CPU.
 /// </summary>
 internal sealed partial class AceServer : IAceServer
 {
@@ -85,18 +89,18 @@ internal sealed partial class AceServer : IAceServer
 
     private static string[] OnDevice(string? device) => device is null ? [] : ["--device", device];
 
-    public Task<byte[]> MakeAsync(SongRequest request, long seed, Action<Progress> progress, CancellationToken cancellation)
+    public Task<byte[]> MakeAsync(SongRequest request, long seed, Action<Progress> progress, CancellationToken cancellation) => SingAsync(progress, async () =>
     {
-        Progress? last = null;
-        return server.ListenAsync(line =>
-        {
-            if (At(line) is { } at && at != last) progress(last = at);
-        }, async () =>
-        {
-            var plan = Plan(await DoAsync("lm", Body(request, seed), cancellation));
-            return Sound(await DoAsync("synth", ToMake(plan, request), cancellation)) ?? throw server.Refused("no song", 500);
-        });
-    }
+        using var asked = Json(Body(request, seed));
+        using var planned = Json(ToMake(Plan(await DoAsync("lm", asked, cancellation)), request));
+        return await DoAsync("synth", planned, cancellation);
+    });
+
+    public Task<byte[]> CoverAsync(CoverRequest request, byte[] song, long seed, Action<Progress> progress, CancellationToken cancellation) => SingAsync(progress, async () =>
+    {
+        using var form = new MultipartFormDataContent { { Json(Body(request, seed)), "request" }, { new ByteArrayContent(song), "audio", "song.wav" } };
+        return await DoAsync("synth", form, cancellation);
+    });
 
     public void Dispose() => server.Dispose();
 
@@ -113,19 +117,32 @@ internal sealed partial class AceServer : IAceServer
         return body;
     }
 
-    /// <summary>What the song is asked for with: the plan as the server gave it, with how it is made.</summary>
-    internal static JsonObject ToMake(JsonObject plan, SongRequest request)
+    /// <summary>
+    /// What a cover is asked of the server with, beside the song. Its plain <c>cover</c> hears the song only roughly, and what
+    /// it makes has neither its key nor its melody; <c>cover-nofsq</c> hears it whole, for as many of the steps as asked.
+    /// </summary>
+    internal static JsonObject Body(CoverRequest request, long seed)
     {
-        var body = plan.DeepClone().AsObject();
+        var body = new JsonObject { ["task_type"] = "cover-nofsq", ["caption"] = request.Prompt, ["lyrics"] = request.Lyrics ?? NothingSung, ["audio_cover_strength"] = request.Closeness, ["seed"] = seed };
+        if (request.Language is { } language) body["vocal_language"] = language;
+        return Made(body, request.Steps, request.Cfg);
+    }
+
+    /// <summary>What the song is asked for with: the plan as the server gave it, with how it is made.</summary>
+    internal static JsonObject ToMake(JsonObject plan, SongRequest request) => Made(plan.DeepClone().AsObject(), request.Steps, request.Cfg);
+
+    /// <summary>A song's body with how the diffusion model makes it, and in what the server gives it.</summary>
+    private static JsonObject Made(JsonObject body, int? steps, double? cfg)
+    {
         body["output_format"] = "wav16";
-        if (request.Steps is { } steps) body["inference_steps"] = steps;
-        if (request.Cfg is { } cfg) body["guidance_scale"] = cfg;
+        if (steps is not null) body["inference_steps"] = steps;
+        if (cfg is not null) body["guidance_scale"] = cfg;
         return body;
     }
 
     /// <summary>
     /// Where the server is with a song, as a line it prints says; null for a line that doesn't: planning it, composing it,
-    /// with how much of it there is, making its sound, step by step, and decoding that.
+    /// with how much of it there is, or listening to the song a cover is made of, making its sound, step by step, and decoding that.
     /// </summary>
     internal static Progress? At(string line)
     {
@@ -133,6 +150,7 @@ internal sealed partial class AceServer : IAceServer
         if (line.StartsWith("[LM-Phase1]", StringComparison.Ordinal)) return new Progress("planning");
         if (CodesLine().Match(line) is { Success: true } codes) return new Progress("composing", Message: $"{Number(codes.Groups[1]) / CodesPerSecond} seconds of the song");
         if (line.StartsWith("[LM-Phase2]", StringComparison.Ordinal)) return new Progress("composing");
+        if (line.StartsWith("[VAE-Enc]", StringComparison.Ordinal)) return new Progress("listening to the song");
         if (StepLine().Match(line) is { Success: true } step) return new Progress("making the sound", Number(step.Groups[1]), Number(step.Groups[2]));
         return line.StartsWith("[VAE]", StringComparison.Ordinal) ? new Progress("decoding") : null;
     }
@@ -153,11 +171,22 @@ internal sealed partial class AceServer : IAceServer
         return length < 0 ? null : content[..length].ToArray();
     }
 
-    /// <summary>Has the server do a job, and gives its result.</summary>
-    private async Task<byte[]> DoAsync(string path, JsonObject request, CancellationToken cancellation)
+    /// <summary>Has the server do <paramref name="work"/>, telling <paramref name="progress"/> what it is at as it changes, and gives the WAV in its answer.</summary>
+    private Task<byte[]> SingAsync(Action<Progress> progress, Func<Task<byte[]>> work)
     {
-        using var body = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
-        var job = Text(await server.AskAsync(http => http.PostAsync(path, body, cancellation), cancellation), "id");
+        Progress? last = null;
+        return server.ListenAsync(line =>
+        {
+            if (At(line) is { } at && at != last) progress(last = at);
+        }, async () => Sound(await work()) ?? throw server.Refused("no song", 500));
+    }
+
+    private static StringContent Json(JsonObject body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+    /// <summary>Has the server do a job, and gives its result.</summary>
+    private async Task<byte[]> DoAsync(string path, HttpContent request, CancellationToken cancellation)
+    {
+        var job = Text(await server.AskAsync(http => http.PostAsync(path, request, cancellation), cancellation), "id");
         while (true)
         {
             var status = Text(await server.AskAsync(http => http.GetAsync($"job?id={job}", cancellation), cancellation), "status");

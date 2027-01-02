@@ -8,13 +8,13 @@ using Taiverns.Worker.Plugins.Sounds;
 namespace Taiverns.Worker.Plugins.AcestepCpp;
 
 /// <summary>
-/// acestep.cpp, a port of ACE-Step 1.5 to ggml, making songs, sung or not, of a description and lyrics (DESIGN.md, "The first
-/// plugins"; CONTEXT.md, decision 86), through its own server, which runs beside the peon (<see cref="AceServer"/>). Each of a
-/// <c>music.generate</c> job's todos gives one sound file, one after another.
+/// acestep.cpp, a port of ACE-Step 1.5 to ggml, making songs, sung or not, of a description and lyrics, and covers of songs
+/// (DESIGN.md, "The first plugins"; CONTEXT.md, decisions 86 and 94), through its own server, which runs beside the peon
+/// (<see cref="AceServer"/>). Each of a job's todos gives one sound file, one after another.
 /// </summary>
 public sealed class AcestepCppPlugin : IEnginePlugin
 {
-    public const string Music = "music.generate";
+    public const string Music = "music.generate", Cover = "music.cover";
 
     public const string LanguageModel = "lm", TextEncoder = "text-encoder", Diffusion = "dit", Vae = "vae";
 
@@ -46,11 +46,16 @@ public sealed class AcestepCppPlugin : IEnginePlugin
         this.gpu = gpu;
     }
 
-    public string Version => "0.1.0";
+    public string Version => "0.2.0";
 
-    public IReadOnlyList<string> Kinds => [Music];
+    public IReadOnlyList<string> Kinds => [Music, Cover];
 
-    public IReadOnlySet<string>? InputKeys(string kind) => kind == Music ? SongRequest.InputKeys : null;
+    public IReadOnlySet<string>? InputKeys(string kind) => kind switch
+    {
+        Music => SongRequest.InputKeys,
+        Cover => CoverRequest.InputKeys,
+        _ => null,
+    };
 
     /// <summary>The files of an ACE-Step 1.5 model, as its GGUF repository names them, all needed.</summary>
     public IReadOnlyList<FileRole> Roles { get; } =
@@ -64,7 +69,7 @@ public sealed class AcestepCppPlugin : IEnginePlugin
     /// <summary>ACE-Step 1.5 as acestep.cpp's own script fetches it, but with the language model of the middle size.</summary>
     public IReadOnlyList<SuggestedModel> Suggested { get; } =
     [
-        new("ace-step-1.5-turbo", "ACE-Step 1.5 makes songs, sung from lyrics or instrumental, of up to 10 minutes. 6 GB.", "Serveurperso/ACE-Step-1.5-GGUF", new Dictionary<string, string>
+        new("ace-step-1.5-turbo", "ACE-Step 1.5 makes songs, sung from lyrics or instrumental, of up to 10 minutes, and covers of songs you give it. 6 GB.", "Serveurperso/ACE-Step-1.5-GGUF", new Dictionary<string, string>
         {
             [LanguageModel] = "acestep-5Hz-lm-1.7B-Q8_0.gguf",
             [TextEncoder] = "Qwen3-Embedding-0.6B-Q8_0.gguf",
@@ -119,17 +124,31 @@ public sealed class AcestepCppPlugin : IEnginePlugin
         loaded = null;
     }
 
-    /// <summary>Makes a todo's song.</summary>
+    /// <summary>Makes a todo's song, or its cover.</summary>
     private async Task<TodoResult> RunAsync(Loaded model, Job job, Todo todo, IJobContext context)
     {
-        if (todo.Files.Count > 0) throw Fields.Invalid($"{job.Kind} takes no files with this plugin; the todo has {todo.Files.Count}.");
+        var (sing, parameters, format, given) = job.Kind == Cover ? ToCover(job, todo, context) : ToMake(job, todo, context);
+        var seed = given ?? Random.Shared.NextInt64(1, int.MaxValue);
+
+        var wav = await server.UseAsync(() => StartAsync(model, context), running => sing(running, seed), job.Attempt, context.Cancellation);
+
+        var (file, output) = SoundLoot.Write(wav, format, "song", context.WorkDirectory, AceServer.Program);
+        return new TodoResult(output, [file], seed, parameters(seed));
+    }
+
+    private static Ask ToMake(Job job, Todo todo, IJobContext context)
+    {
+        if (todo.Files.Count > 0) throw Fields.Invalid($"{job.Kind} takes no files with this plugin; the todo has {todo.Files.Count}. {Cover} makes another version of a song.");
         var request = SongRequest.Parse(todo.Input, job.Model!.Defaults);
-        var seed = request.Seed ?? Random.Shared.NextInt64(1, int.MaxValue);
+        return new((running, seed) => running.MakeAsync(request, seed, context.Report, context.Cancellation), request.Parameters, request.Format, request.Seed);
+    }
 
-        var wav = await server.UseAsync(() => StartAsync(model, context), running => running.MakeAsync(request, seed, context.Report, context.Cancellation), job.Attempt, context.Cancellation);
-
-        var (file, output) = SoundLoot.Write(wav, request.Format, "song", context.WorkDirectory, AceServer.Program);
-        return new TodoResult(output, [file], seed, request.Parameters(seed));
+    private static Ask ToCover(Job job, Todo todo, IJobContext context)
+    {
+        if (todo.Files is not [var file]) throw Fields.Invalid($"{job.Kind} takes one song, as the todo's only file; it has {todo.Files.Count}.");
+        var request = CoverRequest.Parse(todo.Input, job.Model!.Defaults);
+        var song = SoundFile.ReadAsWav(file, "The song", CoverRequest.MostSeconds, context.WorkDirectory);
+        return new((running, seed) => running.CoverAsync(request, song, seed, context.Report, context.Cancellation), request.Parameters, request.Format, request.Seed);
     }
 
     /// <summary>A server for the model loaded, its start a stage of the job that starts it.</summary>
@@ -164,6 +183,9 @@ public sealed class AcestepCppPlugin : IEnginePlugin
     private sealed record PinnedFiles(string Tag, string Commit, IReadOnlyList<PinnedFile> Files);
 
     private sealed record PinnedFile(string Name, string Sha256, long Size);
+
+    /// <summary>What a todo asks for: how the server sings it with a seed, what the output document keeps of it, the format of its file, and the seed it gives, if any.</summary>
+    private sealed record Ask(Func<IAceServer, long, Task<byte[]>> Sing, Func<long, JsonObject> Parameters, ISoundFormat Format, long? Seed);
 
     /// <summary>The model loaded: its files, and the folder the server reads them from.</summary>
     private sealed record Loaded(ModelFiles Model, ModelFolder Folder);
