@@ -1188,7 +1188,7 @@ async Task<int> McpAsync()
     using var stop = new CancellationTokenSource();
     StopOnCtrlC(stop);
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
-    await using var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, lootFolder, new HuggingFace(http, token: hubToken), run, log: Console.WriteLine);
+    await using var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, lootFolder, new HuggingFace(http, token: hubToken), run, log: Console.WriteLine, UpdateOfTaiverns(http));
     var mcp = new Taiverns.Worker.Mcp.McpServer("taiverns", TaivernsWorker.Version, tools.Instructions, tools.Tools);
     if (port is not { } listen)
     {
@@ -1236,7 +1236,7 @@ async Task<int> McpToolsAsync(string? tool)
     using var stop = new CancellationTokenSource();
     StopOnCtrlC(stop);
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => { signal.Cancel = true; stop.Cancel(); });
-    await using var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, lootFolder, new HuggingFace(http, token: hubToken), Taiverns.Worker.Mcp.McpRun.Call, log: Console.Error.WriteLine);
+    await using var tools = new Taiverns.Worker.Mcp.JobTools(client, builtIn, lootFolder, new HuggingFace(http, token: hubToken), Taiverns.Worker.Mcp.McpRun.Call, log: Console.Error.WriteLine, UpdateOfTaiverns(http));
     if (tool is null)
     {
         Console.WriteLine(Taiverns.Worker.Mcp.McpCommandLine.Tools(tools.Instructions, tools.Tools));
@@ -1245,6 +1245,9 @@ async Task<int> McpToolsAsync(string? tool)
     try { return await Taiverns.Worker.Mcp.McpCommandLine.CallAsync(tools.Tools, tool, One("--args"), Console.Out, Console.Error, stop.Token); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { return Refuse("Stopped. A job posted goes on: get_job saves its loot once it has ended."); }
 }
+
+// What taiverns mcp tells an agent once a newer taiverns is out.
+static Taiverns.Worker.Mcp.UpdateNotice UpdateOfTaiverns(HttpClient http) => new(new NuGetReleases(http), TaivernsWorker.Version);
 
 // The tAIvern and the quest giver key taiverns mcp posts with: a connection string, from --url or TAIVERNS_URL, or --server,
 // --key (or TAIVERNS_KEY) and --pool. A FormatException, or an InvalidOperationException for none, says what is wrong.

@@ -61,6 +61,18 @@ public sealed class AcestepCppPlugin : IEnginePlugin
         new(Vae, "Turns what the model makes into sound: its autoencoder.", true, ["*vae*.gguf"]),
     ];
 
+    /// <summary>ACE-Step 1.5 as acestep.cpp's own script fetches it, but with the language model of the middle size.</summary>
+    public IReadOnlyList<SuggestedModel> Suggested { get; } =
+    [
+        new("ace-step-1.5-turbo", "ACE-Step 1.5 makes songs, sung from lyrics or instrumental, of up to 10 minutes. 6 GB.", "Serveurperso/ACE-Step-1.5-GGUF", new Dictionary<string, string>
+        {
+            [LanguageModel] = "acestep-5Hz-lm-1.7B-Q8_0.gguf",
+            [TextEncoder] = "Qwen3-Embedding-0.6B-Q8_0.gguf",
+            [Diffusion] = "acestep-v15-turbo-Q8_0.gguf",
+            [Vae] = "vae-BF16.gguf",
+        }),
+    ];
+
     public EngineRelease Release => PinnedRelease;
 
     public bool CanRunOn(Machine machine) => WhyNot(machine) is null;

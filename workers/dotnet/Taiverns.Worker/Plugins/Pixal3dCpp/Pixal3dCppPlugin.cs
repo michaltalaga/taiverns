@@ -67,6 +67,12 @@ public sealed class Pixal3dCppPlugin : MeshServerPlugin
 
     public override IReadOnlyList<FileRole> Roles => ModelRoles;
 
+    /// <summary>Pixal3D for four views as pixal3d.cpp's author publishes it, at 8 bits, each file named as the server reads it.</summary>
+    public override IReadOnlyList<SuggestedModel> Suggested { get; } =
+    [
+        new("pixal3d-4-views", "Pixal3D makes a textured 3D model of four pictures of a subject, all around. 8 GB.", "raven38/pixal3d-q8_0-v1", ModelRoles.ToDictionary(role => role.Role, role => TrellisServer.FileOf(role.Role))),
+    ];
+
     public override EngineRelease Release => PinnedRelease;
 
     private protected override IReadOnlySet<string> MeshInputKeys => ViewsRequest.InputKeys;

@@ -25,6 +25,13 @@ public interface IPlugin
     IReadOnlyList<FileRole> Roles { get; }
 
     /// <summary>
+    /// Public models the plugin is known to run, for a shelf that has none for it yet: what lets an agent that needs one of its
+    /// kinds name a model and add it, rather than do without (CONTEXT.md, decision 91). Each runs every kind of the plugin's.
+    /// None for a plugin that runs no model, or any of many, of which none stands for the rest.
+    /// </summary>
+    IReadOnlyList<SuggestedModel> Suggested => [];
+
+    /// <summary>
     /// The settings a todo's input may give for one of its kinds, by name: what the kind's contract describes, which belongs
     /// to the quest givers' side (kinds/&lt;kind&gt;.json, <see cref="KindContracts"/>). The tests hold each built-in plugin
     /// to its kinds' contracts with it. Null where the plugin doesn't say, as a plugin of the tests'.
@@ -176,6 +183,12 @@ public sealed record ModelFile(string Role, FileInfo Path, string Sha256);
 /// one, case ignored; one without a / is matched against the file's name, one with a / against its path in the repository.
 /// </summary>
 public sealed record FileRole(string Role, string About, bool Required, IReadOnlyList<string> Patterns);
+
+/// <summary>
+/// A public model on Hugging Face that a plugin runs: a name for it on a shelf, a few plain words on what it is good for and
+/// how big it is, its repository there, and the path in it of the file that plays each role.
+/// </summary>
+public sealed record SuggestedModel(string Name, string About, string Repo, IReadOnlyDictionary<string, string> Files);
 
 /// <summary>A plugin's failure. Final unless <see cref="Retryable"/>: it would fail the same way on every machine, and GPU time is dear.</summary>
 public sealed class PluginException(string message, string? code = null, bool retryable = false) : Exception(message)

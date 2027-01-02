@@ -1191,6 +1191,15 @@ Each was met in practice before tAIverns was thought of:
     - **Microsoft's C++ runtime comes with the builds for Windows,** which need it and don't carry it, from the package `unirig` takes it from.
     - **Costs accepted:** no single word can be stressed by itself; one voice for each recording, so a dialogue is a quest for each character; directions are in English, whatever language the script is in; the model stays on the GPU while it is loaded; and cancelling a quest ends the server, as trellis.cpp's.
 
+91. **An agent is told of every kind tAIverns runs, with or without a model on the shelf, and of a model to add where there is none; and of a newer taiverns, once one is out** (DESIGN.md, "An agent as quest giver"). The maintainer's agent, asked for music and narration, looked at the shelf, found ACE-Step alone, and tried to make it narrate. Told that another model does speech, it couldn't find that model either.
+    - **A kind and its model are found in one answer,** whichever tool the agent asks first, and the model comes as `add_model`'s arguments, so that the agent has only to ask its user.
+    - **The models are suggested by the plugins,** each plugin made for one model naming a public copy of it that it runs. It isn't the shared catalog that decision 27 turned down: nothing is on a shelf until the owner's key puts it there, and a tAIvern's own models stay its own. A plugin for many models, as `stable-diffusion-cpp` and `onnx` are, suggests none, since the choice is a matter of taste, licence and GPU; nor does `sa3-cpp`, whose model's files are in two repositories, where `add_model` takes one.
+    - **A newer version is asked for on nuget.org,** where every release goes, and not on GitHub, which limits how often an address may ask, and a cloud's machines share theirs.
+    - **Weighed:**
+      - only telling agents, in words, to look beyond the shelf: they would still have to know which model, from where, and which of its files;
+      - the server telling an old program what is new: the server knows nothing about AI (decision 3).
+    - **Cost accepted:** a suggested model is fixed in the program, so a better one reaches agents with the next release, and one that its publisher removes fails as it is added.
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

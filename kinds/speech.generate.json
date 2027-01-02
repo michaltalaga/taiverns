@@ -1,6 +1,6 @@
 {
   "kind": "speech.generate",
-  "about": "Reads a script aloud as an actor would, by a speech model: one recording for each todo, in one voice. A line may be directed, such as shouted or whispered, and pauses set to the tenth of a second. Several todos with seeds of their own give several takes.",
+  "about": "Speech: reads a script aloud as an actor would, for narration, a voice-over or a character's lines, by a speech model: one recording for each todo, in one voice. A line may be directed, such as shouted or whispered, and pauses set to the tenth of a second. Several todos with seeds of their own give several takes.",
   "files": "None, or one: a recording of the voice to speak with, WAV, FLAC or MP3, of someone who agreed to it. A clean one of 5 to 30 seconds is best: the model hears the first 30. The voice.wav that an earlier recording came with brings that voice back.",
   "input": {
     "type": "object",

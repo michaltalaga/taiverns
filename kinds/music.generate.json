@@ -1,6 +1,6 @@
 {
   "kind": "music.generate",
-  "about": "Makes music from a description, by a sound model: one piece for each todo. Several todos with seeds of their own give several takes.",
+  "about": "Makes music from a description, by a sound model: one piece for each todo. Several todos with seeds of their own give several takes. Not for narration or speech, which speech.generate makes.",
   "files": "None.",
   "input": {
     "type": "object",

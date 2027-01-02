@@ -79,6 +79,12 @@ public sealed class TrellisCppPlugin : MeshServerPlugin
 
     public override IReadOnlyList<FileRole> Roles => ModelRoles;
 
+    /// <summary>TRELLIS.2 as trellis.cpp's author publishes it, at 8 bits, with what 1024 and 1536 and the removal of a background need.</summary>
+    public override IReadOnlyList<SuggestedModel> Suggested { get; } =
+    [
+        new("trellis2", "TRELLIS.2 makes a textured 3D model of one picture. 9 GB.", "ilintar/trellis2-gguf", new[] { "ss_flow", "ss_dec", "shape_flow_512", ShapeFlow1024, "shape_dec", "tex_flow_512", "tex_dec", "dinov3", BiRefNet }.ToDictionary(role => role, role => $"q8/{TrellisServer.FileOf(role)}")),
+    ];
+
     public override EngineRelease Release => PinnedRelease;
 
     private protected override IReadOnlySet<string> MeshInputKeys => MeshRequest.InputKeys;

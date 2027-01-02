@@ -16,10 +16,13 @@ using Job = Taiverns.Client.Job;
 /// followed until it ends, for as long as the tools last, and its loot saved then, whether or not a call still waits for it;
 /// a server of its own runs apart from the agent, in a working folder that isn't the agent's, so that paths are taken only
 /// in full. For one call from the command line, a job goes through the tAIvern's store, and its loot is saved by the call
-/// that finds it ended. <paramref name="log"/> hears what is posted and how it ends.
+/// that finds it ended. <paramref name="log"/> hears what is posted and how it ends. <paramref name="update"/> says when a
+/// newer taiverns is out, which each answer on what there is then tells the agent; never, where none is given.
 /// </summary>
-internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plugins, DirectoryInfo lootFolder, HuggingFace hub, McpRun run = McpRun.Session, Action<string>? log = null) : IAsyncDisposable
+internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plugins, DirectoryInfo lootFolder, HuggingFace hub, McpRun run = McpRun.Session, Action<string>? log = null, UpdateNotice? update = null) : IAsyncDisposable
 {
+    private readonly KindGuide guide = new(plugins);
+
     private readonly bool apart = run == McpRun.Server;
 
     /// <summary>A job posted from the command line goes through the store, and nothing follows it once the call ends.</summary>
@@ -56,24 +59,23 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
 
     /// <summary>What becomes of a job's loot once it ends, and of its input files.</summary>
     private string LootSaved => once
-        ? "Its input files are paths on this machine, which go to the tAIvern's store before the job is posted. A job that\n  outlasts the call goes on, and its loot waits in the store once it ends: get_job saves it."
-        : "The loot is saved once the job ends, whether or not a call still waits for it. Its input files are paths on this\n  machine.";
+        ? "Its input files are paths on this machine, which go to the tAIvern's store first. A job that outlasts the call goes on, and get_job saves its loot."
+        : "The loot is saved once the job ends, whether or not a call still waits. Its input files are paths on this machine.";
 
+    /// <summary>
+    /// What the agent is told first, and often all it reads before it picks a tool, so the kinds are named here, those with no
+    /// model on the shelf too. Claude Code cuts it off past 2 KB, as it does a tool's description.
+    /// </summary>
     private string Told => $"""
-        tAIverns runs AI jobs (quests) on the GPU machines (peons) of a tAIvern, a queue they share. You are the quest giver: you
-        decide what to do, how, and with which model; a peon only runs it.
-        - list_models: the models on the tAIvern's shelf, each with the kinds of job it runs and its default settings.
-        - describe_kinds: what a kind of job, such as image.generate, takes and gives back (its contract), and which models run it.
-        - run_job: posts a job and waits for it, then saves its output files (the loot) into a folder and gives their paths.
-          {LootSaved} A job of many todos (one image for each of several prompts) runs on one
-          peon with the model loaded once.
-        - get_job, list_jobs, cancel_job: wait for a job again, find the jobs posted, or cancel one. A job goes on when a call
-          stops waiting for it.
-        - Tag your jobs (run_job's tags), such as with your project's name and what they are for: other agents post with the
-          same key, and list_jobs with your tags finds yours among theirs, after your context was cleared or in a new session.
-        - add_model, with list_plugins for the files a model of each plugin is made of: puts a model on the shelf, from Hugging
-          Face or from this machine, when no model there fits. Only the tAIvern's owner's keys may. A peon downloads a model only
-          once its owner says yes, so a new model's jobs wait until one has.
+        tAIverns runs AI jobs (quests) on the GPU machines (peons) of a tAIvern, a queue they share. You are the quest giver: you decide what to do, how, and with which model; a peon only runs it.
+        Kinds of job: {string.Join(", ", guide.Kinds)}.
+        - describe_kinds: start here. What each kind is for, the models on the tAIvern's shelf that run it, and one to add where none does. Given kinds, what each takes and gives back (its contract).
+        - Use the kind made for the work. A kind with no model on the shelf can still be done: offer the user the model suggested, and never bend another kind's model to it, as a song model to narration.
+        - list_models: the shelf, each model with its kinds and default settings.
+        - add_model: puts a model on the shelf, from Hugging Face or this machine (list_plugins: the files each plugin's models are made of). Only the tAIvern's owner's keys may. Its jobs wait until a peon's owner says yes to its download.
+        - run_job: posts a job, waits for it, saves its output files (the loot) into a folder and gives their paths. {LootSaved} Many todos (one image for each of several prompts) run on one peon with the model loaded once.
+        - get_job, list_jobs, cancel_job: wait for a job again, find the jobs posted, or cancel one.
+        - Tag your jobs (run_job's tags) with your project's name and what they are for: other agents post with the same key, and list_jobs with your tags finds yours, in a new session too.
         A peon runs one job at a time; yours go before batch work, but after the job in hand.
         """;
 
@@ -84,8 +86,8 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
 
     public IReadOnlyList<McpTool> Tools =>
     [
-        new("list_models", "The models on the tAIvern's shelf: each one's name and version, the plugin that runs it, the kinds of job it is for, its default settings, its requirements and its files. A job names one of them.", Schema("""{ "type": "object", "properties": {} }"""), ListModelsAsync),
-        new("describe_kinds", "What kinds of job there are, and which models of the shelf run each. Given kinds, each one's contract in full: what its input takes, as a JSON Schema, what its files are, what its output and loot are, and what a model's defaults may hold for it.", Schema("""
+        new("list_models", "The models on the tAIvern's shelf: each one's name and version, the plugin that runs it, the kinds of job it is for, its default settings, its requirements and its files. A job names one of them. Then the kinds of job that no model there runs, such as speech or 3D models, each with a model to add.", Schema("""{ "type": "object", "properties": {} }"""), ListModelsAsync),
+        new("describe_kinds", "Start here: every kind of job there is, such as images, music, narration and 3D models, what each is for, which models of the shelf run it, and which to add where none does. Given kinds, each one's contract in full: what its input takes, as a JSON Schema, what its files are, what its output and loot are, and what a model's defaults may hold for it.", Schema("""
             {
               "type": "object",
               "properties": {
@@ -93,7 +95,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
               }
             }
             """), DescribeKindsAsync),
-        new("list_plugins", "The plugins built into this taiverns, which peons run models with: each one's kinds, and the files a model of it is made of, by role, as add_model names them.", Schema("""{ "type": "object", "properties": {} }"""), ListPluginsAsync),
+        new("list_plugins", "The plugins built into this taiverns, which peons run models with: each one's kinds, the files a model of it is made of, by role, as add_model names them, and the models suggested for it.", Schema("""{ "type": "object", "properties": {} }"""), ListPluginsAsync),
         new("add_model", "Puts a model on the tAIvern's shelf, or a new version of one there, from a Hugging Face repository or from files on this machine. Only the tAIvern's owner's keys may. A peon downloads its files only once its owner says yes.", Schema("""
             {
               "type": "object",
@@ -187,9 +189,31 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
 
     private async Task<McpResult> ListModelsAsync(JsonObject arguments, McpCall call)
     {
-        var models = await client.ListModelsAsync(call.Cancellation);
+        var (models, newer) = await ShelfAsync(call);
         var answer = new JsonObject { ["models"] = new JsonArray([.. models.Select(ModelView)]) };
-        if (models.Count == 0) answer["note"] = "The shelf is empty: add_model puts a model on it.";
+        if (guide.NotOnShelf(models) is { Count: > 0 } others)
+        {
+            answer["kindsWithNoModelHere"] = others;
+            answer["note"] = AddOne;
+        }
+        return Answer(answer, newer);
+    }
+
+    private const string AddOne = "tAIverns runs the kinds with no model on the shelf too, once one is added: for work of such a kind, offer the user the model suggested, whose add_model is that tool's arguments as they are, or find another on Hugging Face with the files list_plugins names. A kind whose needsModel is false runs without one.";
+
+    /// <summary>The shelf's models, and what there is to say of a newer taiverns, asked for together.</summary>
+    private async Task<(IReadOnlyList<Model> Models, string? Newer)> ShelfAsync(McpCall call)
+    {
+        var newer = NewerAsync(call);
+        return (await client.ListModelsAsync(call.Cancellation), await newer);
+    }
+
+    private Task<string?> NewerAsync(McpCall call) => update?.WordsAsync(call.Cancellation) ?? Task.FromResult<string?>(null);
+
+    /// <summary>An answer on what there is, with what there is to say of a newer taiverns ahead of it, where the agent sees it.</summary>
+    private static McpResult Answer(JsonObject answer, string? newer)
+    {
+        if (newer is not null) answer.Insert(0, "update", newer);
         return McpResult.Json(answer);
     }
 
@@ -214,31 +238,17 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
 
     private async Task<McpResult> DescribeKindsAsync(JsonObject arguments, McpCall call)
     {
-        var models = await client.ListModelsAsync(call.Cancellation);
-        JsonArray ModelsOf(string kind) => Texts(models.Where(model => model.Current.Kinds.Contains(kind)).Select(model => model.Name));
-        JsonArray PluginsOf(string kind) => Texts(plugins.Where(plugin => plugin.Kinds.Contains(kind)).Select(PluginNames.Of));
+        var (models, newer) = await ShelfAsync(call);
         var asked = Strings(arguments, "kinds");
-        if (asked.Count == 0)
+        if (asked.Count > 0) return Answer(new JsonObject { ["kinds"] = new JsonArray([.. asked.Select(kind => guide.InFull(kind, models))]) }, newer);
+        return Answer(new JsonObject
         {
-            var kinds = KindContracts.All.Select(contract => contract.Kind).Union(models.SelectMany(model => model.Current.Kinds)).Union(plugins.SelectMany(plugin => plugin.Kinds)).Order(StringComparer.Ordinal);
-            return McpResult.Json(new JsonObject
-            {
-                ["kinds"] = new JsonArray([.. kinds.Select(kind => new JsonObject { ["kind"] = kind, ["about"] = KindContracts.Find(kind)?.About, ["models"] = ModelsOf(kind) })]),
-                ["note"] = "describe_kinds with kinds gives each one's contract in full: what its input takes, its files, its output and its loot.",
-            });
-        }
-        var described = new JsonArray();
-        foreach (var kind in asked)
-        {
-            var view = KindContracts.Find(kind) is { } contract ? contract.ToJson() : new JsonObject { ["kind"] = kind, ["contract"] = null, ["note"] = "tAIverns has no contract for this kind: what its input takes is its plugin's to say." };
-            view["plugins"] = PluginsOf(kind);
-            view["models"] = ModelsOf(kind);
-            described.Add(view);
-        }
-        return McpResult.Json(new JsonObject { ["kinds"] = described });
+            ["kinds"] = guide.All(models),
+            ["note"] = $"describe_kinds with kinds gives each one's contract in full: what its input takes, its files, its output and its loot. {AddOne}",
+        }, newer);
     }
 
-    private Task<McpResult> ListPluginsAsync(JsonObject arguments, McpCall call) => Task.FromResult(McpResult.Json(new JsonObject
+    private async Task<McpResult> ListPluginsAsync(JsonObject arguments, McpCall call) => Answer(new JsonObject
     {
         ["plugins"] = new JsonArray([.. plugins.Select(plugin => new JsonObject
         {
@@ -246,9 +256,10 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
             ["version"] = plugin.Version,
             ["kinds"] = Texts(plugin.Kinds),
             ["roles"] = new JsonArray([.. plugin.Roles.Select(role => new JsonObject { ["role"] = role.Role, ["about"] = role.About, ["required"] = role.Required, ["patterns"] = Texts(role.Patterns) })]),
+            ["suggested"] = new JsonArray([.. KindGuide.Suggested(plugin)]),
         })]),
-        ["note"] = "A model names the plugin that runs it, and its files by these roles. A peon runs it once it has the plugin turned on and the model's files.",
-    }));
+        ["note"] = "A model names the plugin that runs it, and its files by these roles; a suggested model's add_model is that tool's arguments as they are. A peon runs it once it has the plugin turned on and the model's files.",
+    }, await NewerAsync(call));
 
     private async Task<McpResult> AddModelAsync(JsonObject arguments, McpCall call)
     {
@@ -287,7 +298,7 @@ internal sealed class JobTools(TaivernsClient client, IReadOnlyList<IPlugin> plu
             ["plugin"] = added.Plugin,
             ["kinds"] = Texts(added.Kinds),
             ["files"] = new JsonArray([.. added.Files.Select(file => new JsonObject { ["role"] = file.Role, ["path"] = file.Path, ["bytes"] = file.Size, ["url"] = file.Url })]),
-            ["note"] = $"Jobs name it as {added.Name}. A peon downloads its files only once the peon's owner says yes: on the peon's page, or with taiverns worker model fetch {added.Name}; a peon started with --yes downloads it as it takes a job. Its jobs wait until a peon has it.",
+            ["note"] = $"Jobs name it as {added.Name}. A peon runs them once its owner has turned the plugin {added.Plugin} on, and downloads the files only once the peon's owner says yes: on the peon's page, or with taiverns worker model fetch {added.Name}; a peon started with --yes downloads it as it takes a job. Its jobs wait until a peon has it.",
         });
     }
 

@@ -47,6 +47,8 @@ public abstract class MeshServerPlugin : IEnginePlugin
 
     public abstract IReadOnlyList<FileRole> Roles { get; }
 
+    public abstract IReadOnlyList<SuggestedModel> Suggested { get; }
+
     public abstract EngineRelease Release { get; }
 
     /// <summary>The one kind the plugin runs, whose todos each make a mesh.</summary>

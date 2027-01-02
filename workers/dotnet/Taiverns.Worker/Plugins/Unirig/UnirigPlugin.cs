@@ -103,6 +103,15 @@ public sealed class UnirigPlugin : IEngineCheckWithoutGpu
 
     public IReadOnlyList<FileRole> Roles => ModelRoles;
 
+    public IReadOnlyList<SuggestedModel> Suggested { get; } =
+    [
+        new("unirig", "UniRig gives a 3D model a skeleton and skin weights, ready to animate. 6 GB.", "VAST-AI/UniRig", new Dictionary<string, string>
+        {
+            [Skeleton] = "skeleton/articulation-xl_quantization_256/model.ckpt",
+            [Skin] = "skin/articulation-xl/model.ckpt",
+        }),
+    ];
+
     public EngineRelease Release => PinnedRelease;
 
     public bool CanRunOn(Machine machine) => machine.Gpus.Any(found => found.Backends.Contains("cuda"));

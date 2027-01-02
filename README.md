@@ -40,7 +40,7 @@ The .NET client also targets .NET Standard 2.0, for .NET Framework, Mono and Uni
 
 ### Let coding agents use your GPU, over MCP
 
-`taiverns mcp` is an MCP server through which an agent such as Claude Code posts quests by itself. The agent sees the tAIvern's models and what each kind of quest takes, adds a model from Hugging Face when none fits, posts quests and waits for them, and has the loot saved into a folder it names, such as the project it works on.
+`taiverns mcp` is an MCP server through which an agent such as Claude Code posts quests by itself. The agent sees the tAIvern's models and every kind of quest, with a model to add for a kind that has none yet, adds one from Hugging Face when you agree, posts quests and waits for them, and has the loot saved into a folder it names, such as the project it works on.
 
 Each quest's input is checked against its kind's contract before it is posted, and quests carry tags, so that an agent finds its quests again in a later session. One `taiverns mcp` serves every agent session on the machine, so a quest outlasts the session that posted it. It needs no GPU.
 

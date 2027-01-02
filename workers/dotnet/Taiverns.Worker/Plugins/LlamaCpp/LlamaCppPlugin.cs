@@ -120,6 +120,15 @@ public sealed class LlamaCppPlugin : IEngineCheckWithoutGpu
         new(Projector, "Hears the voice and makes the sound: the model's other half, mmproj.", true, ["mmproj*.gguf"]),
     ];
 
+    public IReadOnlyList<SuggestedModel> Suggested { get; } =
+    [
+        new("voxcpm2", "VoxCPM2 reads narration, dialogue and voice-over aloud in 30 languages, each line as directed, in a voice described or recorded. 5 GB.", "ggml-org/VoxCPM2-GGUF", new Dictionary<string, string>
+        {
+            [Model] = "VoxCPM2-BF16.gguf",
+            [Projector] = "mmproj-VoxCPM2-BF16.gguf",
+        }),
+    ];
+
     public EngineRelease Release => PinnedRelease;
 
     public bool CanRunOn(Machine machine) => WhyNot(machine) is null;
