@@ -278,7 +278,7 @@ describe("a file picked from disk", () => {
 });
 
 describe("the hub", () => {
-    const model: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false, task: null };
+    const model: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", updatedAt: null, licence: null, files: [], gated: false, task: null };
 
     it("reads a repository from its name or its page's address, with the revision the address names", () => {
         const repo = model.repo;
@@ -524,7 +524,7 @@ describe("what the peons hold", () => {
     });
 });
 
-const hubModel: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", licence: null, files: [], gated: false, task: null };
+const hubModel: HubModel = { repo: "my-org/my-image-model", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567", updatedAt: null, licence: null, files: [], gated: false, task: null };
 const role = (name: string, patterns: string[], required = true): PluginRole => ({ role: name, about: `the ${name}`, required, patterns });
 const hubRow = (path: string, rowRole = "", size = 1): FileRow => ({ role: rowRole, origin: { from: "hub", model: hubModel, path, file: { role: rowRole, sha256: sha(size), size, url: fileUrl(hubModel, path), path } } });
 const choiceOf = (name: string, changes: Partial<PluginChoice> = {}): PluginChoice => ({ name, versions: ["1.0"], kinds: [], roles: null, peons: [worker(`a peon with ${name}`)], ...changes });

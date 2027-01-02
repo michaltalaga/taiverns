@@ -2311,6 +2311,63 @@ textarea:focus {
     overflow-wrap: anywhere;
 }
 
+/* What an update does to a file, under its role: what it is now, and what it will be, at the row's full width. */
+.file-row-update {
+    grid-template-columns: 1fr auto;
+}
+
+.file-row-update .file-row-main {
+    grid-column: 1 / -1;
+    gap: 0.35rem;
+}
+
+.file-row-update .file-row-actions {
+    grid-row: 1;
+    grid-column: 2;
+}
+
+.file-row-now {
+    color: var(--muted);
+}
+
+.file-row-now .file-name {
+    font-weight: 400;
+}
+
+.file-row-change {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+}
+
+.file-row-change > :last-child {
+    min-width: 0;
+}
+
+.file-row-when {
+    flex: none;
+    width: 2.6rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.better-files ul {
+    margin: 0.35rem 0 0;
+    padding-left: 1.1rem;
+}
+
+.better-files p,
+.found p {
+    margin: 0;
+}
+
+.found {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+}
+
 .file-row-progress {
     display: flex;
     flex-direction: column;
@@ -2327,6 +2384,11 @@ textarea:focus {
 @media (max-width: 560px) {
     .file-row {
         grid-template-columns: 1fr;
+    }
+
+    .file-row-update .file-row-actions {
+        grid-row: auto;
+        grid-column: 1;
     }
 
     .file-row-actions {

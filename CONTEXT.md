@@ -1200,6 +1200,13 @@ Each was met in practice before tAIverns was thought of:
       - the server telling an old program what is new: the server knows nothing about AI (decision 3).
     - **Cost accepted:** a suggested model is fixed in the program, so a better one reaches agents with the next release, and one that its publisher removes fails as it is added.
 
+92. **A model is updated, not given a version: the Models page finds the newer and bigger files that should fit the peons' GPUs, and says what the model is now and will be in its own terms** (DESIGN.md, "Updating a model"). "Add a version" told the maintainer nothing, and neither did "version 2", tAIverns' own count: a file's name, precision, size and date do. They wanted the newest and the biggest their machines can run, and had no way to see that a better file was out.
+    - **The page looks, with the person's own browser,** as the form already did to read a repository. The server asks nobody: it knows nothing about AI (decision 3).
+    - **The biggest that fits is judged by a file's size against the GPU's memory,** a rule of thumb that needs to know nothing of the engine. Weighed: asking each plugin what fits, which is right more often, but needs a new worker on every machine; it can come later, behind the same words.
+    - **Nothing updates by itself.** An update changes what every quest for the model gives, and costs each peon a download, so a person says yes, as for an engine (decision 89).
+    - **Cost accepted:** only the repositories that a model's files come from are read, so a better model elsewhere isn't found.
+
+
 ## Research: what exists (December 2026)
 
 These are notes from a web search on 2026-12-04, mostly from each project's own documentation and some from summaries of long pages. They record how each project fits tAIverns' needs; they are not reviews. They may be out of date or wrong, so check the source before relying on a detail.

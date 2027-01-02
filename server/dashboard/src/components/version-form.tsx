@@ -1,13 +1,14 @@
-// The form that adds a model, or a version of one (DESIGN.md, "Adding a model"). It starts from what the person has: the
+// The form that adds a model, or updates one (DESIGN.md, "Adding a model", "Updating a model"). It starts from what the person has: the
 // model's address on Hugging Face, or its files on this computer. From that it fills in the rest, never over what the
 // person typed: the name, from the repository or the file; the licence, from the model card; which files the model is
 // made of and what each one is, from what the tAIvern's plugins say of their files (CONTEXT.md, decision 39); and what
-// runs it, from what the tAIvern's peons report. What most people never touch waits under More options. A new version
-// starts as the current one is, so that only what differs needs changing. Files from this computer are hashed here and
+// runs it, from what the tAIvern's peons report. What most people never touch waits under More options. An update
+// starts as the model is now, with the better files found for it in place of those it has (src/model-updates.ts), and
+// shows each file as it is now beside what it will be; it is added as the model's next version. Files from this computer are hashed here and
 // uploaded to the tAIvern's store unless it holds them already; files from the hub are known by their hashes, and peons
 // download them from there.
 
-import type { Model, ModelVersion, PluginRole, WorkerStatus } from "@taiverns/shared";
+import type { Model, ModelFile, ModelVersion, PluginRole, WorkerStatus } from "@taiverns/shared";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
@@ -16,11 +17,14 @@ import { hashFile } from "../hashing";
 import { useLoad } from "../hooks";
 import { fileSha256, fileUrl, type HubFile, type HubModel, hubSource, kindsOfTask, sourcePage } from "../hub";
 import { LocalFile, type LocalFileWork } from "../local-file";
+import { commitKey, useCommitDates } from "../hub-repos";
 import { choosePlugin, fillDraft, guessRoles, kindsFor, mainPath, nameFromFile, nameFromRepo, proposal, roleFor, rowPath } from "../model-guesses";
+import { betterFiles, bytesToFetch, type FileChoice, fileChoices, filesGone, followFiles, hubPlace, mostVramGb, nameOf, reposOf, unchanged, withFile } from "../model-updates";
 import { backendChoices, type DraftField, draftFrom, emptyDraft, type FileOrigin, type FileRow, localFiles, originName, type PluginChoice, pluginChoices, type Problem, roleChoices, roleLabel, rowFile, splitList, type VersionDraft, versionRequest, withName } from "../model-versions";
 import { href } from "../router";
 import { corsRule, sendWithXhr, uploadFile } from "../uploads";
 import { kindWords } from "../words";
+import { FileFacts, Fits, Quality } from "./file-facts";
 import { fetcher, HubFiles, HubReader } from "./hub-reader";
 import { Chip, Copy, ErrorNote, ProgressBar } from "./ui";
 
@@ -36,16 +40,19 @@ type Target = { replace: FileOrigin } | { role: string } | null;
 /** The fields under More options, which open by themselves when one of them has something to fix. */
 const moreFields: readonly DraftField[] = ["pluginVersion", "licence", "gpu", "vramGb", "ramGb", "defaults", "source"];
 
-export function VersionForm(props: { poolId: string; base: ModelVersion | null; models: Model[]; workers: WorkerStatus[]; onCancel: () => void; onAdded: (added: { version: ModelVersion; created: boolean }) => Promise<void> }) {
-    const { poolId, base, models, workers } = props;
+/** `repos` are the repositories the tAIvern's models came from, as they are now, or why one couldn't be read; one not there yet is still being read. */
+export function VersionForm(props: { poolId: string; base: ModelVersion | null; models: Model[]; workers: WorkerStatus[]; repos: ReadonlyMap<string, HubModel | Error>; onCancel: () => void; onAdded: (added: { version: ModelVersion; created: boolean }) => Promise<void> }) {
+    const { poolId, base, models, workers, repos } = props;
     const [draft, setDraftState] = useState<VersionDraft>(() => (base === null ? emptyDraft() : draftFrom(base)));
     const latest = useRef(draft);
     const setDraft = (next: VersionDraft | ((current: VersionDraft) => VersionDraft)) => {
-        latest.current = typeof next === "function" ? next(latest.current) : next;
+        const before = latest.current;
+        latest.current = typeof next === "function" ? next(before) : next;
+        if (base !== null && latest.current.files !== before.files) latest.current = followFiles(latest.current, base, touched.current, mostVramGb(workers, latest.current.plugin));
         setDraftState(latest.current);
     };
-    // What the person typed or chose themselves, which the form's guesses leave alone. A new version keeps the one before it.
-    const touched = useRef<Set<DraftField>>(new Set(base === null ? [] : ["name", "plugin", "kinds", "licence", "source"]));
+    // What the person typed or chose themselves, which the form's guesses leave alone. An update keeps the model's name and what runs it.
+    const touched = useRef<Set<DraftField>>(new Set(base === null ? [] : ["name", "plugin", "kinds"]));
     const set = (field: Exclude<DraftField, "files">, value: string) => {
         touched.current.add(field);
         setDraft((current) => ({ ...current, [field]: value }));
@@ -93,6 +100,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
     const choiceOf = (plugin: string) => choices.find((choice) => choice.name === plugin.trim()) ?? null;
     const choice = choiceOf(draft.plugin);
     const roles = choice?.roles ?? null;
+    const vramGb = mostVramGb(workers, draft.plugin);
     const hinted = kindsOfTask(reads[0]?.model.task ?? null);
     const played = (from: VersionDraft) => new Set(from.files.map((row) => row.role.trim()).filter((role) => role !== ""));
     const onForm = (from: VersionDraft, url: string | null) => url !== null && from.files.some((row) => row.origin.from === "hub" && row.origin.file.url === url);
@@ -125,6 +133,56 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
             setFetching((count) => count - 1);
         }
     };
+
+    /** Puts a file of a repository in the place of one on the form. */
+    const putInPlace = async (old: FileOrigin, { model, file }: FileChoice) => {
+        setFetching((count) => count + 1);
+        setFetchFailure(null);
+        try {
+            const token = reads.find((read) => read.model === model)?.token ?? null;
+            const sha256 = await fileSha256(fetcher, model, file, token);
+            const role = (row: FileRow) => row.role.trim();
+            setDraft((current) => {
+                const row = current.files.find((row) => row.origin === old);
+                if (row === undefined) return current;
+                if (old.from === "disk") old.local.stop();
+                return { ...current, files: withFile(current.files, old, { from: "hub", model, path: file.path, file: { role: role(row), sha256, size: file.size, url: fileUrl(model, file.path), path: file.path } }) };
+            });
+        } catch (error) {
+            setFetchFailure(error instanceof Error ? error : new Error(String(error)));
+        } finally {
+            setFetching((count) => count - 1);
+        }
+    };
+    /** Puts the file the model has now back in the place of another. */
+    const keep = (old: FileOrigin, now: ModelFile) => {
+        if (old.from === "disk") old.local.stop();
+        setDraft((current) => ({ ...current, files: withFile(current.files, old, { from: "version", version: base!.version, file: now }) }));
+    };
+
+    // An update opens with the better files in place, once the model's repositories are read: what it was opened for.
+    const baseRepos = base === null ? [] : reposOf(base);
+    const looked = baseRepos.every((repo) => repos.has(repo));
+    const current = baseRepos.flatMap((repo) => {
+        const read = repos.get(repo);
+        return read === undefined || read instanceof Error ? [] : [read];
+    });
+    const unread = baseRepos.flatMap((repo) => {
+        const read = repos.get(repo);
+        return read instanceof Error ? [{ repo, error: read }] : [];
+    });
+    const better = base === null ? [] : betterFiles(base, current, vramGb);
+    const suggested = useRef(false);
+    useEffect(() => {
+        if (base === null || !looked || suggested.current) return;
+        suggested.current = true;
+        for (const found of better) {
+            const row = latest.current.files.find((row) => row.origin.from === "version" && row.origin.file === found.current);
+            if (row !== undefined) void putInPlace(row.origin, found);
+        }
+    }, [looked]);
+    const known = [...current, ...reads.map((read) => read.model).filter((model) => !current.some((other) => commitKey(other) === commitKey(model)))];
+    const dates = useCommitDates(fetcher, base === null ? [] : base.files.flatMap((file) => hubPlace(file.url) ?? []), known);
 
     /** Adds, of a repository's files, the one file each role of the plugin recognises, for roles no file plays yet; a role that recognises several waits for the person to pick. */
     const propose = (read: HubRead, from: VersionDraft) => {
@@ -197,6 +255,8 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
     const setName = (row: FileRow, typed: string) => setDraft((current) => ({ ...current, files: current.files.map((other) => (other === row ? withName(other, typed) : other)) }));
 
     const result = versionRequest(draft, roles);
+    const asItIs = base !== null && result.request !== null && JSON.stringify(result.request) === JSON.stringify(versionRequest(draftFrom(base), roles).request);
+    const gone = base === null ? [] : filesGone(base, draft.files);
     const started = base !== null || draft.files.length > 0 || reads.length > 0;
     const undecided = draft.plugin.trim() === "";
     // Checked as they go: what is wrong shows at once, but not that something is still to do while the form is asking for it.
@@ -242,7 +302,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
         }
     };
 
-    const label = phase === "uploading" ? `Uploading… ${sendBytes === 0 ? 100 : Math.floor((sentBytes / sendBytes) * 100)}%` : phase === "adding" ? "Adding…" : hashing.length > 0 ? `Reading ${hashing.length === 1 ? "a file" : `${hashing.length} files`}…` : base === null ? "Add the model" : "Add the version";
+    const label = phase === "uploading" ? `Uploading… ${sendBytes === 0 ? 100 : Math.floor((sentBytes / sendBytes) * 100)}%` : phase === "adding" ? "Adding…" : hashing.length > 0 ? `Reading ${hashing.length === 1 ? "a file" : `${hashing.length} files`}…` : base === null ? "Add the model" : "Update";
 
     return (
         <form
@@ -274,15 +334,16 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                     )
                     : (
                         <>
-                            A new version of <span class="model">{base.name}</span>
+                            Update <span class="model">{base.name}</span>
                         </>
                     )}
             </h2>
             <p class="muted small">
                 {base === null
                     ? "Paste where the model is on Hugging Face, or pick its files on this computer. The form fills in the rest from them, and you check it before it is added."
-                    : `It starts as version ${base.version} is: change what differs. Once added, ${base.name} points at it; version ${base.version} stays, and the name can be pointed back at it.`}
+                    : `Below is each of its files as it is now, and as it will be. Nothing changes until you press Update; what it is now stays as version ${base.version}, which you can go back to.`}
             </p>
+            {base !== null && baseRepos.length > 0 && <Found looked={looked} better={better.length} unread={unread} vramGb={vramGb} />}
 
             {!started && (
                 <div class="model-source">
@@ -303,9 +364,30 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                     {reads.map((read) => <HubSummary key={`${read.model.repo}@${read.model.commit}`} model={read.model} />)}
                     {draft.files.length > 0 && (
                         <div class="file-rows">
-                            {draft.files.map((row) => <FileRowView key={row.origin} row={row} roles={roles} problems={shown.filter((problem) => problem.row === row)} busy={busy} onRole={(role) => setRole(row, role)} onName={(typed) => setName(row, typed)} onReplace={() => pick({ replace: row.origin })} onRemove={() => remove(row)} />)}
+                            {draft.files.map((row) => {
+                                const now = base?.files.find((file) => file.role === row.role.trim()) ?? null;
+                                return (
+                                    <FileRowView
+                                        key={row.origin}
+                                        row={row}
+                                        roles={roles}
+                                        update={base === null ? null : { now, choices: now === null ? [] : fileChoices(now, known, roles), dates, vramGb, onUse: (choice) => putInPlace(row.origin, choice), onKeep: () => keep(row.origin, now!) }}
+                                        problems={shown.filter((problem) => problem.row === row)}
+                                        busy={busy || fetching > 0}
+                                        onRole={(role) => setRole(row, role)}
+                                        onName={(typed) => setName(row, typed)}
+                                        onReplace={() => pick({ replace: row.origin })}
+                                        onRemove={() => remove(row)}
+                                    />
+                                );
+                            })}
                         </div>
                     )}
+                    {gone.map((file) => (
+                        <p key={file.role} class="muted small field-note">
+                            Goes: {nameOf(file) ?? roleLabel(file.role, roles)}, {bytes(file.size)}.
+                        </p>
+                    ))}
                     {fetching > 0 && <p class="muted small">Getting the files' hashes from Hugging Face…</p>}
                     <ErrorNote error={fetchFailure} />
                     {offers.map((offer) => (
@@ -314,6 +396,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                             role={offer.role}
                             files={offer.files}
                             explain={offer === explained}
+                            vramGb={vramGb}
                             busy={busy}
                             onUse={async (file) => {
                                 await addHubFiles(offer.read, [{ file, role: offer.role.role }]);
@@ -366,7 +449,7 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
                             onAdd={(file) => addHubFiles(read, [{ file, role: roles === null ? "" : (roleFor(file.path, roles)?.role ?? "") }])}
                         />
                     ))}
-                    <Note problem={problemOf("files")}>{draft.files.length === 0 ? null : `${draft.files.length === 1 ? "1 file" : `${draft.files.length} files`}, ${bytes(draft.files.reduce((sum, row) => sum + rowFile(row).size, 0))} in all.`}</Note>
+                    <Note problem={problemOf("files")}>{draft.files.length === 0 ? null : base === null ? inAll(draft.files.map(rowFile)) : asItIs ? inAll(base.files) : <AfterUpdate base={base} draft={draft} />}</Note>
                 </fieldset>
             )}
 
@@ -536,15 +619,56 @@ export function VersionForm(props: { poolId: string; base: ModelVersion | null; 
             {tried && shown.length > 0 && <p class="error-note">{shown.length === 1 ? "One thing needs fixing first: see above." : `${shown.length} things need fixing first: see above.`}</p>}
             <div class="form-actions">
                 {started && (
-                    <button type="submit" class="button button-primary" disabled={busy || hashing.length > 0 || fetching > 0}>
+                    <button type="submit" class="button button-primary" disabled={busy || hashing.length > 0 || fetching > 0 || asItIs} title={asItIs ? "Nothing differs from what it is now." : undefined}>
                         {label}
                     </button>
                 )}
                 <button type="button" class="button" disabled={phase === "adding"} onClick={props.onCancel}>
                     Cancel
                 </button>
+                {asItIs && fetching === 0 && looked && <span class="muted small">Nothing to update yet: nothing differs from what it is now.</span>}
             </div>
         </form>
+    );
+}
+
+/** How many files there are, and their size. */
+const inAll = (files: { size: number }[]) => `${files.length === 1 ? "1 file" : `${files.length} files`}, ${bytes(files.reduce((sum, file) => sum + file.size, 0))} in all.`;
+
+/** What an update looked for in the model's repositories, and found. */
+function Found({ looked, better, unread, vramGb }: { looked: boolean; better: number; unread: { repo: string; error: Error }[]; vramGb: number | null }) {
+    if (!looked) return <p class="muted small">Looking for newer and bigger files on Hugging Face…</p>;
+    return (
+        <>
+            {unread.map(({ repo, error }) => (
+                <p key={repo} class="callout callout-warning small">
+                    {repo} couldn't be looked up: {error.message} To read it with a token, use From Hugging Face, below.
+                </p>
+            ))}
+            <div class={better > 0 ? "callout callout-good small found" : "callout callout-waiting small found"}>
+                <p>
+                    {better > 0
+                        ? `${better === 1 ? "A better file is" : `${better} better files are`} out, and already filled in below.`
+                        : unread.length > 0
+                        ? "Nothing better was found in the repositories that could be read."
+                        : `It has the newest files of its repositories${vramGb === null ? ". Bigger ones aren't suggested until a peon says what GPU it has." : `, and the biggest that should fit a ${Math.round(vramGb)} GB GPU, the most your peons have.`}`}
+                </p>
+                <p class="muted">A newer model altogether has a repository of its own, which nothing here can know of: read it with From Hugging Face, below, and use its files in place of these.</p>
+            </div>
+        </>
+    );
+}
+
+/** What an update comes to: the size of its files, and what a peon downloads; and the GPU memory it then needs, where that changes. */
+function AfterUpdate({ base, draft }: { base: ModelVersion; draft: VersionDraft }) {
+    const fetched = bytesToFetch(base, draft.files);
+    const needs = draft.vramGb.trim();
+    const needed = base.requirements.vramGb;
+    return (
+        <>
+            Now {inAll(base.files)} After, {inAll(draft.files.map(rowFile))} {fetched === 0 ? "A peon that has it now has nothing to download." : `A peon that has it now downloads ${bytes(fetched)}.`}
+            {needs !== String(needed ?? "") && ` Its quests then go only to a peon with ${needs === "" ? "any GPU memory" : `at least ${needs} GB of GPU memory`}, ${needed === undefined ? "where now any will do" : `where now ${needed} GB will do`}: see More options.`}
+        </>
     );
 }
 
@@ -630,7 +754,7 @@ function KindChecks({ offered, chosen, onToggle }: { offered: string[]; chosen: 
 }
 
 /** The files of a repository that a role no file plays yet recognises: one to add, or several to pick one of. */
-function RoleOffer({ role, files, explain, busy, onUse }: { role: PluginRole; files: HubFile[]; explain: boolean; busy: boolean; onUse: (file: HubFile) => Promise<void> }) {
+function RoleOffer({ role, files, explain, vramGb, busy, onUse }: { role: PluginRole; files: HubFile[]; explain: boolean; vramGb: number | null; busy: boolean; onUse: (file: HubFile) => Promise<void> }) {
     const [using, setUsing] = useState<HubFile | null>(null);
     const use = async (file: HubFile) => {
         setUsing(file);
@@ -653,6 +777,8 @@ function RoleOffer({ role, files, explain, busy, onUse }: { role: PluginRole; fi
                     <li key={file.path}>
                         <span class="hub-file-path">{file.path}</span>
                         <span class="muted small">{bytes(file.size)}</span>
+                        <Quality path={file.path} />
+                        <Fits size={file.size} vramGb={vramGb} />
                         <button type="button" class="button button-small" disabled={busy || using !== null} onClick={() => void use(file)}>
                             {using === file ? "Adding…" : role.required ? "Use this" : "Add"}
                         </button>
@@ -673,18 +799,41 @@ function NameInput({ row, busy, onName }: { row: FileRow; busy: boolean; onName:
     return <input class="file-name-input" type="text" autoComplete="off" spellcheck={false} aria-label={`The name of ${fileName(row)} in the model's folder`} value={row.path ?? ""} placeholder={originName(row.origin) ?? "Its name, such as model.safetensors"} disabled={busy} onInput={(event) => onName((event.target as HTMLInputElement).value)} />;
 }
 
-function FileRowView({ row, roles, problems, busy, onRole, onName, onReplace, onRemove }: { row: FileRow; roles: PluginRole[] | null; problems: Problem[]; busy: boolean; onRole: (role: string) => void; onName: (typed: string) => void; onReplace: () => void; onRemove: () => void }) {
+/** What an update says of a file: the one the model has now in its role, null where it has none; those that could take its place; and how to use one, or to keep the one it has. */
+interface RowUpdate {
+    now: ModelFile | null;
+    choices: FileChoice[];
+    dates: ReadonlyMap<string, string>;
+    vramGb: number | null;
+    onUse: (choice: FileChoice) => Promise<void>;
+    onKeep: () => void;
+}
+
+function FileRowView({ row, roles, update, problems, busy, onRole, onName, onReplace, onRemove }: { row: FileRow; roles: PluginRole[] | null; update: RowUpdate | null; problems: Problem[]; busy: boolean; onRole: (role: string) => void; onName: (typed: string) => void; onReplace: () => void; onRemove: () => void }) {
     const origin = row.origin;
     const role = row.role.trim();
     // The role is shown in words, and asked for only where it needs saying: none guessed, one the plugin doesn't describe, a file with something to fix, or a plugin that describes no files.
     const ask = role === "" || roles === null || !roles.some((known) => known.role === role) || problems.some((problem) => !problem.pending && !problem.name);
     // Its name is asked for where it needs fixing; else it waits under More options.
     const askName = problems.some((problem) => problem.name);
+    const changed = update !== null && (update.now === null || !unchanged(update.now, row));
     return (
-        <div class="file-row">
+        <div class={update === null ? "file-row" : "file-row file-row-update"}>
             <div class="file-row-role">{role === "" ? <span class="muted">What is this file?</span> : <span class="file-role-label">{roleLabel(role, roles)}</span>}</div>
             <div class="file-row-main">
-                {origin.from === "disk" ? <LocalFileView local={origin.local} /> : <RemoteFileView origin={origin} />}
+                {changed && update?.now != null && (
+                    <div class="file-row-change file-row-now">
+                        <span class="file-row-when">Now</span>
+                        <div class="file-row-title">
+                            <FileFacts file={update.now} dates={update.dates} unnamed="its file" />
+                        </div>
+                    </div>
+                )}
+                <div class={changed ? "file-row-change file-row-after" : undefined}>
+                    {changed && <span class="file-row-when">{update?.now == null ? "Added" : "After"}</span>}
+                    {origin.from === "disk" ? <LocalFileView local={origin.local} /> : <RemoteFileView origin={origin} dates={update?.dates} />}
+                </div>
+                {update !== null && !changed && <p class="muted small field-note">Stays as it is.</p>}
                 {problems.map((problem) => (
                     <p key={problem.message} class="field-problem small">
                         {problem.message}
@@ -692,6 +841,7 @@ function FileRowView({ row, roles, problems, busy, onRole, onName, onReplace, on
                 ))}
                 {ask && <RoleInput row={row} roles={roles} busy={busy} onRole={onRole} />}
                 {askName && <NameInput row={row} busy={busy} onName={onName} />}
+                {update !== null && update.choices.length > 0 && <FileChoices update={update} row={row} busy={busy} />}
             </div>
             <div class="file-row-actions">
                 {origin.from === "disk" && origin.local.stage === "failed" && !busy && (
@@ -699,9 +849,14 @@ function FileRowView({ row, roles, problems, busy, onRole, onName, onReplace, on
                         Try again
                     </button>
                 )}
-                {origin.from !== "hub" && (
+                {changed && update.now !== null && (
+                    <button type="button" class="button button-small" disabled={busy} onClick={update.onKeep} title="Leave this file as the model has it now">
+                        Keep as it is now
+                    </button>
+                )}
+                {(origin.from !== "hub" || update !== null) && (
                     <button type="button" class="button button-small" disabled={busy} onClick={onReplace} title="Put a file from this computer in its place, as the same role">
-                        Replace
+                        Use my own file
                     </button>
                 )}
                 <button type="button" class="button button-small button-danger" disabled={busy} onClick={onRemove} aria-label={`Take ${fileName(row)} off`}>
@@ -760,24 +915,42 @@ function LocalFileView({ local }: { local: LocalFile }) {
     );
 }
 
-/** A file kept from an earlier version, or from the hub: where peons fetch it. */
-function RemoteFileView({ origin }: { origin: Exclude<FileOrigin, { from: "disk" }> }) {
-    const file = origin.file;
+/** A file kept from an earlier version, or from the hub: what it is, and where peons fetch it. */
+function RemoteFileView({ origin, dates }: { origin: Exclude<FileOrigin, { from: "disk" }>; dates?: ReadonlyMap<string, string> }) {
     return (
         <div class="file-row-title">
-            <span class="file-name">{origin.from === "hub" ? origin.path : (file.path ?? `As in version ${origin.version}`)}</span>
-            <span class="muted small">{bytes(file.size)}</span>
-            <span class="muted small">{origin.from === "hub" ? `from ${origin.model.repo}` : file.url === null ? "in this tAIvern's store" : `from ${hostOf(file.url)}`}</span>
+            <FileFacts file={origin.file} dates={dates} unnamed={origin.from === "version" ? `As in version ${origin.version}` : origin.path} />
         </div>
     );
 }
 
-function hostOf(url: string): string {
-    try {
-        return new URL(url).host;
-    } catch {
-        return "its URL";
-    }
+/** The files that could take a file's place: open by itself once the person has read another repository, whose files are then what they are here for. */
+function FileChoices({ update, row, busy }: { update: RowUpdate; row: FileRow; busy: boolean }) {
+    const { choices, now, vramGb } = update;
+    const own = now === null ? null : (hubPlace(now.url)?.repo ?? null);
+    const others = choices.some(({ model }) => model.repo !== own);
+    const used = (choice: FileChoice) => row.origin.from === "hub" && row.origin.model === choice.model && row.origin.path === choice.file.path;
+    return (
+        <details class="hub-files-list" open={others || undefined}>
+            <summary>{choices.length === 1 ? "1 other file" : `${choices.length} other files`} to choose from</summary>
+            <ul class="hub-files">
+                {choices.map((choice) => (
+                    <li key={`${commitKey(choice.model)}/${choice.file.path}`}>
+                        <span class="hub-file-path">{choice.file.path}</span>
+                        <span class="muted small">{bytes(choice.file.size)}</span>
+                        <Quality path={choice.file.path} />
+                        {choice.model.repo !== own && <span class="muted small">from {choice.model.repo}</span>}
+                        <Fits size={choice.file.size} vramGb={vramGb} />
+                        {used(choice) ? <span class="muted small">chosen</span> : (
+                            <button type="button" class="button button-small" disabled={busy} onClick={() => void update.onUse(choice)}>
+                                Use this
+                            </button>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </details>
+    );
 }
 
 /** Files from this computer go straight to a connected bucket, which takes them only if its CORS rules let this site send them. */

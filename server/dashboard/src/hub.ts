@@ -18,6 +18,8 @@ export interface HubModel {
     /** The revision asked for: a branch, a tag or a commit. */
     revision: string;
     commit: string;
+    /** When the commit was made; null when the hub doesn't say. */
+    updatedAt: string | null;
     licence: string | null;
     files: HubFile[];
     /** Whether the hub asks people to accept terms before they download, so that peons need a token for it too. */
@@ -86,15 +88,23 @@ export function hubSource(model: Pick<HubModel, "repo" | "commit">): string {
     return `huggingface:${model.repo}@${model.commit}`;
 }
 
+/** What a source from the hub names: a repository at a commit. */
+const hubSourcePattern = /^huggingface:([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)@([0-9a-f]{7,64})$/;
+
 /** The hub's page of the repository a version came from, at its commit; null for a source that isn't the hub's. */
 export function sourcePage(source: string, hub = publicHub): string | null {
-    const match = /^huggingface:([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)@([0-9a-f]{7,64})$/.exec(source);
+    const match = hubSourcePattern.exec(source);
     return match === null ? null : new URL(`${match[1]}/tree/${match[2]}`, hub).toString();
+}
+
+/** The repository a version came from; null for a source that isn't the hub's, or none. */
+export function sourceRepo(source: string | null): string | null {
+    return hubSourcePattern.exec(source ?? "")?.[1] ?? null;
 }
 
 /** The hub's metadata for a repository at a revision, as its API answers it. */
 export function parseMetadata(repo: string, revision: string, body: unknown): HubModel {
-    const root = body as { sha?: unknown; cardData?: { license?: unknown; license_name?: unknown; pipeline_tag?: unknown } | null; siblings?: unknown; gated?: unknown; pipeline_tag?: unknown; tags?: unknown };
+    const root = body as { sha?: unknown; cardData?: { license?: unknown; license_name?: unknown; pipeline_tag?: unknown } | null; siblings?: unknown; lastModified?: unknown; gated?: unknown; pipeline_tag?: unknown; tags?: unknown };
     if (typeof root.sha !== "string" || !Array.isArray(root.siblings)) throw new Error(`The hub's answer for ${repo} isn't a model's metadata.`);
     const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
     // The model card's licence, or else the hub's tag for it; a licence the hub has no id for is "other", with its name beside it in the card.
@@ -107,7 +117,7 @@ export function parseMetadata(repo: string, revision: string, body: unknown): Hu
         if (lfs !== null && lfs !== undefined && typeof lfs.sha256 === "string" && typeof lfs.size === "number") return [{ path: sibling.rfilename, size: lfs.size, sha256: lfs.sha256 }];
         return [{ path: sibling.rfilename, size: typeof sibling.size === "number" ? sibling.size : 0, sha256: null }];
     });
-    return { repo, revision, commit: root.sha, licence, files, gated: root.gated !== false && root.gated !== undefined && root.gated !== null, task: text(root.pipeline_tag) ?? text(root.cardData?.pipeline_tag) };
+    return { repo, revision, commit: root.sha, updatedAt: text(root.lastModified), licence, files, gated: root.gated !== false && root.gated !== undefined && root.gated !== null, task: text(root.pipeline_tag) ?? text(root.cardData?.pipeline_tag) };
 }
 
 /**

@@ -21,7 +21,7 @@ const pictureHash = createHash("sha256").update(picture).digest("hex");
 const soundsByHash = new Map(sounds.map((sound) => [createHash("sha256").update(sound.bytes).digest("hex"), sound.bytes]));
 const filmHash = createHash("sha256").update(film).digest("hex");
 
-const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-1", public: false, createdAt: created };
+export const pool: Pool = { id: "pool-1", name: "My tAIvern", ownerAccountId: "account-1", public: false, createdAt: created };
 const accountKey: Key = { id: "key-1", accountId: "account-1", role: "account", name: "my password", pool: null, pools: null, createdAt: created, revokedAt: null, signedInWith: null };
 /** The peon that ran the finished quest. */
 export const peon: Key = { id: "key-2", accountId: "account-1", role: "worker", name: "my-peon", pool: null, pools: [pool.id], createdAt: created, revokedAt: null, signedInWith: null };
@@ -94,7 +94,7 @@ const activities: WorkerActivity[][] = [
     ["idle", "working", "idle", "working"],
 ];
 
-function workerStatus({ key, vramGb }: Machine, activity: WorkerActivity): WorkerStatus {
+export function workerStatus({ key, vramGb }: Machine, activity: WorkerActivity): WorkerStatus {
     return {
         id: key.id,
         accountId: key.accountId,
@@ -117,7 +117,7 @@ function workerStatus({ key, vramGb }: Machine, activity: WorkerActivity): Worke
 const activityOrder: WorkerActivity[] = ["working", "idle", "busy", "connecting", "offline"];
 
 /** The board at a turn: its peons in the server's own order, by what each is doing. */
-function board(turn: number): BoardView {
+export function board(turn: number): BoardView {
     const doing = activities[turn % activities.length]!;
     const workers = [...machines.map((each, index) => workerStatus(each, doing[index]!)), workerStatus(offlineMachine, "offline")];
     workers.sort((a, b) => activityOrder.indexOf(a.activity) - activityOrder.indexOf(b.activity));
@@ -238,7 +238,7 @@ async function answer(route: Route): Promise<void> {
 }
 
 /** Signs in, as a browser that kept its password, and answers the API from here on. */
-async function signIn(page: Page): Promise<void> {
+export async function signIn(page: Page): Promise<void> {
     await page.addInitScript(() => localStorage.setItem("taiverns.key", "my-password"));
     for (const pattern of ["**/me", "**/pools", "**/pools/**"]) await page.route(pattern, answer);
 }
