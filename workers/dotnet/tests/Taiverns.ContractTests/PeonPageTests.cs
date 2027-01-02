@@ -78,5 +78,7 @@ public sealed class PeonPageTests(Server server) : IAsyncLifetime
         public Task<SetupAnswer> UpdateEngineAsync(string plugin, string release, CancellationToken cancellation) => throw new NotSupportedException();
 
         public Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation) => throw new NotSupportedException();
+
+        public Task<SetupAnswer> RemoveOldModelsAsync(CancellationToken cancellation) => throw new NotSupportedException();
     }
 }

@@ -99,6 +99,9 @@ const engineView = (release: string) => ({
     update: release === updatedEngine.newer.release ? null : updatedEngine.newer,
 });
 
+/** The bytes that old model files take, where the peon has some. */
+export const oldModelBytes = 3 * gigabyte;
+
 /** A quest the peon ended, kept on its page: its one todo has a picture for its loot. */
 export const endedQuest = { id: "job-0", attempt: 1, picture: "picture-1" };
 
@@ -136,6 +139,9 @@ export class FakePeon {
     private unsafePluginOn = false;
     /** The release of its plugin's engine; null for a plugin with none. */
     private engineRelease: string | null = null;
+    private oldModelBytes = 0;
+    /** Whether its tAIvern no longer answers, when what is old can't be told. */
+    private cutOff = false;
     private revision = 1;
 
     constructor(private progress: Progress, private keepsEndedQuest = false, private hasUnsafePlugin = false) {}
@@ -148,6 +154,17 @@ export class FakePeon {
     withUpdate(): this {
         this.engineRelease = updatedEngine.release;
         return this;
+    }
+
+    /** Leaves it files of models from before an update. */
+    withOldModels(): this {
+        this.oldModelBytes = oldModelBytes;
+        return this;
+    }
+
+    /** Cuts it off from its tAIvern. */
+    cutOffFromTavern(): void {
+        this.cutOff = true;
     }
 
     /** Turns its plugin on or off, as from its page open elsewhere. */
@@ -171,7 +188,7 @@ export class FakePeon {
             case "":
                 return text(page, 200, "text/html; charset=utf-8");
             case "setup":
-                return json({ ...setup, plugins: this.plugins() });
+                return json({ ...setup, plugins: this.plugins(), oldModelBytes: this.cutOff ? null : this.oldModelBytes });
             case "updates":
                 return json({ state: this.state(), log: request.path.endsWith("after=0") ? [{ number: 1, at: started, text: "The peon started." }] : [] });
             case `jobs/${endedQuest.id}/${endedQuest.attempt}`:
@@ -209,6 +226,11 @@ export class FakePeon {
             if (body?.on === true && body.warned !== true) return text("It is unsafe.", 409);
             this.unsafePluginOn = body?.on === true;
             return json({ started: false, message: "The peon starts again." });
+        }
+        if (path === "models/remove-old") {
+            if (this.cutOff) return text("Its tAIvern doesn't answer.", 409);
+            this.oldModelBytes = 0;
+            return json({ started: false, message: "3 GB freed." });
         }
         return path.startsWith("models/") ? json({ started: true, message: "The peon fetches it." }, 202) : nothing(404);
     }

@@ -37,6 +37,8 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     private readonly Lock gate = new();
     private readonly SemaphoreSlim reading = new(1, 1);
     private readonly HashSet<string> busy = [];
+    /// <summary>How the change that fetches a model is held, before the model's name.</summary>
+    private const string Fetching = "model ";
     private (DateTimeOffset At, IReadOnlyList<PoolRead> Pools, string? Note)? lastRead;
     /// <summary>The tAIverns the key served when the server last said, for when it doesn't answer.</summary>
     private IReadOnlyList<string> known = [];
@@ -159,7 +161,8 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     public bool DownloadsModels { get; init; }
 
     /// <summary>The view, with what the server said, asked again once it is older than <see cref="Fresh"/>.</summary>
-    public async Task<SetupView> ViewAsync(IReadOnlySet<string>? running, SetupApplies applies, CancellationToken cancellation)
+    /// <param name="inUse">The files the peon needs now, which count as no old model's.</param>
+    public async Task<SetupView> ViewAsync(IReadOnlySet<string>? running, SetupApplies applies, CancellationToken cancellation, IReadOnlyList<string>? inUse = null)
     {
         var saved = Saved();
         var choices = saved ?? PluginChoices.None;
@@ -167,7 +170,24 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
         var pools = await ReadPoolsAsync(cancellation);
         await asking;
         var files = cache.Files().ToHashSet();
-        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels, CacheFolder = cache.Folder.FullName, PoolsNote = pools.Count == 0 ? PoolsNote : null };
+        return new SetupPlanner(plugins, machine, choices, Engines(choices)).Plan(pools, (sha256, size) => files.Contains(sha256) ? size : cache.BytesOf(sha256, size), running, saved is not null, applies) with { DownloadsModels = DownloadsModels, CacheFolder = cache.Folder.FullName, PoolsNote = pools.Count == 0 ? PoolsNote : null, OldModelBytes = Needed(pools, inUse) is { } needed ? cache.BytesBut(needed) : null };
+    }
+
+    /// <summary>The files no one may remove as an old model's: those its tAIverns' models need, and those in use; null where that isn't known, as with only some of its tAIverns shown.</summary>
+    private IReadOnlySet<string>? Needed(IReadOnlyList<PoolRead> pools, IReadOnlyList<string>? inUse) =>
+        Only is null && SetupPlanner.NeededFiles(pools) is { } needed ? needed.Concat(inUse ?? []).ToHashSet(StringComparer.Ordinal) : null;
+
+    /// <summary>
+    /// Deletes from the cache the files that no model of the peon's tAIverns needs as it is now, nor the peon, <paramref name="inUse"/>,
+    /// and returns the bytes freed: those of older versions, and of models taken away. Refused while a tAIvern doesn't answer, or a model is being
+    /// fetched, which may be an older version.
+    /// </summary>
+    public async Task<long> RemoveOldModelsAsync(IReadOnlyList<string> inUse, CancellationToken cancellation)
+    {
+        Forget();
+        var needed = Needed(await ReadPoolsAsync(cancellation), inUse) ?? throw new SetupException(PoolsNote ?? "What is old can't be told while one of this peon's tAIverns doesn't answer: its models may need the files. Try again once it does.", SetupProblem.Refused);
+        lock (gate) if (busy.Any(what => what.StartsWith(Fetching, StringComparison.Ordinal))) throw new SetupException("A model is being fetched: remove the old ones once it is here.", SetupProblem.Busy);
+        return cache.RemoveAllBut(needed);
     }
 
     /// <summary>The plugins alone, as the view has them, without asking the server.</summary>
@@ -338,7 +358,7 @@ public sealed class PeonSetup(IReadOnlyList<IPlugin> plugins, Machine machine, E
     public async Task FetchAsync(string pool, ModelVersion version, Action<long> progress, CancellationToken cancellation, Func<IReadOnlyList<string>>? inUse = null)
     {
         if (identity is null) throw new SetupException("This machine isn't a peon of any tAIvern yet.", SetupProblem.NotFound);
-        using var held = Hold($"model {pool}/{version.Name}@{version.Version}", $"{version.Name}@{version.Version} is being fetched already.");
+        using var held = Hold($"{Fetching}{pool}/{version.Name}@{version.Version}", $"{version.Name}@{version.Version} is being fetched already.");
         var api = new Api(identity.Server, pool, identity.Key, http);
         await ModelFetcher.FetchAsync(cache, version, file => file.Url is { } url ? UrlRequest(new Uri(url)) : api.Request(HttpMethod.Get, api.PoolPath($"/files/{file.Sha256}?redirect=1")), http, progress, cancellation, inUse);
         Forget();

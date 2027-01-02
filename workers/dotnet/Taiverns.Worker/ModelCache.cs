@@ -147,14 +147,48 @@ public sealed partial class ModelCache
                     used -= made.Record.CopiedBytes;
                 }
                 if (!unlinked) continue;
-                // A file another process holds open, such as the peon's loaded model while a model is fetched ahead, stays.
-                var length = file.Length;
-                try { file.Delete(); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
-                used -= length;
+                used -= Delete(file);
             }
             if (used + needed > BudgetBytes) throw new CacheFullException($"A file of {size} bytes doesn't fit in the cache's budget of {BudgetBytes} bytes beside the files the job needs.");
         }
+    }
+
+    /// <summary>The bytes that <see cref="RemoveAllBut"/> would free: those of the files, and the folders' copies, of no model in <paramref name="keep"/>.</summary>
+    public long BytesBut(IReadOnlySet<string> keep)
+    {
+        lock (gate) return Others(keep).Sum(file => file.Length) + FoldersOfOthers(keep).Sum(made => made.Record.CopiedBytes);
+    }
+
+    /// <summary>
+    /// Deletes every file the cache holds whole but those of <paramref name="keep"/>, by sha256, with the folders that hold any of
+    /// them, and returns the bytes freed. What another process holds open stays, and so do the machine's own files and broken-off downloads.
+    /// </summary>
+    public long RemoveAllBut(IReadOnlySet<string> keep)
+    {
+        lock (gate)
+        {
+            var freed = 0L;
+            var held = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var made in FoldersOfOthers(keep))
+            {
+                if (DeleteFolder(made.Id)) freed += made.Record.CopiedBytes;
+                else held.UnionWith(made.Record.Files.Select(file => file.Sha256));
+            }
+            return freed + Others(keep).Where(file => !held.Contains(file.Name)).Sum(Delete);
+        }
+    }
+
+    private IEnumerable<FileInfo> Others(IReadOnlySet<string> keep) => Entries().Where(file => IsComplete(file) && !keep.Contains(file.Name));
+
+    private IEnumerable<MadeFolder> FoldersOfOthers(IReadOnlySet<string> keep) => FolderRecords().Where(made => made.Record.Files.Any(file => !keep.Contains(file.Sha256)));
+
+    /// <summary>Deletes a file, and returns the bytes freed: none for one another process holds open, such as the peon's loaded model while a model is fetched ahead, which stays.</summary>
+    private static long Delete(FileInfo file)
+    {
+        var length = file.Length;
+        try { file.Delete(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return 0; }
+        return length;
     }
 
     /// <summary>Holds a lock file while a file is downloaded, or a folder made, waiting while another process holds it.</summary>

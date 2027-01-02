@@ -14,7 +14,8 @@ namespace Taiverns.Worker.Setup;
 /// <param name="DownloadsModels">Whether the peon downloads the model of a quest it takes by itself, as with --yes; if not, a quest whose model isn't in the cache waits until someone fetches it.</param>
 /// <param name="Machine">The machine, by its totals, which a quest's requirements are matched against; null where not known.</param>
 /// <param name="CacheFolder">Where the peon keeps the models' files it downloads; null where not known.</param>
-public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false, Machine? Machine = null, string? CacheFolder = null, string? PoolsNote = null);
+/// <param name="OldModelBytes">The bytes in the cache that no model of the peon's tAIverns needs as it is now: older versions, and models taken away. Null while a tAIvern doesn't answer, since its models may need them.</param>
+public sealed record SetupView(IReadOnlyList<PluginView> Plugins, IReadOnlyList<PoolView> Pools, bool Chosen, SetupApplies Applies, bool DownloadsModels = false, Machine? Machine = null, string? CacheFolder = null, string? PoolsNote = null, long? OldModelBytes = null);
 
 /// <summary>When a change of the plugins turned on reaches the peon.</summary>
 public enum SetupApplies
@@ -188,6 +189,16 @@ public sealed class SetupPlanner(IReadOnlyList<IPlugin> plugins, Machine machine
         if (requirements.Gpu is null && requirements.VramGb is null) return true;
         var vram = requirements.VramGb ?? 0;
         return machine.Gpus.Any(gpu => (requirements.Gpu is not { } backends || gpu.Backends.Any(backends.Contains)) && gpu.VramTotalGb >= vram);
+    }
+
+    /// <summary>
+    /// The files, by sha256, that the models of every tAIvern need as they are now, and the older versions their waiting quests
+    /// ask for; null where not every tAIvern answered, since what one that didn't needs isn't known.
+    /// </summary>
+    public static IReadOnlySet<string>? NeededFiles(IReadOnlyList<PoolRead> pools)
+    {
+        if (pools.Count == 0 || pools.Any(pool => pool.Queue is null)) return null;
+        return pools.SelectMany(pool => pool.Models.Select(model => model.Current).Concat(pool.Queue!.Models)).SelectMany(version => version.Files).Select(file => file.Sha256).ToHashSet(StringComparer.Ordinal);
     }
 
     public static long SizeOf(ModelVersion version) => version.Files.DistinctBy(file => file.Sha256).Sum(file => file.Size);

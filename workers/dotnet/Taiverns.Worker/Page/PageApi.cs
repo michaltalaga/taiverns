@@ -53,7 +53,8 @@ public interface IPageAnswers
 /// answers 412 where the plugin has changed since. An unsafe plugin is turned on only with <c>"warned": true</c>, once the person
 /// was told why it is unsafe, and only on the peon's machine;</item>
 /// <item><c>POST models/{pool}/{name}/fetch</c>, with <c>{"version": n}</c> or nothing for the current one: fetches a model
-/// version into the cache ahead of its quests.</item>
+/// version into the cache ahead of its quests;</item>
+/// <item><c>POST models/remove-old</c>: deletes from the cache the files that no model of the peon's tAIverns needs as it is now.</item>
 /// </list>
 /// </summary>
 public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnswers
@@ -92,6 +93,7 @@ public sealed class PageApi(StatusBoard board, ISetupActions? setup) : IPageAnsw
             ("POST", ["engines", var plugin, "update"]) when setup is not null => await UpdateEngineAsync(setup, plugin, Read<UpdateRequest>(request)?.Release, cancellation),
             ("POST", ["plugins", var plugin]) when setup is not null => await TurnAsync(setup, plugin, Read<PluginRequest>(request), request.Remote, cancellation),
             ("POST", ["models", var pool, var model, "fetch"]) when setup is not null => await ChangeAsync(() => setup.FetchAsync(pool, model, Read<FetchRequest>(request)?.Version, cancellation)),
+            ("POST", ["models", "remove-old"]) when setup is not null => await ChangeAsync(() => setup.RemoveOldModelsAsync(cancellation)),
             _ => PageAnswer.Empty(Missing),
         };
     }

@@ -23,6 +23,12 @@ public interface ISetupActions
 
     /// <summary>Starts fetching a model version ahead of its quests, the model's current one unless named, with how it goes on the board.</summary>
     Task<SetupAnswer> FetchAsync(string pool, string model, int? version, CancellationToken cancellation);
+
+    /// <summary>
+    /// Deletes the files in the cache that no model of the peon's tAIverns needs as it is now, as the setup view counts them. Throws
+    /// <see cref="SetupException"/> while what is old can't be told.
+    /// </summary>
+    Task<SetupAnswer> RemoveOldModelsAsync(CancellationToken cancellation);
 }
 
 /// <summary>
@@ -51,7 +57,16 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
     /// <summary>Shows how each fetch goes elsewhere too, as at the terminal, as often as on the board.</summary>
     public Action<FetchState>? Progress { get; init; }
 
-    public Task<SetupView> ViewAsync(CancellationToken cancellation) => setup.ViewAsync(running(), applies, cancellation);
+    public Task<SetupView> ViewAsync(CancellationToken cancellation) => setup.ViewAsync(running(), applies, cancellation, FilesInUse);
+
+    private IReadOnlyList<string> FilesInUse => board.Snapshot().Worker?.FilesInUse ?? [];
+
+    public async Task<SetupAnswer> RemoveOldModelsAsync(CancellationToken cancellation)
+    {
+        var freed = await setup.RemoveOldModelsAsync(FilesInUse, cancellation);
+        log($"Old model files were removed on the peon's page: {Words.Bytes(freed)} freed.");
+        return new SetupAnswer(false, $"{Words.Bytes(freed)} freed.");
+    }
 
     public async Task<SetupAnswer> TurnAsync(string plugin, PluginChange change, CancellationToken cancellation)
     {
@@ -124,7 +139,7 @@ public sealed class PageSetup(PeonSetup setup, StatusBoard board, Func<IReadOnly
             if (DateTimeOffset.UtcNow - shown < ProgressEvery && bytes < size) return;
             shown = DateTimeOffset.UtcNow;
             Show(bytes, FetchPhase.Fetching);
-        }, stopping, () => board.Snapshot().Worker?.FilesInUse ?? []);
+        }, stopping, () => FilesInUse);
         // A refusal is the answer; a download that failed at once is shown as failed, as one that fails later is.
         if (fetching.IsFaulted && fetching.Exception?.InnerException is SetupException) await fetching;
         Interlocked.Increment(ref started);

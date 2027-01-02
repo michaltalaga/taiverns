@@ -1206,6 +1206,9 @@ Each was met in practice before tAIverns was thought of:
     - **Nothing updates by itself.** An update changes what every quest for the model gives, and costs each peon a download, so a person says yes, as for an engine (decision 89).
     - **Cost accepted:** only the repositories that a model's files come from are read, so a better model elsewhere isn't found.
 
+93. **A peon removes old model files when a person says so, on its page or with a command** (DESIGN.md, "The peon's cache"). Every update leaves the files before it on each peon's disk, and the cache lets go of them only once its budget is full. The maintainer asked for a way to clean them up.
+    - **Weighed:** removing them by itself as a model is updated. But the version before an update is what one goes back to when the new one is worse, and then its files would all come again.
+    - **Old is what none of the peon's tAIverns uses now,** older versions and removed models alike, and only while every one of them answers.
 
 ## Research: what exists (December 2026)
 

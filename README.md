@@ -60,7 +60,7 @@ The `taiverns` command covers what a script or a shell needs, with no code to wr
 
 - **Quests:** `taiverns mcp tools` lists the agents' tools, and `taiverns mcp call` runs one, through the tAIvern's store: post a quest and wait for its loot (`run_job`), follow it up later (`get_job`), find quests by their tags (`list_jobs`), or cancel one (`cancel_job`).
 - **Models:** `taiverns model add-hf` and `taiverns model add-local` add a model to a tAIvern, from Hugging Face or from files on the machine.
-- **Peons:** `taiverns worker plugins` and `taiverns worker models` show what a peon lacks for the quests waiting in its tAIverns, and `taiverns worker model fetch` downloads a model before its quests come.
+- **Peons:** `taiverns worker plugins` and `taiverns worker models` show what a peon lacks for the quests waiting in its tAIverns, and `taiverns worker model fetch` downloads a model before its quests come. `taiverns worker model clean` removes the files of older versions.
 
 It comes as one executable for each system (Windows, Linux and macOS) with nothing to install, as the .NET tool `Taiverns.Worker`, and as a Docker image.
 
@@ -74,7 +74,7 @@ One server hosts many tAIverns, each with its own queue, models, keys and peons.
 
 ### Manage models by hash
 
-Add a model from its Hugging Face link or from files on your disk: in the dashboard, from the command line, or by letting an agent do it. Every file is named by its sha256. A peon downloads a file once, and only after someone says yes; it resumes a broken download and checks what it gets. It uses the model files you already have on disk rather than downloading them again, and keeps the rest in a cache within a disk budget. A tAIvern's **Models** tab also offers the models your peons already hold from your other tAIverns.
+Add a model from its Hugging Face link or from files on your disk: in the dashboard, from the command line, or by letting an agent do it. Every file is named by its sha256. A peon downloads a file once, and only after someone says yes; it resumes a broken download and checks what it gets. It uses the model files you already have on disk rather than downloading them again, and keeps the rest in a cache within a disk budget. When a newer file is out, or a bigger one that should fit your GPU, the **Models** tab says so, and **Update** moves the model to it; each peon's **Setup** tab then removes the old files. A tAIvern's **Models** tab also offers the models your peons already hold from your other tAIverns.
 
 ### Keep your files to yourself
 
@@ -136,7 +136,7 @@ You need a server, a tAIvern on it, a peon, a model, and a key for your project.
    - It keeps your choice of plugins, so to start it again later, run the same file with `worker` in place of `worker join <link>`.
    - While it runs, http://localhost:8790 shows what it's doing. Its **Quests** tab shows the quests waiting in your tAIvern: which this peon can take, which need a plugin or a model first, with a button to get each, which wait for their quest giver, and which can't run on this machine, and why. On the command line, `worker plugins` and `worker models` say the same.
    - The dashboard shows the same page, from anywhere: press **Control** on your peon's card, on the **Peons** tab.
-   - Downloaded models go in its cache, `%LOCALAPPDATA%\taiverns\worker\models` on Windows, which its **Setup** tab names. `--models <folder>` points it at model files you already have.
+   - Downloaded models go in its cache, `%LOCALAPPDATA%\taiverns\worker\models` on Windows, which its **Setup** tab names. `--models <folder>` points it at model files you already have. After a model is updated, **Setup** says how much room the old files take, and removes them.
    - To have the same peon serve another of your tAIverns, press **Add** beside it on that tAIvern's **Peons** tab: it starts taking that tAIvern's quests without being started again, and **Remove** there stops it.
 4. **Add a model.** On the **Models** tab, press **Add a model**, paste the model's Hugging Face link, and follow the form.
 5. **Make a key for your project.** On the **Board** tab, or later under **Keys**, make a quest giver key. The dashboard shows its connection string, `https://<key>@<server>/pools/<tAIvern id>`: the one thing your project needs, with how a project or an agent uses it. Set it as the project's `TAIVERNS_URL` environment variable. It holds the key, so keep it where you keep secrets.

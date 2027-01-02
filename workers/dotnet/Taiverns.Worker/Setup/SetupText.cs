@@ -28,7 +28,7 @@ public static class SetupText
         yield return "Turn one on with taiverns worker plugin on <name>, or off with taiverns worker plugin off <name>.";
     }
 
-    /// <summary>Each tAIvern: what its waiting quests need that this peon lacks, first; then its models, each with how much of it the cache holds.</summary>
+    /// <summary>Each tAIvern: what its waiting quests need that this peon lacks, first; then its models, each with how much of it the cache holds. Last, what the cache holds of no model there.</summary>
     public static IEnumerable<string> Pools(SetupView view)
     {
         if (view.Pools.Count == 0) yield return view.PoolsNote ?? PeonSetup.NotAPeon;
@@ -53,6 +53,7 @@ public static class SetupText
                 foreach (var model in pool.Models) yield return $"    {Model(pool.Pool, model, view.Machine)}";
             }
         }
+        if (view.OldModelBytes is > 0 and { } old) yield return $"The cache holds {Words.Bytes(old)} that no model here uses now: taiverns worker model clean removes it.";
     }
 
     /// <summary>

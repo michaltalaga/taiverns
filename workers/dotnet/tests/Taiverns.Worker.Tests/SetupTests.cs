@@ -241,6 +241,29 @@ public sealed class SetupPlannerTests
     }
 
     [Fact]
+    public void The_files_needed_are_those_of_the_models_as_they_are_now_and_of_the_older_versions_quests_wait_for()
+    {
+        var older = Setups.Version("my-model", 1, "test", files: [("older", 1), ("shared", 1)]);
+        var asked = Setups.Version("my-model", 2, "test", files: [("asked", 1)]);
+        var current = Setups.Version("my-model", 3, "test", files: [("current", 1), ("shared", 1)]);
+        var pool = new PoolRead("my-pool", [Setups.Model(current)], new QueueView(1, [Setups.Job(TestPlugin.Kind, asked)], [asked]));
+
+        var needed = SetupPlanner.NeededFiles([pool]);
+
+        Assert.Equal(["asked", "current", "shared"], needed!.Order());
+        Assert.DoesNotContain(older.Files[0].Sha256, needed!);
+    }
+
+    [Fact]
+    public void The_files_needed_arent_known_while_a_pool_doesnt_answer_or_there_is_none()
+    {
+        var answers = Setups.Pool([Setups.Version("my-model", 1, "test", files: ("current", 1))]);
+
+        Assert.Null(SetupPlanner.NeededFiles([]));
+        Assert.Null(SetupPlanner.NeededFiles([answers, new PoolRead("another-pool", [], null, "no answer")]));
+    }
+
+    [Fact]
     public void A_pool_the_server_didnt_answer_for_says_why()
     {
         var view = Planner(TestOn).Plan([new PoolRead("my-pool", [], null, "unreachable")], NothingCached, null, chosen: true, SetupApplies.NextStart);
@@ -386,6 +409,22 @@ public sealed class PeonSetupTests : IDisposable
 
         await Assert.ThrowsAsync<CacheFullException>(() => FetchAsync(1, files[0].Sha256, files[2].Sha256));
         Assert.Equal((true, true), (cache.Has(files[0].Sha256), cache.Has(files[2].Sha256)));
+    }
+
+    [Fact]
+    public async Task Old_models_stay_while_a_tavern_that_may_need_them_doesnt_answer()
+    {
+        var (sha256, bytes) = Setups.File("the weights of a model of a tAIvern out of reach");
+        using var http = new HttpClient(FakeServer.Files(new Dictionary<string, byte[]> { [$"/{sha256}"] = bytes }));
+        var cache = new ModelCache(new DirectoryInfo(Path.Combine(folder.FullName, "cache")), 1L << 30);
+        await cache.EnsureAsync(sha256, bytes.Length, () => new HttpRequestMessage(HttpMethod.Get, $"http://localhost/{sha256}"), http, new HashSet<string>(), CancellationToken.None);
+        var setup = new PeonSetup([], Machine, Store, ChoicesFile, new SavedWorker(new Uri("http://localhost/"), "a key", ["my-pool"]), cache, http);
+
+        Assert.Null((await setup.ViewAsync(null, SetupApplies.NextStart, CancellationToken.None)).OldModelBytes);
+        var refused = await Assert.ThrowsAsync<SetupException>(() => setup.RemoveOldModelsAsync([], CancellationToken.None));
+
+        Assert.Equal(SetupProblem.Refused, refused.Problem);
+        Assert.True(cache.Has(sha256));
     }
 
     [Fact]
@@ -657,6 +696,12 @@ public sealed class SetupPageTests : IAsyncLifetime
             Asked.Add($"fetch {pool} {model} {version}");
             return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(true, "fetching"));
         }
+
+        public Task<SetupAnswer> RemoveOldModelsAsync(CancellationToken cancellation)
+        {
+            Asked.Add("remove old models");
+            return Refuse is { } refused ? Task.FromException<SetupAnswer>(refused) : Task.FromResult(new SetupAnswer(false, "freed"));
+        }
     }
 
     private string Origin => page.Url.GetLeftPart(UriPartial.Authority);
@@ -680,14 +725,15 @@ public sealed class SetupPageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_pages_own_requests_turn_plugins_on_and_off_and_fetch_models()
+    public async Task The_pages_own_requests_turn_plugins_on_and_off_fetch_models_and_remove_old_ones()
     {
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("plugins/test", new { on = true, build = "vulkan", revision = "seen" }));
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("plugins/test", new { on = true, warned = true }));
         Assert.Equal(HttpStatusCode.OK, await PostAsync("plugins/test", new { on = false }));
         Assert.Equal(HttpStatusCode.Accepted, await PostAsync("models/my-pool/my-model/fetch", new { version = 3 }));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("models/remove-old", new { }));
 
-        Assert.Equal(["turn test True vulkan seen", "turn test True   warned", "turn test False  ", "fetch my-pool my-model 3"], setup.Asked);
+        Assert.Equal(["turn test True vulkan seen", "turn test True   warned", "turn test False  ", "fetch my-pool my-model 3", "remove old models"], setup.Asked);
     }
 
     [Fact]
@@ -704,6 +750,7 @@ public sealed class SetupPageTests : IAsyncLifetime
     {
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("plugins/test", new { on = true }, ours: false));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("models/my-pool/my-model/fetch", new { version = 3 }, ours: false));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("models/remove-old", new { }, ours: false));
 
         Assert.Empty(setup.Asked);
     }

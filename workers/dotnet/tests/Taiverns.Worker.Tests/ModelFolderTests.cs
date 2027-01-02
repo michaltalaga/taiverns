@@ -88,6 +88,30 @@ public sealed class ModelFolderTests : IDisposable
         Assert.Equal(3 * Size, cache.UsedBytes);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Removing_all_but_some_files_takes_the_others_and_their_folders_and_nothing_kept(bool links)
+    {
+        var cache = NewCache(10 * Size, link: links ? null : (_, _) => false);
+        var old = await CachedAsync(cache, "weights.bin", Bytes("version 1 weights"));
+        var newer = await CachedAsync(cache, "weights.bin", Bytes("version 2 weights"));
+        var shared = await CachedAsync(cache, "encoder.bin", Bytes("an encoder of both"));
+        var oldFolder = await cache.LayOutAsync([old, shared], None, CancellationToken.None);
+        var newFolder = await cache.LayOutAsync([newer, shared], None, CancellationToken.None);
+        var keep = new HashSet<string> { newer.Sha256, shared.Sha256 };
+        var (used, toFree) = (cache.UsedBytes, cache.BytesBut(keep));
+
+        var freed = cache.RemoveAllBut(keep);
+
+        // The old weights, and where files are copied into a folder, the old folder's two copies.
+        Assert.Equal(links ? Size : 3 * Size, freed);
+        Assert.Equal((toFree, used - freed, 0L), (freed, cache.UsedBytes, cache.BytesBut(keep)));
+        Assert.Equal(keep.Order(), cache.Files().Order());
+        Assert.False(oldFolder.Exists && In(oldFolder, "weights.bin").Exists);
+        Assert.True(In(newFolder, "weights.bin").Exists && In(newFolder, "encoder.bin").Exists);
+    }
+
     [Fact]
     public async Task A_file_the_cache_lets_go_of_takes_the_folders_that_link_it_with_it()
     {

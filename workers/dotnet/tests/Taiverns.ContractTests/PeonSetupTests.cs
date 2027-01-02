@@ -29,10 +29,10 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
 
     private DirectoryInfo CacheFolder => new(Path.Combine(home.FullName, "worker"));
 
-    private async Task<ModelVersion> AddTestModelAsync(TaivernsClient client)
+    private async Task<ModelVersion> AddTestModelAsync(TaivernsClient client, string release = "the first")
     {
         var weights = new FileInfo(Path.GetTempFileName());
-        await File.WriteAllTextAsync(weights.FullName, $"the weights of a model fetched ahead, for {client.Pool}", Cancellation);
+        await File.WriteAllTextAsync(weights.FullName, $"the weights of a model fetched ahead, for {client.Pool}, {release}", Cancellation);
         return await client.AddLocalModelAsync("my-test-model", new Dictionary<string, FileInfo> { ["weights"] = weights }, new NewModelVersion("test", [TestPlugin.Kind], []), cancellation: Cancellation);
     }
 
@@ -71,6 +71,41 @@ public sealed class PeonSetupTests(Server server) : IAsyncLifetime
             await stop.CancelAsync();
             await running;
         }
+    }
+
+    [Fact]
+    public async Task An_updated_models_old_files_are_removed_once_no_one_needs_them()
+    {
+        var user = await server.NewUserAsync("a tidy peon's owner");
+        var pool = await user.OpenPoolAsync("a tidy peon's tAIvern");
+        await user.ConnectStoreAsync(pool);
+        using var client = await user.NewClientAsync(pool);
+        var key = await user.NewKeyAsync("worker", "a tidy peon", pool);
+        var setup = new PeonSetup([new TestPlugin()], Machine, new EngineStore([]), new FileInfo(Path.Combine(home.FullName, "plugins.json")), new SavedWorker(server.Url, key, [pool]), TaivernsWorker.CacheIn(CacheFolder, 1L << 30, []), server.Http);
+        async Task<long?> OldBytesAsync(params string[] inUse)
+        {
+            setup.Forget();
+            return (await setup.ViewAsync(null, SetupApplies.NextStart, Cancellation, inUse)).OldModelBytes;
+        }
+        var before = await AddTestModelAsync(client);
+        await setup.FetchAsync(pool, before, _ => { }, Cancellation);
+        Assert.Equal(0, await OldBytesAsync());
+
+        // A quest that asks for the version before the update still needs it, and so does a peon that has it loaded.
+        var after = await AddTestModelAsync(client, "the second");
+        await setup.FetchAsync(pool, after, _ => { }, Cancellation);
+        var (old, current) = (Assert.Single(before.Files), Assert.Single(after.Files));
+        var job = await client.PostAsync(TestPlugin.Kind, new { text = "with the model as it was" }, null, new JobOptions(Model: $"{before.Name}@{before.Version}"), Cancellation);
+        Assert.Equal(0, await OldBytesAsync());
+        await job.CancelAsync(Cancellation);
+        Assert.Equal(0, await OldBytesAsync(old.Sha256));
+        Assert.Equal(0, await setup.RemoveOldModelsAsync([old.Sha256], Cancellation));
+
+        Assert.Equal(old.Size, await OldBytesAsync());
+        Assert.Equal(old.Size, await setup.RemoveOldModelsAsync([], Cancellation));
+
+        Assert.Equal([current.Sha256], setup.Cache.Files());
+        Assert.Equal(0, await OldBytesAsync());
     }
 
     [Fact]

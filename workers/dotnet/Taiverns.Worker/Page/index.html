@@ -5,7 +5,7 @@
     Its Quests and Setup tabs read /setup: the quests waiting in its tAIverns and what each needs, the plugins, their engines,
     and the tAIverns' models. The Quests tab also shows the quest in hand and the newest quests ended, each todo with its
     input and the pictures of its images, which it reads from /jobs/{id}/{attempt} and /pictures/{id} as they change. What it changes is the peon's setup: a plugin on or off, an engine's download, a model
-    fetched ahead, each download's size on the button that starts it; and what it shows, a quest ended deleted from it
+    fetched ahead, each download's size on the button that starts it, and old model files removed; and what it shows, a quest ended deleted from it
     (DELETE /jobs/{id}), which its tAIvern keeps. Each is sent with the token it is served with.
     The dashboard shows the same page, in a frame, to the peon's own user (CONTEXT.md, decision 84): it then asks the dashboard,
     which passes each request to the peon ("Where the page is open", below).
@@ -244,7 +244,7 @@ details.ended > summary { cursor: pointer; display: flex; align-items: baseline;
         </div>
         <div id="log" tabindex="0" aria-label="The peon's log"></div>
     </section>
-    <footer><span id="who-opens"></span> It shows what the peon does, and changes only its setup: the plugins on, their engines, and the models fetched ahead.</footer>
+    <footer><span id="who-opens"></span> It shows what the peon does, and changes only its setup: the plugins on, their engines, and its model files.</footer>
 </div>
 <script>
 "use strict";
@@ -1343,6 +1343,20 @@ function modelsCard(pool) {
         h("p", { class: "muted small note" }, "The command line does the same: taiverns worker models, and taiverns worker model fetch <name>.", setup.cacheFolder ? [" Fetched models are kept in ", h("span", { class: "mono path" }, setup.cacheFolder), ", each file by its sha256."] : ""));
 }
 
+// The files in the cache that no model of the peon's tAIverns needs as it is now: how much room they take, and the button
+// that removes them. No card where there are none, or while the peon can't tell, as when a tAIvern doesn't answer, but for
+// what came of the last removal.
+function oldModelsCard() {
+    const old = setup.oldModelBytes ?? 0, note = changeNote("old-models");
+    if (old === 0) return note === null ? null : card("Old model files", "full", note);
+    return card("Old model files", "full",
+        h("p", { style: "margin:0 0 12px" }, h("b", {}, bytes(old)), " in the cache that none of your tAIverns' models use now: versions from before an update, and models taken away. If you go back to one, it is downloaded again."),
+        h("div", { class: "actions" },
+            h("button", { type: "button", disabled: changeOf("old-models").pending, "data-remove-old": "" }, `Remove them: ${bytes(old)}`),
+            note),
+        h("p", { class: "muted small note" }, "The command line does the same: taiverns worker model clean."));
+}
+
 function drawSetup() {
     const live = board === null ? null : [board.engines.filter((engine) => engine.phase !== "ready").map((engine) => [engine.plugin, engine.phase, engine.bytes, engine.error]), board.fetches];
     const drawn = JSON.stringify([setup, setupError, [...changes], live, fetchSpeed.perSecond]);
@@ -1363,7 +1377,7 @@ function drawSetup() {
     morph(document.getElementById("quests-waiting"), [failed, questsCards()]);
     const cards = [...failed];
     if (!setup.plugins.some((plugin) => plugin.on)) cards.push(noPluginCard("below"));
-    cards.push(setupPluginsCard(), ...setup.pools.map(modelsCard));
+    cards.push(setupPluginsCard(), ...setup.pools.map(modelsCard), oldModelsCard());
     morph(document.getElementById("setup"), cards);
 }
 
@@ -1389,6 +1403,13 @@ async function onSetupClick(event) {
         // Done once the plugin's engine is of that release, or a newer one is offered in its place.
         const done = (view) => view.plugins.some((plugin) => plugin.name === name && plugin.engine?.update?.release !== release);
         change(`plugin:${name}`, `engines/${encodeURIComponent(name)}/update`, { release }, done);
+        return;
+    }
+    const removeOld = event.target.closest("button[data-remove-old]");
+    if (removeOld !== null && !removeOld.disabled) {
+        if (!await peon.confirm(`Remove ${bytes(setup.oldModelBytes)} of old model files from ${peon.machine}? Your tAIverns' models keep the files they use now.`)) return;
+        // What it freed stays said until the next change: more may grow old meanwhile.
+        change("old-models", "models/remove-old", {}, () => false);
         return;
     }
     const fetchOne = event.target.closest("button[data-fetch-model]");

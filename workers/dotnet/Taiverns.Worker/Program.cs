@@ -7,6 +7,7 @@
 //   taiverns worker plugin off <name>
 //   taiverns worker models [--pool <pool>] [--server … --key …] [--cache <folder>] [--models <folder> …]
 //   taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--server … --key …] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
+//   taiverns worker model clean [--yes] [--server … --key …] [--cache <folder>]
 //   taiverns engine check <folder> [--plugin <name>]
 //   taiverns model add-hf --server … --key … --pool … --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
 //   taiverns model add-local --server … --key … --pool … --name <model> [--folder <folder>] --file <role>=<local path> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
@@ -29,7 +30,8 @@
 // on says why it is unsafe and asks, the page on the peon's own machine does too, and --unsafe is the yes where nobody can be asked.
 // taiverns worker plugins and taiverns worker models say what the page's setup view shows: the plugins and their engines, and
 // each tAIvern's models and what its waiting quests need that this peon lacks; taiverns worker model fetch fills the cache
-// with a model ahead of its quests. They read the tAIverns with the peon's own key.
+// with a model ahead of its quests, and taiverns worker model clean removes the files no model there uses now. They read the
+// tAIverns with the peon's own key.
 // By default taiverns worker is the peon's watchdog: it runs the peon as a child process, started with --watched, and starts
 // it again whenever it crashes. --no-watchdog runs the peon in this process, for a machine where the system restarts it.
 // One peon runs from a home at a time (CONTEXT.md, decision 65): the watchdog, or the peon with none, holds the home from
@@ -83,6 +85,7 @@ var usage = $"""
       taiverns worker plugin off <name>
       taiverns worker models [--pool <pool>] [--cache <folder>] [--models <folder> …]
       taiverns worker model fetch <name>[@<version>] [--pool <pool>] [--yes] [--cache <folder>] [--cache-gb <n>] [--models <folder> …]
+      taiverns worker model clean [--yes] [--cache <folder>]
       taiverns engine check <folder> [--plugin <name>]
       taiverns model add-hf --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> --repo <org/name> [--revision <rev>] --file <role>=<path in the repo> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
       taiverns model add-local --server <url> --key <the owner's account or quest giver key> --pool <pool> --name <model> [--folder <folder>] --file <role>=<local file> … --plugin <name> [--plugin-version <v>] --kind <kind> … [--licence <licence>] [--gpu <backend> …] [--vram-gb <n>] [--ram-gb <n>] [--defaults <json>]
@@ -104,7 +107,8 @@ var usage = $"""
     A plugin that is unsafe, as one that runs code its quests bring, is turned on only by its name, here or on the peon's page on
     this machine, which both say why it is unsafe first. --unsafe says yes to that, for a script; --yes doesn't.
     taiverns worker plugins and models show the plugins, their engines, the tAIverns' models, and what their waiting quests
-    need that this peon lacks; taiverns worker model fetch fills the cache with a model ahead of its quests.
+    need that this peon lacks; taiverns worker model fetch fills the cache with a model ahead of its quests, and taiverns
+    worker model clean removes from it the files that no model of its tAIverns uses now, such as those of older versions.
     The peon's page is at http://localhost:<ui port>, 8790 unless --ui-port gives another; --no-ui turns it off.
     Its user opens the same page on the dashboard, from the peon's card.
     --ui-address, or TAIVERNS_UI_ADDRESS, gives it another address to listen on than localhost, such as 0.0.0.0 in a
@@ -161,6 +165,7 @@ var (command, first) = line switch
     ["worker", "plugin", "on" or "off", ..] => ($"worker plugin {line[2]}", 4),
     ["worker", "models", ..] => ("worker models", 2),
     ["worker", "model", "fetch", ..] => ("worker model fetch", 4),
+    ["worker", "model", "clean", ..] => ("worker model clean", 3),
     ["engine", "check", ..] => ("engine check", 3),
     ["mcp", "tools", ..] => ("mcp tools", 2),
     ["mcp", "call", ..] => ("mcp call", 3),
@@ -198,6 +203,7 @@ try
         case "worker plugin off": return PluginOff(line[3]);
         case "worker models": return await ShowModelsAsync();
         case "worker model fetch": return await FetchModelAsync(line[3]);
+        case "worker model clean": return await RemoveOldModelsAsync();
         case "model add-hf": return await AddModelAsync(local: false);
         case "model add-local": return await AddModelAsync(local: true);
         case "engine check": return CheckEngine(new DirectoryInfo(line[2]));
@@ -945,6 +951,35 @@ async Task<int> ShowModelsAsync()
         return 0;
     }
     catch (InvalidDataException error) { return Refuse(error.Message); }
+}
+
+// taiverns worker model clean: deletes the files no model of its tAIverns needs as it is now, asking first with their size unless --yes.
+async Task<int> RemoveOldModelsAsync()
+{
+    if (options.Keys.Except(["--server", "--key", "--cache", "--models"]).FirstOrDefault() is { } unknownOption) return Fail($"Unknown option {unknownOption}.");
+    if (CommandIdentity() is not { } identity) return Refuse("This machine isn't a peon of a tAIvern yet: join one with taiverns worker join <link>, or give --server and --key.");
+    using var stop = new CancellationTokenSource();
+    StopOnCtrlC(stop);
+    using var http = new HttpClient();
+    var setup = CommandSetup(http, identity);
+    try
+    {
+        var old = (await setup.ViewAsync(null, SetupApplies.NextStart, stop.Token)).OldModelBytes;
+        if (old == 0)
+        {
+            Console.WriteLine("No old model files: each one in the cache is of a model its tAIverns use now.");
+            return 0;
+        }
+        if (!yes && old is { } bytes)
+        {
+            if (!terminal.CanAsk) return Refuse($"The cache holds {Words.Bytes(bytes)} that no model of its tAIverns uses now: add --yes to remove it.");
+            if (!await terminal.YesAsync("Remove the model files that no model of its tAIverns needs now?", $"Yes: free {Words.Bytes(bytes)}", "No", stop.Token)) return 1;
+        }
+        Console.WriteLine($"{Words.Bytes(await setup.RemoveOldModelsAsync([], stop.Token))} freed.");
+        return 0;
+    }
+    catch (Exception error) when (error is SetupException or InvalidDataException) { return Refuse(error.Message); }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { terminal.EndLine(); return 1; }
 }
 
 // taiverns worker plugin on <name>: gets its engine ready, asking first with its size unless --yes, and turns it on.
