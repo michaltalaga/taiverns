@@ -94,14 +94,14 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu, IUpdatedEngine
     public LoadedEngine LoadEngine(DirectoryInfo folder, Gpu? gpu, Logger log)
     {
         CheckWithoutGpu(folder);
-        (engine, tools, this.log) = (folder, FilmTools.Of(folder), log);
+        (engine, tools, this.log) = (folder, FilmTools.Of(folder, gpu, log), log);
         return new LoadedEngine(null, VersionIn(tools), gpu is null ? [] : [new EngineDevice(gpu.Name, gpu.Name)]);
     }
 
     public void CheckWithoutGpu(DirectoryInfo folder)
     {
         using var timeout = new CancellationTokenSource(CheckTime);
-        try { FilmTools.Of(folder).CheckAsync(timeout.Token).GetAwaiter().GetResult(); }
+        try { FilmTools.Of(folder, null, log).CheckAsync(timeout.Token).GetAwaiter().GetResult(); }
         catch (OperationCanceledException) { throw new EngineException($"{Release.Engine}'s tools didn't answer within {CheckTime.TotalMinutes} minutes."); }
     }
 

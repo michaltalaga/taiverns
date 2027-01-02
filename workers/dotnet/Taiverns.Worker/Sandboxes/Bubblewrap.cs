@@ -26,7 +26,14 @@ internal sealed class Bubblewrap(DirectoryInfo system)
     /// <summary>NVIDIA's driver's own libraries, which must be those of the machine's driver: the other drivers' come in the system's folder.</summary>
     private static readonly string[] DriverLibraries = ["libnvidia-*.so*", "libGLX_nvidia.so*", "libEGL_nvidia.so*", "libcuda.so*", "libnvcuvid.so*"];
 
+    private const string NvidiaDriverAt = $"{DriverFolder}/nvidia_icd.json";
+
     private static readonly string[] DriverDescriptions = ["/usr/share/vulkan/icd.d/nvidia_icd.json", "/etc/vulkan/icd.d/nvidia_icd.json", "/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json"];
+
+    /// <summary>The file that tells Vulkan of NVIDIA's driver, as a program in the sandbox sees it; null on a machine without the driver.</summary>
+    public static string? NvidiaDriver => Description is null ? null : NvidiaDriverAt;
+
+    private static string? Description => DriverDescriptions.FirstOrDefault(File.Exists);
 
     /// <summary>
     /// Runs a program in the sandbox, in the folder <paramref name="at"/> of its system, with <paramref name="environment"/> alone, nothing
@@ -66,11 +73,10 @@ internal sealed class Bubblewrap(DirectoryInfo system)
     {
         foreach (var option in (string[])["--tmpfs", "/sys", .. Hardware.SelectMany(folder => (string[])["--ro-bind-try", folder, folder]), "--remount-ro", "/sys"]) yield return option;
         foreach (var device in Devices()) foreach (var option in (string[])["--dev-bind-try", device, device]) yield return option;
-        var description = DriverDescriptions.FirstOrDefault(File.Exists);
-        if (description is null) yield break;
+        if (Description is not { } description) yield break;
         foreach (var library in DriverLibraries.SelectMany(LibrariesNamed).DistinctBy(Path.GetFileName))
             foreach (var option in (string[])["--ro-bind-try", library, $"{DriverFolder}/{Path.GetFileName(library)}"]) yield return option;
-        foreach (var option in (string[])["--ro-bind", description, $"{DriverFolder}/nvidia_icd.json", "--setenv", "LD_LIBRARY_PATH", DriverFolder, "--setenv", "VK_ADD_DRIVER_FILES", $"{DriverFolder}/nvidia_icd.json"]) yield return option;
+        foreach (var option in (string[])["--ro-bind", description, NvidiaDriverAt, "--setenv", "LD_LIBRARY_PATH", DriverFolder, "--setenv", "VK_ADD_DRIVER_FILES", NvidiaDriverAt]) yield return option;
     }
 
     private static IEnumerable<string> Devices() => Directory.EnumerateFileSystemEntries("/dev", "nvidia*").Prepend("/dev/dri");

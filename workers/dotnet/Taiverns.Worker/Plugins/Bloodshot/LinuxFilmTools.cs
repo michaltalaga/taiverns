@@ -7,7 +7,7 @@ namespace Taiverns.Worker.Plugins.Bloodshot;
 /// The tools on Linux, whose engine is a whole small system (<c>linux.Dockerfile</c> in the engine's repository): a film is built
 /// and run in it, each time in the sandbox, so that the machine needs nothing installed.
 /// </summary>
-internal sealed class LinuxFilmTools(DirectoryInfo engine) : IFilmTools
+internal sealed class LinuxFilmTools(DirectoryInfo engine, Gpu? gpu) : IFilmTools
 {
     private const int TailLines = 6;
 
@@ -22,6 +22,9 @@ internal sealed class LinuxFilmTools(DirectoryInfo engine) : IFilmTools
     };
 
     private readonly Bubblewrap sandbox = new(engine);
+
+    /// <summary>NVIDIA's driver for an NVIDIA GPU; for another, all those of the engine's system.</summary>
+    private IReadOnlyList<string> VulkanDrivers => gpu?.Uuid is not null && Bubblewrap.NvidiaDriver is { } driver ? [driver] : [];
 
     public DirectoryInfo Source { get; } = new(Path.Combine(engine.FullName, "opt", "bloodshot"));
 
@@ -42,7 +45,7 @@ internal sealed class LinuxFilmTools(DirectoryInfo engine) : IFilmTools
 
     public Task<int> RenderAsync(FilmFolder folder, FilmRequest request, FilmLight light, Action<string> line, CancellationToken cancellation)
     {
-        var environment = new Dictionary<string, string>(Environment.Concat(FilmTools.Variables(light))) { ["FONTCONFIG_FILE"] = $"{SourceAt}/scripts/fonts-linux.conf" };
+        var environment = new Dictionary<string, string>(Environment.Concat(FilmTools.Variables(light, VulkanDrivers))) { ["FONTCONFIG_FILE"] = $"{SourceAt}/scripts/fonts-linux.conf" };
         return sandbox.RunAsync(ProgramAt, request.Arguments($"{FilmAt}/{FilmFolder.VideoName}"), SourceAt, [new(folder.Root, FilmAt), new(null, CacheAt)], environment, line, cancellation);
     }
 }

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Taiverns.Worker.Engines;
+using Taiverns.Worker.Gpus;
 using Taiverns.Worker.Sandboxes;
 
 namespace Taiverns.Worker.Plugins.Bloodshot;
@@ -14,7 +15,7 @@ namespace Taiverns.Worker.Plugins.Bloodshot;
 /// The film's program runs in the sandbox, where it has its own folder and what it runs with (<c>run</c>), and nothing else.
 /// </summary>
 [SupportedOSPlatform("windows")]
-internal sealed partial class WindowsFilmTools(DirectoryInfo engine) : IFilmTools
+internal sealed partial class WindowsFilmTools(DirectoryInfo engine, Gpu? gpu, Logger log) : IFilmTools
 {
     private const int TailLines = 6;
 
@@ -68,8 +69,17 @@ internal sealed partial class WindowsFilmTools(DirectoryInfo engine) : IFilmTool
         using var sandbox = Sandbox();
         sandbox.Allow(folder.Root, FileSystemRights.Modify);
         var variables = Variables();
-        foreach (var (name, value) in FilmTools.Variables(light)) variables[name] = value;
+        foreach (var (name, value) in FilmTools.Variables(light, VulkanDrivers())) variables[name] = value;
         return await sandbox.RunAsync(Path.Combine(folder.Root.FullName, Program), request.Arguments(folder.Video.FullName), folder.Source.FullName, variables, line, cancellation);
+    }
+
+    private IReadOnlyList<string> VulkanDrivers()
+    {
+        if (gpu is null) return [];
+        var drivers = DisplayAdapters.VulkanDriversOf(gpu, DisplayAdapters.All());
+        if (drivers.Count > 0) log($"Bloodshot draws on the {gpu.Name}, through {string.Join(", ", drivers)}.");
+        else log($"Windows doesn't say which Vulkan driver is the {gpu.Name}'s, so Bloodshot draws on the first GPU it meets.", Tone.Warning);
+        return drivers;
     }
 
     /// <summary>The sandbox films run in, one for each engine's folder, so that two peons on a machine have one each.</summary>

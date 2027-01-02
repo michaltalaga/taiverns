@@ -38,13 +38,18 @@ internal static class FilmTools
     /// <summary>The name of a film's program, without Windows' .exe.</summary>
     public const string Program = "program";
 
-    public static IFilmTools Of(DirectoryInfo engine) =>
-        OperatingSystem.IsWindows() ? new WindowsFilmTools(engine)
-        : OperatingSystem.IsLinux() ? new LinuxFilmTools(engine)
+    /// <summary>The tools in an engine's folder, which draw on that GPU alone: Bloodshot takes the first it meets that can trace rays, which may be the processor's own.</summary>
+    public static IFilmTools Of(DirectoryInfo engine, Gpu? gpu, Logger log) =>
+        OperatingSystem.IsWindows() ? new WindowsFilmTools(engine, gpu, log)
+        : OperatingSystem.IsLinux() ? new LinuxFilmTools(engine, gpu)
         : throw new Engines.EngineException("Bloodshot films are made on Windows and Linux alone.");
 
-    /// <summary>What a film's program finds in its environment, for the light to be followed so.</summary>
-    public static IReadOnlyDictionary<string, string> Variables(FilmLight light) => light == FilmLight.Fastest ? new Dictionary<string, string>() : new Dictionary<string, string> { ["BLOODSHOT_TRACE"] = "wgpu" };
+    /// <summary>What a film's program finds in its environment, for the light to be followed so, and for Vulkan to have these drivers alone; all of them with none given.</summary>
+    public static IEnumerable<KeyValuePair<string, string>> Variables(FilmLight light, IReadOnlyList<string> vulkanDrivers)
+    {
+        if (light == FilmLight.WithoutRayTracing) yield return new("BLOODSHOT_TRACE", "wgpu");
+        if (vulkanDrivers.Count > 0) yield return new("VK_DRIVER_FILES", string.Join(Path.PathSeparator, vulkanDrivers));
+    }
 
     public static IReadOnlyList<string> BuildArguments(string film, string program) => ["build", $"bloodshot.{film}.main", "-o", program];
 }
