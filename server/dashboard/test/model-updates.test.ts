@@ -1,7 +1,7 @@
 // What a model's files are and could be updated to: where on the hub a file came from, how far its name says it is
 // compressed, the newer and the bigger files of its repository, and what an update's draft comes to.
 
-import type { ModelFile, ModelVersion, PluginRole, WorkerStatus } from "@taiverns/shared";
+import type { Gpu, ModelFile, ModelVersion, PluginRole, WorkerStatus } from "@taiverns/shared";
 import { describe, expect, it } from "vitest";
 import { fileUrl, type HubFile, type HubModel, hubSource } from "../src/hub";
 import { type BetterFile, betterFile, betterFiles, bytesToFetch, fileChoices, filesGone, followFiles, hubPlace, mostVramGb, precisionOf, shouldFit, unchanged, updateState, versionIs, withFile } from "../src/model-updates";
@@ -27,7 +27,9 @@ function version(files: ModelFile[], changes: Partial<ModelVersion> = {}): Model
     return { name: "my-model", version: 3, plugin: "my-plugin", pluginVersion: null, kinds: ["llm.chat"], files, requirements: {}, licence: "my-licence", defaults: null, source: hubSource({ repo: mine.repo, commit: commits.before }), accountId: null, keyId: null, createdAt: new Date(0).toISOString(), ...changes };
 }
 
-const peon = (plugin: string, ...vramGb: number[]): WorkerStatus => ({ plugins: [{ name: plugin, version: "1.0", kinds: [] }], machine: { gpus: vramGb.map((vram) => ({ name: "my-gpu", backends: [], vramTotalGb: vram, vramFreeGb: null })), ramTotalGb: 1, ramFreeGb: 1 } }) as unknown as WorkerStatus;
+const gpu = (vramTotalGb: number, ...backends: string[]): Gpu => ({ name: "my-gpu", backends, vramTotalGb, vramFreeGb: null });
+const nvidia = (vramGb: number) => gpu(vramGb, "cuda", "vulkan");
+const peon = (plugin: string, ...gpus: Gpu[]): WorkerStatus => ({ plugins: [{ name: plugin, version: "1.0", kinds: [] }], machine: { gpus, ramTotalGb: 1, ramFreeGb: 1 } }) as unknown as WorkerStatus;
 
 const fromHub = (role: string, model: HubModel, file: HubFile): FileOrigin => ({ from: "hub", model, path: file.path, file: { role, sha256: file.sha256!, size: file.size, url: fileUrl(model, file.path), path: file.path } });
 const nothingTyped = new Set<never>();
@@ -54,12 +56,19 @@ describe("how far a file is compressed", () => {
 });
 
 describe("the GPU memory the peons have", () => {
-    it("is the most on one GPU of a peon that runs the plugin", () => {
-        expect(mostVramGb([peon("my-plugin", 8, 12), peon("my-plugin", 6), peon("other", 48)], "my-plugin")).toBe(12);
+    it("is the most that one of the peons that run the plugin has", () => {
+        expect(mostVramGb([peon("my-plugin", nvidia(6)), peon("my-plugin", gpu(12, "vulkan")), peon("other", nvidia(48))], "my-plugin")).toBe(12);
+    });
+
+    it("is that of the GPU the engines run on, not of a processor's own graphics beside it, which count the machine's RAM", () => {
+        const processorGraphics = gpu(32, "vulkan");
+        expect(mostVramGb([peon("my-plugin", nvidia(16), processorGraphics)], "my-plugin")).toBe(16);
+        expect(mostVramGb([peon("my-plugin", processorGraphics, nvidia(16))], "my-plugin")).toBe(16);
+        expect(mostVramGb([peon("my-plugin", gpu(12, "vulkan"), processorGraphics)], "my-plugin")).toBe(12);
     });
 
     it("isn't known with no such peon, or none with a GPU, and then neither is what fits", () => {
-        expect(mostVramGb([peon("other", 48), peon("my-plugin")], "my-plugin")).toBeNull();
+        expect(mostVramGb([peon("other", nvidia(48)), peon("my-plugin")], "my-plugin")).toBeNull();
         expect(shouldFit(1, null)).toBeNull();
     });
 

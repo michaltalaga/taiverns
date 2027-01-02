@@ -3,7 +3,7 @@
 // itself, answered in the browser.
 
 import type { Page, Route } from "@playwright/test";
-import type { AddModelVersionRequest, Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";
+import type { AddModelVersionRequest, Gpu, Model, ModelFile, ModelVersion, WorkerStatus } from "@taiverns/shared";
 import { board, now, peon, pool, signIn, workerStatus } from "./fake-server";
 
 const hub = "https://huggingface.co";
@@ -37,9 +37,14 @@ export const speechModel = version("my-speech-model", [taken("model", "my-org/my
 const imageModel = version("my-image-model", [taken("model", "my-org/my-image-model-GGUF", "my-image-model-Q8_0.gguf")], { kinds: ["image.generate"], licence: "mit", source: `huggingface:my-org/my-image-model-GGUF@${before.commit}` });
 const ownModel = version("my-own-model", [{ role: "model", sha256: hashOf("own"), size: 3 * gb, url: null, path: "my-own-model.gguf" }], { licence: null, requirements: {} });
 
+const idlePeon = workerStatus({ key: peon, vramGb: [16] }, "idle");
+/** A processor's own graphics, which the peon lists beside its GPU, with the machine's RAM as their memory: no engine runs on them. */
+const processorGraphics: Gpu = { name: "my-processor-graphics", backends: ["vulkan"], vramTotalGb: 32, vramFreeGb: null };
+
 /** The peon, with a 16 GB GPU, which says what its plugin's files are, and holds the speech model as it is now. */
 const modelPeon: WorkerStatus = {
-    ...workerStatus({ key: peon, vramGb: [16] }, "idle"),
+    ...idlePeon,
+    machine: { ...idlePeon.machine!, gpus: [...idlePeon.machine!.gpus, processorGraphics] },
     plugins: [{
         name: "my-plugin",
         version: "1.2",

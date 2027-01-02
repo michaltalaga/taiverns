@@ -3,7 +3,7 @@
 // name says how far it is compressed. From the repository as it is now come the same file, newer, and the same model in
 // bigger files, which lose less, and which of those should fit the GPUs of the tAIvern's peons.
 
-import type { ModelFile, ModelVersion, PluginRole, WorkerStatus } from "@taiverns/shared";
+import type { Gpu, ModelFile, ModelVersion, PluginRole, WorkerStatus } from "@taiverns/shared";
 import { type HubFile, type HubModel, hubSource, publicHub, sourceRepo } from "./hub";
 import { roleFor } from "./model-guesses";
 import { type DraftField, type FileOrigin, type FileRow, rowFile, type VersionDraft } from "./model-versions";
@@ -64,9 +64,15 @@ export function precisionWords({ bits }: Precision): string {
 /** What a path is but for its precision: files alike in it hold the same model, compressed more or less. */
 const withoutPrecision = (path: string) => path.toLowerCase().replace(precisionTags, "*");
 
-/** The most GPU memory one GPU has, of the peons that run a plugin, as each last said; null when none has said, or has one. */
+/**
+ * The GPU a peon's engines run on, as it chooses one (EngineChooser.GpuFor, in the worker): NVIDIA's, else the first it lists. Any other
+ * says nothing of what fits, least of all a processor's own graphics, which count the machine's RAM as GPU memory.
+ */
+const engineGpu = (gpus: readonly Gpu[]) => gpus.find((gpu) => gpu.backends.includes("cuda")) ?? gpus[0];
+
+/** The most memory a GPU has of those the peons' engines run on, among the peons that run a plugin, as each last said; null when none has said, or has one. */
 export function mostVramGb(workers: readonly WorkerStatus[], plugin: string): number | null {
-    const gpus = workers.filter((worker) => worker.plugins?.some((known) => known.name === plugin)).flatMap((worker) => worker.machine?.gpus ?? []);
+    const gpus = workers.filter((worker) => worker.plugins?.some((known) => known.name === plugin)).flatMap((worker) => engineGpu(worker.machine?.gpus ?? []) ?? []);
     return gpus.length === 0 ? null : Math.max(...gpus.map((gpu) => gpu.vramTotalGb));
 }
 
