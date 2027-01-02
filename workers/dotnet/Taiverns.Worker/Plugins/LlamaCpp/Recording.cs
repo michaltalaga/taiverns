@@ -1,5 +1,3 @@
-using EggEncoder.Codecs;
-using EggEncoder.Codecs.Wav;
 using EggEncoder.Waveform;
 
 namespace Taiverns.Worker.Plugins.LlamaCpp;
@@ -44,7 +42,7 @@ internal static class Recording
             after = to - take.End;
         }
         AddSilence(samples, Count(end, rate) - after);
-        return ToWav([.. samples], rate);
+        return Wav.Write([.. samples], channels: 1, rate);
     }
 
     private static int Count(double seconds, int rate) => (int)Math.Round(seconds * rate);
@@ -80,16 +78,5 @@ internal static class Recording
         var meter = new WaveformCalculator(measured.Length, channels: 1, bitsPerSample: Bits, windowCount: 1, sampleRate: rate);
         meter.AddBlock(measured);
         return meter.GetIntegratedLoudness();
-    }
-
-    private static byte[] ToWav(int[] samples, int rate)
-    {
-        using var wav = new MemoryStream();
-        using (var writer = WavWriter.Create(wav, 1, rate, Bits, samples.Length, WavSampleFormat.Integer, null))
-        {
-            writer.WriteInterleavedSamples(samples, samples.Length);
-            writer.Finish();
-        }
-        return wav.ToArray();
     }
 }
