@@ -40,9 +40,9 @@ internal sealed class LinuxFilmTools(DirectoryInfo engine) : IFilmTools
         return sandbox.RunAsync(Compiler, FilmTools.BuildArguments(film, ProgramAt), SourceAt, [new(folder.Root, FilmAt), new(cache, CacheAt)], environment, line, cancellation);
     }
 
-    public Task<int> RenderAsync(FilmFolder folder, FilmRequest request, Action<string> line, CancellationToken cancellation)
+    public Task<int> RenderAsync(FilmFolder folder, FilmRequest request, FilmLight light, Action<string> line, CancellationToken cancellation)
     {
-        var environment = new Dictionary<string, string>(Environment) { ["FONTCONFIG_FILE"] = $"{SourceAt}/scripts/fonts-linux.conf" };
+        var environment = new Dictionary<string, string>(Environment.Concat(FilmTools.Variables(light))) { ["FONTCONFIG_FILE"] = $"{SourceAt}/scripts/fonts-linux.conf" };
         return sandbox.RunAsync(ProgramAt, request.Arguments($"{FilmAt}/{FilmFolder.VideoName}"), SourceAt, [new(folder.Root, FilmAt), new(null, CacheAt)], environment, line, cancellation);
     }
 }

@@ -10,6 +10,11 @@ public sealed class BloodshotTests : IDisposable
 {
     private static readonly byte[] Video = "an MP4"u8.ToArray();
 
+    /// <summary>How a program that Blood built ends when it crashes, as it does on an error it found itself.</summary>
+    private const int CrashExit = 101;
+
+    private static readonly string[] Crash = ["render: starting film.mp4", "blood crash: exception 0xC0000005", "#0 ntdll.dll+0x1 (0x7ffe1)", "#1 thedriver.dll+0x1f34ea (0x7ffe2)", "#2 thedriver.dll+0x1f34eb (0x7ffe3)", "#3 program.exe+0x2 (0x7ff6)"];
+
     /// <summary>The version the tests' engine says it holds.</summary>
     private const string Version = "1.2.3";
 
@@ -33,6 +38,8 @@ public sealed class BloodshotTests : IDisposable
         public Dictionary<string, string> Held { get; } = [];
         public int BuildExit { get; set; }
         public int RenderExit { get; set; }
+        /// <summary>What the program says as it crashes in the GPU's ray tracing; null where it doesn't.</summary>
+        public string[]? CrashSays { get; set; }
         public string[] BuildSays { get; set; } = [];
         public string[] RenderSays { get; set; } = ["render: frame 15/120 (12%, ~6.1 fps, 2440 ms)", "rendered: film.mp4 (1280x720 @ 30fps, 120 frames [0..120) in 9 ms, ~1 fps)"];
         public Action<FilmFolder> Makes { get; set; } = folder => File.WriteAllBytes(folder.Video.FullName, Video);
@@ -47,9 +54,14 @@ public sealed class BloodshotTests : IDisposable
             return Task.FromResult(BuildExit);
         }
 
-        public Task<int> RenderAsync(FilmFolder folder, FilmRequest request, Action<string> line, CancellationToken cancellation)
+        public Task<int> RenderAsync(FilmFolder folder, FilmRequest request, FilmLight light, Action<string> line, CancellationToken cancellation)
         {
-            Asked.Add($"render {request.Film}");
+            Asked.Add(light == FilmLight.Fastest ? $"render {request.Film}" : $"render {request.Film} {light}");
+            if (light == FilmLight.Fastest && CrashSays is { } crash)
+            {
+                foreach (var said in crash) line(said);
+                return Task.FromResult(CrashExit);
+            }
             foreach (var said in RenderSays) line(said);
             Makes(folder);
             return Task.FromResult(RenderExit);
@@ -220,12 +232,50 @@ public sealed class BloodshotTests : IDisposable
     [Fact]
     public void Running_out_of_memory_may_be_tried_elsewhere_a_crash_once_more_and_the_films_own_failure_never()
     {
-        var crash = OperatingSystem.IsWindows() ? unchecked((int)0xC0000005) : 139;
+        bool Retryable(int exitCode, string said, int attempt, bool crashed = false) => BloodshotPlugin.Failure("my_film", new FilmRun(exitCode, crashed, [said], [], null), attempt).Retryable;
 
-        Assert.True(BloodshotPlugin.Failure("my_film", 1, ["out of memory"], attempt: 2).Retryable);
-        Assert.True(BloodshotPlugin.Failure("my_film", crash, [], attempt: 1).Retryable);
-        Assert.False(BloodshotPlugin.Failure("my_film", crash, [], attempt: 2).Retryable);
-        Assert.False(BloodshotPlugin.Failure("my_film", 1, ["no such picture"], attempt: 1).Retryable);
+        Assert.True(Retryable(1, "out of memory", attempt: 2));
+        Assert.True(Retryable(CrashExit, "", attempt: 1, crashed: true));
+        Assert.False(Retryable(CrashExit, "", attempt: 2, crashed: true));
+        Assert.False(Retryable(1, "no such picture", attempt: 1));
+    }
+
+    [Fact]
+    public async Task A_film_that_crashes_in_the_gpus_ray_tracing_is_made_without_it()
+    {
+        var tools = Tools();
+        tools.CrashSays = Crash;
+
+        var (result, _) = await RunAsync(tools, new { film = "celadon" });
+
+        Assert.Equal(["build celadon", "render celadon", $"render celadon {FilmLight.WithoutRayTracing}"], tools.Asked);
+        Assert.Equal(Video, File.ReadAllBytes(Assert.Single(result.Files).FullName));
+    }
+
+    [Fact]
+    public async Task A_film_that_fails_both_ways_tells_of_the_crash_and_the_library_it_was_in_and_not_of_each_call()
+    {
+        var tools = Tools();
+        (tools.CrashSays, tools.RenderExit, tools.RenderSays) = (Crash, 1, ["not made this way"]);
+
+        var failed = await Assert.ThrowsAsync<PluginException>(() => RunAsync(tools, new { film = "celadon" }));
+
+        Assert.Equal("engineCrashed", failed.Code);
+        Assert.Contains("thedriver.dll", failed.Message);
+        Assert.Contains(Crash[1], failed.Message);
+        Assert.DoesNotContain("0x1f34ea", failed.Message);
+    }
+
+    [Fact]
+    public async Task A_film_that_fails_without_a_crash_isnt_made_another_way()
+    {
+        var tools = Tools();
+        (tools.RenderExit, tools.RenderSays) = (CrashExit, ["blood trap: index out of bounds", "#0 program.exe+0x2 (0x7ff6)"]);
+
+        var failed = await Assert.ThrowsAsync<PluginException>(() => RunAsync(tools, new { film = "celadon" }));
+
+        Assert.Equal("generationFailed", failed.Code);
+        Assert.Equal(["build celadon", "render celadon"], tools.Asked);
     }
 
     [Fact]

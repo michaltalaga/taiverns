@@ -16,7 +16,17 @@ internal interface IFilmTools
     Task<int> BuildAsync(FilmFolder folder, string film, Action<string> line, CancellationToken cancellation);
 
     /// <summary>Runs the film's program in the sandbox, which makes <see cref="FilmFolder.Video"/>, and gives its exit code.</summary>
-    Task<int> RenderAsync(FilmFolder folder, FilmRequest request, Action<string> line, CancellationToken cancellation);
+    Task<int> RenderAsync(FilmFolder folder, FilmRequest request, FilmLight light, Action<string> line, CancellationToken cancellation);
+}
+
+/// <summary>How Bloodshot follows the light in a film's 3D scenes; both ways make the same picture.</summary>
+internal enum FilmLight
+{
+    /// <summary>The fastest way the machine has: with the GPU's own ray tracing, where it has any.</summary>
+    Fastest,
+
+    /// <summary>On the GPU, without its ray tracing: slower, and it asks less of the GPU's driver.</summary>
+    WithoutRayTracing,
 }
 
 /// <summary>What both systems' tools share: the names in the engine's folder, and how the compiler is asked.</summary>
@@ -32,6 +42,9 @@ internal static class FilmTools
         OperatingSystem.IsWindows() ? new WindowsFilmTools(engine)
         : OperatingSystem.IsLinux() ? new LinuxFilmTools(engine)
         : throw new Engines.EngineException("Bloodshot films are made on Windows and Linux alone.");
+
+    /// <summary>What a film's program finds in its environment, for the light to be followed so.</summary>
+    public static IReadOnlyDictionary<string, string> Variables(FilmLight light) => light == FilmLight.Fastest ? new Dictionary<string, string>() : new Dictionary<string, string> { ["BLOODSHOT_TRACE"] = "wgpu" };
 
     public static IReadOnlyList<string> BuildArguments(string film, string program) => ["build", $"bloodshot.{film}.main", "-o", program];
 }

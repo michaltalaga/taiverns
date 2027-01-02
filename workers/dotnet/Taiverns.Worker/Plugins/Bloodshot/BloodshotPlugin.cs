@@ -154,11 +154,28 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu, IUpdatedEngine
         if (exitCode != 0) throw new PluginException($"The film {request.Film} didn't build (exit code {ChildProcesses.ExitCode(exitCode)}): {string.Join('\n', said.Lines)}", "buildFailed");
     }
 
+    /// <summary>
+    /// A film whose program crashes is made once more without the GPU's ray tracing, which some drivers crash in. Where that fails too, the crash
+    /// is what the failure tells of: not every film can be made that way.
+    /// </summary>
     private async Task<MadeFilm> RenderAsync(IFilmTools made, FilmFolder folder, FilmRequest request, int attempt, IJobContext context)
     {
+        var run = await RunAsync(made, folder, request, FilmLight.Fastest, context);
+        if (run.Film is null && run.Crashed)
+        {
+            log($"{request.Film} crashed{run.Where}. Making it once more, without the GPU's ray tracing.", Tone.Warning);
+            if ((await RunAsync(made, folder, request, FilmLight.WithoutRayTracing, context)).Film is { } film) return film;
+        }
+        return run.Film ?? throw Failure(request.Film, run, attempt);
+    }
+
+    private async Task<FilmRun> RunAsync(IFilmTools made, FilmFolder folder, FilmRequest request, FilmLight light, IJobContext context)
+    {
         var said = new Tail(FilmTailLines);
+        var libraries = new List<string>();
+        var crashed = false;
         MadeFilm? film = null;
-        var exitCode = await made.RenderAsync(folder, request, line =>
+        var exitCode = await made.RenderAsync(folder, request, light, line =>
         {
             if (FilmLines.Progress(line) is var (done, all))
             {
@@ -166,25 +183,26 @@ public sealed class BloodshotPlugin : IEngineCheckWithoutGpu, IUpdatedEngine
                 return;
             }
             film = FilmLines.Made(line) ?? film;
+            crashed |= FilmLines.Crash(line);
             var plain = Plain(line);
             log($"Bloodshot: {plain}");
-            said.Add(plain);
+            if (!FilmLines.Call(plain, out var library)) said.Add(plain);
+            else if (library is not null && !libraries.Contains(library)) libraries.Add(library);
         }, context.Cancellation);
-        if (exitCode == 0 && film is not null && folder.MadeVideo() is not null) return film;
-        throw Failure(request.Film, exitCode, said.Lines, attempt);
+        return new FilmRun(exitCode, crashed || ChildProcesses.Crashed(exitCode), said.Lines, libraries, exitCode == 0 && folder.MadeVideo() is not null ? film : null);
     }
 
     /// <summary>
     /// A failed film as the todo's failure. Running out of memory may not happen on a peon with more, so another may try; a program
     /// that crashed may have met a fault of the GPU's driver, so it is tried again once. Any other failure is the film's own.
     /// </summary>
-    internal static PluginException Failure(string film, int exitCode, IReadOnlyList<string> tail, int attempt)
+    internal static PluginException Failure(string film, FilmRun run, int attempt)
     {
-        var said = tail.Count > 0 ? $" Its last lines: {string.Join(" | ", tail)}" : "";
-        var what = exitCode == 0 ? $"The film {film} made no MP4." : $"The film {film} failed (exit code {ChildProcesses.ExitCode(exitCode)}).";
-        if (OutOfMemory.Says(string.Join('\n', tail))) return new PluginException($"{what} (not enough free GPU memory or RAM for this film on this peon){said}", "outOfMemory", retryable: true);
-        if (ChildProcesses.Crashed(exitCode)) return new PluginException(what + said, "engineCrashed", retryable: attempt < 2);
-        return new PluginException(what + said, "generationFailed");
+        var said = run.Said.Count > 0 ? $" Its last lines: {string.Join(" | ", run.Said)}" : "";
+        var code = ChildProcesses.ExitCode(run.ExitCode);
+        if (OutOfMemory.Says(string.Join('\n', run.Said))) return new PluginException($"The film {film} failed (exit code {code}). (not enough free GPU memory or RAM for this film on this peon){said}", "outOfMemory", retryable: true);
+        if (run.Crashed) return new PluginException($"The film {film} crashed{run.Where} (exit code {code}), and couldn't be made without the GPU's ray tracing either. A newer driver for the peon's GPU may help.{said}", "engineCrashed", retryable: attempt < 2);
+        return new PluginException((run.ExitCode == 0 ? $"The film {film} made no MP4." : $"The film {film} failed (exit code {code}).") + said, "generationFailed");
     }
 
     private static JsonObject Output(MadeFilm film, StageClock stages) => new()

@@ -77,6 +77,17 @@ internal static partial class FilmLines
         ? new(Number(match.Groups[1]), Number(match.Groups[2]), double.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture), Number(match.Groups[4]))
         : null;
 
+    /// <summary>Whether a line is what a film's program says first as it crashes, such as <c>blood crash: exception 0xC0000005</c>; the calls it was in follow.</summary>
+    public static bool Crash(string line) => line.StartsWith("blood crash: ", StringComparison.Ordinal);
+
+    /// <summary>Whether a line is one of the calls a program was in as it ended, such as <c>#20 driver.dll+0x1f34ea (0x7ffec98434ea)</c>, and the library it names, if any.</summary>
+    public static bool Call(string line, out string? library)
+    {
+        var match = CallLine().Match(line);
+        library = match.Groups[1] is { Success: true } named ? named.Value : null;
+        return match.Success;
+    }
+
     private static int Number(Group digits) => int.Parse(digits.Value, CultureInfo.InvariantCulture);
 
     [GeneratedRegex(@"^render: frame (\d{1,9})/(\d{1,9}) ")]
@@ -84,10 +95,23 @@ internal static partial class FilmLines
 
     [GeneratedRegex(@"^rendered: .* \((\d{1,9})x(\d{1,9}) @ (\d{1,9}(?:\.\d{1,9})?) ?fps, (\d{1,9}) frames")]
     private static partial Regex MadeLine();
+
+    [GeneratedRegex(@"^\s*#\d{1,4} (?:([\w.-]{1,80}\.(?:dll|so[\d.]*))\+0x)?", RegexOptions.IgnoreCase)]
+    private static partial Regex CallLine();
 }
 
 /// <summary>A film made: its picture's size, its frames a second, and how many frames it has.</summary>
 internal sealed record MadeFilm(int Width, int Height, double Fps, int Frames)
 {
     public double Seconds => Fps > 0 ? Frames / Fps : 0;
+}
+
+/// <summary>
+/// One run of a film's program: how it ended, its last lines without the calls it was in, the libraries those calls name, the innermost
+/// first, and the film, where it made one.
+/// </summary>
+internal sealed record FilmRun(int ExitCode, bool Crashed, IReadOnlyList<string> Said, IReadOnlyList<string> Libraries, MadeFilm? Film)
+{
+    /// <summary>Where it crashed, to follow "crashed": nothing where the program doesn't say.</summary>
+    public string Where => Libraries.Count > 0 ? $" in {string.Join(", called by ", Libraries)}" : "";
 }

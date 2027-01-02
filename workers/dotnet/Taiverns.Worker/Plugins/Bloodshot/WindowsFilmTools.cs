@@ -63,11 +63,13 @@ internal sealed partial class WindowsFilmTools(DirectoryInfo engine) : IFilmTool
         return process.ExitCode;
     }
 
-    public async Task<int> RenderAsync(FilmFolder folder, FilmRequest request, Action<string> line, CancellationToken cancellation)
+    public async Task<int> RenderAsync(FilmFolder folder, FilmRequest request, FilmLight light, Action<string> line, CancellationToken cancellation)
     {
         using var sandbox = Sandbox();
         sandbox.Allow(folder.Root, FileSystemRights.Modify);
-        return await sandbox.RunAsync(Path.Combine(folder.Root.FullName, Program), request.Arguments(folder.Video.FullName), folder.Source.FullName, Variables(), line, cancellation);
+        var variables = Variables();
+        foreach (var (name, value) in FilmTools.Variables(light)) variables[name] = value;
+        return await sandbox.RunAsync(Path.Combine(folder.Root.FullName, Program), request.Arguments(folder.Video.FullName), folder.Source.FullName, variables, line, cancellation);
     }
 
     /// <summary>The sandbox films run in, one for each engine's folder, so that two peons on a machine have one each.</summary>
